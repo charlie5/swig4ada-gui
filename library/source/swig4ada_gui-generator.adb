@@ -1,7 +1,5 @@
 with
-     GNAT.OS_Lib,
      GNAT.Regpat,
-
      ada.Directories;
 
 
@@ -32,79 +30,6 @@ is
    --------------
    --- Operations
    --
-
-   function to_Arguments (Options : in String) return GNAT.OS_Lib.Argument_List
-   --
-   -- Divides the Options at their spaces, as a shell does: a space which is within quotes,
-   -- or which follows a backslash, is a part of its argument. GNAT.OS_Lib has a function
-   -- for this, but it leaves the quotes in the arguments.
-   --
-   is
-      no_Quote : constant Character := ' ';
-
-      Result   : GNAT.OS_Lib.Argument_List (1 .. Options'Length);
-      Count    : Natural          := 0;
-
-      Argument : unbounded_String;
-      Within   : Boolean          := False;        -- True when in an argument, which may be an empty one in quotes.
-      Quote    : Character        := no_Quote;     -- The quote which the argument is within.
-      Escaped  : Boolean          := False;
-
-
-      procedure end_Argument
-      is
-      begin
-         if Within
-         then
-            Count          := Count + 1;
-            Result (Count) := new String' (to_String (Argument));
-            Argument       := null_unbounded_String;
-            Within         := False;
-         end if;
-      end end_Argument;
-
-   begin
-      for Each of Options
-      loop
-         if Escaped
-         then
-            append (Argument, Each);
-            Escaped := False;
-
-         elsif         Each   = '\'
-              and then Quote /= '''
-         then
-            Escaped := True;
-            Within  := True;
-
-         elsif Quote /= no_Quote
-         then
-            if Each = Quote
-            then   Quote := no_Quote;
-            else   append (Argument, Each);
-            end if;
-
-         elsif        Each = '"'
-              or else Each = '''
-         then
-            Quote  := Each;
-            Within := True;
-
-         elsif Each = ' '
-         then
-            end_Argument;
-
-         else
-            append (Argument, Each);
-            Within := True;
-         end if;
-      end loop;
-
-      end_Argument;
-      return Result (1 .. Count);
-   end to_Arguments;
-
-
 
    procedure start (Self : in out Item;   Filename : in String;
                                           Options  : in String)
@@ -196,6 +121,74 @@ is
          GNAT.Expect.close (Self.Process, Self.Status);
       end if;
    end stop;
+
+
+
+   function to_Arguments (Options : in String) return GNAT.OS_Lib.Argument_List
+   is
+      no_Quote : constant Character := ' ';
+
+      Result   : GNAT.OS_Lib.Argument_List (1 .. Options'Length);
+      Count    : Natural          := 0;
+
+      Argument : unbounded_String;
+      Within   : Boolean          := False;        -- True when in an argument, which may be an empty one in quotes.
+      Quote    : Character        := no_Quote;     -- The quote which the argument is within.
+      Escaped  : Boolean          := False;
+
+
+      procedure end_Argument
+      is
+      begin
+         if Within
+         then
+            Count          := Count + 1;
+            Result (Count) := new String' (to_String (Argument));
+            Argument       := null_unbounded_String;
+            Within         := False;
+         end if;
+      end end_Argument;
+
+   begin
+      for Each of Options
+      loop
+         if Escaped
+         then
+            append (Argument, Each);
+            Escaped := False;
+
+         elsif         Each   = '\'
+              and then Quote /= '''
+         then
+            Escaped := True;
+            Within  := True;
+
+         elsif Quote /= no_Quote
+         then
+            if Each = Quote
+            then   Quote := no_Quote;
+            else   append (Argument, Each);
+            end if;
+
+         elsif        Each = '"'
+              or else Each = '''
+         then
+            Quote  := Each;
+            Within := True;
+
+         elsif Each = ' '
+         then
+            end_Argument;
+
+         else
+            append (Argument, Each);
+            Within := True;
+         end if;
+      end loop;
+
+      end_Argument;
+      return Result (1 .. Count);
+   end to_Arguments;
 
 
 end swig4ada_GUI.Generator;

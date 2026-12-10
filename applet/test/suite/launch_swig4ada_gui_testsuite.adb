@@ -1,0 +1,26 @@
+with
+     swig4ada_GUI_Tests.Generator,
+     swig4ada_GUI_Tests.History,
+     swig4ada_GUI_Tests.Message,
+     swig4ada_GUI_Tests.saved_Options,
+
+     ahven.Framework,
+     ahven.text_Runner;
+
+
+procedure launch_swig4ada_GUI_Testsuite
+--
+-- Tests the packages of the GUI which do not use Gtk, so no display is needed.
+--
+is
+   the_Suite : constant ahven.Framework.test_Suite_access := ahven.Framework.create_Suite ("All Swig4Ada GUI Tests");
+
+begin
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Generator    .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.History      .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Message      .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.saved_Options.Test);
+
+   ahven.text_Runner.run           (the_Suite);
+   ahven.Framework  .release_Suite (the_Suite);
+end launch_swig4ada_GUI_Testsuite;

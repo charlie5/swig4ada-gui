@@ -7,8 +7,9 @@
 # Build folders, of every build mode
 build/
 
-# Executable
+# Executables
 /applet/launcher/launcher
+/applet/test/suite/launch_swig4ada_gui_testsuite
 
 # Made by GNAT Studio
 .clang-format

@@ -1,4 +1,5 @@
 with
+     GNAT.OS_Lib,
      ada.Strings.unbounded;
 
 private
@@ -48,6 +49,15 @@ is
    procedure stop   (Self : in out Item);
    --
    -- Kills the run, if there is one.
+
+
+   function to_Arguments (Options : in String) return GNAT.OS_Lib.Argument_List;
+   --
+   -- Divides the Options at their spaces, as a shell does: a space which is within quotes,
+   -- or which follows a backslash, is a part of its argument. GNAT.OS_Lib has a function
+   -- for this, but it leaves the quotes in the arguments.
+   --
+   -- The arguments are the caller's to free.
 
 
 

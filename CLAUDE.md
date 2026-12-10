@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A GUI to assist users to create and maintain swig4ada interface (`.i`) files.
 
-It is written in Ada 2022 with GtkAda (decided 2026-12-11). So far it is one window: an editor for the interface file, a button which runs `swig4ada` on it, and a pane for the messages. There are no tests.
+It is written in Ada 2022 with GtkAda (decided 2026-12-11). So far it is one window: an editor for the interface file, a button which runs `swig4ada` on it, and a pane for the messages.
 
 ## Build / run
 
@@ -15,6 +15,17 @@ cd applet/launcher
 gprbuild -P launcher.gpr                              # -XLace_Build_Mode=debug (the default), fast, profile or small
 ./launcher [foo.i]
 ```
+
+## Test
+
+```sh
+cd applet/test/suite
+gprbuild -P swig4ada_gui_testsuite.gpr
+./launch_swig4ada_gui_testsuite                       # The exit status is not zero when a test fails.
+./launch_swig4ada_gui_testsuite "History Tests"       # One group, by the name which its 'initialize' sets.
+```
+
+The suite uses Ahven and covers the packages which do not use Gtk, so it needs no display. A test package is `swig4ada_GUI_Tests.<package tested>`, and is added to the suite in `launch_swig4ada_gui_testsuite.adb`. The tests never run the real `swig4ada` (a script stands in for it) nor touch the user's remembered options: keep it so. The window has no automated tests (see 'GtkAda' below for driving it by hand).
 
 ## Layout
 
