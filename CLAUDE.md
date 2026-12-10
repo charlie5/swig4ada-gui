@@ -21,9 +21,9 @@ gprbuild -P launcher.gpr                              # -XLace_Build_Mode=debug 
 - `library/swig4ada_gui.gpr` is the GUI proper, with its sources in `library/source`.
 - `applet/launcher/launcher.gpr` is the executable, a thin main over the library.
 - `library/swig4ada_gui_shared.gpr` is abstract and holds the build modes and all compiler, binder and linker options; the other projects rename its packages. Change an option there, not in a project. Each mode keeps its objects in its own `build/<mode>`.
-- `swig4ada_GUI.main_Window` holds the window's widgets and the file being edited as state of its body, as the author's `realm_editor` does; the launcher opens it and runs the Gtk main loop. The other packages (`Generator`, the `swig4ada` process; `saved_Options`; `text_File`) do not use Gtk: keep it so.
+- `swig4ada_GUI.main_Window` holds the window's widgets and the file being edited as state of its body, as the author's `realm_editor` does; the launcher opens it and runs the Gtk main loop. The other packages (`Generator`, the `swig4ada` process; `Message`, the `file:line` which a message begins with; `saved_Options`; `text_File`) do not use Gtk: keep it so.
 - The options given to `swig4ada` are remembered for each interface file in `$XDG_CONFIG_HOME/swig4ada_gui/options` (else `~/.config/...`), a line of `<full name><tab><options>` each. They are written when a file is generated or left, and never into the interface file or its folder.
-- The run of `swig4ada` does not block the window: `Generator.start` spawns it, and a Gtk timeout (`on_Tick`) calls `Generator.gather` for its output until it ends. It is run in the folder of the interface file, so relative options and the binding written are of that folder.
+- The run of `swig4ada` does not block the window: `Generator.start` spawns it, and a Gtk timeout (`on_Tick`) calls `Generator.gather` for its output until it ends. It is run in the folder of the interface file, so relative options, the binding written and the file names in messages are of that folder. Where the interface file is a link, that is the folder of the link: do not name the file by `ada.Directories.full_Name`, which follows links.
 - Every mode checks the style (`-gnaty...`, as warnings). The debug mode adds validity checks and `Initialize_Scalars` (`library/debug.pra`).
 
 ## GtkAda

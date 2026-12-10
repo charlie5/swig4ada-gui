@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Generator,
+     swig4ada_GUI.Message,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
 
@@ -20,6 +21,7 @@ with
      gtk.Text_Buffer,
      gtk.Text_Iter,
      gtk.Text_Mark,
+     gtk.Text_Tag,
      gtk.Text_View,
      gtk.Widget,
      gtk.Window,
@@ -29,6 +31,9 @@ with
 
      glib.Main,
      glib.Unicode,
+
+     pango.Enums,
+     GNAT.OS_Lib,
 
      ada.Strings.fixed,
      ada.Strings.unbounded,
@@ -59,15 +64,19 @@ is
    options_Entry   : Gtk_Entry;
 
    the_Text        : Gtk_Text_Buffer;     -- The interface file, as edited.
+   text_View       : Gtk_Text_View;
+
    the_Messages    : Gtk_Text_Buffer;     -- What swig4ada put out in its latest run.
    messages_View   : Gtk_Text_View;
    messages_End    : gtk.Text_Mark.Gtk_Text_Mark;
+   place_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the place in a source file which a message is about.
 
    status_Label    : Gtk_Label;
    cursor_Label    : Gtk_Label;
 
    the_Filename    : unbounded_String;    -- The full name of the interface file, empty until it has one.
    the_Generator   : Generator.item;
+   run_Folder      : unbounded_String;    -- Where swig4ada was last run.
    part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
 
 
@@ -134,6 +143,17 @@ is
 
 
 
+   function to_UTF_8 (Text : in String) return String
+   is
+   begin
+      if is_UTF_8 (Text)
+      then   return Text;
+      else   return ada.Strings.UTF_Encoding.Strings.encode (Text);     -- Taken to be latin 1.
+      end if;
+   end to_UTF_8;
+
+
+
    function scroll_Messages return Boolean
    --
    -- Shows the end of the messages. False is returned, so as to be called but once.
@@ -150,19 +170,38 @@ is
 
 
    procedure add_Message (Text : in String)
+   --
+   -- The Text may be of several lines.
+   --
    is
       use gtk.Text_Iter;
 
       the_End : Gtk_Text_Iter;
+      First   : Positive := Text'First;
+      Last    : Natural;
       Scroll  : glib.Main.G_Source_Id;
       pragma Unreferenced (Scroll);
    begin
       the_Messages.Get_End_Iter (the_End);
 
-      if is_UTF_8 (Text)
-      then   the_Messages.Insert (the_End, Text);
-      else   the_Messages.Insert (the_End, ada.Strings.UTF_Encoding.Strings.encode (Text));     -- Taken to be latin 1.
-      end if;
+      while First <= Text'Last
+      loop
+         Last := ada.Strings.fixed.Index (Text, [1 => ada.Characters.latin_1.LF], From => First);
+
+         if Last = 0
+         then
+            Last := Text'Last;
+         end if;
+
+         declare
+            Rest : constant Positive := First + Message.Place_of (Text (First .. Last)).Length;
+         begin
+            the_Messages.Insert_With_Tags (the_End, to_UTF_8 (Text (First .. Rest - 1)), place_Tag);
+            the_Messages.Insert           (the_End, to_UTF_8 (Text (Rest  .. Last)));
+         end;
+
+         First := Last + 1;
+      end loop;
 
       Scroll := glib.Main.Idle_Add (scroll_Messages'Access);     -- Left until idle, as Gtk has yet to lay the text out.
    end add_Message;
@@ -353,11 +392,24 @@ is
 
 
 
+   function absolute (Filename : in String;   Folder : in String := "") return String
+   --
+   -- Taken from the Folder, else from the current one. A link is not followed, unlike by
+   -- 'ada.Directories.full_Name', so that a binding is written beside the link to its
+   -- interface file, as when swig4ada is run by hand.
+   --
+   is
+   begin
+      return GNAT.OS_Lib.normalize_Pathname (Filename, Folder, resolve_Links => False);
+   end absolute;
+
+
+
    procedure load (Filename : in String)
    is
    begin
       declare
-         Name : constant String := ada.Directories.full_Name (Filename);
+         Name : constant String := absolute (Filename);
          Text : constant String := text_File.load (Name);
       begin
          if is_UTF_8 (Text)
@@ -421,6 +473,43 @@ is
       else   save (to_String (the_Filename), Saved);
       end if;
    end save;
+
+
+
+   procedure go_to (the_Place : in Message.Place)
+   --
+   -- Moves the cursor to the place, when it is in the interface file.
+   --
+   is
+      use
+           gtk.Text_Iter,
+           ada.Directories;
+
+      use type glib.Gint;
+
+      Filename : constant String := to_String (the_Place.Filename);
+      Site     : Gtk_Text_Iter;
+   begin
+      if        the_Filename = ""
+        or else full_Name (absolute (Filename, to_String (run_Folder))) /= full_Name (to_String (the_Filename))
+      then
+         show_Status ("That message is about '" & Filename & "', not the file being edited.");
+         return;
+      end if;
+
+      if the_Place.Line = 0
+      then   the_Text.Get_End_Iter     (Site);
+      else   the_Text.Get_Iter_At_Line (Site, glib.Gint (the_Place.Line) - 1);
+      end if;
+
+      the_Text.Place_Cursor (Site);
+      text_View.Scroll_To_Mark (the_Text.Get_Insert, Within_Margin => 0.1,
+                                                     Use_Align     => False,
+                                                     Xalign        => 0.0,
+                                                     Yalign        => 0.0);
+      text_View.Grab_Focus;
+      show_Status ("");     -- As it may tell of an earlier place which was not gone to.
+   end go_to;
 
 
 
@@ -488,7 +577,9 @@ is
          return;
       end if;
 
-      part_Line := null_unbounded_String;
+      part_Line  := null_unbounded_String;
+      run_Folder := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));
+
       the_Messages.Set_Text ("");
       remember_Options;
 
@@ -603,6 +694,57 @@ is
 
 
 
+   function on_message_Click (Self  : access Gtk_Widget_Record'Class;
+                              Event : in     gdk.Event.Gdk_Event_Button) return Boolean
+   --
+   -- Goes to the place which the message under the pointer is about, if it is about one.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use
+           gtk.Enums,
+           gtk.Text_Iter;
+
+      use type glib.Guint;
+
+      X, Y    :         glib.Gint;
+      Start   : aliased Gtk_Text_Iter;
+      the_End :         Gtk_Text_Iter;
+      on_Text :         Boolean;
+      Ignored :         Boolean;
+   begin
+      if        Event.Button /= 1
+        or else the_Messages.Get_Has_Selection     -- The user is selecting text, not clicking.
+      then
+         return False;
+      end if;
+
+      messages_View.Window_To_Buffer_Coords (Text_Window_Text, glib.Gint (Event.X),
+                                                               glib.Gint (Event.Y), X, Y);
+      on_Text := messages_View.Get_Iter_At_Location (Start'Access, X, Y);
+
+      if on_Text
+      then
+         Set_Line_Offset (Start, 0);
+         the_End := Start;
+         Forward_Line (the_End, Ignored);
+
+         declare
+            the_Place : constant Message.Place := Message.Place_of (the_Messages.Get_Text (Start, the_End));
+         begin
+            if the_Place.Length > 0
+            then
+               go_to (the_Place);
+            end if;
+         end;
+      end if;
+
+      return False;     -- So that Gtk handles the click too.
+   end on_message_Click;
+
+
+
    function on_Delete_event (Self  : access Gtk_Widget_Record'Class;
                              Event : in     gdk.Event.Gdk_Event) return Boolean
    is
@@ -647,7 +789,6 @@ is
       use type glib.Guint;
 
       Accelerators : Gtk_Accel_Group;
-      text_View    : Gtk_Text_View;
 
       Column       : Gtk_Box;
       tool_Bar     : Gtk_Box;
@@ -748,7 +889,13 @@ is
       messages_View.Set_Editable       (False);
       messages_View.Set_Cursor_Visible (False);
       messages_View.Set_Wrap_Mode      (Wrap_Word_Char);
+      messages_View.On_Button_Release_Event (on_message_Click'Access);
       the_Messages := messages_View.Get_Buffer;
+
+      place_Tag := the_Messages.Create_Tag;
+      pango.Enums.Set_Property (place_Tag,
+                                gtk.Text_Tag.Underline_Property,
+                                pango.Enums.Pango_Underline_Single);
 
       declare
          the_End : gtk.Text_Iter.Gtk_Text_Iter;

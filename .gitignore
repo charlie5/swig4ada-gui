@@ -9,3 +9,6 @@ build/
 
 # Executable
 /applet/launcher/launcher
+
+# Made by GNAT Studio
+.clang-format
