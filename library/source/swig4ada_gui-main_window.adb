@@ -1,0 +1,748 @@
+with
+     swig4ada_GUI.Generator,
+     swig4ada_GUI.text_File,
+
+     gtk.Accel_Group,
+     gtk.Box,
+     gtk.Button,
+     gtk.Dialog,
+     gtk.Enums,
+     gtk.File_Chooser,
+     gtk.File_Chooser_Dialog,
+     gtk.File_Filter,
+     gtk.GEntry,
+     gtk.Label,
+     gtk.Main,
+     gtk.Message_Dialog,
+     gtk.Paned,
+     gtk.Scrolled_Window,
+     gtk.Text_Buffer,
+     gtk.Text_Iter,
+     gtk.Text_Mark,
+     gtk.Text_View,
+     gtk.Widget,
+     gtk.Window,
+
+     gdk.Event,
+     gdk.Types.Keysyms,
+
+     glib.Main,
+     glib.Unicode,
+
+     ada.Strings.fixed,
+     ada.Strings.unbounded,
+     ada.Strings.UTF_Encoding.Strings,
+
+     ada.Characters.latin_1,
+     ada.Directories,
+     ada.Exceptions;
+
+
+package body swig4ada_GUI.main_Window
+is
+   use
+        gtk.Box,
+        gtk.Button,
+        gtk.GEntry,
+        gtk.Label,
+        gtk.Text_Buffer,
+        gtk.Text_View,
+        gtk.Widget,
+        gtk.Window,
+
+        ada.Strings.unbounded;
+
+
+   the_Window      : Gtk_Window;
+   generate_Button : Gtk_Button;
+   options_Entry   : Gtk_Entry;
+
+   the_Text        : Gtk_Text_Buffer;     -- The interface file, as edited.
+   the_Messages    : Gtk_Text_Buffer;     -- What swig4ada put out in its latest run.
+   messages_View   : Gtk_Text_View;
+   messages_End    : gtk.Text_Mark.Gtk_Text_Mark;
+
+   status_Label    : Gtk_Label;
+   cursor_Label    : Gtk_Label;
+
+   the_Filename    : unbounded_String;    -- The full name of the interface file, empty until it has one.
+   the_Generator   : Generator.item;
+   part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
+
+
+
+   -----------
+   --- Display
+   --
+
+   procedure show_Status (Message : in String)
+   is
+   begin
+      status_Label.Set_Text (Message);
+   end show_Status;
+
+
+
+   function short_Name return String
+   is
+   begin
+      if the_Filename = ""
+      then   return "Untitled";
+      else   return ada.Directories.simple_Name (to_String (the_Filename));
+      end if;
+   end short_Name;
+
+
+
+   procedure show_Title
+   is
+      Mark : constant String := (if the_Text.Get_Modified then "*" else "");
+   begin
+      the_Window.Set_Title (Mark & short_Name & " - Swig4Ada GUI");
+   end show_Title;
+
+
+
+   procedure show_Cursor
+   is
+      use
+           gtk.Text_Iter,
+           ada.Strings,
+           ada.Strings.fixed;
+
+      use type glib.Gint;
+
+      Cursor : Gtk_Text_Iter;
+   begin
+      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+
+      cursor_Label.Set_Text (  "Line "     & trim (glib.Gint'Image (Get_Line        (Cursor) + 1), Left)
+                             & ", column " & trim (glib.Gint'Image (Get_Line_Offset (Cursor) + 1), Left));
+   end show_Cursor;
+
+
+
+   function is_UTF_8 (Text : in String) return Boolean
+   is
+      Valid   : Boolean;
+      Ignored : Natural;
+   begin
+      glib.Unicode.UTF8_Validate (Text, Valid, Invalid_Pos => Ignored);
+      return Valid;
+   end is_UTF_8;
+
+
+
+   function scroll_Messages return Boolean
+   --
+   -- Shows the end of the messages. False is returned, so as to be called but once.
+   --
+   is
+   begin
+      messages_View.Scroll_To_Mark (messages_End, Within_Margin => 0.0,
+                                                  Use_Align     => False,
+                                                  Xalign        => 0.0,
+                                                  Yalign        => 0.0);
+      return False;
+   end scroll_Messages;
+
+
+
+   procedure add_Message (Text : in String)
+   is
+      use gtk.Text_Iter;
+
+      the_End : Gtk_Text_Iter;
+      Scroll  : glib.Main.G_Source_Id;
+      pragma Unreferenced (Scroll);
+   begin
+      the_Messages.Get_End_Iter (the_End);
+
+      if is_UTF_8 (Text)
+      then   the_Messages.Insert (the_End, Text);
+      else   the_Messages.Insert (the_End, ada.Strings.UTF_Encoding.Strings.encode (Text));     -- Taken to be latin 1.
+      end if;
+
+      Scroll := glib.Main.Idle_Add (scroll_Messages'Access);     -- Left until idle, as Gtk has yet to lay the text out.
+   end add_Message;
+
+
+
+   -----------
+   --- Dialogs
+   --
+
+   function agreed (Question : in String) return Boolean
+   is
+      use
+           gtk.Dialog,
+           gtk.Message_Dialog;
+
+      Dialog   : Gtk_Message_Dialog;
+      Response : Gtk_Response_Type;
+   begin
+      Gtk_New (Dialog,
+               Parent   => the_Window,
+               Flags    => Modal,
+               The_Type => Message_Question,
+               Buttons  => Buttons_Yes_No,
+               Message  => Question);
+
+      Response := Dialog.Run;
+      Dialog.Destroy;
+
+      return Response = Gtk_Response_Yes;
+   end agreed;
+
+
+
+   procedure show_Error (Message : in String)
+   is
+      use
+           gtk.Dialog,
+           gtk.Message_Dialog;
+
+      Dialog   : Gtk_Message_Dialog;
+      Response : Gtk_Response_Type;
+      pragma Unreferenced (Response);
+   begin
+      Gtk_New (Dialog,
+               Parent   => the_Window,
+               Flags    => Modal,
+               The_Type => Message_Error,
+               Buttons  => Buttons_OK,
+               Message  => Message);
+
+      Response := Dialog.Run;
+      Dialog.Destroy;
+   end show_Error;
+
+
+
+   function may_discard_Edits return Boolean
+   --
+   -- True when there are no unsaved edits, or the user agrees to lose them.
+   --
+   is
+   begin
+      return         not the_Text.Get_Modified
+             or else agreed ("'" & short_Name & "' has unsaved edits. Discard them?");
+   end may_discard_Edits;
+
+
+
+   function chosen_File (Title  : in String;
+                         Button : in String;
+                         Action : in gtk.File_Chooser.Gtk_File_Chooser_Action) return String
+   --
+   -- The file which the user picks, or "" when the dialog is cancelled.
+   --
+   is
+      use
+           gtk.Dialog,
+           gtk.File_Chooser,
+           gtk.File_Chooser_Dialog,
+           gtk.File_Filter;
+
+      Dialog  : Gtk_File_Chooser_Dialog;
+      Filter  : Gtk_File_Filter;
+      Widget  : Gtk_Widget;
+      Success : Boolean;
+      pragma Unreferenced (Widget, Success);
+   begin
+      Gtk_New (Dialog, Title, the_Window, Action);
+
+      Widget := Dialog.Add_Button ("Cancel", Gtk_Response_Cancel);
+      Widget := Dialog.Add_Button (Button,   Gtk_Response_Accept);
+
+      Dialog.Set_Default_Response (Gtk_Response_Accept);
+      Set_Do_Overwrite_Confirmation (+Dialog, True);
+
+      Gtk_New (Filter);
+      Filter.Set_Name    ("Interface files");
+      Filter.Add_Pattern ("*.i");
+      Add_Filter (+Dialog, Filter);
+
+      Gtk_New (Filter);
+      Filter.Set_Name    ("All files");
+      Filter.Add_Pattern ("*");
+      Add_Filter (+Dialog, Filter);
+
+      if the_Filename /= ""
+      then
+         Success := Set_Current_Folder (+Dialog, ada.Directories.containing_Directory (to_String (the_Filename)));
+      end if;
+
+      if Action = Action_Save
+      then
+         Set_Current_Name (+Dialog, (if the_Filename = "" then "untitled.i"
+                                                          else short_Name));
+      end if;
+
+      declare
+         Accepted : constant Boolean := Dialog.Run = Gtk_Response_Accept;
+         Filename : constant String  := (if Accepted then Get_Filename (+Dialog)
+                                                     else "");
+      begin
+         Dialog.Destroy;
+         return Filename;
+      end;
+   end chosen_File;
+
+
+
+   ----------------------
+   --- The Interface File
+   --
+
+   procedure Document_is (Filename : in String;   Text : in String)
+   is
+      use gtk.Text_Iter;
+
+      Start : Gtk_Text_Iter;
+   begin
+      the_Filename := to_unbounded_String (Filename);
+
+      the_Text.Set_Text       (Text);
+      the_Text.Set_Modified   (False);
+      the_Text.Get_Start_Iter (Start);
+      the_Text.Place_Cursor   (Start);
+
+      show_Title;     -- As the name may change where the modified mark does not.
+   end Document_is;
+
+
+
+   procedure load (Filename : in String)
+   is
+   begin
+      declare
+         Name : constant String := ada.Directories.full_Name (Filename);
+         Text : constant String := text_File.load (Name);
+      begin
+         if is_UTF_8 (Text)
+         then
+            Document_is (Name, Text);
+            show_Status ("Opened '" & Name & "'.");
+         else
+            show_Error ("'" & Name & "' is not UTF-8 text, which is all that can be edited.");
+         end if;
+      end;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to open '" & Filename & "'." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end load;
+
+
+
+   procedure save (Filename : in String;   Saved : out Boolean)
+   is
+      use gtk.Text_Iter;
+
+      Start, the_End : Gtk_Text_Iter;
+   begin
+      Saved := False;
+
+      the_Text.Get_Bounds (Start, the_End);
+      text_File.save (Filename, the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True));
+
+      the_Filename := to_unbounded_String (Filename);
+      Saved        := True;
+
+      the_Text.Set_Modified (False);
+      show_Title;
+      show_Status ("Saved '" & Filename & "'.");
+
+   exception
+      when E : others =>
+         show_Error ("Unable to save '" & Filename & "'." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end save;
+
+
+
+   procedure save_as (Saved : out Boolean)
+   is
+      Filename : constant String := chosen_File ("Save the interface file", "Save", gtk.File_Chooser.Action_Save);
+   begin
+      if Filename = ""
+      then   Saved := False;
+      else   save (Filename, Saved);
+      end if;
+   end save_as;
+
+
+
+   procedure save (Saved : out Boolean)
+   is
+   begin
+      if the_Filename = ""
+      then   save_as (Saved);
+      else   save (to_String (the_Filename), Saved);
+      end if;
+   end save;
+
+
+
+   --------------
+   --- Generating
+   --
+
+   function on_Tick return Boolean
+   --
+   -- Shows what swig4ada has put out since the last tick, a whole line at a time so as
+   -- not to divide a character. The ticks go on while True is returned.
+   --
+   is
+      use ada.Characters.latin_1;
+
+      Output    : unbounded_String;
+      last_Line : Natural;
+   begin
+      the_Generator.gather (Output);
+
+      append (part_Line, Output);
+      last_Line := Index (part_Line, [1 => LF], Going => ada.Strings.Backward);
+
+      if not the_Generator.is_Running
+      then
+         last_Line := Length (part_Line);
+      end if;
+
+      if last_Line > 0
+      then
+         add_Message (Slice (part_Line, 1, last_Line));
+         Delete (part_Line, 1, last_Line);
+      end if;
+
+      if the_Generator.is_Running
+      then
+         return True;
+      end if;
+
+      if the_Generator.exit_Status = 0
+      then   show_Status ("The binding has been generated.");
+      else   show_Status ("swig4ada failed, with exit status" & the_Generator.exit_Status'Image & ".");
+      end if;
+
+      generate_Button.Set_Sensitive (True);
+      return False;
+   end on_Tick;
+
+
+
+   procedure generate
+   is
+      Saved  : Boolean := True;
+      Ticker : glib.Main.G_Source_Id;
+      pragma Unreferenced (Ticker);
+   begin
+      if        the_Filename = ""
+        or else the_Text.Get_Modified
+      then
+         save (Saved);
+      end if;
+
+      if not Saved
+      then
+         return;
+      end if;
+
+      part_Line := null_unbounded_String;
+      the_Messages.Set_Text ("");
+      the_Generator.start (Filename => to_String (the_Filename),
+                           Options  => options_Entry.Get_Text);
+
+      generate_Button.Set_Sensitive (False);
+      show_Status ("Generating the binding of '" & short_Name & "' ...");
+
+      Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
+                                       Func     => on_Tick'Access);
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end generate;
+
+
+
+   ------------
+   --- Handlers
+   --
+
+   procedure on_New (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      if may_discard_Edits
+      then
+         Document_is (Filename => "", Text => "");
+         show_Status ("Started an interface file.");
+      end if;
+   end on_New;
+
+
+
+   procedure on_Open (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      if may_discard_Edits
+      then
+         declare
+            Filename : constant String := chosen_File ("Open an interface file", "Open", gtk.File_Chooser.Action_Open);
+         begin
+            if Filename /= ""
+            then
+               load (Filename);
+            end if;
+         end;
+      end if;
+   end on_Open;
+
+
+
+   procedure on_Save (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+
+      Ignored : Boolean;
+   begin
+      save (Saved => Ignored);
+   end on_Save;
+
+
+
+   procedure on_save_As (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+
+      Ignored : Boolean;
+   begin
+      save_as (Saved => Ignored);
+   end on_save_As;
+
+
+
+   procedure on_Generate (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      generate;
+   end on_Generate;
+
+
+
+   procedure on_Modified_changed (Self : access Gtk_Text_Buffer_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      show_Title;
+   end on_Modified_changed;
+
+
+
+   procedure on_Text_changed (Self : access Gtk_Text_Buffer_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      show_Cursor;
+   end on_Text_changed;
+
+
+
+   procedure on_Mark_set (Self     : access Gtk_Text_Buffer_Record'Class;
+                          Location : in     gtk.Text_Iter.Gtk_Text_Iter;
+                          Mark     : not null access gtk.Text_Mark.Gtk_Text_Mark_Record'Class)
+   is
+      pragma Unreferenced (Self, Location, Mark);
+   begin
+      show_Cursor;
+   end on_Mark_set;
+
+
+
+   function on_Delete_event (Self  : access Gtk_Widget_Record'Class;
+                             Event : in     gdk.Event.Gdk_Event) return Boolean
+   is
+      pragma Unreferenced (Self, Event);
+   begin
+      return not may_discard_Edits;     -- True stops the close.
+   end on_Delete_event;
+
+
+
+   procedure on_Destroy (Self : access Gtk_Widget_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      the_Generator.stop;
+      gtk.Main.Main_Quit;
+   end on_Destroy;
+
+
+
+   ---------
+   --- Forge
+   --
+
+   procedure open (Filename : in String := "")
+   is
+      use
+           gtk.Accel_Group,
+           gtk.Enums,
+           gtk.Paned,
+           gtk.Scrolled_Window,
+
+           gdk.Types,
+           gdk.Types.Keysyms;
+
+      use type glib.Guint;
+
+      Accelerators : Gtk_Accel_Group;
+      text_View    : Gtk_Text_View;
+
+      Column       : Gtk_Box;
+      tool_Bar     : Gtk_Box;
+      Panes        : Gtk_Paned;
+      Footer       : Gtk_Box;
+
+
+      procedure add_Button (Button : out Gtk_Button;   Label : in String;
+                                                       Call  : in Cb_Gtk_Button_Void;
+                                                       Tip   : in String)
+      is
+      begin
+         Gtk_New (Button, Label);
+         Button.Set_Tooltip_Text (Tip);
+         Button.On_Clicked (Call);
+
+         tool_Bar.Pack_Start (Button, Expand => False);
+      end add_Button;
+
+
+      procedure add_Key (Button : in Gtk_Button;   Key       : in Gdk_Key_Type;
+                                                   Modifiers : in Gdk_Modifier_Type)
+      is
+      begin
+         Button.Add_Accelerator (Signal_Clicked, Accelerators, Key, Modifiers, Accel_Visible);
+      end add_Key;
+
+
+      function scrolled (View : in Gtk_Text_View) return Gtk_Scrolled_Window
+      is
+         Scroller : Gtk_Scrolled_Window;
+      begin
+         View.Set_Monospace   (True);
+         View.Set_Left_Margin (4);
+
+         Gtk_New (Scroller);
+         Scroller.Set_Policy (Policy_Automatic, Policy_Automatic);
+         Scroller.Add (View);
+
+         return Scroller;
+      end scrolled;
+
+   begin
+      Gtk_New (the_Window);
+      the_Window.Set_Default_Size (1000, 760);
+      the_Window.On_Delete_Event  (on_Delete_event'Access);
+      the_Window.On_Destroy       (on_Destroy     'Access);
+
+      Gtk_New (Accelerators);
+      the_Window.Add_Accel_Group (Accelerators);
+
+      Gtk_New (Column,   Orientation_Vertical,   Spacing =>  0);
+      Gtk_New (tool_Bar, Orientation_Horizontal, Spacing =>  4);
+      Gtk_New (Panes,    Orientation_Vertical);
+      Gtk_New (Footer,   Orientation_Horizontal, Spacing => 12);
+
+      tool_Bar.Set_Border_Width (4);
+      Footer  .Set_Border_Width (4);
+
+
+      -- The tool bar.
+      --
+      declare
+         new_Button     : Gtk_Button;
+         open_Button    : Gtk_Button;
+         save_Button    : Gtk_Button;
+         save_as_Button : Gtk_Button;
+         options_Label  : Gtk_Label;
+      begin
+         add_Button (new_Button,      "New",        on_New     'Access, "Start an interface file (Ctrl+N)");
+         add_Button (open_Button,     "Open",       on_Open    'Access, "Open an interface file (Ctrl+O)");
+         add_Button (save_Button,     "Save",       on_Save    'Access, "Write the interface file (Ctrl+S)");
+         add_Button (save_as_Button,  "Save as",    on_save_As 'Access, "Write the interface file under another name (Shift+Ctrl+S)");
+         add_Button (generate_Button, "Generate",   on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
+
+         add_Key (new_Button,      GDK_LC_n, Control_Mask);
+         add_Key (open_Button,     GDK_LC_o, Control_Mask);
+         add_Key (save_Button,     GDK_LC_s, Control_Mask);
+         add_Key (save_as_Button,  GDK_LC_s, Control_Mask or Shift_Mask);
+         add_Key (generate_Button, GDK_F5,   0);
+
+         Gtk_New (options_Label, "Options");
+         Gtk_New (options_Entry);
+         options_Entry.Set_Placeholder_Text ("-c++ -I../include");
+         options_Entry.Set_Tooltip_Text     ("Options for swig4ada, beside -ada. A relative path is taken from the folder of the interface file.");
+
+         tool_Bar.Pack_Start (options_Label, Expand => False, Padding => 4);
+         tool_Bar.Pack_Start (options_Entry, Expand => True);
+      end;
+
+
+      -- The editor, over the messages.
+      --
+      Gtk_New (text_View);
+      the_Text := text_View.Get_Buffer;
+
+      Gtk_New (messages_View);
+      messages_View.Set_Editable       (False);
+      messages_View.Set_Cursor_Visible (False);
+      messages_View.Set_Wrap_Mode      (Wrap_Word_Char);
+      the_Messages := messages_View.Get_Buffer;
+
+      declare
+         the_End : gtk.Text_Iter.Gtk_Text_Iter;
+      begin
+         the_Messages.Get_End_Iter (the_End);
+         messages_End := the_Messages.Create_Mark (Where        => the_End,
+                                                   Left_Gravity => False);     -- So it stays at the end as text is added.
+      end;
+
+      Panes.Pack1 (scrolled (text_View),     Resize => True,  Shrink => False);
+      Panes.Pack2 (scrolled (messages_View), Resize => True,  Shrink => False);
+      Panes.Set_Position (500);
+
+
+      -- The footer.
+      --
+      Gtk_New (status_Label);
+      Gtk_New (cursor_Label);
+
+      Footer.Pack_Start (status_Label, Expand => False);
+      Footer.Pack_End   (cursor_Label, Expand => False);
+
+
+      Column.Pack_Start (tool_Bar, Expand => False);
+      Column.Pack_Start (Panes,    Expand => True);
+      Column.Pack_Start (Footer,   Expand => False);
+
+      the_Window.Add (Column);
+
+      the_Text.On_Modified_Changed (on_Modified_changed'Access);
+      the_Text.On_Changed          (on_Text_changed    'Access);
+      the_Text.On_Mark_Set         (on_Mark_set        'Access);
+
+      Document_is (Filename => "", Text => "");
+      text_View.Grab_Focus;
+      the_Window.Show_All;
+
+      if Filename /= ""
+      then
+         load (Filename);
+      end if;
+   end open;
+
+
+end swig4ada_GUI.main_Window;

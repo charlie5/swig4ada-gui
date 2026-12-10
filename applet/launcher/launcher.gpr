@@ -1,0 +1,25 @@
+with
+     "../../library/swig4ada_gui",
+     "../../library/swig4ada_gui_shared",
+     "gtkada";
+
+
+project Launcher
+is
+   for Create_Missing_Dirs use "True";
+
+   for Object_Dir  use Swig4Ada_GUI_shared.object_Dir;
+   for Exec_Dir    use ".";
+   for Main        use ("launcher.adb");
+   for Source_Dirs use ("source");
+
+   package Builder  renames Swig4Ada_GUI_shared.Builder;
+   package Compiler renames Swig4Ada_GUI_shared.Compiler;
+   package Binder   renames Swig4Ada_GUI_shared.Binder;
+
+   package Linker 
+   is
+      for Default_Switches ("ada") use ("-g");
+   end Linker;
+
+end Launcher;

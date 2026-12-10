@@ -1,0 +1,17 @@
+with
+     "swig4ada_gui_shared",
+     "gtkada";
+
+
+project Swig4Ada_GUI
+is
+   for Create_Missing_Dirs use "True";
+
+   for Object_Dir  use Swig4Ada_GUI_shared.object_Dir;
+   for Source_Dirs use ("source");
+
+   package Builder  renames Swig4Ada_GUI_shared.Builder;
+   package Compiler renames Swig4Ada_GUI_shared.Compiler;
+   package Binder   renames Swig4Ada_GUI_shared.Binder;
+
+end Swig4Ada_GUI;

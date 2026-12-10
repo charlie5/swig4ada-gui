@@ -3,3 +3,9 @@
 
 # Ada Library Information
 *.ali
+
+# Build folders, of every build mode
+build/
+
+# Executable
+/applet/launcher/launcher
