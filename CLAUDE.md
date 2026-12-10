@@ -21,7 +21,8 @@ gprbuild -P launcher.gpr                              # -XLace_Build_Mode=debug 
 - `library/swig4ada_gui.gpr` is the GUI proper, with its sources in `library/source`.
 - `applet/launcher/launcher.gpr` is the executable, a thin main over the library.
 - `library/swig4ada_gui_shared.gpr` is abstract and holds the build modes and all compiler, binder and linker options; the other projects rename its packages. Change an option there, not in a project. Each mode keeps its objects in its own `build/<mode>`.
-- `swig4ada_GUI.main_Window` holds the window's widgets and the file being edited as state of its body, as the author's `realm_editor` does; the launcher opens it and runs the Gtk main loop. `swig4ada_GUI.Generator` (the `swig4ada` process) and `swig4ada_GUI.text_File` do not use Gtk: keep it so.
+- `swig4ada_GUI.main_Window` holds the window's widgets and the file being edited as state of its body, as the author's `realm_editor` does; the launcher opens it and runs the Gtk main loop. The other packages (`Generator`, the `swig4ada` process; `saved_Options`; `text_File`) do not use Gtk: keep it so.
+- The options given to `swig4ada` are remembered for each interface file in `$XDG_CONFIG_HOME/swig4ada_gui/options` (else `~/.config/...`), a line of `<full name><tab><options>` each. They are written when a file is generated or left, and never into the interface file or its folder.
 - The run of `swig4ada` does not block the window: `Generator.start` spawns it, and a Gtk timeout (`on_Tick`) calls `Generator.gather` for its output until it ends. It is run in the folder of the interface file, so relative options and the binding written are of that folder.
 - Every mode checks the style (`-gnaty...`, as warnings). The debug mode adds validity checks and `Initialize_Scalars` (`library/debug.pra`).
 
@@ -31,7 +32,7 @@ gprbuild -P launcher.gpr                              # -XLace_Build_Mode=debug 
 - The specs in `/usr/include/gtkada` are the reference for what is bound; examples are in `/usr/share/examples/gtkada`.
 - The author's standalone GtkAda applications to follow are `architect` and `realm_editor`, in `/eden/forge/applet/game/arcana/applet/`. Both make their widgets in Ada code, with no Glade files.
 - An exception which leaves a Gtk handler is only printed by GtkAda, so a handler must show the user what went wrong (`show_Error`).
-- Test the GUI under `xvfb-run`, never on the desktop. `/eden/forge/applet/game/arcana/documents/gui` has programs to click and type with, and a README on their use. Its `typestr` cannot type punctuation whose X key name is a word, such as `+` and `"`.
+- Test the GUI under `xvfb-run`, never on the desktop, with `XDG_CONFIG_HOME` and `XDG_DATA_HOME` set to scratch folders, or the test alters the user's remembered options and recent files. `/eden/forge/applet/game/arcana/documents/gui` has programs to click and type with, and a README on their use. Its `typestr` cannot type punctuation whose X key name is a word, such as `+` and `"`.
 
 ## swig4ada, the tool this is a front end for
 

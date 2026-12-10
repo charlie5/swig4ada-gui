@@ -1,0 +1,159 @@
+with
+     swig4ada_GUI.text_File,
+
+     ada.Characters.latin_1,
+     ada.Containers.indefinite_ordered_Maps,
+     ada.Directories,
+     ada.environment_Variables,
+     ada.Strings.fixed,
+     ada.Strings.maps,
+     ada.Strings.unbounded;
+
+
+package body swig4ada_GUI.saved_Options
+is
+   use
+        ada.Characters.latin_1,
+        ada.Directories;
+
+
+   package option_Maps is new ada.Containers.indefinite_ordered_Maps (String, String);     -- From the full name of a file to its options.
+   subtype option_Map  is     option_Maps.Map;
+
+
+   Separators : constant ada.Strings.maps.Character_set := ada.Strings.maps.to_Set (HT & LF & CR);
+
+
+
+   function Folder return String
+   is
+      use ada.environment_Variables;
+
+      Configuration : constant String := Value ("XDG_CONFIG_HOME", Default => "");
+   begin
+      if Configuration /= ""
+      then   return Configuration    & "/swig4ada_gui";
+      else   return Value ("HOME") & "/.config/swig4ada_gui";
+      end if;
+   end Folder;
+
+
+
+   function Filename return String
+   is
+   begin
+      return Folder & "/options";
+   end Filename;
+
+
+
+   function load return option_Map
+   is
+      use ada.Strings.fixed;
+
+      Result : option_Map;
+   begin
+      if not exists (Filename)
+      then
+         return Result;
+      end if;
+
+      declare
+         Text  : constant String   := text_File.load (Filename);
+         First :          Positive := Text'First;
+         Last  :          Natural;
+         Tab   :          Natural;
+      begin
+         while First <= Text'Last
+         loop
+            Last := Index (Text, [1 => LF], From => First);
+
+            if Last = 0     -- The last line may have no line end.
+            then
+               Last := Text'Last + 1;
+            end if;
+
+            Tab := Index (Text (First .. Last - 1), [1 => HT]);
+
+            if Tab /= 0
+            then
+               Result.include (Key      => Text (First   .. Tab  - 1),
+                               new_Item => Text (Tab + 1 .. Last - 1));
+            end if;
+
+            First := Last + 1;
+         end loop;
+      end;
+
+      return Result;
+   end load;
+
+
+
+   procedure save (the_Options : in option_Map)
+   is
+      use ada.Strings.unbounded;
+
+      Text : unbounded_String;
+   begin
+      for Each in the_Options.iterate
+      loop
+         append (Text, option_Maps.Key (Each) & HT & option_Maps.Element (Each) & LF);
+      end loop;
+
+      create_Path    (Folder);
+      text_File.save (Filename, to_String (Text));
+   end save;
+
+
+
+   function Options (of_File : in String) return String
+   is
+      the_Options : constant option_Map := load;
+      Name        : constant String     := full_Name (of_File);
+   begin
+      if the_Options.contains (Name)
+      then   return the_Options (Name);
+      else   return "";
+      end if;
+   end Options;
+
+
+
+   procedure Options_are (Now : in String;   for_File : in String)
+   is
+      use
+           ada.Strings,
+           ada.Strings.fixed,
+           ada.Strings.maps;
+
+      function Blank (From : in Character) return Character
+      is
+      begin
+         if is_In (From, Separators)
+         then   return ' ';
+         else   return From;
+         end if;
+      end Blank;
+
+
+      the_Options : option_Map      := load;     -- Afresh, since another GUI may have changed them.
+      Name        : constant String := full_Name (for_File);
+      new_Options : constant String := trim (translate (Now, Blank'unrestricted_Access), Both);
+   begin
+      if        Index (Name, Separators) /= 0
+        or else new_Options = Options (for_File)
+      then
+         return;
+      end if;
+
+      if new_Options = ""
+      then   the_Options.delete  (Name);
+      else   the_Options.include (Name, new_Options);
+      end if;
+
+      save (the_Options);
+   end Options_are;
+
+
+end swig4ada_GUI.saved_Options;

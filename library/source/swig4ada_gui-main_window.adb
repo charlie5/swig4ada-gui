@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Generator,
+     swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
 
      gtk.Accel_Group,
@@ -295,13 +296,52 @@ is
    --- The Interface File
    --
 
+   procedure remember_Options
+   --
+   -- Keeps the options for the next time that the interface file is opened. A failure is
+   -- but told of among the messages, as it ought not to stop what the user is doing.
+   --
+   is
+   begin
+      if the_Filename /= ""
+      then
+         saved_Options.Options_are (options_Entry.Get_Text,
+                                    for_File => to_String (the_Filename));
+      end if;
+
+   exception
+      when E : others =>
+         add_Message ("Unable to remember the options: " & ada.Exceptions.exception_Message (E) & ada.Characters.latin_1.LF);
+   end remember_Options;
+
+
+
+   procedure recall_Options
+   is
+   begin
+      options_Entry.Set_Text ("");
+
+      if the_Filename /= ""
+      then
+         options_Entry.Set_Text (saved_Options.Options (of_File => to_String (the_Filename)));
+      end if;
+
+   exception
+      when E : others =>
+         add_Message ("Unable to recall the options: " & ada.Exceptions.exception_Message (E) & ada.Characters.latin_1.LF);
+   end recall_Options;
+
+
+
    procedure Document_is (Filename : in String;   Text : in String)
    is
       use gtk.Text_Iter;
 
       Start : Gtk_Text_Iter;
    begin
+      remember_Options;     -- Of the file being left.
       the_Filename := to_unbounded_String (Filename);
+      recall_Options;
 
       the_Text.Set_Text       (Text);
       the_Text.Set_Modified   (False);
@@ -450,6 +490,8 @@ is
 
       part_Line := null_unbounded_String;
       the_Messages.Set_Text ("");
+      remember_Options;
+
       the_Generator.start (Filename => to_String (the_Filename),
                            Options  => options_Entry.Get_Text);
 
@@ -566,7 +608,13 @@ is
    is
       pragma Unreferenced (Self, Event);
    begin
-      return not may_discard_Edits;     -- True stops the close.
+      if not may_discard_Edits
+      then
+         return True;     -- Stops the close.
+      end if;
+
+      remember_Options;
+      return False;
    end on_Delete_event;
 
 
