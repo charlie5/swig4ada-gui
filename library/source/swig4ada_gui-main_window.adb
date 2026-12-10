@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Generator,
+     swig4ada_GUI.History,
      swig4ada_GUI.Message,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
@@ -60,11 +61,15 @@ is
 
 
    the_Window      : Gtk_Window;
+   undo_Button     : Gtk_Button;
+   redo_Button     : Gtk_Button;
    generate_Button : Gtk_Button;
    options_Entry   : Gtk_Entry;
 
    the_Text        : Gtk_Text_Buffer;     -- The interface file, as edited.
    text_View       : Gtk_Text_View;
+   the_History     : History.item;        -- The edits of the text.
+   Recording       : Boolean := True;     -- False while the text is changed other than by the user.
 
    the_Messages    : Gtk_Text_Buffer;     -- What swig4ada put out in its latest run.
    messages_View   : Gtk_Text_View;
@@ -129,6 +134,30 @@ is
       cursor_Label.Set_Text (  "Line "     & trim (glib.Gint'Image (Get_Line        (Cursor) + 1), Left)
                              & ", column " & trim (glib.Gint'Image (Get_Line_Offset (Cursor) + 1), Left));
    end show_Cursor;
+
+
+
+   procedure show_History
+   --
+   -- Enables the undo and redo buttons, when there is something to undo or redo.
+   --
+   is
+   begin
+      undo_Button.Set_Sensitive (the_History.can_Undo);
+      redo_Button.Set_Sensitive (the_History.can_Redo);
+   end show_History;
+
+
+
+   procedure reveal_Cursor
+   is
+   begin
+      text_View.Scroll_To_Mark (the_Text.Get_Insert, Within_Margin => 0.1,
+                                                     Use_Align     => False,
+                                                     Xalign        => 0.0,
+                                                     Yalign        => 0.0);
+      text_View.Grab_Focus;
+   end reveal_Cursor;
 
 
 
@@ -382,11 +411,16 @@ is
       the_Filename := to_unbounded_String (Filename);
       recall_Options;
 
-      the_Text.Set_Text       (Text);
+      Recording := False;
+      the_Text.Set_Text (Text);
+      Recording := True;
+
+      the_History.clear;
       the_Text.Set_Modified   (False);
       the_Text.Get_Start_Iter (Start);
       the_Text.Place_Cursor   (Start);
 
+      show_History;
       show_Title;     -- As the name may change where the modified mark does not.
    end Document_is;
 
@@ -442,6 +476,7 @@ is
       the_Filename := to_unbounded_String (Filename);
       Saved        := True;
 
+      the_History.mark_Saved;
       the_Text.Set_Modified (False);
       show_Title;
       show_Status ("Saved '" & Filename & "'.");
@@ -503,13 +538,65 @@ is
       end if;
 
       the_Text.Place_Cursor (Site);
-      text_View.Scroll_To_Mark (the_Text.Get_Insert, Within_Margin => 0.1,
-                                                     Use_Align     => False,
-                                                     Xalign        => 0.0,
-                                                     Yalign        => 0.0);
-      text_View.Grab_Focus;
+      reveal_Cursor;
       show_Status ("");     -- As it may tell of an earlier place which was not gone to.
    end go_to;
+
+
+
+   -----------
+   --- Undoing
+   --
+
+   procedure apply (the_Edit : in History.Edit)
+   is
+      use gtk.Text_Iter;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+   begin
+      the_Text.Get_Iter_At_Offset (Start, glib.Gint (the_Edit.Offset));
+
+      case the_Edit.Kind
+      is
+         when History.Insertion =>
+            the_Text.Insert (Start, to_String (the_Edit.Text));     -- Leaves 'Start' after the text.
+
+         when History.Deletion =>
+            the_Text.Get_Iter_At_Offset (the_End, glib.Gint (the_Edit.Offset + History.Length (the_Edit)));
+            the_Text.Delete (Start, the_End);
+      end case;
+
+      the_Text.Place_Cursor (Start);
+   end apply;
+
+
+
+   procedure undo
+   is
+   begin
+      Recording := False;
+      the_History.undo (apply'Access);
+      Recording := True;
+
+      the_Text.Set_Modified (not the_History.is_Saved);
+      show_History;
+      reveal_Cursor;
+   end undo;
+
+
+
+   procedure redo
+   is
+   begin
+      Recording := False;
+      the_History.redo (apply'Access);
+      Recording := True;
+
+      the_Text.Set_Modified (not the_History.is_Saved);
+      show_History;
+      reveal_Cursor;
+   end redo;
 
 
 
@@ -656,6 +743,24 @@ is
 
 
 
+   procedure on_Undo (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      undo;
+   end on_Undo;
+
+
+
+   procedure on_Redo (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      redo;
+   end on_Redo;
+
+
+
    procedure on_Generate (Self : access Gtk_Button_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -679,7 +784,66 @@ is
       pragma Unreferenced (Self);
    begin
       show_Cursor;
+      show_History;
    end on_Text_changed;
+
+
+
+   procedure on_begin_Action (Self : access Gtk_Text_Buffer_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      the_History.begin_Step;
+   end on_begin_Action;
+
+
+
+   procedure on_end_Action (Self : access Gtk_Text_Buffer_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      the_History.end_Step;
+   end on_end_Action;
+
+
+
+   procedure on_Insert (Self     : access Gtk_Text_Buffer_Record'Class;
+                        Location : in     gtk.Text_Iter.Gtk_Text_Iter;
+                        Text     : in     glib.UTF8_String;
+                        Length   : in     glib.Gint)
+   --
+   -- Called before the text is inserted. The Length is in bytes, and any of the Text beyond
+   -- it is not inserted.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      if Recording
+      then
+         the_History.add ((Kind   => History.Insertion,
+                           Offset => Natural (gtk.Text_Iter.Get_Offset (Location)),
+                           Text   => to_unbounded_String (Text (Text'First .. Text'First + Natural (Length) - 1))));
+      end if;
+   end on_Insert;
+
+
+
+   procedure on_Delete_range (Self    : access Gtk_Text_Buffer_Record'Class;
+                              Start   : in     gtk.Text_Iter.Gtk_Text_Iter;
+                              the_End : in     gtk.Text_Iter.Gtk_Text_Iter)
+   --
+   -- Called before the text is deleted.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      if Recording
+      then
+         the_History.add ((Kind   => History.Deletion,
+                           Offset => Natural (gtk.Text_Iter.Get_Offset (Start)),
+                           Text   => to_unbounded_String (the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True))));
+      end if;
+   end on_Delete_range;
 
 
 
@@ -862,12 +1026,17 @@ is
          add_Button (open_Button,     "Open",       on_Open    'Access, "Open an interface file (Ctrl+O)");
          add_Button (save_Button,     "Save",       on_Save    'Access, "Write the interface file (Ctrl+S)");
          add_Button (save_as_Button,  "Save as",    on_save_As 'Access, "Write the interface file under another name (Shift+Ctrl+S)");
+         add_Button (undo_Button,     "Undo",       on_Undo    'Access, "Undo the latest edit (Ctrl+Z)");
+         add_Button (redo_Button,     "Redo",       on_Redo    'Access, "Redo the edit undone (Shift+Ctrl+Z, or Ctrl+Y)");
          add_Button (generate_Button, "Generate",   on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
 
          add_Key (new_Button,      GDK_LC_n, Control_Mask);
          add_Key (open_Button,     GDK_LC_o, Control_Mask);
          add_Key (save_Button,     GDK_LC_s, Control_Mask);
          add_Key (save_as_Button,  GDK_LC_s, Control_Mask or Shift_Mask);
+         add_Key (undo_Button,     GDK_LC_z, Control_Mask);
+         add_Key (redo_Button,     GDK_LC_z, Control_Mask or Shift_Mask);
+         add_Key (redo_Button,     GDK_LC_y, Control_Mask);
          add_Key (generate_Button, GDK_F5,   0);
 
          Gtk_New (options_Label, "Options");
@@ -928,6 +1097,11 @@ is
       the_Text.On_Modified_Changed (on_Modified_changed'Access);
       the_Text.On_Changed          (on_Text_changed    'Access);
       the_Text.On_Mark_Set         (on_Mark_set        'Access);
+
+      the_Text.On_Begin_User_Action (on_begin_Action'Access);
+      the_Text.On_End_User_Action   (on_end_Action  'Access);
+      the_Text.On_Insert_Text       (on_Insert      'Access);
+      the_Text.On_Delete_Range      (on_Delete_range'Access);
 
       Document_is (Filename => "", Text => "");
       text_View.Grab_Focus;
