@@ -1,5 +1,7 @@
 with
+     swig4ada_GUI_Tests.Draft,
      swig4ada_GUI_Tests.Generator,
+     swig4ada_GUI_Tests.Header,
      swig4ada_GUI_Tests.History,
      swig4ada_GUI_Tests.Message,
      swig4ada_GUI_Tests.saved_Options,
@@ -16,7 +18,9 @@ is
    the_Suite : constant ahven.Framework.test_Suite_access := ahven.Framework.create_Suite ("All Swig4Ada GUI Tests");
 
 begin
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Draft        .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Generator    .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Header       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.History      .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Message      .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.saved_Options.Test);

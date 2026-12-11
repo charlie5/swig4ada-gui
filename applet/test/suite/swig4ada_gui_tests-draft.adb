@@ -1,0 +1,281 @@
+with
+     swig4ada_GUI.Draft,
+     swig4ada_GUI.text_File,
+
+     ada.Characters.latin_1,
+     ada.Directories,
+     ada.IO_Exceptions,
+     ada.Strings.fixed,
+     ada.Strings.unbounded;
+
+
+package body swig4ada_GUI_Tests.Draft
+is
+   use
+        Ahven,
+        swig4ada_GUI.Draft,
+
+        ada.Characters.latin_1,
+        ada.Strings.unbounded;
+
+
+   function full (Name : in String) return String
+   is (scratch_Folder & '/' & Name);
+
+
+   procedure make (Name : in String;   Text : in String)
+   --
+   -- Makes a header in the scratch folder.
+   --
+   is
+      use ada.Directories;
+   begin
+      create_Path (containing_Directory (full (Name)));
+      swig4ada_GUI.text_File.save (full (Name), Text & LF);
+   end make;
+
+
+
+   function Lines (the_Draft : in Item) return String
+   --
+   -- The lines of the draft, less any which are blank or just a comment, each with a '|' after it.
+   --
+   is
+      use ada.Strings.fixed;
+
+      Text   : constant String           := to_String (the_Draft.Text);
+      First  :          Positive         := Text'First;
+      Last   :          Natural;
+      Result :          unbounded_String;
+   begin
+      while First <= Text'Last
+      loop
+         Last := Index (Text, [1 => LF], From => First);
+
+         declare
+            Line : constant String := Text (First .. Last - 1);
+         begin
+            if         Line /= ""
+              and then (        Index (Line, "//")           /= Line'First
+                        or else Index (Line, "// %include """) = Line'First)
+            then
+               append (Result, Line & '|');
+            end if;
+         end;
+
+         First := Last + 1;
+      end loop;
+
+      return to_String (Result);
+   end Lines;
+
+
+
+   procedure check (Actual : in String;   Expected : in String)
+   is
+   begin
+      assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+   end check;
+
+
+
+   procedure one_Header_Test
+   is
+      the_Draft : Item;
+   begin
+      make ("foo.h", "int f (void);");
+      the_Draft := to_Draft ([full ("foo.h")]);
+
+      check (to_String (the_Draft.Name),      "foo");
+      check (to_String (the_Draft.Options),   "-I" & scratch_Folder);
+      check (Lines (the_Draft),               "%module foo_c|%{|#include ""foo.h""|%}|%include ""foo.h""|");
+   end one_Header_Test;
+
+
+
+   procedure Order_Test
+   --
+   -- The headers are in the order of their use, whatever that of the choice. One with but
+   -- simple types is imported, and one which is included on some condition is a comment.
+   --
+   is
+      Expected : constant String :=   "%module foo_c|%{|#include ""foo.h""|#include ""zoo.h""|%}|"
+                                    & "%import  ""types.h""|%include ""shapes.h""|%include ""foo.h""|%include ""zoo.h""|"
+                                    & "// %include ""windows_parts.h""|";
+   begin
+      make ("types.h",           "typedef int T;");
+      make ("windows_parts.h",   "int w;");
+      make ("shapes.h",          "#include ""types.h"""  & LF & "struct S { T t; };");
+      make ("foo.h",             "#include ""shapes.h""" & LF & "#include ""missing.h""" & LF & "#include <stdio.h>" & LF
+                               & "#ifdef _WIN32" & LF & "#include ""windows_parts.h""" & LF & "#endif" & LF & "struct S f (void);");
+      make ("zoo.h",             "#include ""foo.h"""    & LF & "#include ""types.h"""   & LF & "T z;");
+
+      check (Lines (to_Draft ([full ("foo.h"), full ("zoo.h")])),   Expected);
+      check (Lines (to_Draft ([full ("zoo.h"), full ("foo.h")])),   Expected);
+   end Order_Test;
+
+
+
+   procedure mutual_Includes_Test
+   is
+   begin
+      make ("a.h", "#include ""b.h""" & LF & "struct A;");
+      make ("b.h", "#include ""a.h""" & LF & "struct B { struct A *a; };");
+
+      check (Lines (to_Draft ([full ("a.h")])),
+             "%module a_c|%{|#include ""a.h""|%}|%include ""b.h""|%include ""a.h""|");
+   end mutual_Includes_Test;
+
+
+
+   procedure gathered_Headers_Test
+   --
+   -- Those which a header is there to gather are bound, not imported.
+   --
+   is
+   begin
+      make ("all.h",    "#include ""one.h""" & LF & "#include ""two.h""");
+      make ("one.h",    "int one (void);");
+      make ("two.h",    "int two (void);" & LF & "int too (void);" & LF & "#include ""late.h""");
+      make ("late.h",   "int late (void);");
+
+      check (Lines (to_Draft ([full ("all.h")])),
+             "%module all_c|%{|#include ""all.h""|%}|%include ""one.h""|%include ""two.h""|%include ""late.h""|%include ""all.h""|");
+   end gathered_Headers_Test;
+
+
+
+   procedure Folders_Test
+   --
+   -- The headers are named as they name each other, from the folder which that is done from.
+   --
+   is
+      the_Draft : Item;
+   begin
+      make ("my lib/zed/core.h",   "#include ""zed/base.h""" & LF & "#include <zed/types.h>" & LF & "int f (void);");
+      make ("my lib/zed/base.h",   "int b (void);");
+      make ("my lib/zed/types.h",  "typedef int T;");
+
+      the_Draft := to_Draft ([full ("my lib/zed/core.h"), full ("my lib/zed/base.h")]);
+
+      check (to_String (the_Draft.Name),      "zed");     -- That of the folder, where several are chosen in one.
+      check (to_String (the_Draft.Options),   """-I" & full ("my lib") & '"');
+      check (Lines (the_Draft),                 "%module zed_c|%{|#include ""zed/base.h""|#include ""zed/core.h""|%}|"
+                                              & "%include ""zed/base.h""|%import  ""zed/types.h""|%include ""zed/core.h""|");
+
+      make ("include/foo/bar.h", "int f (void);");
+      the_Draft := to_Draft ([full ("include/foo/bar.h")]);
+
+      check (to_String (the_Draft.Options),   "-I" & full ("include"));
+      check (Lines (the_Draft),               "%module bar_c|%{|#include ""foo/bar.h""|%}|%include ""foo/bar.h""|");
+   end Folders_Test;
+
+
+
+   procedure library_Files_Test
+   is
+      the_Draft : Item;
+   begin
+      make ("foo.hpp",   "#include <string>" & LF & "#if UINT_MAX > 65535" & LF & "#endif" & LF
+                       & "class Foo { off_t f (FILE *f, std::string s, std::vector<int> v, std::ostream &o); };");
+      the_Draft := to_Draft ([full ("foo.hpp")]);
+
+      check (to_String (the_Draft.Options),   "-c++ -I" & scratch_Folder);
+      check (Lines (the_Draft),                 "%module foo_c|%{|#include ""foo.hpp""|%}|"
+                                              & "%include <file.i>|%include <limits.i>|%include <sys_types.i>|"
+                                              & "%include <std_iostream.i>|%include <std_string.i>|%include <std_vector.i>|"
+                                              & "%include ""foo.hpp""|");
+      assert (Index (the_Draft.Text, "%template (") /= 0,   "there should be advice on templates ... failed !");
+   end library_Files_Test;
+
+
+
+   procedure Macros_Test
+   --
+   -- A macro which is defined as nothing after its first use must be defined ahead of it.
+   --
+   is
+   begin
+      make ("foo.h",     "#define FOO_API" & LF & "#define FOO_LATER" & LF & "#include ""parts.h""" & LF & "FOO_LATER int f (void);");
+      make ("parts.h",   "#ifdef FOO_LATER" & LF & "#endif" & LF & "FOO_API int p (void) __attribute__((pure));");
+      make ("too.h",     "#define FOO_API");
+
+      check (Lines (to_Draft ([full ("foo.h"), full ("too.h")])),
+               "%module foo_c|%{|#include ""foo.h""|#include ""too.h""|%}|#define __attribute__(x)|#define FOO_API|"
+             & "%import  ""parts.h""|%include ""foo.h""|%include ""too.h""|");
+   end Macros_Test;
+
+
+
+   procedure Names_Test
+   is
+      procedure check_Name (Header : in String;   Expected : in String)
+      is
+      begin
+         make (Header, "int f (void);");
+         check (to_String (to_Draft ([full (Header)]).Name), Expected);
+      end check_Name;
+
+   begin
+      check_Name ("my-lib++.h",   "my_lib");
+      check_Name ("_foo__bar.h",  "foo_bar");
+      check_Name ("3d.h",         "lib_3d");
+      check_Name ("café.h",       "caf");
+      check_Name ("++.h",         "library");
+   end Names_Test;
+
+
+
+   procedure missing_Header_Test
+   is
+      the_Draft : Item;
+   begin
+      the_Draft := to_Draft ([full ("missing.h")]);
+      fail ("a missing header gave '" & to_String (the_Draft.Text) & "' ... failed !");
+
+   exception
+      when ada.IO_Exceptions.Name_Error =>
+         null;
+   end missing_Header_Test;
+
+
+
+   overriding
+   procedure set_Up (T : in out Test)
+   is
+      pragma Unreferenced (T);
+   begin
+      make_scratch_Folder;
+   end set_Up;
+
+
+
+   overriding
+   procedure tear_Down (T : in out Test)
+   is
+      pragma Unreferenced (T);
+   begin
+      rid_scratch_Folder;
+   end tear_Down;
+
+
+
+   overriding
+   procedure initialize (T : in out Test)
+   is
+   begin
+      T.set_Name ("Draft Tests");
+
+      Framework.add_test_Routine (T, one_Header_Test      'Access, "one Header Test");
+      Framework.add_test_Routine (T, Order_Test           'Access, "Order Test");
+      Framework.add_test_Routine (T, mutual_Includes_Test 'Access, "mutual Includes Test");
+      Framework.add_test_Routine (T, gathered_Headers_Test'Access, "gathered Headers Test");
+      Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
+      Framework.add_test_Routine (T, library_Files_Test   'Access, "library Files Test");
+      Framework.add_test_Routine (T, Macros_Test          'Access, "Macros Test");
+      Framework.add_test_Routine (T, Names_Test           'Access, "Names Test");
+      Framework.add_test_Routine (T, missing_Header_Test  'Access, "missing Header Test");
+   end initialize;
+
+
+end swig4ada_GUI_Tests.Draft;

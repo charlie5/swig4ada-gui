@@ -1,0 +1,45 @@
+with
+     ada.Containers.indefinite_ordered_Sets,
+     ada.Containers.Vectors,
+     ada.Strings.unbounded;
+
+
+package swig4ada_GUI.Header
+--
+-- Finds what must be known of a C or C++ header, to write an interface file for it. The
+-- header is only looked over, not compiled, so these are but the likeliest answers.
+--
+is
+   type Include is
+      record
+         Name        : ada.Strings.unbounded.unbounded_String;
+         is_Quoted   : Boolean;     -- As "foo.h", rather than <foo.h>.
+         is_Doubtful : Boolean;     -- It is made only on some condition, which is likely to be False.
+         is_Late     : Boolean;     -- Most of the declarations of the header come before it.
+      end record;
+
+   package Include_Vectors is new ada.Containers.Vectors (Positive, Include);
+   subtype Include_Vector  is     Include_Vectors.Vector;
+
+   package Name_Sets is new ada.Containers.indefinite_ordered_Sets (String);
+   subtype Name_Set  is     Name_Sets.Set;
+
+
+   type Item is
+      record
+         Includes        : Include_Vector;       -- In the order of the header.
+
+         Names           : Name_Set;             -- The identifiers of the code,
+         tested_Names    : Name_Set;             -- and those of the conditions, such as that of an '#if'.
+         standard_Names  : Name_Set;             -- 'string' where the code has 'std::string'.
+         empty_Macros    : Name_Set;             -- Those which are defined as nothing.
+
+         is_CPP          : Boolean := False;     -- A C header may have parts for C++ alone, which do not count.
+         is_Bare         : Boolean := False;     -- It declares nothing, so is there for what it includes.
+         has_Structures  : Boolean := False;     -- It defines a structure, union or class.
+      end record;
+
+   function to_Header (Text : in String) return Item;
+
+
+end swig4ada_GUI.Header;

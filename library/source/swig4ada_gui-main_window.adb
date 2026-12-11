@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Draft,
      swig4ada_GUI.Generator,
      swig4ada_GUI.History,
      swig4ada_GUI.Message,
@@ -80,6 +81,8 @@ is
    cursor_Label    : Gtk_Label;
 
    the_Filename    : unbounded_String;    -- The full name of the interface file, empty until it has one.
+   suggested_Name  : unbounded_String := to_unbounded_String ("untitled.i");     -- While it has none.
+   header_Folder   : unbounded_String := to_unbounded_String ("/usr/include");   -- Where headers were last chosen.
    the_Generator   : Generator.item;
    run_Folder      : unbounded_String;    -- Where swig4ada was last run.
    part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
@@ -300,6 +303,49 @@ is
 
 
 
+   procedure add_Filter (Dialog   : in gtk.File_Chooser_Dialog.Gtk_File_Chooser_Dialog;
+                         Name     : in String;
+                         Patterns : in Draft.Filename_Vector)
+   is
+      use
+           gtk.File_Chooser_Dialog,
+           gtk.File_Filter;
+
+      Filter : Gtk_File_Filter;
+   begin
+      Gtk_New (Filter);
+      Filter.Set_Name (Name);
+
+      for Each of Patterns
+      loop
+         Filter.Add_Pattern (Each);
+      end loop;
+
+      gtk.File_Chooser.Add_Filter (+Dialog, Filter);
+   end add_Filter;
+
+
+
+   procedure open_Chooser (Dialog :    out gtk.File_Chooser_Dialog.Gtk_File_Chooser_Dialog;
+                           Title  : in     String;
+                           Button : in     String;
+                           Action : in     gtk.File_Chooser.Gtk_File_Chooser_Action)
+   is
+      use gtk.Dialog;
+
+      Widget : Gtk_Widget;
+      pragma Unreferenced (Widget);
+   begin
+      gtk.File_Chooser_Dialog.Gtk_New (Dialog, Title, the_Window, Action);
+
+      Widget := Dialog.Add_Button ("Cancel", Gtk_Response_Cancel);
+      Widget := Dialog.Add_Button (Button,   Gtk_Response_Accept);
+
+      Dialog.Set_Default_Response (Gtk_Response_Accept);
+   end open_Chooser;
+
+
+
    function chosen_File (Title  : in String;
                          Button : in String;
                          Action : in gtk.File_Chooser.Gtk_File_Chooser_Action) return String
@@ -310,32 +356,17 @@ is
       use
            gtk.Dialog,
            gtk.File_Chooser,
-           gtk.File_Chooser_Dialog,
-           gtk.File_Filter;
+           gtk.File_Chooser_Dialog;
 
       Dialog  : Gtk_File_Chooser_Dialog;
-      Filter  : Gtk_File_Filter;
-      Widget  : Gtk_Widget;
       Success : Boolean;
-      pragma Unreferenced (Widget, Success);
+      pragma Unreferenced (Success);
    begin
-      Gtk_New (Dialog, Title, the_Window, Action);
-
-      Widget := Dialog.Add_Button ("Cancel", Gtk_Response_Cancel);
-      Widget := Dialog.Add_Button (Button,   Gtk_Response_Accept);
-
-      Dialog.Set_Default_Response (Gtk_Response_Accept);
+      open_Chooser (Dialog, Title, Button, Action);
       Set_Do_Overwrite_Confirmation (+Dialog, True);
 
-      Gtk_New (Filter);
-      Filter.Set_Name    ("Interface files");
-      Filter.Add_Pattern ("*.i");
-      Add_Filter (+Dialog, Filter);
-
-      Gtk_New (Filter);
-      Filter.Set_Name    ("All files");
-      Filter.Add_Pattern ("*");
-      Add_Filter (+Dialog, Filter);
+      add_Filter (Dialog, "Interface files", ["*.i"]);
+      add_Filter (Dialog, "All files",       ["*"]);
 
       if the_Filename /= ""
       then
@@ -344,7 +375,7 @@ is
 
       if Action = Action_Save
       then
-         Set_Current_Name (+Dialog, (if the_Filename = "" then "untitled.i"
+         Set_Current_Name (+Dialog, (if the_Filename = "" then to_String (suggested_Name)
                                                           else short_Name));
       end if;
 
@@ -357,6 +388,58 @@ is
          return Filename;
       end;
    end chosen_File;
+
+
+
+   function chosen_Headers return Draft.Filename_Vector
+   --
+   -- The headers which the user picks, or none when the dialog is cancelled.
+   --
+   is
+      use
+           gtk.Dialog,
+           gtk.Enums.String_SList,
+           gtk.File_Chooser,
+           gtk.File_Chooser_Dialog;
+
+      Dialog  : Gtk_File_Chooser_Dialog;
+      Success : Boolean;
+      pragma Unreferenced (Success);
+
+      Result  : Draft.Filename_Vector;
+   begin
+      open_Chooser (Dialog, "Choose the headers to bind", "Draft", Action_Open);
+      Set_Select_Multiple (+Dialog, True);
+
+      add_Filter (Dialog, "C and C++ headers", ["*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.H"]);
+      add_Filter (Dialog, "All files",         ["*"]);
+
+      Success := Set_Current_Folder (+Dialog, to_String (header_Folder));
+
+      if Dialog.Run = Gtk_Response_Accept
+      then
+         declare
+            Filenames : GSlist := Get_Filenames (+Dialog);
+            Each      : GSlist := Filenames;
+         begin
+            while Each /= Null_List
+            loop
+               Result.append (Get_Data (Each));
+               Each := Next (Each);
+            end loop;
+
+            gtk.Enums.free_String_List (Filenames);
+         end;
+
+         if not Result.is_Empty
+         then
+            header_Folder := to_unbounded_String (ada.Directories.containing_Directory (Result.first_Element));
+         end if;
+      end if;
+
+      Dialog.Destroy;
+      return Result;
+   end chosen_Headers;
 
 
 
@@ -408,7 +491,8 @@ is
       Start : Gtk_Text_Iter;
    begin
       remember_Options;     -- Of the file being left.
-      the_Filename := to_unbounded_String (Filename);
+      the_Filename   := to_unbounded_String (Filename);
+      suggested_Name := to_unbounded_String ("untitled.i");
       recall_Options;
 
       Recording := False;
@@ -459,6 +543,38 @@ is
       when E : others =>
          show_Error ("Unable to open '" & Filename & "'." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
    end load;
+
+
+
+   procedure draft_from (Headers : in Draft.Filename_Vector)
+   is
+      use gtk.Text_Iter;
+
+      the_Draft : constant Draft.item := Draft.to_Draft (Headers);
+      Start     :          Gtk_Text_Iter;
+   begin
+      if not is_UTF_8 (to_String (the_Draft.Text))
+      then
+         show_Error ("The name of a header is not UTF-8 text, which is all that can be edited.");
+         return;
+      end if;
+
+      Document_is (Filename => "", Text => "");
+
+      the_Text.Insert_At_Cursor (to_String (the_Draft.Text));     -- As an edit, so that it is yet to be saved.
+      the_Text.Get_Start_Iter   (Start);
+      the_Text.Place_Cursor     (Start);
+
+      suggested_Name := the_Draft.Name & ".i";
+      options_Entry.Set_Text (to_String (the_Draft.Options));
+      reveal_Cursor;
+
+      show_Status (  "Drafted an interface file from "
+                   & (if Natural (Headers.Length) = 1
+                      then   "'" & ada.Directories.simple_Name (Headers.first_Element) & "'"
+                      else   ada.Strings.fixed.trim (Headers.Length'Image, ada.Strings.Left) & " headers")
+                   & ". Look it over, then generate.");
+   end draft_from;
 
 
 
@@ -699,6 +815,29 @@ is
          show_Status ("Started an interface file.");
       end if;
    end on_New;
+
+
+
+   procedure on_Draft (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      if may_discard_Edits
+      then
+         declare
+            Headers : constant Draft.Filename_Vector := chosen_Headers;
+         begin
+            if not Headers.is_Empty
+            then
+               draft_from (Headers);
+            end if;
+         end;
+      end if;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to draft an interface file." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_Draft;
 
 
 
@@ -997,7 +1136,7 @@ is
 
    begin
       Gtk_New (the_Window);
-      the_Window.Set_Default_Size (1000, 760);
+      the_Window.Set_Default_Size (1200, 760);
       the_Window.On_Delete_Event  (on_Delete_event'Access);
       the_Window.On_Destroy       (on_Destroy     'Access);
 
@@ -1017,20 +1156,23 @@ is
       --
       declare
          new_Button     : Gtk_Button;
+         draft_Button   : Gtk_Button;
          open_Button    : Gtk_Button;
          save_Button    : Gtk_Button;
          save_as_Button : Gtk_Button;
          options_Label  : Gtk_Label;
       begin
-         add_Button (new_Button,      "New",        on_New     'Access, "Start an interface file (Ctrl+N)");
-         add_Button (open_Button,     "Open",       on_Open    'Access, "Open an interface file (Ctrl+O)");
-         add_Button (save_Button,     "Save",       on_Save    'Access, "Write the interface file (Ctrl+S)");
-         add_Button (save_as_Button,  "Save as",    on_save_As 'Access, "Write the interface file under another name (Shift+Ctrl+S)");
-         add_Button (undo_Button,     "Undo",       on_Undo    'Access, "Undo the latest edit (Ctrl+Z)");
-         add_Button (redo_Button,     "Redo",       on_Redo    'Access, "Redo the edit undone (Shift+Ctrl+Z, or Ctrl+Y)");
-         add_Button (generate_Button, "Generate",   on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
+         add_Button (new_Button,      "New",              on_New     'Access, "Start an interface file (Ctrl+N)");
+         add_Button (draft_Button,    "New from headers", on_Draft   'Access, "Draft an interface file from the headers of a library (Shift+Ctrl+N)");
+         add_Button (open_Button,     "Open",             on_Open    'Access, "Open an interface file (Ctrl+O)");
+         add_Button (save_Button,     "Save",             on_Save    'Access, "Write the interface file (Ctrl+S)");
+         add_Button (save_as_Button,  "Save as",          on_save_As 'Access, "Write the interface file under another name (Shift+Ctrl+S)");
+         add_Button (undo_Button,     "Undo",             on_Undo    'Access, "Undo the latest edit (Ctrl+Z)");
+         add_Button (redo_Button,     "Redo",             on_Redo    'Access, "Redo the edit undone (Shift+Ctrl+Z, or Ctrl+Y)");
+         add_Button (generate_Button, "Generate",         on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
 
          add_Key (new_Button,      GDK_LC_n, Control_Mask);
+         add_Key (draft_Button,    GDK_LC_n, Control_Mask or Shift_Mask);
          add_Key (open_Button,     GDK_LC_o, Control_Mask);
          add_Key (save_Button,     GDK_LC_s, Control_Mask);
          add_Key (save_as_Button,  GDK_LC_s, Control_Mask or Shift_Mask);

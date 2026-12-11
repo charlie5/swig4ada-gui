@@ -78,6 +78,25 @@ is
 
 
 
+   procedure to_Option_Test
+   is
+      procedure check_back (Argument : in String)
+      is
+      begin
+         check (to_Option (Argument), Expected => "[" & Argument & "]");
+      end check_back;
+
+   begin
+      assert (to_Option ("-I/usr/include") = "-I/usr/include",   "quotes are not needed ... failed !");
+
+      check_back ("-I/usr/include");
+      check_back ("-I/my lib/it's ""here""");
+      check_back ("a\ b");
+      check_back ("");
+   end to_Option_Test;
+
+
+
    ----------
    --- Runs
    --
@@ -242,6 +261,7 @@ is
       Framework.add_test_Routine (T, Arguments_Test        'Access, "Arguments Test");
       Framework.add_test_Routine (T, quoted_Arguments_Test 'Access, "quoted Arguments Test");
       Framework.add_test_Routine (T, escaped_Arguments_Test'Access, "escaped Arguments Test");
+      Framework.add_test_Routine (T, to_Option_Test        'Access, "to_Option Test");
       Framework.add_test_Routine (T, run_Test              'Access, "run Test");
       Framework.add_test_Routine (T, failed_run_Test       'Access, "failed run Test");
       Framework.add_test_Routine (T, stop_Test             'Access, "stop Test");

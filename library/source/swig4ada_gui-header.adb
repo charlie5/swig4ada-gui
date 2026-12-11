@@ -1,0 +1,428 @@
+with
+     ada.Characters.handling,
+     ada.Characters.latin_1,
+     ada.Strings.fixed,
+     ada.Strings.maps;
+
+
+package body swig4ada_GUI.Header
+is
+   use
+        ada.Characters.latin_1,
+        ada.Strings.fixed,
+        ada.Strings.unbounded;
+
+
+   Blanks : constant ada.Strings.maps.Character_set := ada.Strings.maps.to_Set (' ' & HT & CR);
+
+
+
+   function is_Word (Self : in Character) return Boolean
+   --
+   -- True when the character may be in an identifier or a number.
+   --
+   is
+   begin
+      return        ada.Characters.handling.is_Alphanumeric (Self)
+            or else Self = '_';
+   end is_Word;
+
+
+
+   function literal_End (Text : in String;   From : in Positive) return Positive
+   --
+   -- The closing quote of the literal whose opening quote is at 'From'. A literal which is
+   -- not closed, such as the apostrophe of an '#error', ends with its line.
+   --
+   is
+      Quote : constant Character := Text (From);
+      Each  :          Positive  := From + 1;
+   begin
+      while Each <= Text'Last
+      loop
+         if Text (Each) = Quote
+         then
+            return Each;
+
+         elsif Text (Each) = LF
+         then
+            return Each - 1;
+
+         elsif Text (Each) = '\'
+         then
+            Each := Each + 1;     -- The next character is escaped.
+         end if;
+
+         Each := Each + 1;
+      end loop;
+
+      return Text'Last;
+   end literal_End;
+
+
+
+   function without_Comments (Text : in String) return String
+   --
+   -- Each comment becomes a space, and a line which ends in a backslash is joined to the next.
+   --
+   is
+      Result : unbounded_String;
+      First  : Positive := Text'First;     -- The first character not yet dealt with by 'Result'.
+      Cursor : Positive := Text'First;
+
+
+      function is_At (Pattern : in String) return Boolean
+      is
+      begin
+         return         Cursor + Pattern'Length - 1 <= Text'Last
+               and then Text (Cursor .. Cursor + Pattern'Length - 1) = Pattern;
+      end is_At;
+
+
+      procedure drop (Last : in Natural)
+      --
+      -- Puts a space in the place of the text from the cursor to 'Last'.
+      --
+      is
+      begin
+         append (Result, Text (First .. Cursor - 1) & ' ');
+
+         Cursor := Last + 1;
+         First  := Cursor;
+      end drop;
+
+
+      function before_next (Pattern : in String;   From : in Positive) return Natural
+      is
+         Next : constant Natural := (if From > Text'Last then 0 else Index (Text, Pattern, From));
+      begin
+         if Next = 0
+         then   return Text'Last;
+         else   return Next - 1;
+         end if;
+      end before_next;
+
+   begin
+      while Cursor <= Text'Last
+      loop
+         if is_At ("//")
+         then
+            declare
+               Last : Natural := before_next ([1 => LF], From => Cursor);
+            begin
+               while         Last < Text'Last
+                    and then Text (Last) = '\'     -- The comment goes on to the next line.
+               loop
+                  Last := before_next ([1 => LF], From => Last + 2);
+               end loop;
+
+               drop (Last);
+            end;
+
+         elsif is_At ("/*")
+         then
+            drop (Natural'Min (before_next ("*/", From => Cursor + 2) + 2, Text'Last));
+
+         elsif is_At ('\' & LF)
+         then
+            drop (Cursor + 1);
+
+         elsif is_At ('\' & CR & LF)
+         then
+            drop (Cursor + 2);
+
+         elsif         Text (Cursor) = '"'
+               or else (        Text (Cursor) = '''
+                        and then not (Cursor > Text'First and then is_Word (Text (Cursor - 1))))     -- Not the separator of 1'000.
+         then
+            Cursor := literal_End (Text, From => Cursor) + 1;
+
+         else
+            Cursor := Cursor + 1;
+         end if;
+      end loop;
+
+      append (Result, Text (First .. Text'Last));
+      return to_String (Result);
+   end without_Comments;
+
+
+
+   function to_Header (Text : in String) return Item
+   is
+      Result : Item;
+
+      -- The conditional parts which the line is in.
+      --
+      type Condition is (Likely, Doubtful, for_CPP, for_C);
+
+      package Condition_Vectors is new ada.Containers.Vectors (Positive, Condition);
+
+      the_Conditions : Condition_Vectors.Vector;
+
+      -- The latest pieces of the code.
+      --
+      Prior  : unbounded_String;
+      Latest : unbounded_String;
+
+      in_Structure : Boolean := False;     -- From the word 'struct', or the like, to what may be its members.
+
+      -- The declarations, by the semicolons which end them.
+      --
+      package Count_Vectors is new ada.Containers.Vectors (Positive, Natural);
+
+      declaration_Count : Natural := 0;
+      prior_Counts      : Count_Vectors.Vector;     -- Of those before each include.
+
+
+      function is_Within (the_Condition : in Condition) return Boolean
+      is (for some Each of the_Conditions => Each = the_Condition);
+
+
+      procedure read_Code      (Line : in String);
+      procedure read_Condition (Line : in String);
+
+
+      procedure read_Directive (Line : in String)
+      --
+      -- The line is without its '#'.
+      --
+      is
+         Trimmed   : constant String  := trim (Line, Blanks, Blanks);
+         last_Word :          Natural := Trimmed'First - 1;
+      begin
+         while         last_Word < Trimmed'Last
+              and then is_Word (Trimmed (last_Word + 1))
+         loop
+            last_Word := last_Word + 1;
+         end loop;
+
+         declare
+            Directive : constant String := Trimmed (Trimmed'First .. last_Word);
+            Rest      : constant String := trim (Trimmed (last_Word + 1 .. Trimmed'Last), Blanks, Blanks);
+         begin
+            if Directive in "if" | "ifdef" | "ifndef"
+            then
+               read_Condition (Rest);
+
+               declare
+                  is_Negative : constant Boolean :=         Directive = "ifndef"     -- As of the guard which nearly every header has.
+                                                    or else (Rest /= "" and then Rest (Rest'First) = '!');
+               begin
+                  if Index (Rest, "__cplusplus") /= 0
+                  then
+                     the_Conditions.append (if is_Negative then for_C else for_CPP);
+                  else
+                     the_Conditions.append (if is_Negative then Likely else Doubtful);
+                  end if;
+               end;
+
+            elsif         Directive in "else" | "elif"
+                 and then not the_Conditions.is_Empty
+            then
+               read_Condition (Rest);
+
+               the_Conditions (the_Conditions.last_Index) := (case the_Conditions.last_Element
+                                                              is
+                                                                 when Likely   => Doubtful,
+                                                                 when Doubtful => (if Directive = "else" then Likely else Doubtful),
+                                                                 when for_CPP  => for_C,
+                                                                 when for_C    => for_CPP);
+            elsif         Directive = "endif"
+                 and then not the_Conditions.is_Empty
+            then
+               the_Conditions.delete_last;
+
+            elsif is_Within (for_CPP)
+            then
+               null;
+
+            elsif Directive = "define"
+            then
+               if         Rest /= ""
+                 and then (for all Each of Rest => is_Word (Each))
+               then
+                  Result.empty_Macros.include (Rest);
+               else
+                  read_Code (Rest);
+               end if;
+
+            elsif         Directive = "include"
+                 and then Rest'Length > 2
+                 and then Rest (Rest'First) in '"' | '<'
+            then
+               declare
+                  is_Quoted : constant Boolean := Rest (Rest'First) = '"';
+                  Last      : constant Natural := Index (Rest, (if is_Quoted then """" else ">"), From => Rest'First + 1);
+               begin
+                  if Last /= 0
+                  then
+                     declare
+                        Name : constant String := Rest (Rest'First + 1 .. Last - 1);
+                     begin
+                        Result.Includes.append (Include' (Name        => to_unbounded_String (Name),
+                                                          is_Quoted   => is_Quoted,
+                                                          is_Doubtful => is_Within (Doubtful),
+                                                          is_Late     => False));     -- Set when the declarations have been counted.
+                        prior_Counts.append (declaration_Count);
+
+                        if         not is_Quoted
+                          and then Index (Name, ".") = 0     -- As <string>, which only C++ has.
+                        then
+                           Result.is_CPP := True;
+                        end if;
+                     end;
+                  end if;
+               end;
+            end if;
+         end;
+      end read_Directive;
+
+
+      procedure read_Piece (Piece : in String)
+      --
+      -- A piece is an identifier, a number, a '::' or any other single character. The signs
+      -- of C++ are ones which a C header does not have even when it names something 'class'.
+      --
+      is
+         is_Identifier : constant Boolean := is_Word (Piece (Piece'First));
+      begin
+         if is_Identifier
+         then
+            Result.Names.include (Piece);
+            in_Structure := in_Structure or else Piece in "struct" | "union" | "class";
+
+         elsif Piece = ";"
+         then
+            declaration_Count := declaration_Count + 1;
+            in_Structure      := False;
+
+         elsif Piece = "{"
+         then
+            Result.has_Structures := Result.has_Structures or else in_Structure;
+         end if;
+
+         if Prior = "std" and then Latest = "::" and then is_Identifier
+         then
+            Result.standard_Names.include (Piece);
+         end if;
+
+         if        Piece = "::"
+           or else (Latest = "class"     and then is_Identifier)
+           or else (Latest = "namespace" and then (is_Identifier or else Piece = "{"))
+           or else (Latest = "template"  and then Piece = "<")
+         then
+            Result.is_CPP := True;
+         end if;
+
+         Prior  := Latest;
+         Latest := to_unbounded_String (Piece);
+      end read_Piece;
+
+
+      procedure read_Code (Line : in String)
+      is
+         Cursor : Positive := Line'First;
+         Last   : Natural;
+      begin
+         while Cursor <= Line'Last
+         loop
+            Last := Cursor;
+
+            if is_Word (Line (Cursor))
+            then
+               while         Last < Line'Last
+                    and then is_Word (Line (Last + 1))
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               read_Piece (Line (Cursor .. Last));
+
+            elsif Line (Cursor) in '"' | '''
+            then
+               Last := literal_End (Line, From => Cursor);
+
+            elsif Line (Cursor) not in ' ' | HT | CR
+            then
+               if         Line (Cursor) = ':'
+                 and then Cursor < Line'Last
+                 and then Line (Cursor + 1) = ':'
+               then
+                  Last := Cursor + 1;
+               end if;
+
+               read_Piece (Line (Cursor .. Last));
+            end if;
+
+            Cursor := Last + 1;
+         end loop;
+      end read_Code;
+
+
+      procedure read_Condition (Line : in String)
+      is
+         First : Positive := Line'First;
+      begin
+         for Each in Line'Range
+         loop
+            if is_Word (Line (Each))
+            then
+               if        Each = Line'Last
+                 or else not is_Word (Line (Each + 1))
+               then
+                  Result.tested_Names.include (Line (First .. Each));
+               end if;
+            else
+               First := Each + 1;
+            end if;
+         end loop;
+      end read_Condition;
+
+
+      Code  : constant String := without_Comments (Text);
+      First : Positive        := Code'First;
+      Last  : Natural;
+
+   begin
+      while First <= Code'Last
+      loop
+         Last := Index (Code, [1 => LF], From => First);
+
+         if Last = 0
+         then
+            Last := Code'Last + 1;
+         end if;
+
+         declare
+            Line  : String renames Code (First .. Last - 1);
+            Start : constant Natural := Index (Line, Blanks, Test => ada.Strings.Outside);
+         begin
+            if Start /= 0
+            then
+               if Line (Start) = '#'
+               then
+                  read_Directive (Line (Start + 1 .. Line'Last));
+
+               elsif not is_Within (for_CPP)
+               then
+                  read_Code (Line);
+               end if;
+            end if;
+         end;
+
+         First := Last + 1;
+      end loop;
+
+      for Each in 1 .. Result.Includes.last_Index
+      loop
+         Result.Includes (Each).is_Late := prior_Counts (Each) > declaration_Count / 2;
+      end loop;
+
+      Result.is_Bare := declaration_Count = 0;
+
+      return Result;
+   end to_Header;
+
+
+end swig4ada_GUI.Header;

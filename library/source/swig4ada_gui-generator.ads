@@ -59,6 +59,10 @@ is
    --
    -- The arguments are the caller's to free.
 
+   function to_Option (Argument : in String) return String;
+   --
+   -- Puts the Argument in quotes where it needs them, for use among the Options.
+
 
 
 private

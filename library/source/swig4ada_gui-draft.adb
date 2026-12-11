@@ -1,0 +1,654 @@
+with
+     swig4ada_GUI.Generator,
+     swig4ada_GUI.Header,
+     swig4ada_GUI.text_File,
+
+     GNAT.OS_Lib,
+
+     ada.Characters.latin_1,
+     ada.Containers.indefinite_ordered_Maps,
+     ada.Directories,
+     ada.Strings.fixed,
+     ada.Strings.maps;
+
+
+package body swig4ada_GUI.Draft
+is
+   use
+        ada.Characters.latin_1,
+        ada.Strings.unbounded;
+
+
+   function to_absolute (Filename : in String;   Folder : in String := "") return String
+   is
+   begin
+      return GNAT.OS_Lib.normalize_Pathname (Filename, Folder, resolve_Links => False);
+   end to_absolute;
+
+
+
+   system_Folders : constant Filename_Vector := ["/usr/include", "/usr/local/include"];
+
+
+
+   function is_Within (Filename : in String;   Folder : in String) return Boolean
+   is
+   begin
+      return         Filename'Length > Folder'Length + 1
+            and then Filename (Filename'First .. Filename'First + Folder'Length) = Folder & '/';
+   end is_Within;
+
+
+
+   function is_Readable (Filename : in String) return Boolean
+   is
+   begin
+      return         GNAT.OS_Lib.is_regular_File         (Filename)
+            and then GNAT.OS_Lib.is_read_accessible_File (Filename);
+   end is_Readable;
+
+
+
+   function shown_Root (Filename : in String;   the_Header : in Header.item) return String
+   --
+   -- The folder which a header is included from, as shown by what the header itself includes.
+   -- That is the nearest above it which has the likes of "foo/bar.h", or "" when it includes
+   -- none such.
+   --
+   is
+      use ada.Directories;
+
+
+      function nearest_Above (Folder : in String;   Name : in String) return String
+      is
+      begin
+         if is_Readable (Folder & '/' & Name)
+         then
+            return Folder;
+
+         elsif Folder = "/"
+         then
+            return "";
+         end if;
+
+         return nearest_Above (containing_Directory (Folder), Name);
+      end nearest_Above;
+
+   begin
+      for Each of the_Header.Includes
+      loop
+         declare
+            Name : constant String := to_String (Each.Name);
+         begin
+            if         ada.Strings.fixed.Index (Name, "/")  > 1
+              and then ada.Strings.fixed.Index (Name, "..") = 0
+            then
+               declare
+                  Folder : constant String := nearest_Above (containing_Directory (Filename), Name);
+               begin
+                  if Folder /= ""
+                  then
+                     return Folder;
+                  end if;
+               end;
+            end if;
+         end;
+      end loop;
+
+      return "";
+   end shown_Root;
+
+
+
+   function likely_Root (Filename : in String) return String
+   --
+   -- The folder named 'include' which a header is below, if there is one, else its own.
+   --
+   is
+      Include : constant String  := "/include/";
+      Found   : constant Natural := ada.Strings.fixed.Index (Filename, Include, Going => ada.Strings.Backward);
+   begin
+      if Found = 0
+      then   return ada.Directories.containing_Directory (Filename);
+      else   return Filename (Filename'First .. Found + Include'Length - 2);
+      end if;
+   end likely_Root;
+
+
+
+   function to_Identifier (Name : in String) return String
+   --
+   -- The name of a header or folder, as an Ada identifier.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each of Name
+      loop
+         if Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9'
+         then
+            append (Result, Each);
+
+         elsif         Length  (Result) > 0
+              and then Element (Result, Length (Result)) /= '_'
+         then
+            append (Result, '_');
+         end if;
+      end loop;
+
+      Result := trim (Result, ada.Strings.maps.null_Set, ada.Strings.maps.to_Set ('_'));
+
+      if Result = ""
+      then
+         return "library";
+
+      elsif Element (Result, 1) in '0' .. '9'
+      then
+         return "lib_" & to_String (Result);
+      end if;
+
+      return to_String (Result);
+   end to_Identifier;
+
+
+
+   procedure add (Name : in String;   To : in out Filename_Vector)
+   is
+   begin
+      if not To.contains (Name)
+      then
+         To.append (Name);
+      end if;
+   end add;
+
+
+
+   function to_Draft (Headers : in Filename_Vector) return Item
+   is
+      package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.item, "=" => Header."=");
+
+      package Sorting     is new Filename_Vectors.generic_Sorting;
+
+      the_Headers : Header_Maps.Map;     -- Those of the library which have been read, by their absolute names.
+
+      Chosen      : Filename_Vector;
+      Roots       : Filename_Vector;     -- Of the chosen.
+
+      Outer       : Filename_Vector;     -- The chosen ones which no other includes, before them.
+      Ordered     : Filename_Vector;     -- All, each after those whose types it uses.
+      Bound       : Filename_Vector;     -- Those which the binding is to be of.
+      Doubtful    : Filename_Vector;     -- Those which are included only on some condition.
+
+
+      function Root_of (Filename : in String) return String
+      --
+      -- The longest of the roots which has the header.
+      --
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Roots
+         loop
+            if         is_Within (Filename, Folder => Each)
+              and then Each'Length > Length (Result)
+            then
+               Result := to_unbounded_String (Each);
+            end if;
+         end loop;
+
+         if Result = ""
+         then   return ada.Directories.containing_Directory (Filename);
+         else   return to_String (Result);
+         end if;
+      end Root_of;
+
+
+      function short_Name (Filename : in String) return String
+      --
+      -- The name as from the root.
+      --
+      is
+      begin
+         return Filename (Filename'First + Root_of (Filename)'Length + 1 .. Filename'Last);
+      end short_Name;
+
+
+      function Subfolder (Filename : in String) return String
+      --
+      -- The folder of the root which has the header, or "" when it is in the root itself.
+      --
+      is
+         Name  : constant String  := short_Name (Filename);
+         Slash : constant Natural := ada.Strings.fixed.Index (Name, "/");
+      begin
+         return (if Slash = 0 then "" else Name (Name'First .. Slash - 1));
+      end Subfolder;
+
+
+      function included_Name (Filename : in String) return String
+      --
+      -- As it is written in an include, such as "foo.h" or <foo/bar.h>.
+      --
+      is
+         Name : constant String := short_Name (Filename);
+      begin
+         if (for some Each of system_Folders => is_Within (Filename, Folder => Each))
+         then   return '<' & Name & '>';
+         else   return '"' & Name & '"';
+         end if;
+      end included_Name;
+
+
+      function found_Header (the_Include : in Header.Include;   Includer : in String) return String
+      --
+      -- The absolute name of what is included, or "" when it is not of the library.
+      --
+      is
+         Name : constant String := to_String (the_Include.Name);
+
+
+         function is_of_Library (Filename : in String) return Boolean
+         --
+         -- The folders of the system have the headers of many libraries.
+         --
+         is
+         begin
+            return        Chosen.contains (Filename)
+                  or else (         is_Readable (Filename)
+                           and then (        the_Include.is_Quoted
+                                     or else not system_Folders.contains (Root_of (Filename))
+                                     or else (         Subfolder (Includer) /= ""
+                                              and then Subfolder (Includer) = Subfolder (Filename))));
+         end is_of_Library;
+
+
+         Beside : constant String := to_absolute (Name, Folder => ada.Directories.containing_Directory (Includer));
+      begin
+         if is_of_Library (Beside)
+         then
+            return Beside;
+         end if;
+
+         for Each of Roots
+         loop
+            declare
+               Below : constant String := to_absolute (Name, Folder => Each);
+            begin
+               if is_of_Library (Below)
+               then
+                  return Below;
+               end if;
+            end;
+         end loop;
+
+         return "";
+      end found_Header;
+
+
+      procedure load (Filename : in String)
+      is
+      begin
+         if not the_Headers.contains (Filename)
+         then
+            the_Headers.insert (Filename, Header.to_Header (text_File.load (Filename)));
+         end if;
+      end load;
+
+
+      Visited : Filename_Vector;
+
+
+      procedure visit (Filename : in String)
+      --
+      -- Adds the header and those which it includes to 'Ordered'.
+      --
+      is
+         procedure visit_Includes (are_Late : in Boolean)
+         is
+            the_Includes : constant Header.Include_Vector := the_Headers (Filename).Includes;     -- A copy, as the visits add to the headers.
+         begin
+            for Each of the_Includes
+            loop
+               if Each.is_Late = are_Late
+               then
+                  declare
+                     Found : constant String := found_Header (Each, Includer => Filename);
+                  begin
+                     if Found = ""
+                     then
+                        null;
+
+                     elsif         Each.is_Doubtful
+                          and then not Chosen.contains (Found)
+                     then
+                        add (Found, To => Doubtful);
+
+                     else
+                        visit (Found);
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end visit_Includes;
+
+      begin
+         if not Visited.contains (Filename)
+         then
+            Visited.append (Filename);     -- Before its includes are visited, as they may include it.
+            load (Filename);
+
+            visit_Includes (are_Late => False);
+            Ordered.append (Filename);
+            visit_Includes (are_Late => True);
+         end if;
+      end visit;
+
+
+      procedure bind (Filename : in String)
+      --
+      -- Adds the header to 'Bound', with those which it is there to gather together. These are
+      -- all which a bare header includes, and those which another includes at its end.
+      --
+      is
+         the_Header : constant Header.item := the_Headers (Filename);
+      begin
+         if not Bound.contains (Filename)
+         then
+            Bound.append (Filename);
+
+            for Each of the_Header.Includes
+            loop
+               if Each.is_Late or else the_Header.is_Bare
+               then
+                  declare
+                     Found : constant String := found_Header (Each, Includer => Filename);
+                  begin
+                     if Ordered.contains (Found)
+                     then
+                        bind (Found);
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end if;
+      end bind;
+
+
+      function is_Imported (Filename : in String) return Boolean
+      --
+      -- The record of a structure has no members when its header is imported, so is of the wrong
+      -- size for any other which has one within it. Its header must be bound, then.
+      --
+      is
+      begin
+         return not (Bound.contains (Filename) or else the_Headers (Filename).has_Structures);
+      end is_Imported;
+
+
+      function is_CPP return Boolean
+      is
+      begin
+         return (for some Each of Ordered =>        the_Headers (Each).is_CPP
+                                            or else ada.Directories.Extension (Each) in "hh" | "hpp" | "hxx" | "h++" | "H");
+      end is_CPP;
+
+
+      function library_Name return String
+      is
+         First : constant String := Chosen.first_Element;
+      begin
+         if         Natural (Chosen.Length) > 1
+           and then Subfolder (First) /= ""
+           and then (for all Each of Chosen => Subfolder (Each) = Subfolder (First))
+         then   return to_Identifier (Subfolder (First));
+         else   return to_Identifier (ada.Directories.base_Name (First));
+         end if;
+      end library_Name;
+
+
+      function are_Used (Names : in Header.Name_Set) return Boolean
+      is
+      begin
+         return (for some Each of Ordered =>        the_Headers (Each).Names       .overlap (Names)
+                                            or else the_Headers (Each).tested_Names.overlap (Names));
+      end are_Used;
+
+
+      Text : unbounded_String;
+
+
+      procedure add_Line (Line : in String := "")
+      is
+      begin
+         append (Text, Line & LF);
+      end add_Line;
+
+
+      procedure add_library_Files
+      --
+      -- Those of swig4ada, for the types of the system and of the C++ library which the headers use.
+      --
+      is
+         system_Types : constant Header.Name_Set := ["blkcnt_t", "clock_t", "clockid_t", "dev_t",   "gid_t",  "ino_t",
+                                                     "mode_t",   "off_t",   "pid_t",     "ssize_t", "time_t", "uid_t"];
+
+         Limits       : constant Header.Name_Set := ["CHAR_BIT",  "SCHAR_MIN", "SCHAR_MAX", "UCHAR_MAX",
+                                                     "SHRT_MIN",  "SHRT_MAX",  "USHRT_MAX",
+                                                     "INT_MIN",   "INT_MAX",   "UINT_MAX",
+                                                     "LONG_MIN",  "LONG_MAX",  "ULONG_MAX",
+                                                     "LLONG_MIN", "LLONG_MAX", "ULLONG_MAX"];
+
+         Exceptions   : constant Header.Name_Set := ["bad_cast",     "bad_exception", "domain_error", "exception",
+                                                     "invalid_argument",              "length_error", "logic_error",
+                                                     "out_of_range", "overflow_error", "range_error", "runtime_error",
+                                                     "underflow_error"];
+
+         Streams      : constant Header.Name_Set := ["ios",     "iostream", "istream", "ostream", "streambuf"];
+         text_Streams : constant Header.Name_Set := ["istringstream", "ostringstream", "stringbuf", "stringstream"];
+         wide_Strings : constant Header.Name_Set := ["u16string", "u32string"];
+
+         own_Files    : constant Header.Name_Set := ["string", "string_view", "wstring"];     -- Each, as do the templates, has a file of its name.
+         Templates    : constant Header.Name_Set := ["complex",  "deque",    "function", "list",       "map",
+                                                     "multimap", "multiset", "pair",     "set",        "shared_ptr",
+                                                     "stack",    "unique_ptr",           "vector"];
+
+         standard_Names :          Header.Name_Set;
+         prior_Length   : constant Natural         := Length (Text);
+
+
+         procedure add (Name : in String;   when_Needed : in Boolean)
+         is
+         begin
+            if when_Needed
+            then
+               add_Line ("%include <" & Name & ".i>");
+            end if;
+         end add;
+
+      begin
+         for Each of Ordered
+         loop
+            standard_Names.union (the_Headers (Each).standard_Names);
+         end loop;
+
+         add ("file",           when_Needed => are_Used (["FILE"]));
+         add ("limits",         when_Needed => are_Used (Limits));
+         add ("sys_types",      when_Needed => are_Used (system_Types));
+
+         add ("std_except",     when_Needed => standard_Names.overlap (Exceptions));
+         add ("std_iostream",   when_Needed => standard_Names.overlap (Streams));
+         add ("std_sstream",    when_Needed => standard_Names.overlap (text_Streams));
+         add ("std_u16string",  when_Needed => standard_Names.overlap (wide_Strings));
+
+         for Each of standard_Names.intersection (own_Files.union (Templates))
+         loop
+            add ("std_" & Each, when_Needed => True);
+         end loop;
+
+         if Length (Text) > prior_Length
+         then
+            add_Line;
+         end if;
+
+         if standard_Names.overlap (Templates)
+         then
+            add_Line ("// Each instance of a template which is wanted must be given a name, after the headers which");
+            add_Line ("// declare its types. For instance: %template (int_Vector) std::vector<int>;");
+            add_Line;
+         end if;
+      end add_library_Files;
+
+
+      procedure add_Macros
+      --
+      -- Those which SWIG must take as nothing, to read the headers.
+      --
+      is
+         used_Names   :          Header.Name_Set;     -- Of the headers so far.
+         the_Macros   :          Header.Name_Set;
+         prior_Length : constant Natural         := Length (Text);
+      begin
+         if are_Used (["__attribute__"])
+         then
+            add_Line ("#define __attribute__(x)");
+         end if;
+
+         -- A header may use a macro which is defined by the one which includes it, and so comes after it here.
+         --
+         for Each of Ordered
+         loop
+            the_Macros.union (the_Headers (Each).empty_Macros.intersection (used_Names));
+            used_Names.union (the_Headers (Each).Names);
+         end loop;
+
+         for Each of the_Macros
+         loop
+            add_Line ("#define " & Each);
+         end loop;
+
+         if Length (Text) > prior_Length
+         then
+            add_Line;
+         end if;
+      end add_Macros;
+
+
+      function Options return String
+      is
+         used_Roots : Filename_Vector;
+         Result     : unbounded_String;
+      begin
+         if is_CPP
+         then
+            append (Result, "-c++ ");
+         end if;
+
+         for Each of Ordered
+         loop
+            add (Root_of (Each), To => used_Roots);
+         end loop;
+
+         for Each of used_Roots
+         loop
+            append (Result, Generator.to_Option ("-I" & Each) & ' ');
+         end loop;
+
+         return ada.Strings.fixed.trim (to_String (Result), ada.Strings.Right);
+      end Options;
+
+   begin
+      for Each of Headers
+      loop
+         add (to_absolute (Each), To => Chosen);
+      end loop;
+
+      Sorting.sort (Chosen);     -- So the draft is the same, in whatever order they were chosen.
+
+      for Each of Chosen
+      loop
+         load (Each);
+
+         declare
+            Root : constant String := shown_Root (Each, the_Headers (Each));
+         begin
+            if Root /= ""
+            then
+               add (Root, To => Roots);
+            end if;
+         end;
+      end loop;
+
+      for Each of Chosen
+      loop
+         if not (for some Root of Roots => is_Within (Each, Folder => Root))
+         then
+            add (likely_Root (Each), To => Roots);
+         end if;
+      end loop;
+
+      for Each of Chosen
+      loop
+         if not Visited.contains (Each)
+         then
+            Outer.append (Each);
+            visit (Each);
+         end if;
+      end loop;
+
+      for Each of Chosen
+      loop
+         bind (Each);
+      end loop;
+
+      add_Line ("%module " & library_Name & "_c");     -- As a class of the library may well have the name itself.
+      add_Line;
+      add_Line ("%{");
+
+      for Each of Outer
+      loop
+         add_Line ("#include " & included_Name (Each));
+      end loop;
+
+      add_Line ("%}");
+      add_Line;
+
+      add_library_Files;
+      add_Macros;
+
+      add_Line ("// SWIG does not follow an #include, so each header is named here, after those whose types it uses.");
+
+      if (for some Each of Ordered => is_Imported (Each))
+      then
+         add_Line ("// An %import gives the simple types and macros of a header, but does not bind it. Change it to an");
+         add_Line ("// %include to bind the header too.");
+      end if;
+
+      add_Line ("//");
+
+      for Each of Ordered
+      loop
+         add_Line ((if is_Imported (Each) then "%import  " else "%include ") & included_Name (Each));
+      end loop;
+
+      if (for some Each of Doubtful => not Ordered.contains (Each))
+      then
+         add_Line;
+         add_Line ("// These are included by the others only on some condition. Move any which are wanted to above.");
+         add_Line ("//");
+
+         for Each of Doubtful
+         loop
+            if not Ordered.contains (Each)
+            then
+               add_Line ("// %include " & included_Name (Each));
+            end if;
+         end loop;
+      end if;
+
+      return (Name    => to_unbounded_String (library_Name),
+              Text    => Text,
+              Options => to_unbounded_String (Options));
+   end to_Draft;
+
+
+end swig4ada_GUI.Draft;

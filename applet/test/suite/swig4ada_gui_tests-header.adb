@@ -1,0 +1,198 @@
+with
+     swig4ada_GUI.Header,
+
+     ada.Characters.latin_1,
+     ada.Strings.unbounded;
+
+
+package body swig4ada_GUI_Tests.Header
+is
+   use
+        Ahven,
+        swig4ada_GUI.Header,
+
+        ada.Characters.latin_1,
+        ada.Strings.unbounded;
+
+
+   function Image (Names : in Name_Set) return String
+   is
+      Result : unbounded_String;
+   begin
+      for Each of Names
+      loop
+         append (Result, Each & ' ');
+      end loop;
+
+      return to_String (Result);
+   end Image;
+
+
+
+   function Image (Includes : in Include_Vector) return String
+   --
+   -- Each is as <foo.h> or "foo.h", with a '?' when it is doubtful and a '+' when it is late.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each of Includes
+      loop
+         append (Result,   (if Each.is_Quoted then '"' & Each.Name & '"' else '<' & Each.Name & '>')
+                         & (if Each.is_Doubtful then "?" else "")
+                         & (if Each.is_Late     then "+" else "")
+                         & ' ');
+      end loop;
+
+      return to_String (Result);
+   end Image;
+
+
+
+   procedure check (Actual : in String;   Expected : in String)
+   is
+   begin
+      assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+   end check;
+
+
+
+   procedure Includes_Test
+   is
+   begin
+      check (Image (to_Header (  "#ifndef FOO_H"             & LF
+                               & "#define FOO_H"             & LF
+                               & "#include <stdio.h>"        & CR & LF
+                               & "  #  include ""a b.h"" // c" & LF
+                               & "/* #include ""not.h"" */"  & LF
+                               & "// #include ""not.h"""     & LF
+                               & "#include /* d */ ""c.h"""  & LF
+                               & "#include MACRO"            & LF
+                               & "#endif").Includes),
+             "<stdio.h> ""a b.h"" ""c.h"" ");
+   end Includes_Test;
+
+
+
+   procedure doubtful_Includes_Test
+   is
+   begin
+      check (Image (to_Header (  "#ifdef A"            & LF & "#include ""a.h""" & LF
+                               & "#else"               & LF & "#include ""b.h""" & LF
+                               & "#endif"              & LF & "#include ""c.h""" & LF
+                               & "#if A > 1"           & LF & "#include ""d.h""" & LF
+                               & "#elif A"             & LF & "#include ""e.h""" & LF
+                               & "#endif"              & LF
+                               & "#if !defined (A)"    & LF & "#include ""f.h""" & LF
+                               & "#else"               & LF & "#include ""g.h""" & LF
+                               & "#endif"              & LF
+                               & "#ifdef __cplusplus"  & LF & "#include ""h.h""" & LF
+                               & "#endif"              & LF).Includes),
+             """a.h""? ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""? ");
+   end doubtful_Includes_Test;
+
+
+
+   procedure late_Includes_Test
+   is
+   begin
+      check (Image (to_Header (  "#include ""a.h"""  & LF
+                               & "typedef int T;"    & LF
+                               & "#include ""b.h"""  & LF
+                               & "T f (void);"       & LF
+                               & "T g (void);"       & LF
+                               & "#include ""c.h""").Includes),
+             """a.h"" ""b.h"" ""c.h""+ ");
+   end late_Includes_Test;
+
+
+
+   procedure CPP_Test
+   is
+      procedure check (Text : in String;   is_CPP : in Boolean)
+      is
+      begin
+         assert (to_Header (Text).is_CPP = is_CPP,   "'" & Text & "' is C++ ? ... failed !");
+      end check;
+
+   begin
+      check ("class Foo;",                                                             True);
+      check ("namespace foo { int f (); }",                                            True);
+      check ("template <typename T> T f (T t);",                                       True);
+      check ("int f (std::string s);",                                                 True);
+      check ("#include <vector>",                                                      True);
+      check ("",                                                                       False);
+      check ("struct foo { int class; };",                                             False);
+      check ("#include <stdio.h>",                                                     False);
+      check ("/* class Foo */ int f (void);",                                          False);
+      check ("// class Foo \" & LF & " class Bar;",                                    False);
+      check ("const char *s = ""class Foo;"";",                                        False);
+      check ("#error don't include this, class Foo" & LF & "int f (void);",            False);
+      check ("#ifdef __cplusplus" & LF & "extern ""C"" { class Foo;" & LF & "#endif",  False);
+   end CPP_Test;
+
+
+
+   procedure Names_Test
+   is
+      the_Header : constant Item := to_Header (  "#if INT_MAX > 1"                           & LF
+                                               & "#define FOO_API"                           & LF
+                                               & "#define FOO_SIZE BUFSIZ"                   & LF
+                                               & "#endif"                                    & LF
+                                               & "FOO_API FILE *f (std::string s, ::std ::vector<int> v);");
+   begin
+      check (Image (the_Header.tested_Names),     "1 INT_MAX ");
+      check (Image (the_Header.empty_Macros),     "FOO_API ");
+      check (Image (the_Header.standard_Names),   "string vector ");
+
+      assert (the_Header.Names.contains ("FILE"),         "'FILE' is used ... failed !");
+      assert (the_Header.Names.contains ("BUFSIZ"),       "'BUFSIZ' is used ... failed !");
+      assert (not the_Header.Names.contains ("INT_MAX"),  "'INT_MAX' is not in the code ... failed !");
+   end Names_Test;
+
+
+
+   procedure Structures_Test
+   is
+      procedure check (Text : in String;   has_Structures : in Boolean)
+      is
+      begin
+         assert (to_Header (Text).has_Structures = has_Structures,   "'" & Text & "' has structures ? ... failed !");
+      end check;
+
+   begin
+      check ("struct Foo { int a; };",                        True);
+      check ("typedef union { int a; float b; } Foo;",        True);
+      check ("class API Foo : public Bar" & LF & "{" & LF,    True);
+      check ("struct Foo;",                                   False);
+      check ("typedef struct Foo *Foo_p; enum E { a, b };",   False);
+   end Structures_Test;
+
+
+
+   procedure bare_Test
+   is
+   begin
+      assert (    to_Header ("#include ""a.h""" & LF & "// None; here").is_Bare,   "nothing is declared ... failed !");
+      assert (not to_Header ("#include ""a.h""" & LF & "int f (void);").is_Bare,   "'f' is declared ... failed !");
+   end bare_Test;
+
+
+
+   overriding
+   procedure initialize (T : in out Test)
+   is
+   begin
+      T.set_Name ("Header Tests");
+
+      Framework.add_test_Routine (T, Includes_Test         'Access, "Includes Test");
+      Framework.add_test_Routine (T, doubtful_Includes_Test'Access, "doubtful Includes Test");
+      Framework.add_test_Routine (T, late_Includes_Test    'Access, "late Includes Test");
+      Framework.add_test_Routine (T, CPP_Test              'Access, "C++ Test");
+      Framework.add_test_Routine (T, Names_Test            'Access, "Names Test");
+      Framework.add_test_Routine (T, Structures_Test       'Access, "Structures Test");
+      Framework.add_test_Routine (T, bare_Test             'Access, "bare Test");
+   end initialize;
+
+
+end swig4ada_GUI_Tests.Header;

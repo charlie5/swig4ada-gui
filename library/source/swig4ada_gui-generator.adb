@@ -191,4 +191,29 @@ is
    end to_Arguments;
 
 
+
+   function to_Option (Argument : in String) return String
+   is
+      Result : unbounded_String;
+   begin
+      if         Argument /= ""
+        and then (for all Each of Argument => Each not in ' ' | '"' | ''' | '\')
+      then
+         return Argument;
+      end if;
+
+      for Each of Argument
+      loop
+         if Each in '"' | '\'
+         then
+            append (Result, '\');
+         end if;
+
+         append (Result, Each);
+      end loop;
+
+      return '"' & to_String (Result) & '"';
+   end to_Option;
+
+
 end swig4ada_GUI.Generator;

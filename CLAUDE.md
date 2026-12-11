@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A GUI to assist users to create and maintain swig4ada interface (`.i`) files.
 
-It is written in Ada 2022 with GtkAda (decided 2026-12-11). So far it is one window: an editor for the interface file, a button which runs `swig4ada` on it, and a pane for the messages.
+It is written in Ada 2022 with GtkAda (decided 2026-12-11). So far it is one window: an editor for the interface file, a button which runs `swig4ada` on it, a pane for the messages, and a button which drafts an interface file from the headers of a library.
 
 ## Build / run
 
@@ -32,8 +32,9 @@ The suite uses Ahven and covers the packages which do not use Gtk, so it needs n
 - `library/swig4ada_gui.gpr` is the GUI proper, with its sources in `library/source`.
 - `applet/launcher/launcher.gpr` is the executable, a thin main over the library.
 - `library/swig4ada_gui_shared.gpr` is abstract and holds the build modes and all compiler, binder and linker options; the other projects rename its packages. Change an option there, not in a project. Each mode keeps its objects in its own `build/<mode>`.
-- `swig4ada_GUI.main_Window` holds the window's widgets and the file being edited as state of its body, as the author's `realm_editor` does; the launcher opens it and runs the Gtk main loop. The other packages (`Generator`, the `swig4ada` process; `History`, the edits for undo and redo; `Message`, the `file:line` which a message begins with; `saved_Options`; `text_File`) do not use Gtk: keep it so.
+- `swig4ada_GUI.main_Window` holds the window's widgets and the file being edited as state of its body, as the author's `realm_editor` does; the launcher opens it and runs the Gtk main loop. The other packages (`Draft`, a first interface file from headers; `Generator`, the `swig4ada` process; `Header`, what a C or C++ header includes and uses; `History`, the edits for undo and redo; `Message`, the `file:line` which a message begins with; `saved_Options`; `text_File`) do not use Gtk: keep it so.
 - Undo is the GUI's own, as GTK 3 has none: the handlers of the text buffer's `insert-text` and `delete-range` add each edit to `the_History`, by character offset. Code which changes `the_Text` in a way the user is not to undo must set `Recording` to False meanwhile and then clear the history, or the offsets recorded before no longer fit the text.
+- `Draft` follows the includes of the chosen headers, as SWIG does not, and puts in those of the same library. It only looks the headers over (`Header`), so its rules are rules of thumb, each with its reason in a comment and a test. A header is given by `%import` only when it was not chosen and defines no structure: `swig4ada` writes the record of a structure with no members when its header is imported without a module, and any record which holds one by value is then of the wrong size. After changing a rule, try it on real libraries (zlib, expat, png, curl, json, leveldb, FLAC++, libxml2): generate, compile the wrapper file and compile the specs.
 - The options given to `swig4ada` are remembered for each interface file in `$XDG_CONFIG_HOME/swig4ada_gui/options` (else `~/.config/...`), a line of `<full name><tab><options>` each. They are written when a file is generated or left, and never into the interface file or its folder.
 - The run of `swig4ada` does not block the window: `Generator.start` spawns it, and a Gtk timeout (`on_Tick`) calls `Generator.gather` for its output until it ends. It is run in the folder of the interface file, so relative options, the binding written and the file names in messages are of that folder. Where the interface file is a link, that is the folder of the link: do not name the file by `ada.Directories.full_Name`, which follows links.
 - Every mode checks the style (`-gnaty...`, as warnings). The debug mode adds validity checks and `Initialize_Scalars` (`library/debug.pra`).
