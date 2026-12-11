@@ -1,6 +1,7 @@
 with
      swig4ada_GUI.Draft,
      swig4ada_GUI.Filenames,
+     swig4ada_GUI.Fix,
      swig4ada_GUI.Generator,
      swig4ada_GUI.History,
      swig4ada_GUI.Message,
@@ -19,9 +20,12 @@ with
      gtk.GEntry,
      gtk.Label,
      gtk.Main,
+     gtk.Menu,
+     gtk.Menu_Item,
      gtk.Message_Dialog,
      gtk.Paned,
      gtk.Scrolled_Window,
+     gtk.Separator_Menu_Item,
      gtk.Text_Buffer,
      gtk.Text_Iter,
      gtk.Text_Mark,
@@ -37,6 +41,7 @@ with
      glib.Unicode,
 
      pango.Enums,
+     pango.Layout,
 
      ada.Strings.fixed,
      ada.Strings.unbounded,
@@ -91,8 +96,22 @@ is
    module_Folder   : unbounded_String;    -- Where modules were last chosen, empty until they have been.
 
    the_Generator   : Generator.item;
-   run_Folder      : unbounded_String;    -- Where swig4ada was last run.
+   run_Folder      : unbounded_String;    -- Where swig4ada was last run,
+   run_Filename    : unbounded_String;    -- and on what,
+   run_Options     : unbounded_String;    -- and how.
    part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
+
+   the_Context     : Fix.Context;         -- For dealing with the messages of that run,
+   has_Context     : Boolean := False;    -- once a menu has been asked for on one of them.
+   menu_Offset     : Integer := -1;       -- Where in the messages the menu is asked for, or -1 when that is at their cursor.
+
+
+   type fix_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         the_Fix : Fix.Item;
+      end record;
+
+   type fix_Item is access all fix_Item_Record'Class;
 
 
 
@@ -244,6 +263,29 @@ is
 
       Scroll := glib.Main.Idle_Add (scroll_Messages'Access);     -- Left until idle, as Gtk has yet to lay the text out.
    end add_Message;
+
+
+
+   function message_At (Site : in gtk.Text_Iter.Gtk_Text_Iter) return String
+   --
+   -- The line of the messages.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Start   : Gtk_Text_Iter := Site;
+      the_End : Gtk_Text_Iter := Site;
+      Ignored : Boolean;
+   begin
+      Set_Line_Offset (Start, 0);
+
+      if not Ends_Line (the_End)
+      then
+         Forward_To_Line_End (the_End, Ignored);
+      end if;
+
+      return the_Messages.Get_Text (Start, the_End);
+   end message_At;
 
 
 
@@ -772,6 +814,89 @@ is
 
 
 
+   ----------
+   --- Fixing
+   --
+
+   function whole_Text (Buffer : in Gtk_Text_Buffer) return String
+   is
+      Start, the_End : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      Buffer.Get_Bounds (Start, the_End);
+      return Buffer.Get_Text (Start, the_End);
+   end whole_Text;
+
+
+
+   function Fixes_for (Message : in String) return Fix.Vector
+   --
+   -- There are none while the messages are yet to come, nor for those about a file which is no
+   -- longer the one being edited.
+   --
+   is
+   begin
+      if        the_Generator.is_Running
+        or else the_Filename  = ""
+        or else the_Filename /= run_Filename
+      then
+         return [];
+      end if;
+
+      if not has_Context
+      then
+         the_Context := Fix.to_Context (Filename => to_String (run_Filename),
+                                        Options  => to_String (run_Options),
+                                        Messages => whole_Text (the_Messages));
+         has_Context := True;
+      end if;
+
+      return Fix.Fixes_for (Message, Within => the_Context,
+                                     Text   => whole_Text (the_Text));
+   end Fixes_for;
+
+
+
+   procedure apply (the_Fix : in Fix.Item)
+   --
+   -- Puts the cursor at the first line which is added.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Site   : Gtk_Text_Iter;
+      Offset : glib.Gint := 0;
+   begin
+      the_Text.begin_User_Action;     -- So that all of it is undone at once.
+
+      for Each of the_Fix.Pieces
+      loop
+         declare
+            Added : constant String := to_UTF_8 (to_String (Each.Text));
+         begin
+            the_Text.Get_Iter_At_Line (Site, glib.Gint (Each.Line) - 1);     -- The end, when there are fewer lines.
+            Offset := Get_Offset (Site);
+            the_Text.Insert (Site, Added);
+
+            if Added (Added'First) = ada.Characters.latin_1.LF
+            then
+               Offset := Offset + 1;
+            end if;
+         end;
+      end loop;
+
+      the_Text.end_User_Action;
+
+      the_Text.Get_Iter_At_Offset (Site, Offset);
+      the_Text.Place_Cursor       (Site);
+
+      reveal_Cursor;
+      show_Status ("Added to the interface file. Generate again to see what it does.");
+   end apply;
+
+
+
    -----------
    --- Undoing
    --
@@ -865,7 +990,10 @@ is
       end if;
 
       if the_Generator.exit_Status = 0
-      then   show_Status ("The binding has been generated.");
+      then   show_Status (  "The binding has been generated."
+                          & (if ada.Strings.fixed.Index (whole_Text (the_Messages), ": Warning ") = 0
+                             then   ""
+                             else   " Right click a warning for what may be done about it."));
       else   show_Status ("swig4ada failed, with exit status" & the_Generator.exit_Status'Image & ".");
       end if;
 
@@ -892,8 +1020,11 @@ is
          return;
       end if;
 
-      part_Line  := null_unbounded_String;
-      run_Folder := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));
+      part_Line    := null_unbounded_String;
+      run_Folder   := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));
+      run_Filename := the_Filename;
+      run_Options  := to_unbounded_String (options_Entry.Get_Text);
+      has_Context  := False;
 
       the_Messages.Set_Text ("");
       remember_Options;
@@ -1117,17 +1248,13 @@ is
    is
       pragma Unreferenced (Self);
 
-      use
-           gtk.Enums,
-           gtk.Text_Iter;
+      use gtk.Enums;
 
       use type glib.Guint;
 
       X, Y    :         glib.Gint;
-      Start   : aliased Gtk_Text_Iter;
-      the_End :         Gtk_Text_Iter;
+      Site    : aliased gtk.Text_Iter.Gtk_Text_Iter;
       on_Text :         Boolean;
-      Ignored :         Boolean;
    begin
       if        Event.Button /= 1
         or else the_Messages.Get_Has_Selection     -- The user is selecting text, not clicking.
@@ -1137,16 +1264,12 @@ is
 
       messages_View.Window_To_Buffer_Coords (Text_Window_Text, glib.Gint (Event.X),
                                                                glib.Gint (Event.Y), X, Y);
-      on_Text := messages_View.Get_Iter_At_Location (Start'Access, X, Y);
+      on_Text := messages_View.Get_Iter_At_Location (Site'Access, X, Y);
 
       if on_Text
       then
-         Set_Line_Offset (Start, 0);
-         the_End := Start;
-         Forward_Line (the_End, Ignored);
-
          declare
-            the_Place : constant Message.Place := Message.Place_of (the_Messages.Get_Text (Start, the_End));
+            the_Place : constant Message.Place := Message.Place_of (message_At (Site));
          begin
             if the_Place.Length > 0
             then
@@ -1157,6 +1280,116 @@ is
 
       return False;     -- So that Gtk handles the click too.
    end on_message_Click;
+
+
+
+   function on_message_Press (Self  : access Gtk_Widget_Record'Class;
+                              Event : in     gdk.Event.Gdk_Event_Button) return Boolean
+   --
+   -- Notes which message a menu is asked for on, as Gtk does not tell 'on_message_Menu'.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gtk.Enums;
+
+      use type glib.Guint;
+
+      X, Y    :         glib.Gint;
+      Site    : aliased gtk.Text_Iter.Gtk_Text_Iter;
+      Ignored :         Boolean;
+   begin
+      menu_Offset := -1;
+
+      if Event.Button = 3
+      then
+         messages_View.Window_To_Buffer_Coords (Text_Window_Text, glib.Gint (Event.X),
+                                                                  glib.Gint (Event.Y), X, Y);
+
+         Ignored     := messages_View.Get_Iter_At_Location (Site'Access, X, Y);
+         menu_Offset := Integer (gtk.Text_Iter.Get_Offset (Site));
+      end if;
+
+      return False;     -- So that Gtk shows the menu.
+   end on_message_Press;
+
+
+
+   procedure on_Fix (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+   begin
+      apply (fix_Item_Record (Self.all).the_Fix);
+
+   exception
+      when E : others =>
+         show_Error ("Unable to add to the interface file." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_Fix;
+
+
+
+   procedure on_message_Menu (Self  : access Gtk_Text_View_Record'Class;
+                              Popup : not null access Gtk_Widget_Record'Class)
+   --
+   -- Puts what may be done about the message ahead of what Gtk has in the menu, such as 'Copy'.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use
+           gtk.Menu,
+           gtk.Menu_Item,
+           gtk.Separator_Menu_Item;
+
+      Menu : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
+      Site : gtk.Text_Iter.Gtk_Text_Iter;
+
+
+      procedure add_Fixes (Message : in String)
+      is
+         the_Fixes     : constant Fix.Vector          := Fixes_for (Message);
+         the_Separator : constant Gtk_Separator_Menu_Item := Gtk_Separator_Menu_Item_New;
+      begin
+         if the_Fixes.is_Empty
+         then
+            return;
+         end if;
+
+         Menu.Prepend (the_Separator);
+
+         for Each of reverse the_Fixes
+         loop
+            declare
+               the_Item  : constant fix_Item := new fix_Item_Record;
+               the_Label : Gtk_Label;
+            begin
+               Initialize_With_Label (the_Item, to_UTF_8 (to_String (Each.Label)));
+
+               the_Label := Gtk_Label (the_Item.Get_Child);
+               the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);     -- A declaration may be of any length.
+               the_Label.Set_Max_Width_Chars (100);
+
+               the_Item.the_Fix := Each;
+               the_Item.On_Activate (on_Fix'Access);
+               Menu.Prepend (the_Item);
+            end;
+         end loop;
+
+         Menu.Show_All;
+      end add_Fixes;
+
+   begin
+      if menu_Offset >= 0
+      then   the_Messages.Get_Iter_At_Offset (Site, glib.Gint (menu_Offset));
+      else   the_Messages.Get_Iter_At_Mark   (Site, the_Messages.Get_Insert);     -- The menu was asked for by a key.
+      end if;
+
+      menu_Offset := -1;
+      add_Fixes (message_At (Site));
+
+   exception
+      when E : others =>
+         show_Status ("Unable to tell what may be done about the message: " & ada.Exceptions.exception_Message (E));
+   end on_message_Menu;
 
 
 
@@ -1315,6 +1548,8 @@ is
       messages_View.Set_Cursor_Visible (False);
       messages_View.Set_Wrap_Mode      (Wrap_Word_Char);
       messages_View.On_Button_Release_Event (on_message_Click'Access);
+      messages_View.On_Button_Press_Event   (on_message_Press'Access);
+      messages_View.On_Populate_Popup       (on_message_Menu'Access);
       the_Messages := messages_View.Get_Buffer;
 
       place_Tag := the_Messages.Create_Tag;

@@ -32,6 +32,7 @@ is
          Names           : Name_Set;             -- The identifiers of the code,
          tested_Names    : Name_Set;             -- and those of the conditions, such as that of an '#if'.
          standard_Names  : Name_Set;             -- 'string' where the code has 'std::string'.
+         Macros          : Name_Set;
          empty_Macros    : Name_Set;             -- Those which are defined as nothing.
 
          is_CPP          : Boolean := False;     -- A C header may have parts for C++ alone, which do not count.
@@ -42,9 +43,23 @@ is
    function to_Header (Text : in String) return Item;
 
 
+   ---------
+   --- Pieces
+   --
+
    function without_Comments (Text : in String) return String;
    --
    -- Each comment becomes a space, and a line which ends in a backslash is joined to the next.
+   -- The line ends which are lost so are put at the next one, so lines mostly keep their numbers.
+
+   function is_Word     (Self : in Character) return Boolean;
+   --
+   -- True when the character may be in an identifier or a number.
+
+   function literal_End (Text : in String;   From : in Positive) return Positive;
+   --
+   -- The closing quote of the literal whose opening quote is at 'From'. A literal which is
+   -- not closed, such as the apostrophe of an '#error', ends with its line.
 
 
 end swig4ada_GUI.Header;

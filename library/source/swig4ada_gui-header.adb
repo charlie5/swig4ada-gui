@@ -18,9 +18,6 @@ is
 
 
    function is_Word (Self : in Character) return Boolean
-   --
-   -- True when the character may be in an identifier or a number.
-   --
    is
    begin
       return        ada.Characters.handling.is_Alphanumeric (Self)
@@ -30,10 +27,6 @@ is
 
 
    function literal_End (Text : in String;   From : in Positive) return Positive
-   --
-   -- The closing quote of the literal whose opening quote is at 'From'. A literal which is
-   -- not closed, such as the apostrophe of an '#error', ends with its line.
-   --
    is
       Quote : constant Character := Text (From);
       Each  :          Positive  := From + 1;
@@ -67,6 +60,8 @@ is
       First  : Positive := Text'First;     -- The first character not yet dealt with by 'Result'.
       Cursor : Positive := Text'First;
 
+      lost_Lines : Natural := 0;           -- The line ends which have been dropped since the last which was not.
+
 
       function is_At (Pattern : in String) return Boolean
       is
@@ -83,6 +78,7 @@ is
       is
       begin
          append (Result, Text (First .. Cursor - 1) & ' ');
+         lost_Lines := lost_Lines + Count (Text (Cursor .. Last), [1 => LF]);
 
          Cursor := Last + 1;
          First  := Cursor;
@@ -127,6 +123,15 @@ is
          elsif is_At ('\' & CR & LF)
          then
             drop (Cursor + 2);
+
+         elsif         Text (Cursor) = LF
+              and then lost_Lines    > 0
+         then
+            append (Result, Text (First .. Cursor) & String' (1 .. lost_Lines => LF));
+
+            lost_Lines := 0;
+            Cursor     := Cursor + 1;
+            First      := Cursor;
 
          elsif         Text (Cursor) = '"'
                or else (        Text (Cursor) = '''
@@ -236,6 +241,19 @@ is
 
             elsif Directive = "define"
             then
+               for Each in Rest'Range
+               loop
+                  if not is_Word (Rest (Each))
+                  then
+                     Result.Macros.include (Rest (Rest'First .. Each - 1));
+                     exit;
+
+                  elsif Each = Rest'Last
+                  then
+                     Result.Macros.include (Rest);
+                  end if;
+               end loop;
+
                if         Rest /= ""
                  and then (for all Each of Rest => is_Word (Each))
                then

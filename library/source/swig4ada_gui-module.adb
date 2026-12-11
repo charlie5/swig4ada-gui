@@ -80,10 +80,6 @@ is
 
 
    function Name_in (Line : in String;   Directive : in String) return String
-   --
-   -- The name of the file which the line includes, or the like, or "" when the line is not of
-   -- the Directive. The name may be within "", within <> or bare.
-   --
    is
       Trimmed : constant String := trim (Line, Blanks, Blanks);
    begin
@@ -167,7 +163,7 @@ is
       end found_File;
 
 
-      procedure read (Filename : in String)
+      procedure read (Filename : in String;   is_Imported : in Boolean)
       --
       -- The file is an interface file, be it that of the module or one which that includes.
       --
@@ -191,7 +187,7 @@ is
                if not Visited.contains (Found)
                then
                   Visited.append (Found);
-                  read (Found);     -- A module which this one imports binds its headers too.
+                  read (Found, is_Imported => is_Imported or is_Import);     -- A module which this one imports binds its headers too.
                end if;
 
             elsif is_Import
@@ -200,6 +196,11 @@ is
 
             else
                add (Found, To => Result.Bound);
+
+               if is_Imported
+               then
+                  add (Found, To => Result.Imported);
+               end if;
 
                Result.is_CPP :=        Result.is_CPP
                                or else Header.to_Header (text_File.load (Found)).is_CPP;
@@ -239,7 +240,7 @@ is
       read_Options (Options, Folder => ada.Directories.containing_Directory (the_Name),
                              Module => Result);
       Visited.append (the_Name);
-      read (the_Name);
+      read (the_Name, is_Imported => False);
 
       return Result;
    end to_Module;

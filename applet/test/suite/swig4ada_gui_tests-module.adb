@@ -106,7 +106,8 @@ is
       the_Module := to_Module (full ("top.i"), Options => "");
 
       assert (the_Module.Name = "top",   "the name is '" & to_String (the_Module.Name) & "' ... failed !");
-      check  (the_Module.Bound,   "~/base.h|~/top.h|");
+      check  (the_Module.Bound,      "~/base.h|~/top.h|");
+      check  (the_Module.Imported,   "~/base.h|");
    end imported_Modules_Test;
 
 

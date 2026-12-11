@@ -1,0 +1,82 @@
+with
+     swig4ada_GUI.Declaration,
+     swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
+
+     ada.Containers.indefinite_ordered_Maps,
+     ada.Containers.Vectors,
+     ada.Strings.unbounded;
+
+
+package swig4ada_GUI.Fix
+--
+-- Finds what may be added to an interface file to deal with a message of swig4ada, when the
+-- message is that something could not be bound.
+--
+-- A type which is not known is often declared in a header after it is used, or in one which
+-- the interface does not include. To declare it ahead of the headers lets what uses it be bound.
+--
+is
+   type Piece is
+      record
+         Text : ada.Strings.unbounded.unbounded_String;     -- What is to be put into the interface file,
+         Line : Positive;                                   -- and the line which it goes before, or one past the last.
+      end record;
+
+   package Piece_Vectors is new ada.Containers.Vectors (Positive, Piece);
+   subtype Piece_Vector  is     Piece_Vectors.Vector;
+
+
+   type Item is
+      record
+         Label  : ada.Strings.unbounded.unbounded_String;     -- What the fix does, on one line.
+         Pieces : Piece_Vector;                               -- The last place first, so that none moves the place of the next.
+      end record;
+
+   package Vectors is new ada.Containers.Vectors (Positive, Item);
+   subtype Vector  is     Vectors.Vector;
+
+
+   type Context is private;
+   --
+   -- What must be known of a run of swig4ada, to deal with any of its messages.
+
+
+   function to_Context (Filename : in String;   Options  : in String;
+                                                Messages : in String) return Context;
+   --
+   -- The interface file and the Options are those of the run, and the Messages all that it gave.
+   --
+   -- Raises the exceptions of ada.IO_Exceptions, when the interface file can not be read.
+
+   function Fixes_for  (Message  : in String;   Within   : in Context;
+                                                Text     : in String) return Vector;
+   --
+   -- The Text is that of the interface file as it is now. A fix which it already has is left out.
+
+
+
+private
+
+   package Index_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+   package Name_Maps  is new ada.Containers.indefinite_ordered_Maps (String, String);
+
+
+   type Context is
+      record
+         Folder        : ada.Strings.unbounded.unbounded_String;     -- That which swig4ada ran in.
+         Folders       : Filenames.Vector;
+         is_CPP        : Boolean := False;
+
+         Types         : Declaration.Vector;     -- Those of the headers, and of all which they include.
+         full_Names    : Index_Maps.Map;         -- Where each is in Types,
+         short_Names   : Index_Maps.Map;         -- and by its name without some or all of its namespaces.
+         unsure_Types  : Header.Name_Set;        -- Those of which the headers have typedefs which differ.
+         module_Types  : Header.Name_Set;        -- Those which an imported module has.
+         Macros        : Header.Name_Set;        -- Of the same headers.
+
+         unknown_Types : Filenames.Vector;       -- The names which the messages are about.
+         library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
+      end record;
+
+end swig4ada_GUI.Fix;

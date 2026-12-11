@@ -179,6 +179,32 @@ is
 
 
 
+   procedure Macros_Test
+   is
+      the_Header : constant Item := to_Header (  "#define ONE"         & LF
+                                               & "#define TWO 2"       & LF
+                                               & "#define THREE(a) a"  & LF
+                                               & "int four;");
+   begin
+      check (Image (the_Header.Macros),         "ONE THREE TWO ");
+      check (Image (the_Header.empty_Macros),   "ONE ");
+   end Macros_Test;
+
+
+
+   procedure Comments_Test
+   --
+   -- The lines of what is left keep their numbers.
+   --
+   is
+   begin
+      check (without_Comments ("a /* b" & LF & "c */ d" & LF & "e"),       "a   d" & LF & LF & "e");
+      check (without_Comments ("a // b" & LF & "c"),                       "a  " & LF & "c");
+      check (without_Comments ("#define a \" & LF & "   b" & LF & "c"),    "#define a     b" & LF & LF & "c");
+   end Comments_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -192,6 +218,8 @@ is
       Framework.add_test_Routine (T, Names_Test            'Access, "Names Test");
       Framework.add_test_Routine (T, Structures_Test       'Access, "Structures Test");
       Framework.add_test_Routine (T, bare_Test             'Access, "bare Test");
+      Framework.add_test_Routine (T, Macros_Test           'Access, "Macros Test");
+      Framework.add_test_Routine (T, Comments_Test         'Access, "Comments Test");
    end initialize;
 
 
