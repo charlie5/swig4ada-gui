@@ -3,11 +3,10 @@ with
      swig4ada_GUI.Header,
      swig4ada_GUI.text_File,
 
-     GNAT.OS_Lib,
-
      ada.Characters.latin_1,
      ada.Containers.indefinite_ordered_Maps,
      ada.Directories,
+     ada.Strings.equal_case_insensitive,
      ada.Strings.fixed,
      ada.Strings.maps;
 
@@ -15,38 +14,10 @@ with
 package body swig4ada_GUI.Draft
 is
    use
+        swig4ada_GUI.Filenames,
+
         ada.Characters.latin_1,
         ada.Strings.unbounded;
-
-
-   function to_absolute (Filename : in String;   Folder : in String := "") return String
-   is
-   begin
-      return GNAT.OS_Lib.normalize_Pathname (Filename, Folder, resolve_Links => False);
-   end to_absolute;
-
-
-
-   system_Folders : constant Filename_Vector := ["/usr/include", "/usr/local/include"];
-
-
-
-   function is_Within (Filename : in String;   Folder : in String) return Boolean
-   is
-   begin
-      return         Filename'Length > Folder'Length + 1
-            and then Filename (Filename'First .. Filename'First + Folder'Length) = Folder & '/';
-   end is_Within;
-
-
-
-   function is_Readable (Filename : in String) return Boolean
-   is
-   begin
-      return         GNAT.OS_Lib.is_regular_File         (Filename)
-            and then GNAT.OS_Lib.is_read_accessible_File (Filename);
-   end is_Readable;
-
 
 
    function shown_Root (Filename : in String;   the_Header : in Header.item) return String
@@ -129,6 +100,10 @@ is
          then
             append (Result, Each);
 
+         elsif Each = '+'
+         then
+            append (Result, 'p');     -- So 'foo++' is told from 'foo'.
+
          elsif         Length  (Result) > 0
               and then Element (Result, Length (Result)) /= '_'
          then
@@ -152,32 +127,23 @@ is
 
 
 
-   procedure add (Name : in String;   To : in out Filename_Vector)
-   is
-   begin
-      if not To.contains (Name)
-      then
-         To.append (Name);
-      end if;
-   end add;
-
-
-
-   function to_Draft (Headers : in Filename_Vector) return Item
+   function to_Draft (Headers : in Filenames.Vector;
+                      Modules : in Module.Vector := []) return Item
    is
       package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.item, "=" => Header."=");
 
-      package Sorting     is new Filename_Vectors.generic_Sorting;
+      package Sorting     is new Filenames.Vectors.generic_Sorting;
 
       the_Headers : Header_Maps.Map;     -- Those of the library which have been read, by their absolute names.
 
-      Chosen      : Filename_Vector;
-      Roots       : Filename_Vector;     -- Of the chosen.
+      All_Chosen  : Filenames.Vector;
+      Chosen      : Filenames.Vector;     -- Less any which the modules bind.
+      Roots       : Filenames.Vector;     -- Of the chosen.
 
-      Outer       : Filename_Vector;     -- The chosen ones which no other includes, before them.
-      Ordered     : Filename_Vector;     -- All, each after those whose types it uses.
-      Bound       : Filename_Vector;     -- Those which the binding is to be of.
-      Doubtful    : Filename_Vector;     -- Those which are included only on some condition.
+      Outer       : Filenames.Vector;     -- The chosen ones which no other includes, before them.
+      Ordered     : Filenames.Vector;     -- All, each after those whose types it uses.
+      Bound       : Filenames.Vector;     -- Those which the binding is to be of.
+      Doubtful    : Filenames.Vector;     -- Those which are included only on some condition.
 
 
       function Root_of (Filename : in String) return String
@@ -249,10 +215,17 @@ is
 
          function is_of_Library (Filename : in String) return Boolean
          --
-         -- The folders of the system have the headers of many libraries.
+         -- One in a folder of the system may well be of another library, unless it is quoted.
          --
          is
          begin
+            if (for some Each of Modules =>        Each.Bound.contains (Filename)
+                                           or else (         Each.Known.contains (Filename)
+                                                    and then not Chosen.contains (Filename)))
+            then
+               return False;     -- It is known by the import of the module.
+            end if;
+
             return        Chosen.contains (Filename)
                   or else (         is_Readable (Filename)
                            and then (        the_Include.is_Quoted
@@ -262,7 +235,7 @@ is
          end is_of_Library;
 
 
-         Beside : constant String := to_absolute (Name, Folder => ada.Directories.containing_Directory (Includer));
+         Beside : constant String := absolute (Name, Folder => ada.Directories.containing_Directory (Includer));
       begin
          if is_of_Library (Beside)
          then
@@ -272,7 +245,7 @@ is
          for Each of Roots
          loop
             declare
-               Below : constant String := to_absolute (Name, Folder => Each);
+               Below : constant String := absolute (Name, Folder => Each);
             begin
                if is_of_Library (Below)
                then
@@ -295,7 +268,7 @@ is
       end load;
 
 
-      Visited : Filename_Vector;
+      Visited : Filenames.Vector;
 
 
       procedure visit (Filename : in String)
@@ -394,14 +367,30 @@ is
 
 
       function library_Name return String
+      --
+      -- That of the folder which has the headers when there are several, or there is one but to
+      -- gather the others, such as <foo/all.h>.
+      --
       is
-         First : constant String := Chosen.first_Element;
+         use ada.Directories;
+
+         First     : constant String  := Chosen.first_Element;
+         is_Folder : constant Boolean :=          Subfolder (First) /= ""
+                                         and then (        Natural (Chosen.Length) > 1
+                                                   or else the_Headers (First).is_Bare)
+                                         and then (for all Each of Chosen => Subfolder (Each) = Subfolder (First));
+
+         Name      : constant String  := to_Identifier (if is_Folder then Subfolder (First) else base_Name (First));
+
+
+         function is_Taken (Module : in swig4ada_GUI.Module.item) return Boolean
+         is (        ada.Strings.equal_case_insensitive (base_Name (to_String (Module.Filename)), Name)
+             or else ada.Strings.equal_case_insensitive (to_String (Module.Name), Name & "_c"));
+
       begin
-         if         Natural (Chosen.Length) > 1
-           and then Subfolder (First) /= ""
-           and then (for all Each of Chosen => Subfolder (Each) = Subfolder (First))
-         then   return to_Identifier (Subfolder (First));
-         else   return to_Identifier (ada.Directories.base_Name (First));
+         if (for some Each of Modules => is_Taken (Each))
+         then   return Name & "_2";
+         else   return Name;
          end if;
       end library_Name;
 
@@ -533,24 +522,58 @@ is
       end add_Macros;
 
 
+      function Image (Options : in Filenames.Vector) return String
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Options
+         loop
+            append (Result, Generator.to_Option (Each) & ' ');
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+
       function Options return String
       is
-         used_Roots : Filename_Vector;
-         Result     : unbounded_String;
+         the_Folders : Filenames.Vector;
+         Given       : Filenames.Vector;
+         Result      : unbounded_String;
       begin
-         if is_CPP
+         if        is_CPP
+           or else (for some Each of Modules => Each.is_CPP)
          then
             append (Result, "-c++ ");
          end if;
 
          for Each of Ordered
          loop
-            add (Root_of (Each), To => used_Roots);
+            add (Root_of (Each), To => the_Folders);
          end loop;
 
-         for Each of used_Roots
+         for Each of Modules
+         loop
+            add (ada.Directories.containing_Directory (to_String (Each.Filename)), To => the_Folders);
+
+            for Folder of Each.Folders
+            loop
+               add (Folder, To => the_Folders);
+            end loop;
+         end loop;
+
+         for Each of the_Folders
          loop
             append (Result, Generator.to_Option ("-I" & Each) & ' ');
+         end loop;
+
+         for Each of Modules     -- A module must be read here as it is when its own binding is generated.
+         loop
+            if not Given.contains (Image (Each.Options))
+            then
+               Given.append (Image (Each.Options));
+               append (Result, Image (Each.Options));
+            end if;
          end loop;
 
          return ada.Strings.fixed.trim (to_String (Result), ada.Strings.Right);
@@ -559,12 +582,25 @@ is
    begin
       for Each of Headers
       loop
-         add (to_absolute (Each), To => Chosen);
+         add (absolute (Each), To => All_Chosen);
       end loop;
 
-      Sorting.sort (Chosen);     -- So the draft is the same, in whatever order they were chosen.
+      Sorting.sort (All_Chosen);     -- So the draft is the same, in whatever order they were chosen.
 
-      for Each of Chosen
+      for Each of All_Chosen
+      loop
+         if not (for some Module of Modules => Module.Bound.contains (Each))
+         then
+            Chosen.append (Each);
+         end if;
+      end loop;
+
+      if Chosen.is_Empty
+      then
+         raise nothing_to_Bind with "The imported modules already bind every header which was chosen.";
+      end if;
+
+      for Each of All_Chosen
       loop
          load (Each);
 
@@ -578,7 +614,7 @@ is
          end;
       end loop;
 
-      for Each of Chosen
+      for Each of All_Chosen
       loop
          if not (for some Root of Roots => is_Within (Each, Folder => Root))
          then
@@ -586,9 +622,13 @@ is
          end if;
       end loop;
 
-      for Each of Chosen
+      for Each of All_Chosen
       loop
-         if not Visited.contains (Each)
+         if not Chosen.contains (Each)
+         then
+            Outer.append (Each);     -- As others may need it, though it is not to be bound here.
+
+         elsif not Visited.contains (Each)
          then
             Outer.append (Each);
             visit (Each);
@@ -611,6 +651,16 @@ is
 
       add_Line ("%}");
       add_Line;
+
+      for Each of Modules     -- Before the library files, or the classes of a module which use these lose their layout.
+      loop
+         add_Line ("%import " & '"' & ada.Directories.simple_Name (to_String (Each.Filename)) & '"');
+      end loop;
+
+      if not Modules.is_Empty
+      then
+         add_Line;
+      end if;
 
       add_library_Files;
       add_Macros;

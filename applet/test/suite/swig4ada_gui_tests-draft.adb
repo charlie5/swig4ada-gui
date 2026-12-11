@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Draft,
+     swig4ada_GUI.Module,
      swig4ada_GUI.text_File,
 
      ada.Characters.latin_1,
@@ -217,12 +218,90 @@ is
       end check_Name;
 
    begin
-      check_Name ("my-lib++.h",   "my_lib");
+      check_Name ("my-lib.h",     "my_lib");
+      check_Name ("foo++.h",      "foopp");
       check_Name ("_foo__bar.h",  "foo_bar");
       check_Name ("3d.h",         "lib_3d");
       check_Name ("café.h",       "caf");
-      check_Name ("++.h",         "library");
+      check_Name ("--.h",         "library");
+      check_Name ("foo/all.h",    "all");
+
+      make  ("foo/some.h", "#include ""all.h""");     -- A header but to gather others has the name of its folder.
+      make  ("bar.h",      "#include ""foo/some.h""");
+      check (to_String (to_Draft ([full ("foo/some.h"), full ("bar.h")]).Name), "bar");
    end Names_Test;
+
+
+
+   function module_From (Name : in String;   Options : in String := "") return swig4ada_GUI.Module.item
+   is (swig4ada_GUI.Module.to_Module (full (Name), Options));
+
+
+
+   procedure imported_Module_Test
+   --
+   -- What the module binds is not bound again, and the options have what it must be read with.
+   --
+   is
+      the_Draft : Item;
+   begin
+      make ("low/base.h",   "struct S { int a; };");
+      make ("low/base.i",   "%module base_c" & LF & "%include ""base.h""");
+      make ("top/top.h",    "#include ""../low/base.h""" & LF & "#include ""more.h""" & LF & "std::string f (struct S s);");
+      make ("top/more.h",   "struct M { int b; };");
+
+      the_Draft := to_Draft (Headers => [full ("top/top.h")],
+                             Modules => [module_From ("low/base.i", "-DX=""a b"" -I../inc")]);
+
+      check (Lines (the_Draft),                 "%module top_c|%{|#include ""top.h""|%}|%import ""base.i""|%include <std_string.i>|"
+                                              & "%include ""more.h""|%include ""top.h""|");
+      check (to_String (the_Draft.Options),     "-c++ -I" & full ("top") & " -I" & full ("low") & " -I" & full ("inc")
+                                              & " ""-DX=a b""");
+   end imported_Module_Test;
+
+
+
+   procedure chosen_and_imported_Test
+   --
+   -- A chosen header which a module binds is but for the others to be compiled with.
+   --
+   is
+      the_Draft : Item;
+   begin
+      make ("foo.h",       "struct S;");
+      make ("foo.i",       "%module foo_c" & LF & "%include ""foo.h""");
+      make ("foo_more.h",  "struct S *f (void);");
+
+      the_Draft := to_Draft (Headers => [full ("foo.h"), full ("foo_more.h")],
+                             Modules => [module_From ("foo.i")]);
+
+      check (Lines (the_Draft),   "%module foo_more_c|%{|#include ""foo.h""|#include ""foo_more.h""|%}|%import ""foo.i""|%include ""foo_more.h""|");
+
+      the_Draft := to_Draft (Headers => [full ("foo.h")],
+                             Modules => [module_From ("foo.i")]);
+      fail ("nothing was to be bound, but '" & to_String (the_Draft.Text) & "' was given ... failed !");
+
+   exception
+      when nothing_to_Bind =>
+         null;
+   end chosen_and_imported_Test;
+
+
+
+   procedure taken_Name_Test
+   --
+   -- A module can not import another of its own name.
+   --
+   is
+   begin
+      make ("low/Foo.h",   "int f (void);");
+      make ("low/Foo.i",   "%include ""Foo.h""");
+      make ("low/bar.i",   "%module FOO_c" & LF & "%include ""Foo.h""");
+      make ("foo.h",       "int g (void);");
+
+      check (to_String (to_Draft ([full ("foo.h")], [module_From ("low/Foo.i")]).Name),   "foo_2");
+      check (to_String (to_Draft ([full ("foo.h")], [module_From ("low/bar.i")]).Name),   "foo_2");
+   end taken_Name_Test;
 
 
 
@@ -266,15 +345,18 @@ is
    begin
       T.set_Name ("Draft Tests");
 
-      Framework.add_test_Routine (T, one_Header_Test      'Access, "one Header Test");
-      Framework.add_test_Routine (T, Order_Test           'Access, "Order Test");
-      Framework.add_test_Routine (T, mutual_Includes_Test 'Access, "mutual Includes Test");
-      Framework.add_test_Routine (T, gathered_Headers_Test'Access, "gathered Headers Test");
-      Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
-      Framework.add_test_Routine (T, library_Files_Test   'Access, "library Files Test");
-      Framework.add_test_Routine (T, Macros_Test          'Access, "Macros Test");
-      Framework.add_test_Routine (T, Names_Test           'Access, "Names Test");
-      Framework.add_test_Routine (T, missing_Header_Test  'Access, "missing Header Test");
+      Framework.add_test_Routine (T, one_Header_Test         'Access, "one Header Test");
+      Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
+      Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
+      Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
+      Framework.add_test_Routine (T, Folders_Test            'Access, "Folders Test");
+      Framework.add_test_Routine (T, library_Files_Test      'Access, "library Files Test");
+      Framework.add_test_Routine (T, Macros_Test             'Access, "Macros Test");
+      Framework.add_test_Routine (T, Names_Test              'Access, "Names Test");
+      Framework.add_test_Routine (T, imported_Module_Test    'Access, "imported Module Test");
+      Framework.add_test_Routine (T, chosen_and_imported_Test'Access, "chosen and imported Test");
+      Framework.add_test_Routine (T, taken_Name_Test         'Access, "taken Name Test");
+      Framework.add_test_Routine (T, missing_Header_Test     'Access, "missing Header Test");
    end initialize;
 
 

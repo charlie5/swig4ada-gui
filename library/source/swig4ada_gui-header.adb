@@ -62,9 +62,6 @@ is
 
 
    function without_Comments (Text : in String) return String
-   --
-   -- Each comment becomes a space, and a line which ends in a backslash is joined to the next.
-   --
    is
       Result : unbounded_String;
       First  : Positive := Text'First;     -- The first character not yet dealt with by 'Result'.

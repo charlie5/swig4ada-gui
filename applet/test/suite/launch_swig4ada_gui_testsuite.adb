@@ -4,6 +4,7 @@ with
      swig4ada_GUI_Tests.Header,
      swig4ada_GUI_Tests.History,
      swig4ada_GUI_Tests.Message,
+     swig4ada_GUI_Tests.Module,
      swig4ada_GUI_Tests.saved_Options,
 
      ahven.Framework,
@@ -23,6 +24,7 @@ begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Header       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.History      .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Message      .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Module       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.saved_Options.Test);
 
    ahven.text_Runner.run           (the_Suite);

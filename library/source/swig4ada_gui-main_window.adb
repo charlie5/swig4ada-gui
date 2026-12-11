@@ -1,8 +1,10 @@
 with
      swig4ada_GUI.Draft,
+     swig4ada_GUI.Filenames,
      swig4ada_GUI.Generator,
      swig4ada_GUI.History,
      swig4ada_GUI.Message,
+     swig4ada_GUI.Module,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
 
@@ -35,7 +37,6 @@ with
      glib.Unicode,
 
      pango.Enums,
-     GNAT.OS_Lib,
 
      ada.Strings.fixed,
      ada.Strings.unbounded,
@@ -62,6 +63,7 @@ is
 
 
    the_Window      : Gtk_Window;
+   front_Window    : Gtk_Window;          -- The one which a dialog is to be over: that above, or a dialog itself.
    undo_Button     : Gtk_Button;
    redo_Button     : Gtk_Button;
    generate_Button : Gtk_Button;
@@ -83,6 +85,11 @@ is
    the_Filename    : unbounded_String;    -- The full name of the interface file, empty until it has one.
    suggested_Name  : unbounded_String := to_unbounded_String ("untitled.i");     -- While it has none.
    header_Folder   : unbounded_String := to_unbounded_String ("/usr/include");   -- Where headers were last chosen.
+
+   the_Modules     : Module.Vector;       -- Those to be imported by the interface file being drafted.
+   modules_Label   : Gtk_Label;
+   module_Folder   : unbounded_String;    -- Where modules were last chosen, empty until they have been.
+
    the_Generator   : Generator.item;
    run_Folder      : unbounded_String;    -- Where swig4ada was last run.
    part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
@@ -254,7 +261,7 @@ is
       Response : Gtk_Response_Type;
    begin
       Gtk_New (Dialog,
-               Parent   => the_Window,
+               Parent   => front_Window,
                Flags    => Modal,
                The_Type => Message_Question,
                Buttons  => Buttons_Yes_No,
@@ -279,7 +286,7 @@ is
       pragma Unreferenced (Response);
    begin
       Gtk_New (Dialog,
-               Parent   => the_Window,
+               Parent   => front_Window,
                Flags    => Modal,
                The_Type => Message_Error,
                Buttons  => Buttons_OK,
@@ -305,7 +312,7 @@ is
 
    procedure add_Filter (Dialog   : in gtk.File_Chooser_Dialog.Gtk_File_Chooser_Dialog;
                          Name     : in String;
-                         Patterns : in Draft.Filename_Vector)
+                         Patterns : in Filenames.Vector)
    is
       use
            gtk.File_Chooser_Dialog,
@@ -336,7 +343,7 @@ is
       Widget : Gtk_Widget;
       pragma Unreferenced (Widget);
    begin
-      gtk.File_Chooser_Dialog.Gtk_New (Dialog, Title, the_Window, Action);
+      gtk.File_Chooser_Dialog.Gtk_New (Dialog, Title, front_Window, Action);
 
       Widget := Dialog.Add_Button ("Cancel", Gtk_Response_Cancel);
       Widget := Dialog.Add_Button (Button,   Gtk_Response_Accept);
@@ -391,9 +398,12 @@ is
 
 
 
-   function chosen_Headers return Draft.Filename_Vector
+   procedure run_Chooser (Dialog : in     gtk.File_Chooser_Dialog.Gtk_File_Chooser_Dialog;
+                          Folder : in out unbounded_String;
+                          Chosen :    out Filenames.Vector)
    --
-   -- The headers which the user picks, or none when the dialog is cancelled.
+   -- Gives the files which the user picks, or none when the dialog is cancelled. The dialog
+   -- starts in the Folder, unless that is empty, and the Folder becomes that of the files.
    --
    is
       use
@@ -402,19 +412,20 @@ is
            gtk.File_Chooser,
            gtk.File_Chooser_Dialog;
 
-      Dialog  : Gtk_File_Chooser_Dialog;
-      Success : Boolean;
-      pragma Unreferenced (Success);
+      prior_Window : constant Gtk_Window := front_Window;
 
-      Result  : Draft.Filename_Vector;
+      Success      : Boolean;
+      pragma Unreferenced (Success);
    begin
-      open_Chooser (Dialog, "Choose the headers to bind", "Draft", Action_Open);
+      Chosen.clear;
       Set_Select_Multiple (+Dialog, True);
 
-      add_Filter (Dialog, "C and C++ headers", ["*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.H"]);
-      add_Filter (Dialog, "All files",         ["*"]);
+      if Folder /= ""
+      then
+         Success := Set_Current_Folder (+Dialog, to_String (Folder));
+      end if;
 
-      Success := Set_Current_Folder (+Dialog, to_String (header_Folder));
+      front_Window := Gtk_Window (Dialog);
 
       if Dialog.Run = Gtk_Response_Accept
       then
@@ -424,20 +435,131 @@ is
          begin
             while Each /= Null_List
             loop
-               Result.append (Get_Data (Each));
+               Chosen.append (Get_Data (Each));
                Each := Next (Each);
             end loop;
 
             gtk.Enums.free_String_List (Filenames);
          end;
 
-         if not Result.is_Empty
+         if not Chosen.is_Empty
          then
-            header_Folder := to_unbounded_String (ada.Directories.containing_Directory (Result.first_Element));
+            Folder := to_unbounded_String (ada.Directories.containing_Directory (Chosen.first_Element));
          end if;
       end if;
 
+      front_Window := prior_Window;
       Dialog.Destroy;
+   end run_Chooser;
+
+
+
+   procedure show_Modules
+   is
+      Names : unbounded_String;
+   begin
+      for Each of the_Modules
+      loop
+         append (Names, (if Names = "" then "" else ", ") & ada.Directories.simple_Name (to_String (Each.Filename)));
+      end loop;
+
+      modules_Label.Set_Text (if Names = "" then "none" else to_String (Names));
+   end show_Modules;
+
+
+
+   procedure on_add_Modules (Self : access Gtk_Button_Record'Class)
+   --
+   -- Adds the modules which the user picks to those to be imported, with the options which
+   -- are remembered for each.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      Dialog : gtk.File_Chooser_Dialog.Gtk_File_Chooser_Dialog;
+      Chosen : Filenames.Vector;
+   begin
+      open_Chooser (Dialog, "Choose the modules to import", "Import", gtk.File_Chooser.Action_Open);
+      add_Filter   (Dialog, "Interface files", ["*.i"]);
+
+      if         module_Folder = ""
+        and then the_Filename /= ""
+      then
+         module_Folder := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));
+      end if;
+
+      run_Chooser (Dialog, module_Folder, Chosen);
+
+      for Each of Chosen
+      loop
+         if not (for some Module of the_Modules => Module.Filename = Each)
+         then
+            the_Modules.append (Module.to_Module (Each, Options => saved_Options.Options (of_File => Each)));
+         end if;
+      end loop;
+
+      show_Modules;
+
+   exception
+      when E : others =>
+         show_Modules;     -- As some may have been added.
+         show_Error ("Unable to import a module." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_add_Modules;
+
+
+
+   procedure on_clear_Modules (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      the_Modules.clear;
+      show_Modules;
+   end on_clear_Modules;
+
+
+
+   function chosen_Headers return Filenames.Vector
+   --
+   -- The headers which the user picks, or none when the dialog is cancelled. Any modules which
+   -- the user picks with them are in 'the_Modules'.
+   --
+   is
+      use gtk.File_Chooser_Dialog;
+
+      Dialog       : Gtk_File_Chooser_Dialog;
+      Result       : Filenames.Vector;
+
+      Row          : Gtk_Box;
+      Title        : Gtk_Label;
+      add_Button   : Gtk_Button;
+      clear_Button : Gtk_Button;
+   begin
+      open_Chooser (Dialog, "Choose the headers to bind", "Draft", gtk.File_Chooser.Action_Open);
+      add_Filter   (Dialog, "C and C++ headers", ["*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.H"]);
+      add_Filter   (Dialog, "All files",         ["*"]);
+
+      Gtk_New (Row, gtk.Enums.Orientation_Horizontal, Spacing => 6);
+      Gtk_New (Title, "Import modules:");
+      Gtk_New (modules_Label);
+      Gtk_New (add_Button,   "Add");
+      Gtk_New (clear_Button, "Clear");
+
+      add_Button.Set_Tooltip_Text ("Import the modules of other interface files, whose types the headers use. Headers which they bind are left out.");
+      add_Button  .On_Clicked (on_add_Modules  'Access);
+      clear_Button.On_Clicked (on_clear_Modules'Access);
+
+      Row.Pack_Start (Title,         Expand => False);
+      Row.Pack_Start (modules_Label, Expand => False);
+      Row.Pack_Start (add_Button,    Expand => False);
+      Row.Pack_Start (clear_Button,  Expand => False);
+      Row.Show_All;
+
+      gtk.File_Chooser.Set_Extra_Widget (+Dialog, Row);
+
+      the_Modules.clear;
+      show_Modules;
+
+      run_Chooser (Dialog, header_Folder, Result);
       return Result;
    end chosen_Headers;
 
@@ -510,24 +632,11 @@ is
 
 
 
-   function absolute (Filename : in String;   Folder : in String := "") return String
-   --
-   -- Taken from the Folder, else from the current one. A link is not followed, unlike by
-   -- 'ada.Directories.full_Name', so that a binding is written beside the link to its
-   -- interface file, as when swig4ada is run by hand.
-   --
-   is
-   begin
-      return GNAT.OS_Lib.normalize_Pathname (Filename, Folder, resolve_Links => False);
-   end absolute;
-
-
-
    procedure load (Filename : in String)
    is
    begin
       declare
-         Name : constant String := absolute (Filename);
+         Name : constant String := Filenames.absolute (Filename);
          Text : constant String := text_File.load (Name);
       begin
          if is_UTF_8 (Text)
@@ -546,11 +655,14 @@ is
 
 
 
-   procedure draft_from (Headers : in Draft.Filename_Vector)
+   procedure draft_from (Headers : in Filenames.Vector)
+   --
+   -- Imports 'the_Modules'.
+   --
    is
       use gtk.Text_Iter;
 
-      the_Draft : constant Draft.item := Draft.to_Draft (Headers);
+      the_Draft : constant Draft.item := Draft.to_Draft (Headers, the_Modules);
       Start     :          Gtk_Text_Iter;
    begin
       if not is_UTF_8 (to_String (the_Draft.Text))
@@ -642,7 +754,7 @@ is
       Site     : Gtk_Text_Iter;
    begin
       if        the_Filename = ""
-        or else full_Name (absolute (Filename, to_String (run_Folder))) /= full_Name (to_String (the_Filename))
+        or else full_Name (Filenames.absolute (Filename, to_String (run_Folder))) /= full_Name (to_String (the_Filename))
       then
          show_Status ("That message is about '" & Filename & "', not the file being edited.");
          return;
@@ -825,7 +937,7 @@ is
       if may_discard_Edits
       then
          declare
-            Headers : constant Draft.Filename_Vector := chosen_Headers;
+            Headers : constant Filenames.Vector := chosen_Headers;
          begin
             if not Headers.is_Empty
             then
@@ -1136,6 +1248,8 @@ is
 
    begin
       Gtk_New (the_Window);
+      front_Window := the_Window;
+
       the_Window.Set_Default_Size (1200, 760);
       the_Window.On_Delete_Event  (on_Delete_event'Access);
       the_Window.On_Destroy       (on_Destroy     'Access);

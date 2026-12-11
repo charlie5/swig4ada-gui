@@ -42,4 +42,9 @@ is
    function to_Header (Text : in String) return Item;
 
 
+   function without_Comments (Text : in String) return String;
+   --
+   -- Each comment becomes a space, and a line which ends in a backslash is joined to the next.
+
+
 end swig4ada_GUI.Header;
