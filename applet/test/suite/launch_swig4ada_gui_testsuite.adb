@@ -8,6 +8,7 @@ with
      swig4ada_GUI_Tests.Message,
      swig4ada_GUI_Tests.Module,
      swig4ada_GUI_Tests.saved_Options,
+     swig4ada_GUI_Tests.Template,
 
      ahven.Framework,
      ahven.text_Runner;
@@ -30,6 +31,7 @@ begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Message      .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Module       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.saved_Options.Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Template     .Test);
 
    ahven.text_Runner.run           (the_Suite);
    ahven.Framework  .release_Suite (the_Suite);

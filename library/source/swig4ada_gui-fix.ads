@@ -2,6 +2,7 @@ with
      swig4ada_GUI.Declaration,
      swig4ada_GUI.Filenames,
      swig4ada_GUI.Header,
+     swig4ada_GUI.Template,
 
      ada.Containers.indefinite_ordered_Maps,
      ada.Containers.Vectors,
@@ -15,6 +16,7 @@ package swig4ada_GUI.Fix
 --
 -- A type which is not known is often declared in a header after it is used, or in one which
 -- the interface does not include. To declare it ahead of the headers lets what uses it be bound.
+-- Or it is an instance of a template, which is bound once it is given a name.
 --
 is
    type Piece is
@@ -60,6 +62,19 @@ private
 
    package Index_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
    package Name_Maps  is new ada.Containers.indefinite_ordered_Maps (String, String);
+   package Use_Maps   is new ada.Containers.indefinite_ordered_Maps (String, Declaration.Use_Vector,
+                                                                     "=" => Declaration.Use_Vectors."=");
+
+   type Wanted_Instance is
+      record
+         Instances : Template.Vector;                            -- The instance, after those which it is made of. It is empty when they are not to be made.
+         Key       : ada.Strings.unbounded.unbounded_String;
+         is_Base   : Boolean;                                    -- A class is derived from it, so must come after it,
+         Before    : ada.Strings.unbounded.unbounded_String;     -- as must the header which has the class, or empty when that is a template.
+      end record;
+
+   package Wanted_Vectors is new ada.Containers.Vectors (Positive, Wanted_Instance);
+   subtype Wanted_Vector  is     Wanted_Vectors.Vector;
 
 
    type Context is
@@ -77,6 +92,11 @@ private
 
          unknown_Types : Filenames.Vector;       -- The names which the messages are about.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
+
+         the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,
+         the_Uses      : Use_Maps.Map;           -- and the types which each of them uses, by the name of the header.
+         module_Names  : Filenames.Vector;       -- The '%template' lines of the interface files which it includes or imports.
+         the_Wanted    : Wanted_Vector;          -- The instances of templates which the messages are about.
       end record;
 
 end swig4ada_GUI.Fix;

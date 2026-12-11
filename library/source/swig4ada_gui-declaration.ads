@@ -1,4 +1,7 @@
 with
+     swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
+
      ada.Containers.Vectors,
      ada.Strings.unbounded;
 
@@ -34,6 +37,52 @@ is
    -- declared nearest to the Line, and to no other: 'f' in C, and 'foo::Bar::f (int x) const'
    -- in C++. It is "" when there is no such declaration, unless the Name is seen elsewhere in
    -- a C header, as among the arguments of a macro which declares it.
+
+
+   ---------
+   --- Names
+   --
+
+   type Type_Name is
+      record
+         Name          : ada.Strings.unbounded.unbounded_String;     -- With its namespaces and classes.
+         Scope         : ada.Strings.unbounded.unbounded_String;     -- These alone, such as 'foo::Bar::'.
+         Alias         : ada.Strings.unbounded.unbounded_String;     -- What a typedef stands for, or empty for any other type.
+         is_in_Class   : Boolean;
+         is_Template   : Boolean;
+         is_Defined    : Boolean;                                    -- Rather than only declared, as by 'class Foo;'.
+         is_Hidden     : Boolean;                                    -- It may have a namespace more than the Name has, as a macro begins one.
+
+         is_Uncopyable : Boolean := False;                           -- An object of the class can not be given the value of another.
+         Parts         : Filenames.Vector;                           -- If one of these types is so, then the class is too.
+      end record;
+
+   package Name_Vectors is new ada.Containers.Vectors (Positive, Type_Name);
+   subtype Name_Vector  is     Name_Vectors.Vector;
+
+
+   function Names (Text : in String) return Name_Vector;
+   --
+   -- Those of every type, be it an enumeration or one which is declared within a class.
+
+
+   type Type_Use is
+      record
+         Line        : Positive;                                   -- That which the declaration begins at.
+         Scope       : ada.Strings.unbounded.unbounded_String;     -- What it is within, such as 'foo::Bar::'.
+         Names       : Header.Name_Set;                            -- Those which it declares, with no Scope.
+         Types       : Filenames.Vector;                           -- What it uses, as in the header, such as 'std::vector<Bar>'.
+         is_Template : Boolean;
+      end record;
+
+   package Use_Vectors is new ada.Containers.Vectors (Positive, Type_Use);
+   subtype Use_Vector  is     Use_Vectors.Vector;
+
+
+   function Uses (Text : in String) return Use_Vector;
+   --
+   -- For each declaration. Some of the Types may be the names of other things, such as of a
+   -- function or a parameter.
 
 
 end swig4ada_GUI.Declaration;

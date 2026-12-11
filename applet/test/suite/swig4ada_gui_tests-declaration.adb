@@ -185,6 +185,77 @@ is
 
 
 
+   procedure Names_Test
+   is
+      procedure check_Names (Text : in String;   Expected : in String)
+      --
+      -- Each of those expected is as 'Name' or 'Name = Alias', with any marks and then a '|' after it.
+      --
+      is
+         Image : unbounded_String;
+      begin
+         for Each of Names (Text)
+         loop
+            append (Image,   Each.Name
+                           & (if Each.Alias = ""  then "" else " = " & to_String (Each.Alias))
+                           & (if Each.is_in_Class then " in"         else "")
+                           & (if Each.is_Template then " template"   else "")
+                           & (if Each.is_Defined  then ""            else " declared")
+                           & (if Each.is_Hidden   then " hidden"     else "")
+                           & '|');
+         end loop;
+
+         check (to_String (Image), Expected);
+      end check_Names;
+
+   begin
+      check_Names ("namespace a { class Foo; struct Bar {int i;}; }",           "a::Foo declared|a::Bar|");
+      check_Names ("class Foo { enum Kind {One}; struct Bar {int i;}; };",      "Foo|Foo::Kind in|Foo::Bar in|");
+      check_Names ("class EXPORT Foo final : public Bar {};",                   "Foo|");
+      check_Names ("enum class Kind : int {One}; enum Other {Two};",            "Kind|Other|");
+      check_Names ("typedef std::vector<int> Ints; using Map = std::map<int, Bar>;",
+                   "Ints = std::vector<int>|Map = std::map<int, Bar>|");
+      check_Names ("typedef int (*Call) (int i); typedef int Table[4];",        "");     -- Neither is of a kind which is sought.
+      check_Names ("typedef struct _Foo {int i;} Foo;",                         "Foo|");
+
+      check_Names ("template <class T> class Foo {T item; class Bar {};};",     "Foo template|");
+      check_Names ("template <class T> class Foo;",                             "Foo template declared|");
+      check_Names ("template <> struct Foo<Bar> {int i;};",                     "");
+      check_Names ("template <class T> using Foo = Bar<T>;",                    "Foo = Bar<T> template|");
+      check_Names ("int f (struct Foo *foo); Foo g;",                           "");
+
+      check_Names ("MY_NAMESPACE_BEGIN class Foo {}; class Bar;",               "Foo hidden|Bar declared hidden|");
+      check_Names ("EXPORT class Foo {};",                                      "Foo|");
+   end Names_Test;
+
+
+
+   procedure Uses_Test
+   is
+      Text    : constant String     :=   "namespace a {"                                                            & LF
+                                       & "class Foo : public Base<Foo> {"                                           & LF
+                                       & "   std::vector<std::pair<int, Bar> > items (const Bar::Kind& kind);"      & LF
+                                       & "};"                                                                       & LF
+                                       & "template <class T> T* make ();"                                           & LF
+                                       & "}"                                                                        & LF;
+      the_Uses : constant Use_Vector := Uses (Text);
+
+   begin
+      assert (Natural (the_Uses.Length) = 3,   "There should be 3 declarations, not" & the_Uses.Length'Image & " ... failed !");
+
+      assert (the_Uses (1).Types.contains ("Base<Foo>"),                             "The base of a class is used ... failed !");
+      assert (the_Uses (2).Types.contains ("std::vector<std::pair<int, Bar> >"),     "The result of a function is used ... failed !");
+      assert (the_Uses (2).Types.contains ("Bar::Kind"),                             "The type of a parameter is used ... failed !");
+      assert (the_Uses (2).Names.contains ("items"),                                 "The function is declared ... failed !");
+      assert (the_Uses (2).Line = 3,                                                 "It is on line 3 ... failed !");
+      check  (to_String (the_Uses (2).Scope),                                        "a::Foo::");
+
+      assert (not the_Uses (2).is_Template,                                          "The function is of no template ... failed !");
+      assert (    the_Uses (3).is_Template,                                          "The last is a template ... failed !");
+   end Uses_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -198,6 +269,8 @@ is
       Framework.add_test_Routine (T, Namespaces_Test'Access, "Namespaces Test");
       Framework.add_test_Routine (T, Subject_Test   'Access, "Subject Test");
       Framework.add_test_Routine (T, Overloads_Test 'Access, "Overloads Test");
+      Framework.add_test_Routine (T, Names_Test     'Access, "Names Test");
+      Framework.add_test_Routine (T, Uses_Test      'Access, "Uses Test");
    end initialize;
 
 

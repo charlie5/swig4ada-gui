@@ -1,7 +1,7 @@
 with
-     swig4ada_GUI.Header,
-
      ada.Characters.latin_1,
+     ada.Containers.indefinite_ordered_Maps,
+     ada.Containers.ordered_Maps,
      ada.Strings.fixed;
 
 
@@ -101,10 +101,12 @@ is
 
    type Statement is
       record
-         First    : Positive;              -- Tokens.
-         Last     : Positive;              -- The ';' or '{' which ends it.
-         Scope    : unbounded_String;      -- Such as 'foo::Bar::', of the namespaces and classes which it is in.
-         in_Class : Boolean;
+         First      : Positive;              -- Tokens.
+         Last       : Positive;              -- The ';' or '{' which ends it.
+         Scope      : unbounded_String;      -- Such as 'foo::Bar::', of the namespaces and classes which it is in.
+         in_Class   : Boolean;
+         is_Private : Boolean;
+         is_Hidden  : Boolean;             -- A macro, which may begin a namespace, comes before it.
       end record;
 
    package Statement_Vectors is new ada.Containers.Vectors (Positive, Statement);
@@ -259,8 +261,9 @@ is
 
       type Scope is
          record
-            Prefix   : unbounded_String;
-            in_Class : Boolean := False;
+            Prefix     : unbounded_String;
+            in_Class   : Boolean := False;
+            is_Private : Boolean := False;
          end record;
 
       package Scope_Vectors is new ada.Containers.Vectors (Positive, Scope);
@@ -270,25 +273,50 @@ is
 
       First      : Positive := 1;     -- The first token of the statement.
       Cursor     : Positive := 1;
+      is_Hidden  : Boolean  := False;
+
+
+      procedure pass_Macros
+      --
+      -- Those which are ahead of the statement, as one which begins a namespace may be.
+      --
+      is
+         function is_Macro (Word : in String) return Boolean
+         is (        Word (Word'First) in 'A' .. 'Z'
+             and then (for all Each of Word => Each in 'A' .. 'Z' | '0' .. '9' | '_'));
+
+      begin
+         while         First + 1 < Cursor
+              and then is_Macro (Image (Result, First))
+              and then Image (Result, First + 1) in "template" | "typedef" | "using" | "struct" | "class" | "union" | "enum" | "namespace"
+         loop
+            is_Hidden := is_Hidden or else ada.Strings.fixed.Index (Image (Result, First), "NAMESPACE") /= 0;
+            First     := First + 1;
+         end loop;
+      end pass_Macros;
 
 
       procedure add_Statement
       is
       begin
+         pass_Macros;
+
          if Cursor > First
          then
-            Result.the_Statements.append (Statement' (First, Cursor, Current.Prefix, Current.in_Class));
+            Result.the_Statements.append (Statement' (First, Cursor, Current.Prefix, Current.in_Class, Current.is_Private, is_Hidden));
          end if;
       end add_Statement;
 
 
-      procedure enter (Name : in String;   is_Class : in Boolean)
+      procedure enter (Name : in String;   is_Class   : in Boolean;
+                                           is_Private : in Boolean := False)
       is
       begin
          the_Scopes.append (Current);
 
-         Current := (Prefix   => Current.Prefix & Name & (if Name = "" then "" else "::"),
-                     in_Class => Current.in_Class or else is_Class);
+         Current := (Prefix     => Current.Prefix & Name & (if Name = "" then "" else "::"),
+                     in_Class   => Current.in_Class or else is_Class,
+                     is_Private => is_Private);
          First   := Cursor + 1;
       end enter;
 
@@ -298,9 +326,14 @@ is
       -- The cursor is at a '{'.
       --
       is
-         Space : constant Natural := Find      (Result, "namespace", First, Cursor - 1);
-         Key   : constant Natural := class_Key (Result, First, Cursor);
+         Space : Natural;
+         Key   : Natural;
       begin
+         pass_Macros;
+
+         Space := Find      (Result, "namespace", First, Cursor - 1);
+         Key   := class_Key (Result, First, Cursor);
+
          if         Cursor > First
            and then Image (Result, Cursor - 1) = """C"""     -- As in: extern "C" {
          then
@@ -330,8 +363,9 @@ is
             declare
                Name : constant Natural := class_Name (Result, Key, Cursor);
             begin
-               enter (Name     => (if Name = 0 then "" else Image (Result, Name)),
-                      is_Class => True);
+               enter (Name       => (if Name = 0 then "" else Image (Result, Name)),
+                      is_Class   => True,
+                      is_Private => Image (Result, Key) = "class");
             end;
 
          elsif         Find (Result, "(",    First, Cursor - 1) /= 0
@@ -382,7 +416,8 @@ is
                  and then Cursor = First + 1
                  and then Image (Result, First) in "public" | "protected" | "private"
             then
-               First := Cursor + 1;
+               Current.is_Private := Image (Result, First) = "private";
+               First              := Cursor + 1;
             end if;
          end;
 
@@ -648,6 +683,449 @@ is
 
       return to_String (Result);
    end Subject;
+
+
+   ---------
+   --- Names
+   --
+
+   function closing_Angle (Self : in Source;   Each, Last : in Positive) return Natural
+   --
+   -- The '>' which closes the '<' at 'Each', or 0 when it is not that of a template.
+   --
+   is
+      Cursor : Positive := Each;
+      Depth  : Natural  := 0;
+   begin
+      while Cursor <= Last
+      loop
+         declare
+            Word : constant String := Image (Self, Cursor);
+         begin
+            if Word = "("
+            then
+               Cursor := partner_of (Self, Cursor);
+
+            elsif Word in "{" | "}" | ";"
+            then
+               return 0;
+
+            elsif Word = "<"
+            then
+               Depth := Depth + 1;
+
+            elsif Word = ">"
+            then
+               Depth := Depth - 1;
+
+               if Depth = 0
+               then
+                  return Cursor;
+               end if;
+            end if;
+         end;
+
+         Cursor := Cursor + 1;
+      end loop;
+
+      return 0;
+   end closing_Angle;
+
+
+
+   procedure read_Copying (Self : in Source;   Names : in out Name_Vector)
+   --
+   -- Finds the classes whose objects can not be copied, or not unless the parts of them can be.
+   --
+   is
+      type Copying is
+         record
+            has_Copy   : Boolean := False;     -- The constructor,
+            has_Assign : Boolean := False;     -- and the operator.
+            has_Move   : Boolean := False;     -- Either, which leaves the class without those of a copy which it does not declare.
+            is_Barred  : Boolean := False;     -- One of a copy is deleted, or is private.
+            is_Fixed   : Boolean := False;     -- A member is a constant or a reference, so has the same value always.
+            Parts      : Filenames.Vector;
+         end record;
+
+      package Index_Maps   is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+      package Copying_Maps is new ada.Containers.ordered_Maps            (Positive, Copying);
+
+      the_Classes : Index_Maps.Map;       -- Where each is in the Names.
+      the_Copying : Copying_Maps.Map;
+
+
+      procedure read_Bases (the_Statement : in Statement)
+      --
+      -- Of the definition of a class.
+      --
+      is
+         Name   : constant Natural  := class_Name (Self, Key => the_Statement.First, Last => the_Statement.Last);
+         Class  : constant String   := (if Name = 0 then "" else to_String (the_Statement.Scope) & Image (Self, Name));
+         Colon  : constant Natural  := Find (Self, ":", the_Statement.First, the_Statement.Last);
+         First  :          Positive := Colon + 1;
+         Cursor :          Positive := Colon + 1;
+      begin
+         if        Colon = 0
+           or else not the_Classes.contains (Class)
+         then
+            return;
+         end if;
+
+         while Cursor <= the_Statement.Last
+         loop
+            if Image (Self, Cursor) in "public" | "protected" | "private" | "virtual"
+            then
+               First := Cursor + 1;
+
+            elsif Image (Self, Cursor) = "<"
+            then
+               Cursor := Natural'Max (Cursor, closing_Angle (Self, Cursor, the_Statement.Last - 1));
+
+            elsif Image (Self, Cursor) in "," | "{"
+            then
+               if Cursor > First
+               then
+                  Filenames.add (Slice (Self, First, Cursor - 1), To => the_Copying (the_Classes (Class)).Parts);
+               end if;
+
+               First := Cursor + 1;
+            end if;
+
+            Cursor := Cursor + 1;
+         end loop;
+      end read_Bases;
+
+
+      procedure read_Member (the_Statement : in     Statement;
+                             Class         : in     String;     -- With no namespace.
+                             Copying       : in out read_Copying.Copying)
+      is
+         Cursor : Positive := the_Statement.First;
+         Name   : Natural  := 0;
+
+
+         procedure read_Parameters (Opener : in Positive;   is_Constructor : in Boolean)
+         is
+            Closer    : constant Positive := partner_of (Self, Opener);
+            Reference : constant Natural  := Find (Self, "&", Opener, Closer);
+         begin
+            if         Reference /= 0
+              and then Find (Self, Class, Opener, Closer) /= 0
+              and then Find (Self, ",",   Opener, Closer)  = 0
+            then
+               if Image (Self, Reference + 1) = "&"
+               then
+                  Copying.has_Move := True;
+
+               else
+                  Copying.has_Copy   := Copying.has_Copy   or else     is_Constructor;
+                  Copying.has_Assign := Copying.has_Assign or else not is_Constructor;
+                  Copying.is_Barred  :=         Copying.is_Barred
+                                        or else the_Statement.is_Private
+                                        or else Find (Self, "delete", Closer, the_Statement.Last) /= 0;
+               end if;
+            end if;
+         end read_Parameters;
+
+      begin
+         while Cursor < the_Statement.Last
+         loop
+            declare
+               Word : constant String := Image (Self, Cursor);
+            begin
+               if Word in "friend" | "static" | "typedef" | "using" | "enum" | "struct" | "class" | "union" | "template"
+               then
+                  return;
+
+               elsif Word = "("
+               then
+                  if         Image (Self, Cursor - 1) = "="
+                    and then Cursor > the_Statement.First + 1
+                    and then Image (Self, Cursor - 2) = "operator"
+                  then
+                     read_Parameters (Cursor, is_Constructor => False);
+
+                  elsif         Cursor > the_Statement.First
+                       and then Image (Self, Cursor - 1) = Class
+                       and then Image (Self, Positive'Max (Cursor - 2, 1)) /= "~"
+                  then
+                     read_Parameters (Cursor, is_Constructor => True);
+                  end if;
+
+                  return;
+
+               elsif Word = "<"
+               then
+                  Cursor := Natural'Max (Cursor, closing_Angle (Self, Cursor, the_Statement.Last));
+
+               elsif         Word in "=" | "[" | ":" | "," | "{"
+                    and then Image (Self, the_Statement.First) /= "operator"
+                    and then (Cursor = the_Statement.First or else Image (Self, Cursor - 1) /= "operator")
+               then
+                  exit;
+
+               elsif is_Identifier (Self, Cursor)
+               then
+                  Name := Cursor;
+               end if;
+            end;
+
+            Cursor := Cursor + 1;
+         end loop;
+
+         if Name > the_Statement.First     -- It is a variable, as it has no parameters.
+         then
+            declare
+               Mark : constant String := Image (Self, Name - 1);
+            begin
+               if        Mark = "&"
+                 or else (Mark /= "*" and then Image (Self, the_Statement.First) = "const")
+               then
+                  Copying.is_Fixed := True;
+
+               elsif Mark /= "*"
+               then
+                  Filenames.add (Slice (Self, the_Statement.First, Name - 1), To => Copying.Parts);
+               end if;
+            end;
+         end if;
+      end read_Member;
+
+   begin
+      for Each in 1 .. Names.last_Index
+      loop
+         if         Names (Each).is_Defined
+           and then Names (Each).Alias = ""
+         then
+            the_Classes.include (to_String (Names (Each).Name), Each);
+            the_Copying.include (Each, (others => <>));
+         end if;
+      end loop;
+
+      for Each of Self.the_Statements
+      loop
+         declare
+            Scope : constant String := to_String (Each.Scope);
+            Class : constant String := (if Scope = "" then "" else Scope (Scope'First .. Scope'Last - 2));
+         begin
+            if         Image (Self, Each.First) in "struct" | "class"
+              and then Image (Self, Each.Last)   = "{"
+            then
+               read_Bases (Each);
+
+            elsif         Each.in_Class
+                 and then the_Classes.contains (Class)
+            then
+               read_Member (Each,
+                            Class   => Class (ada.Strings.fixed.Index (":" & Class, ":", Going => ada.Strings.Backward) + Class'First - 1 .. Class'Last),
+                            Copying => the_Copying (the_Classes (Class)));
+            end if;
+         end;
+      end loop;
+
+      for Each in the_Copying.iterate
+      loop
+         declare
+            Copying : read_Copying.Copying renames the_Copying (Each);
+            Class   : Type_Name            renames Names (Copying_Maps.Key (Each));
+         begin
+            Class.is_Uncopyable :=         Copying.is_Barred
+                                   or else (Copying.is_Fixed and then not Copying.has_Assign)
+                                   or else (Copying.has_Move and then not (Copying.has_Copy and then Copying.has_Assign));
+
+            if not (Copying.has_Copy and then Copying.has_Assign)
+            then
+               Class.Parts := Copying.Parts;
+            end if;
+         end;
+      end loop;
+   end read_Copying;
+
+
+
+   function Names (Text : in String) return Name_Vector
+   is
+      Self   : constant Source := to_Source (Text);
+      Result :          Name_Vector;
+
+
+      procedure read (the_Statement : in Statement)
+      is
+         First       : Positive          := the_Statement.First;
+         Last        : constant Positive := the_Statement.Last;
+         is_Template : Boolean           := False;
+
+
+         procedure add (Name : in Positive;   Alias      : in String  := "";
+                                              is_Defined : in Boolean := True)
+         is
+         begin
+            if is_Identifier (Self, Name)
+            then
+               Result.append (Type_Name' (Name        => the_Statement.Scope & Image (Self, Name),
+                                          Scope       => the_Statement.Scope,
+                                          Alias       => to_unbounded_String (Alias),
+                                          is_in_Class => the_Statement.in_Class,
+                                          is_Template => is_Template,
+                                          is_Defined  => is_Defined,
+                                          is_Hidden   => the_Statement.is_Hidden,
+                                          others      => <>));
+            end if;
+         end add;
+
+
+         procedure read_Typedef
+         --
+         -- Of a typedef which gives more than one name, the last is found alone, and with no alias.
+         --
+         is
+            Cursor    : Positive := First + 1;
+            is_Simple : Boolean  := True;
+         begin
+            while Cursor < Last - 1
+            loop
+               declare
+                  Word : constant String := Image (Self, Cursor);
+               begin
+                  if Word = "<"
+                  then
+                     Cursor := Natural'Max (closing_Angle (Self, Cursor, Last), Cursor);
+
+                  elsif Word in "(" | "[" | "{" | ","
+                  then
+                     is_Simple := False;
+                     exit;
+                  end if;
+               end;
+
+               Cursor := Cursor + 1;
+            end loop;
+
+            if Last > First + 2
+            then
+               add (Last - 1, Alias => (if is_Simple then Slice (Self, First + 1, Last - 2) else ""));
+            end if;
+         end read_Typedef;
+
+      begin
+         if Image (Self, First) = "template"
+         then
+            is_Template := True;
+            First       := closing_Angle (Self, First + 1, Last) + 1;
+         end if;
+
+         if        (is_Template and then First = 1)     -- The brackets of the template do not match.
+           or else First >= Last
+         then
+            null;
+
+         elsif Image (Self, First) = "typedef"
+         then
+            read_Typedef;
+
+         elsif         Image (Self, First) = "using"
+              and then Image (Self, First + 2) = "="
+         then
+            add (First + 1, Alias => Slice (Self, First + 3, Last - 1));
+
+         elsif Image (Self, First) = "enum"
+         then
+            declare
+               Name : constant Positive := (if Image (Self, First + 1) in "class" | "struct" then First + 2 else First + 1);
+            begin
+               add (Name, is_Defined => Name < Last and then Image (Self, Name + 1) in "{" | ":");
+            end;
+
+         elsif Image (Self, First) in "struct" | "class" | "union"
+         then
+            declare
+               Opening : constant Natural := Find       (Self, "{", First, Last);
+               Name    : constant Natural := class_Name (Self, Key => First, Last => (if Opening = 0 then Last else Opening));
+            begin
+               if         Name /= 0
+                 and then Image (Self, Name + 1) /= ">"                -- As in a specialisation of a template.
+                 and then (Opening /= 0 or else Name = Last - 1)
+               then
+                  add (Name, is_Defined => Opening /= 0);
+               end if;
+            end;
+         end if;
+      end read;
+
+   begin
+      for Each of Self.the_Statements
+      loop
+         read (Each);
+      end loop;
+
+      read_Copying (Self, Result);
+
+      return Result;
+   end Names;
+
+
+
+   --------
+   --- Uses
+   --
+
+   function Use_of (Self : in Source;   the_Statement : in Statement) return Type_Use
+   is
+      Result : Type_Use := (Line        => Self.the_Tokens (the_Statement.First).Line,
+                            Scope       => the_Statement.Scope,
+                            is_Template => Image (Self, the_Statement.First) = "template",
+                            others      => <>);
+      Each   : Positive := the_Statement.First;
+      Last   : Positive;
+   begin
+      while Each < the_Statement.Last
+      loop
+         Last := Each;
+
+         if is_Identifier (Self, Each)
+         then
+            if Image (Self, Each + 1) in "(" | ";" | "=" | "[" | "," | "{"
+            then
+               Result.Names.include (Image (Self, Each));
+            end if;
+
+            loop
+               if         Image (Self, Last + 1) = "<"
+                 and then closing_Angle (Self, Last + 1, the_Statement.Last) /= 0
+               then
+                  Last := closing_Angle (Self, Last + 1, the_Statement.Last);
+               end if;
+
+               exit when not (         Last + 2 < the_Statement.Last
+                              and then Image         (Self, Last + 1) = "::"
+                              and then is_Identifier (Self, Last + 2));
+               Last := Last + 2;
+            end loop;
+
+            Filenames.add (Slice (Self, Each, Last), To => Result.Types);
+         end if;
+
+         Each := Last + 1;
+      end loop;
+
+      return Result;
+   end Use_of;
+
+
+
+   function Uses (Text : in String) return Use_Vector
+   is
+      Self   : constant Source := to_Source (Text);
+      Result :          Use_Vector;
+   begin
+      for Each of Self.the_Statements
+      loop
+         Result.append (Use_of (Self, Each));
+      end loop;
+
+      return Result;
+   end Uses;
 
 
 end swig4ada_GUI.Declaration;

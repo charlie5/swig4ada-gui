@@ -3,6 +3,7 @@ with
      swig4ada_GUI.Module,
      swig4ada_GUI.text_File,
 
+     ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Directories,
      ada.Strings.fixed,
@@ -25,6 +26,21 @@ is
    function begins_with (Text : in String;   Start : in String) return Boolean
    is (        Text'Length                >= Start'Length
        and then Head (Text, Start'Length)  = Start);
+
+   function ends_with   (Text : in String;   Ending : in String) return Boolean
+   is (        Text'Length                 >= Ending'Length
+       and then Tail (Text, Ending'Length)  = Ending);
+
+
+   function last_Name (Name : in String) return String
+   --
+   -- 'Bar' for 'foo::Bar'.
+   --
+   is
+      Colons : constant Natural := Index (Name, "::", Going => ada.Strings.Backward);
+   begin
+      return (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
+   end last_Name;
 
 
 
@@ -275,8 +291,9 @@ is
    is
       use type Filenames.Vector;
 
-      the_Headers : Filenames.Vector := the_Module.Bound & the_Module.Known;
-      Cursor      : Positive         := 1;
+      own_Headers : constant Filenames.Vector := the_Module.Bound & the_Module.Known;
+      the_Headers :          Filenames.Vector := own_Headers;
+      Cursor      :          Positive         := 1;
 
 
       procedure add_Type (the_Type : in Declaration.Item)
@@ -339,6 +356,13 @@ is
 
             Context.Macros.union (the_Header.Macros);
 
+            if         Context.is_CPP
+              and then own_Headers.contains (Filename)
+            then
+               Template.add (Filename, Declaration.Names (Text), To => Context.the_Table);
+               Context.the_Uses.include (Filename, Declaration.Uses (Text));
+            end if;
+
             for Each of the_Header.Includes
             loop
                declare
@@ -360,39 +384,10 @@ is
 
 
 
-   function to_Context (Filename : in String;   Options  : in String;
-                                                Messages : in String) return Context
-   is
-      the_Module : constant Module.item := Module.to_Module (Filename, Options);
-      Result     :          Context;
-   begin
-      Result.Folder  := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Module.Filename)));
-      Result.Folders := the_Module.Folders;
-      Result.is_CPP  := the_Module.is_CPP;
-
-      read_Messages (Messages, Result);
-      read_Headers  (the_Module, Result);
-
-      return Result;
-   end to_Context;
-
-
-
-   -------------
-   --- Placement
-   --
-
-   type Kind is (library_File,     -- The line includes a file of swig4ada, or imports a module,
-                 a_Type,           -- or is the declaration of one,
-                 an_Ignore,        -- or is an '%ignore' or a '%warnfilter',
-                 a_Header,         -- or includes a header, or an interface file which may,
-                 plain,            -- or is any other code for swig4ada to bind,
-                 other);           -- or is none of these.
-
-   subtype added_Kind is Kind range library_File .. an_Ignore;
-
-
    function Lines_of (Text : in String) return Filenames.Vector
+   --
+   -- With no blanks at either end.
+   --
    is
       Result : Filenames.Vector;
       First  : Positive := Text'First;
@@ -413,6 +408,503 @@ is
 
       return Result;
    end Lines_of;
+
+
+
+   procedure read_interface_File (Filename : in String;   Context : in out Fix.Context)
+   --
+   -- Finds the types which the interface file itself declares, and the '%template' lines of
+   -- those interface files which it includes or imports.
+   --
+   is
+      the_Files : Filenames.Vector := [Filename];
+      Cursor    : Positive         := 1;
+      is_Own    : Boolean          := True;
+
+
+      function plain_Code (Lines : in Filenames.Vector) return String
+      --
+      -- But for what is not for SWIG, or is a directive.
+      --
+      is
+         Result   : unbounded_String;
+         is_Inner : Boolean := False;
+      begin
+         for Each of Lines
+         loop
+            if is_Inner
+            then
+               is_Inner := not begins_with (Each, "%}");
+
+            elsif begins_with (Each, "%")
+            then
+               is_Inner := begins_with (Each, "%{") and then Index (Each, "%}") = 0;
+
+            else
+               append (Result, Each & LF);
+            end if;
+         end loop;
+
+         return to_String (Result);
+      end plain_Code;
+
+   begin
+      while Cursor <= the_Files.last_Index
+      loop
+         declare
+            Lines : constant Filenames.Vector := Lines_of (Header.without_Comments (text_File.load (the_Files (Cursor))));
+         begin
+            if is_Own
+            then
+               Template.add (Filename, Declaration.Names (plain_Code (Lines)), To => Context.the_Table);
+            end if;
+
+            for Each of Lines
+            loop
+               declare
+                  Included : constant String := Module.Name_in (Each, "%include");
+                  Name     : constant String := (if Included = "" then Module.Name_in (Each, "%import") else Included);
+                  Found    : constant String := (if Name = "" or else ada.Directories.Extension (Name) /= "i"
+                                                 then ""
+                                                 else found_File (Name, ada.Directories.containing_Directory (the_Files (Cursor)), Context.Folders));
+               begin
+                  if Found /= ""
+                  then
+                     add (Found, To => the_Files);
+
+                  elsif         not is_Own
+                       and then begins_with (Each, "%template")
+                  then
+                     Context.module_Names.append (Each);
+                  end if;
+               end;
+            end loop;
+         end;
+
+         is_Own := False;
+         Cursor := Cursor + 1;
+      end loop;
+   end read_interface_File;
+
+
+
+   function to_Wanted (Text : in String;   Scope   : in String  := "";
+                                           is_Base : in Boolean := False;
+                                           Before  : in String  := "";
+                                           Within  : in Context) return Wanted_Vector
+   --
+   -- The instance which the type is, or none when it is of no template.
+   --
+   is
+      the_Instances : constant Template.Vector := Template.to_Instances (Text, Scope, Within.the_Table);
+   begin
+      if         the_Instances.is_Empty
+        and then Index (Text, "<") = 0
+      then
+         return [];
+      end if;
+
+      return [(Instances => the_Instances,
+               Key       => (if the_Instances.is_Empty then to_unbounded_String (Text) else the_Instances.last_Element.Key),
+               is_Base   => is_Base,
+               Before    => to_unbounded_String (Before))];
+   end to_Wanted;
+
+
+
+   function raw_Types (Message : in String) return Filenames.Vector
+   --
+   -- The instances of templates which the Message has within '', in the way that SWIG writes
+   -- them, such as 'std::vector<(int,std::allocator<(int)>)>'.
+   --
+   is
+      Result : Filenames.Vector;
+      Cursor : Positive := Message'First;
+      First  : Natural;
+      Last   : Natural;
+   begin
+      loop
+         First  := Index (Message, " '", From => Cursor);
+         exit when First = 0;
+
+         Last   := Index (Message, "'", From => Natural'Min (First + 2, Message'Last));
+         exit when Last = 0;
+
+         if Index (Message (First + 2 .. Last - 1), "<(") /= 0
+         then
+            add (Message (First + 2 .. Last - 1), To => Result);
+         end if;
+
+         Cursor := Last;
+      end loop;
+
+      return Result;
+   end raw_Types;
+
+
+
+   function Wanted_by (Message : in String;   Within : in Context) return Wanted_Vector
+   --
+   -- The instances of templates which the Message is about.
+   --
+   is
+      the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Message);
+      Filename  : constant String                     := absolute (to_String (the_Place.Filename), to_String (Within.Folder));
+      Result    :          Wanted_Vector;
+
+
+      procedure add (the_Wanted : in Wanted_Vector)
+      is
+      begin
+         for Each of the_Wanted
+         loop
+            if (for all Other of Result => Other.Key /= Each.Key)
+            then
+               Result.append (Each);
+            end if;
+         end loop;
+      end add;
+
+
+      function Header_of_Base (Base : in String) return String
+      --
+      -- That which has the class that is derived from the Base, or "" when the class is a template.
+      --
+      is
+         Template : constant String  := Base (Base'First .. Index (Base & "<", "<") - 1);
+         Nearest  :          Integer := 0;     -- Less than zero for a template.
+      begin
+         if not Within.the_Uses.contains (Filename)     -- The message is of the '%template' line of the class.
+         then
+            return "";
+         end if;
+
+         for Each of Within.the_Uses (Filename)
+         loop
+            if         (Nearest = 0 or else abs (Each.Line - the_Place.Line) < abs (abs Nearest - the_Place.Line))
+              and then (for some the_Type of Each.Types => Index (the_Type, last_Name (Template) & "<") /= 0)
+            then
+               Nearest := (if Each.is_Template then -Each.Line else Each.Line);
+            end if;
+         end loop;
+
+         return (if Nearest < 0 then "" else Filename);
+      end Header_of_Base;
+
+
+      procedure add_Quoted
+      --
+      -- Those which the Message names, such as 'std::vector<(int,std::allocator<(int)>)>'.
+      --
+      is
+         is_Base : constant Boolean := Index (Message, "The base class '") /= 0;
+      begin
+         for Each of raw_Types (Message)
+         loop
+            declare
+               the_Type : constant String := Template.to_CPP (Each);
+            begin
+               add (to_Wanted ((if the_Type = "" then Each else the_Type),
+                               is_Base => is_Base,
+                               Before  => (if is_Base then Header_of_Base (Each) else ""),
+                               Within  => Within));
+            end;
+         end loop;
+      end add_Quoted;
+
+
+      function nearest_Use (Name : in String;   Used : in String := "") return Declaration.Type_Use
+      --
+      -- That of the declaration of the Name which is nearest to the place of the Message, or of
+      -- the one which uses the type that is Used. It has no Types when there is none.
+      --
+      is
+         Nearest  : Declaration.Type_Use := (Line => 1, is_Template => False, others => <>);
+         Distance : Natural              := Natural'Last;
+
+
+         function plain (Name : in String) return String
+         --
+         -- As an Ada name is made from one of C.
+         --
+         is
+            Result : unbounded_String;
+         begin
+            for Each of Name
+            loop
+               if Each /= '_'
+               then
+                  append (Result, ada.Characters.handling.to_Lower (Each));
+               end if;
+            end loop;
+
+            return to_String (Result);
+         end plain;
+
+
+         function is_Sought (the_Use : in Declaration.Type_Use) return Boolean
+         is (if Used = ""
+             then (for some Each of the_Use.Names => plain (Each) in plain (Name) | plain (Name) & "storage")
+             else (for some Each of the_Use.Types => Each = Used or else ends_with (Each, "::" & Used)));
+
+      begin
+         if Within.the_Uses.contains (Filename)
+         then
+            for Each of Within.the_Uses (Filename)
+            loop
+               if         abs (Each.Line - the_Place.Line) < Distance
+                 and then not Each.is_Template
+                 and then is_Sought (Each)
+               then
+                  Nearest  := Each;
+                  Distance := abs (Each.Line - the_Place.Line);
+               end if;
+            end loop;
+         end if;
+
+         return Nearest;
+      end nearest_Use;
+
+
+      procedure add_Named (Name : in String)
+      --
+      -- The Name is that of a typedef, which the Message may give without its class.
+      --
+      is
+         the_Use : constant Declaration.Type_Use := nearest_Use ("", Used => last_Name (Name));
+      begin
+         if (for some Each of Template.to_Instances (Name, "", Within.the_Table) => Each.Text /= "")
+         then
+            add (to_Wanted (Name, Within => Within));
+            return;
+         end if;
+
+         for Each of the_Use.Types
+         loop
+            if         last_Name (Each) = last_Name (Name)
+              and then Index (Each, "<") = 0
+            then
+               add (to_Wanted (Each, to_String (the_Use.Scope), Within => Within));
+            end if;
+         end loop;
+      end add_Named;
+
+
+      procedure add_Used (Name : in String)
+      --
+      -- Those which the declaration of the Name uses.
+      --
+      is
+         the_Use : constant Declaration.Type_Use := nearest_Use (Name);
+      begin
+         for Each of the_Use.Types
+         loop
+            declare
+               the_Wanted : constant Wanted_Vector := to_Wanted (Each, to_String (the_Use.Scope), Within => Within);
+            begin
+               if         not the_Wanted.is_Empty
+                 and then not the_Wanted (1).Instances.is_Empty
+               then
+                  add (the_Wanted);
+               end if;
+            end;
+         end loop;
+      end add_Used;
+
+
+      function Subject return String
+      --
+      -- The name of the function or the member which has a type that the Message does not name.
+      --
+      is
+         the_Function : constant String := Quoted (Message, "Unable to bind the function")
+                                         & Quoted (Message, "Unable to bind the virtual function");
+      begin
+         return (if    Index (Message, "one of its types is not known") /= 0
+                 then  (if the_Function = "construct" then Quoted (Message, "' of class") else the_Function)
+                 elsif         Index (Message, " has a type which is not known")     /= 0
+                       or else Index (Message, " is of a class which is not defined") /= 0
+                       or else Index (Message, " a type which is not known, so it only reserves") /= 0
+                 then  Quoted (Message, "The member")
+                 else  "");
+      end Subject;
+
+
+      Base : constant String := Quoted (Message, "Nothing known about base class")
+                              & Quoted (Message, "Maybe you forgot to instantiate");
+      Name : constant String := Quoted (Message, "Unable to bind the type", After => ", which is not known")
+                              & Quoted (Message, ", as its type",           After => " is an instance of a template")
+                              & Quoted (Message, ", as its type",           After => " is declared within an instance of a template");
+   begin
+      add_Quoted;
+
+      if Base /= ""
+      then
+         add (to_Wanted (Base, is_Base => True,
+                               Before  => Header_of_Base (Base),
+                               Within  => Within));
+      end if;
+
+      if         Name /= ""
+        and then Index (Name, "<") = 0
+      then
+         add_Named (Name);
+      end if;
+
+      if         Subject /= ""
+        and then Result.is_Empty
+      then
+         add_Used (Subject);
+      end if;
+
+      return Result;
+   end Wanted_by;
+
+
+
+   procedure read_Wanted (Messages : in String;   Context : in out Fix.Context)
+   is
+   begin
+      for Line of Lines_of (Messages)
+      loop
+         for Each of raw_Types (Line)
+         loop
+            Template.read_Namespace (Each, To => Context.the_Table);
+         end loop;
+      end loop;
+
+      for Line of Lines_of (Messages)
+      loop
+         if        Index (Line, "not known")       /= 0
+           or else Index (Line, "not defined")     /= 0
+           or else Index (Line, "template")        /= 0
+           or else Index (Line, "known about base") /= 0
+         then
+            for Each of Wanted_by (Line, Context)
+            loop
+               declare
+                  Cursor : Natural := 1;
+               begin
+                  while         Cursor <= Context.the_Wanted.last_Index
+                       and then Context.the_Wanted (Cursor).Key /= Each.Key
+                  loop
+                     Cursor := Cursor + 1;
+                  end loop;
+
+                  if Cursor > Context.the_Wanted.last_Index
+                  then
+                     Context.the_Wanted.append (Each);
+
+                  elsif Each.is_Base
+                  then
+                     Context.the_Wanted (Cursor).is_Base := True;
+                     Context.the_Wanted (Cursor).Before  := (if Each.Before = "" then Context.the_Wanted (Cursor).Before else Each.Before);
+                  end if;
+               end;
+            end loop;
+         end if;
+      end loop;
+   end read_Wanted;
+
+
+
+   function to_Context (Filename : in String;   Options  : in String;
+                                                Messages : in String) return Context
+   is
+      the_Module : constant Module.item := Module.to_Module (Filename, Options);
+      Result     :          Context;
+   begin
+      Result.Folder  := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Module.Filename)));
+      Result.Folders := the_Module.Folders;
+      Result.is_CPP  := the_Module.is_CPP;
+
+      read_Messages (Messages, Result);
+
+      if Result.is_CPP
+      then
+         read_interface_File (to_String (the_Module.Filename), Result);     -- Ahead of the headers, as what it declares hides theirs.
+      end if;
+
+      read_Headers (the_Module, Result);
+
+      if Result.is_CPP
+      then
+         read_Wanted (Messages, Result);
+      end if;
+
+      return Result;
+   end to_Context;
+
+
+
+   -------------
+   --- Placement
+   --
+
+   type Kind is (library_File,     -- The line includes a file of swig4ada, or imports a module,
+                 a_Type,           -- or is the declaration of one,
+                 an_Ignore,        -- or is an '%ignore' or a '%warnfilter',
+                 a_Header,         -- or includes a header, or an interface file which may,
+                 an_Instance,      -- or is a '%template',
+                 plain,            -- or is any other code for swig4ada to bind,
+                 other);           -- or is none of these.
+
+   subtype added_Kind is Kind
+     with static_Predicate => added_Kind in library_File | a_Type | an_Ignore | an_Instance;
+
+
+   function Kind_of (Line : in String;   Within : in Context) return Kind
+   is
+      Included : constant String := Module.Name_in (Line, "%include");
+      Imported : constant String := Module.Name_in (Line, "%import");
+
+
+      function is_of_Library (Filename : in String) return Boolean
+      is (         ada.Directories.Extension (Filename) in "i" | "swg"
+          and then found_File (Filename, to_String (Within.Folder), Within.Folders) = "");
+
+   begin
+      if Line = ""
+      then
+         return other;
+
+      elsif Included /= ""
+      then
+         return (if is_of_Library (Included) then library_File else a_Header);
+
+      elsif Imported /= ""
+      then
+         return (if ada.Directories.Extension (Imported) = "i" then library_File else a_Header);
+
+      elsif        begins_with (Line, "%ignore ")
+           or else begins_with (Line, "%warnfilter ")
+      then
+         return an_Ignore;
+
+      elsif begins_with (Line, "%template")
+      then
+         return an_Instance;
+
+      elsif        begins_with (Line, "%inline")
+           or else begins_with (Line, "%extend")
+      then
+         return plain;
+
+      elsif Line (Line'First) in '%' | '#' | '{' | '}'
+      then
+         return other;
+
+      elsif        (begins_with (Line, "namespace ") and then Line (Line'Last) = '}')     -- As: namespace foo { class Bar; }
+           or else (        Line (Line'Last) = ';'
+                    and then (for some Each of Filenames.Vector' (["typedef ", "struct ", "class ", "union ", "using "])
+                                 => begins_with (Line, Each)))
+      then
+         return a_Type;
+
+      else
+         return plain;
+      end if;
+   end Kind_of;
 
 
 
@@ -446,55 +938,6 @@ is
 
       function Code (Each : in Positive) return String
       is (if Each > the_Code.last_Index then "" else the_Code (Each));
-
-
-      function is_of_Library (Filename : in String) return Boolean
-      is (         ada.Directories.Extension (Filename) in "i" | "swg"
-          and then found_File (Filename, to_String (Within.Folder), Within.Folders) = "");
-
-
-      function Kind_of (Line : in String) return Kind
-      is
-         Included : constant String := Module.Name_in (Line, "%include");
-         Imported : constant String := Module.Name_in (Line, "%import");
-      begin
-         if Line = ""
-         then
-            return other;
-
-         elsif Included /= ""
-         then
-            return (if is_of_Library (Included) then library_File else a_Header);
-
-         elsif Imported /= ""
-         then
-            return (if ada.Directories.Extension (Imported) = "i" then library_File else a_Header);
-
-         elsif        begins_with (Line, "%ignore ")
-              or else begins_with (Line, "%warnfilter ")
-         then
-            return an_Ignore;
-
-         elsif         Line (Line'First) = '%'
-              and then (for some Each of Filenames.Vector' (["%inline", "%extend", "%template"]) => begins_with (Line, Each))
-         then
-            return plain;
-
-         elsif Line (Line'First) in '%' | '#' | '{' | '}'
-         then
-            return other;
-
-         elsif        (begins_with (Line, "namespace ") and then Line (Line'Last) = '}')     -- As: namespace foo { class Bar; }
-              or else (        Line (Line'Last) = ';'
-                       and then (for some Each of Filenames.Vector' (["typedef ", "struct ", "class ", "union ", "using "])
-                                    => begins_with (Line, Each)))
-         then
-            return a_Type;
-
-         else
-            return plain;
-         end if;
-      end Kind_of;
 
 
       procedure count_Braces (Line : in String)
@@ -566,7 +1009,7 @@ is
       loop
          declare
             Line      : constant String := Code (Each);
-            line_Kind : constant Kind   := Kind_of (Line);
+            line_Kind : constant Kind   := Kind_of (Line, Within);
          begin
             if Closer /= ""
             then
@@ -605,7 +1048,7 @@ is
                   early_Kind := (if has_Plain then early_Kind else Each);
                end if;
 
-               has_Plain := has_Plain or else line_Kind = plain;
+               has_Plain := has_Plain or else line_Kind in plain | an_Instance;
 
                if         line_Kind in a_Type | an_Ignore
                  and then first_Type = 0
@@ -613,7 +1056,7 @@ is
                   first_Type := (if Depth = 0 then Each else Condition);
                end if;
 
-               if         line_Kind in plain | a_Type
+               if         line_Kind in plain | a_Type | an_Instance
                  and then plain_Line = 0
                then
                   plain_Line := (if Depth = 0 then Each else Condition);
@@ -630,7 +1073,8 @@ is
          end;
       end loop;
 
-      if the_Header = 0     -- The declarations are in the interface file itself.
+      if         the_Header  = 0     -- The declarations are in the interface file itself.
+        and then the_Kind   /= an_Instance
       then
          same_Kind := early_Kind;
       end if;
@@ -650,7 +1094,8 @@ is
          then
             Result.Line := the_Header;
 
-         elsif plain_Line /= 0
+         elsif         plain_Line /= 0
+              and then the_Kind   /= an_Instance     -- Which may follow what uses it.
          then
             Result.Line := plain_Line;
          end if;
@@ -679,6 +1124,122 @@ is
 
       return Result;
    end placed;
+
+
+
+   -------------
+   --- Instances
+   --
+
+   Nowhere : constant Integer := -1;
+
+
+   function Line_before (the_Instance : in Template.Item;   Before : in String;
+                                                            Text   : in String;
+                                                            Within : in Context) return Integer
+   --
+   -- The line which includes the last of the headers that the instance needs, or 0 when it needs
+   -- none. It is Nowhere when that is not ahead of the header which must come Before, as where
+   -- one header has both a template and a class which is derived from an instance of it.
+   --
+   is
+      Lines       : constant Filenames.Vector := Lines_of (Header.without_Comments (Text));
+      last_Header :          Natural          := 0;
+
+
+      function Line_of (Filename : in String) return Natural
+      --
+      -- Zero when it is included by another interface file.
+      --
+      is
+      begin
+         for Each in 1 .. Lines.last_Index
+         loop
+            if Kind_of (Lines (Each), Within) = a_Header
+            then
+               declare
+                  Name : constant String := Module.Name_in (Lines (Each), "%include")
+                                          & Module.Name_in (Lines (Each), "%import");
+               begin
+                  last_Header := Each;
+
+                  if found_File (Name, to_String (Within.Folder), Within.Folders) = Filename
+                  then
+                     return Each;
+                  end if;
+               end;
+            end if;
+         end loop;
+
+         return 0;
+      end Line_of;
+
+
+      Result : Natural := 0;
+
+   begin
+      for Each of the_Instance.Headers
+      loop
+         declare
+            Line : constant Natural := Line_of (Each);
+         begin
+            Result := Natural'Max (Result, (if Line = 0 then last_Header else Line));
+         end;
+      end loop;
+
+      if         Before /= ""
+        and then Result >= Line_of (Before)
+      then
+         return Nowhere;
+      end if;
+
+      return Result;
+   end Line_before;
+
+
+
+   function placed_after (Line : in Positive;   Added     : in String;
+                                                are_Bases : in Boolean;
+                                                Text      : in String;
+                                                Within    : in Context) return Piece
+   --
+   -- Puts the Added lines with any instances which follow the Line, else in a paragraph of their
+   -- own. Those which are bases go ahead of the others, as one of those may be derived from them.
+   --
+   is
+      the_Lines  : constant Filenames.Vector := Lines_of (Text);
+      the_Code   : constant Filenames.Vector := Lines_of (Header.without_Comments (Text));
+      Next       :          Positive         := Line + 1;
+
+
+      function is_Instance (Each : in Positive) return Boolean
+      is (         Each <= the_Code.last_Index
+          and then Kind_of (the_Code (Each), Within) = an_Instance);
+
+   begin
+      while         Next <= the_Lines.last_Index
+           and then the_Lines (Next) = ""
+      loop
+         Next := Next + 1;
+      end loop;
+
+      if is_Instance (Next)
+      then
+         while         not are_Bases
+              and then is_Instance (Next)
+         loop
+            Next := Next + 1;
+         end loop;
+
+         return (Text => to_unbounded_String ((if Next > the_Lines.last_Index and then Text (Text'Last) /= LF then [LF] else "") & Added),
+                 Line => Next);
+      end if;
+
+      return (Text => to_unbounded_String (  (if Line = the_Lines.last_Index and then Text (Text'Last) /= LF then [LF] else "")
+                                           & LF & Added
+                                           & (if Line = the_Lines.last_Index or else the_Lines (Line + 1) = "" then "" else [LF])),
+              Line => Line + 1);
+   end placed_after;
 
 
 
@@ -740,6 +1301,32 @@ is
 
 
 
+   function Type_in (Line : in String) return String
+   --
+   -- The 'std::vector<int>' of: %template (int_Vector) std::vector<int>;
+   --
+   is
+      Closer : constant Natural := Index (Line, ")");
+      Last   : constant Natural := Index (Line, ";", Going => ada.Strings.Backward);
+   begin
+      return (if Closer = 0 or else Last < Closer then "" else trim (Line (Closer + 1 .. Last - 1), Blanks, Blanks));
+   end Type_in;
+
+
+
+   function Name_in (Line : in String) return String
+   --
+   -- The 'int_Vector' of the same.
+   --
+   is
+      Opener : constant Natural := Index (Line, "(");
+      Closer : constant Natural := Index (Line, ")");
+   begin
+      return (if Opener = 0 or else Closer < Opener then "" else trim (Line (Opener + 1 .. Closer - 1), Blanks, Blanks));
+   end Name_in;
+
+
+
    procedure declare_Type (Name : in String;   Within   : in     Context;
                                                Text     : in     String;
                                                Declared : in out Header.Name_Set;
@@ -752,12 +1339,12 @@ is
       Found : constant Natural := Type_of (Name, Within);
    begin
       if        Found = 0
-        or else Declared.contains (Name)
+        or else Declared.contains (to_String (Within.Types (Found).Name))     -- The Name may be without its namespaces.
       then
          return;
       end if;
 
-      Declared.include (Name);
+      Declared.include (to_String (Within.Types (Found).Name));
 
       declare
          Line : constant String := to_String (Within.Types (Found).Text);
@@ -776,15 +1363,21 @@ is
 
 
 
+   package Place_Maps is new ada.Containers.indefinite_ordered_Maps (Natural, String);     -- Lines to add, by the line which they go after.
+   subtype Place_Map  is     Place_Maps.Map;
+
+
    function Fixes_for (Message : in String;   Within : in Context;
                                               Text   : in String) return Vector
    is
       Result : Vector;
 
 
-      procedure add (Label : in String;   Files   : in String := "";
-                                          Types   : in String := "";
-                                          Ignores : in String := "")
+      procedure add (Label : in String;   Files     : in String    := "";
+                                          Types     : in String    := "";
+                                          Ignores   : in String    := "";
+                                          Instances : in Place_Map := [];
+                                          Bases     : in Place_Map := [])
       --
       -- Each is of whole lines.
       --
@@ -792,28 +1385,49 @@ is
          the_Fix : Item := (Label => to_unbounded_String (Label), others => <>);
 
 
-         procedure add (Added : in String;   the_Kind : in added_Kind;
-                                             Comment  : in String := "")
+         procedure add (the_Piece : in Piece)
          is
             Cursor : Positive := 1;
          begin
+            while         Cursor <= the_Fix.Pieces.last_Index
+                 and then the_Fix.Pieces (Cursor).Line >= the_Piece.Line
+            loop
+               Cursor := Cursor + 1;
+            end loop;
+
+            the_Fix.Pieces.insert (Before => Cursor, New_Item => the_Piece);
+         end add;
+
+
+         procedure add (Added : in String;   the_Kind : in added_Kind;
+                                             Comment  : in String := "")
+         is
+         begin
             if Added /= ""
             then
-               declare
-                  the_Piece : constant Piece := placed (Added, the_Kind, Comment, Text, Within);
-               begin
-                  while         Cursor <= the_Fix.Pieces.last_Index
-                       and then the_Fix.Pieces (Cursor).Line >= the_Piece.Line
-                  loop
-                     Cursor := Cursor + 1;
-                  end loop;
-
-                  the_Fix.Pieces.insert (Before => Cursor, New_Item => the_Piece);
-               end;
+               add (placed (Added, the_Kind, Comment, Text, Within));
             end if;
          end add;
 
+
+         procedure add (Instances : in Place_Map;   are_Bases : in Boolean)
+         is
+         begin
+            for Each in Instances.iterate
+            loop
+               if Place_Maps.Key (Each) = 0
+               then
+                  add (Place_Maps.Element (Each), an_Instance, Comment => "// The instances of templates which the headers use." & LF);
+               else
+                  add (placed_after (Place_Maps.Key (Each), Place_Maps.Element (Each), are_Bases, Text, Within));
+               end if;
+            end loop;
+         end add;
+
       begin
+         add (Instances, are_Bases => False);
+         add (Bases,     are_Bases => True);      -- These come first.
+
          add (Ignores, an_Ignore);     -- Of those which go before the same line, the last to be added comes first.
          add (Types,   a_Type,         Comment => "// Types which the headers use before they declare them, or without doing so." & LF);
          add (Files,   library_File);
@@ -975,6 +1589,233 @@ is
       end ignored_Name;
 
 
+      procedure add_Instances (the_Wanted : in Wanted_Vector;   of_All : in Boolean  := False;
+                                                                Least  : in Positive := 1)
+      --
+      -- Names those which the interface file does not, when there are the Least of them. The
+      -- label tells how many they are when they are of_All, and what is added when not.
+      --
+      is
+         the_Keys   : Header.Name_Set;      -- Those which have a name.
+         the_Names  : Header.Name_Set;      -- In lower case.
+         the_Files  : unbounded_String;
+         the_Places : Place_Map;
+         the_Bases  : Place_Map;
+         last_Line  : unbounded_String;
+         Count      : Natural := 0;
+
+
+         function Label return String
+         is
+            Total : constant Natural := Natural (the_Wanted.Length);
+         begin
+            if of_All
+            then
+               return   "Name "
+                      & (if Count = Total
+                         then (if Total = 1 then "the template instance" else "all" & Total'Image & " template instances")
+                         else trim (Count'Image, ada.Strings.Left) & " of the" & Total'Image & " template instances")
+                      & " which " & (if Total = 1 then "is" else "are") & " not known";
+
+            elsif last_Line /= ""
+            then
+               return "Add " & to_String (last_Line);
+
+            else
+               return "Add " & Lines_of (to_String (the_Files)).last_Element;
+            end if;
+         end Label;
+
+
+         procedure read_Names
+         is
+            use type Filenames.Vector;
+
+            all_Lines : constant Filenames.Vector := Lines_of (Header.without_Comments (Text)) & Within.module_Names;
+         begin
+            for Each of all_Lines
+            loop
+               if begins_with (Each, "%template")
+               then
+                  the_Names.include (ada.Characters.handling.to_Lower (Name_in (Each)));
+
+                  for Key of to_Wanted (Type_in (Each), Within => Within)
+                  loop
+                     the_Keys.include (to_String (Key.Key));
+                  end loop;
+               end if;
+            end loop;
+         end read_Names;
+
+
+         function free_Name (the_Instance : in Template.Item) return String
+         is
+            Name  : constant String := to_String (the_Instance.Name);
+            Count :          Positive := 2;
+
+
+            function is_Free (Name : in String) return Boolean
+            is (         not the_Names.contains (ada.Characters.handling.to_Lower (Name))
+                and then (        not Template.has (Within.the_Table, Name)
+                          or else (the_Instance.is_Typedef and then Name = the_Instance.Name)));
+
+         begin
+            if is_Free (Name)
+            then
+               return Name;
+
+            elsif is_Free (to_String (the_Instance.long_Name))
+            then
+               return to_String (the_Instance.long_Name);
+            end if;
+
+            while not is_Free (Name & "_" & trim (Count'Image, ada.Strings.Left))
+            loop
+               Count := Count + 1;
+            end loop;
+
+            return Name & "_" & trim (Count'Image, ada.Strings.Left);
+         end free_Name;
+
+
+         procedure add_File (Name : in String)
+         is
+            Line : constant String := "%include <" & Name & ">";
+         begin
+            if         not is_There (Line, Text)
+              and then Index (the_Files, Line & LF) = 0
+            then
+               append (the_Files, Line & LF);
+            end if;
+         end add_File;
+
+
+         procedure add (the_Instance : in Template.Item;   Before : in     String;
+                                                           To     : in out Place_Map)
+         is
+            Key   : constant String  := to_String (the_Instance.Key);
+            Place : constant Natural := Line_before (the_Instance, Before, Text, Within);
+         begin
+            if the_Keys.contains (Key)
+            then
+               return;
+            end if;
+
+            the_Keys.include (Key);
+
+            for Each of the_Instance.Files
+            loop
+               add_File (Each);
+            end loop;
+
+            if the_Instance.Text /= ""
+            then
+               declare
+                  Name : constant String := free_Name (the_Instance);
+                  Line : constant String := "%template (" & Name & ") " & to_String (the_Instance.Text) & ";";
+               begin
+                  the_Names .include (ada.Characters.handling.to_Lower (Name));
+                  To       .include (Place, (if To.contains (Place) then To (Place) else "") & Line & LF);
+
+                  last_Line := to_unbounded_String (Line);
+               end;
+            end if;
+         end add;
+
+      begin
+         read_Names;
+
+         for Each of the_Wanted
+         loop
+            declare
+               Before       : constant String  := to_String (Each.Before);
+               prior_Length : constant Natural := Length (the_Files) + Natural (the_Keys.Length);
+            begin
+               if (for all the_Instance of Each.Instances => Line_before (the_Instance, Before, Text, Within) /= Nowhere)
+               then
+                  for the_Instance of Each.Instances
+                  loop
+                     if Each.is_Base
+                     then   add (the_Instance, Before, To => the_Bases);
+                     else   add (the_Instance, Before, To => the_Places);
+                     end if;
+                  end loop;
+               end if;
+
+               if Length (the_Files) + Natural (the_Keys.Length) > prior_Length
+               then
+                  Count := Count + 1;
+               end if;
+            end;
+         end loop;
+
+         if         Count >= Least
+           and then (the_Files /= "" or else not the_Places.is_Empty or else not the_Bases.is_Empty)
+         then
+            add (Label     => Label,
+                 Files     => to_String (the_Files),
+                 Instances => the_Places,
+                 Bases     => the_Bases);
+         end if;
+      end add_Instances;
+
+
+      procedure add_String_typedef
+      --
+      -- Where a library has strings of its own, with an allocator which may be that of 'std::string'.
+      --
+      is
+         Type_Name : constant String := Quoted (Message, ", as its type",           After => " is an instance of a template")
+                                      & Quoted (Message, "Unable to bind the type", After => ", which is not known");
+         Name      : constant String := (if Type_Name = "" then "" else Template.standard_String (Type_Name, "", Within.the_Table));
+         Line      : unbounded_String;
+         First     : Positive := Name'First;
+         Colons    : Natural;
+         Depth     : Natural  := 0;
+      begin
+         if Name = ""
+         then
+            return;
+         end if;
+
+         loop
+            Colons := Index (Name, "::", From => First);
+            exit when Colons = 0;
+
+            append (Line, "namespace " & Name (First .. Colons - 1) & " { ");
+            First := Colons + 2;
+            Depth := Depth  + 1;
+         end loop;
+
+         append (Line, "typedef std::string " & Name (First .. Name'Last) & ";");
+         append (Line, String' (Depth * " }"));
+
+         if not is_There (to_String (Line), Text)
+         then
+            add (Label => "Add " & to_String (Line),
+                 Files => (if is_There ("%include <std_string.i>", Text) then "" else "%include <std_string.i>" & LF),
+                 Types => to_String (Line) & "     // So long as its allocator is that of std::string." & LF);
+         end if;
+      end add_String_typedef;
+
+
+      procedure add_all_Instances
+      is
+         Own : constant Wanted_Vector := Wanted_by (Message, Within);
+      begin
+         add_String_typedef;
+
+         for Each of Own
+         loop
+            add_Instances ([Each]);
+         end loop;
+
+         add_Instances (Within.the_Wanted,
+                        of_All => True,
+                        Least  => (if Result.is_Empty then 1 else 2));
+      end add_all_Instances;
+
+
       Operator : constant String := Quoted (Message, "Can't wrap", After => " unless renamed");
 
    begin
@@ -982,6 +1823,15 @@ is
       then
          add_Type (unknown_Type (Message));
          add_all_Types;
+      end if;
+
+      if         Within.is_CPP
+        and then (        Index (Message, "not known")        /= 0
+                  or else Index (Message, "not defined")      /= 0
+                  or else Index (Message, "base class")       /= 0
+                  or else Index (Message, "using %template.") /= 0)
+      then
+         add_all_Instances;
       end if;
 
       if begins_with (Operator, "operator ")

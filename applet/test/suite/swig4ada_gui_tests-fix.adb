@@ -267,7 +267,289 @@ is
       check (Labels (Fixes (unknown ("a::Foo"),      Options => "-c++")),   "Add namespace a { class Foo; }|");
       check (Labels (Fixes (unknown ("b::Bar"),      Options => "-c++")),   "Add namespace a { namespace b { class Bar; } }|");
       check (Labels (Fixes (unknown ("c::Bar"),      Options => "-c++")),   "");
+
+      -- One type which goes by two names is declared once.
+      --
+      check (Labels (Fixes (unknown ("Foo"),    Options => "-c++", Besides => unknown ("a::Foo"))),   "Add namespace a { class Foo; }|");
+      check (Labels (Fixes (unknown ("a::Foo"), Options => "-c++", Besides => unknown ("Foo"))),      "Add namespace a { class Foo; }|");
    end Namespaces_Test;
+
+
+
+   procedure Instances_Test
+   --
+   -- The instances of templates which the messages are about.
+   --
+   is
+      Vector    : constant String := "std::vector<(foo::Bar,std::allocator<(foo::Bar)>)>";
+      Text      : constant String := Head & "%include <std_string.i>" & LF & LF & "%include ""foo.h""" & LF & "%include ""bar.h""" & LF;
+      the_Fixes :          swig4ada_GUI.Fix.Vector;
+
+
+      function Labels (Message : in String;   Besides : in String := "";
+                                              Text    : in String := Instances_Test.Text) return String
+      is (Labels (Fixes (Message, Options => "-c++", Besides => Besides, Text => Text)));
+
+   begin
+      make ("foo.h",   "namespace foo {"                                  & LF
+                     & "struct Bar {int i;};"                             & LF
+                     & "struct Late;"                                     & LF
+                     & "typedef std::map<std::string, Bar> Table;"        & LF
+                     & "}"                                                & LF);
+      make ("bar.h",   "class User {"                                     & LF
+                     & "   std::list<foo::Bar> bars (int i);"             & LF
+                     & "   std::set<int>       ages_;"                    & LF
+                     & "   foo::Table          table;"                    & LF
+                     & "   User (std::vector<int> ages);"                 & LF
+                     & "   typedef std::vector<int>::iterator iterator;"  & LF
+                     & "   iterator begin ();"                            & LF
+                     & "};"                                               & LF
+                     & "template <class T> std::set<T> bars (T t);"       & LF);
+
+      the_Fixes := Fixes (unknown (Vector), Options => "-c++", Text => Text);
+      check (Labels (the_Fixes), "Add %template (Bar_Vector) std::vector<foo::Bar>;|");
+      check (applied (the_Fixes (1), Text),   Head
+                                            & "%include <std_string.i>"     & LF
+                                            & "%include <std_vector.i>"     & LF
+                                            & LF
+                                            & "%include ""foo.h"""          & LF
+                                            & LF
+                                            & "%template (Bar_Vector) std::vector<foo::Bar>;" & LF     -- As 'Bar' is declared there.
+                                            & LF
+                                            & "%include ""bar.h"""          & LF);
+
+      -- All of them.
+      --
+      check (Labels (Fixes (unknown (Vector), Options => "-c++", Text => Text, Besides => unknown ("std::vector<(int)>"))),
+             "Add %template (Bar_Vector) std::vector<foo::Bar>;|Name all 2 template instances which are not known|");
+
+      check (Labels (Fixes ("foo.h:1: Warning 861: A message of something else, which is not known.", Options => "-c++", Text => Text, Besides => unknown (Vector))),
+             "Name the template instance which is not known|");
+
+      -- All of them, with one which can not be made.
+      --
+      the_Fixes := Fixes (unknown (Vector), Options => "-c++", Text => Text,
+                          Besides =>   unknown ("foo::Table")                   & LF
+                                     & unknown ("std::vector<(foo::Late)>")     & LF
+                                     & unknown ("std::vector<(int)>")           & LF
+                                     & unknown ("std::basic_string<(wchar_t)>") & LF);
+      check (Labels (the_Fixes), "Add %template (Bar_Vector) std::vector<foo::Bar>;|Name 4 of the 5 template instances which are not known|");
+      check (applied (the_Fixes (2), Text),   Head
+                                            & "%include <std_string.i>"     & LF
+                                            & "%include <std_vector.i>"     & LF
+                                            & "%include <std_map.i>"        & LF
+                                            & "%include <std_wstring.i>"    & LF
+                                            & LF
+                                            & "// The instances of templates which the headers use."              & LF
+                                            & "%template (int_Vector) std::vector<int>;"                          & LF
+                                            & LF
+                                            & "%include ""foo.h"""          & LF
+                                            & LF
+                                            & "%template (Bar_Vector) std::vector<foo::Bar>;"                     & LF
+                                            & "%template (Table) std::map<std::string, foo::Bar>;"                & LF
+                                            & LF
+                                            & "%include ""bar.h"""          & LF);
+
+      check (Labels (unknown ("std::basic_string<(wchar_t)>")),   "Add %include <std_wstring.i>|");
+      check (Labels (unknown ("std::vector<(foo::Late)>")),       "");
+      check (Labels (unknown ("std::vector<(foo::Missing)>")),    "");
+
+      -- Where the message does not name the type, it is found by the declaration.
+      --
+      check (Labels ("bar.h:2: Warning 861: Unable to bind the function 'bars' of class 'User', as one of its types is not known."),
+             "Add %template (Bar_List) std::list<foo::Bar>;|Add %warnfilter (861) User::bars (int i);|");
+      check (to_String (Fixes (  "bar.h:7: Warning 861: Unable to bind the function 'begin' of class 'User', as its type 'iterator' is declared "
+                               & "within an instance of a template and is not shown to the tool, so what it is, is not known.",
+                               Options => "-c++", Text => Text) (1).Label),
+             "Add %template (int_Vector_Iterator) __gnu_cxx::__normal_iterator<int*, std::vector<int> >;");
+      check (to_String (Fixes ("bar.h:9: Warning 861: Unable to bind the function 'bars' of class 'User', as one of its types is not known.",
+                               Options => "-c++", Text => Text) (1).Label),
+             "Add %template (Bar_List) std::list<foo::Bar>;");     -- Not that of the template, though it is nearer.
+      check (Labels ("bar.h:1: Warning 862: The member 'ages' of class 'User' has a type which is not known, so it is left out."),
+             "Add %template (int_Set) std::set<int>;|");
+      check (Labels ("bar.h:5: Warning 861: Unable to bind the function 'construct' of class 'User', as one of its types is not known."),
+             "Add %template (int_Vector) std::vector<int>;|");
+      check (Labels (  "bar.h:4: Warning 862: The member 'table' of class 'User' is of a class which is not defined, so its size is not "
+                     & "known."),
+             "Add %template (Table) std::map<std::string, foo::Bar>;|");
+
+      -- Where a macro begins the namespace, it is found in the messages.
+      --
+      make ("own.h", "FOO_NAMESPACE_BEGIN" & LF & "template <class T> class Pool {}; struct Own {int i;}; Pool<Own> owns ();" & LF);
+
+      declare
+         Vague : constant String := "own.h:2: Warning 861: Unable to bind the function 'owns', as one of its types is not known.";
+         Text  : constant String := Head & "%include ""own.h""" & LF;
+      begin
+         check (to_String (Fixes (Vague, Options => "-c++", Besides => unknown ("Pool<(foo_3::Own)>"), Text => Text) (1).Label),
+                "Add %template (Own_Pool) foo_3::Pool<foo_3::Own>;");
+         check (Labels (Vague, Text => Text), "Add %ignore ::owns ();|");
+      end;
+
+      -- Those which have a name already.
+      --
+      check (Labels (unknown (Vector), Text => Text & "%template (Any) std::vector<foo::Bar>;"),   "");
+      check (Labels (unknown (Vector), Text => Text & "%template(Any) std::vector< foo::Bar > ;"), "");
+      check (Labels (unknown (Vector), Text => Text & "%template (bar_vector) std::vector<int>;"),
+             "Add %template (Bar_Vector_2) std::vector<foo::Bar>;|");
+   end Instances_Test;
+
+
+
+   procedure instance_Places_Test
+   is
+      Message : constant String := unknown ("std::vector<(Foo)>");
+
+
+      procedure check_Place (Before : in String;   After : in String;   Added : in String)
+      is
+      begin
+         check (applied (Fixes (Message, Options => "-c++", Text => Before & After) (1), Before & After),
+                Before & Added & After);
+      end check_Place;
+
+
+      Files : constant String := Head & "%include <std_vector.i>" & LF & LF;
+      Line  : constant String := "%template (Foo_Vector) std::vector<Foo>;" & LF;
+      Other : constant String := "%template (int_Vector) std::vector<int>;" & LF;
+
+   begin
+      make ("foo.h",  "struct Foo {int i;};" & LF);
+      make ("bar.h",  "");
+      make ("part.i", "%include ""foo.h""" & LF);
+
+      check_Place (Files & "%include ""foo.h""" & LF,                        "",                              LF & Line);
+      check_Place (Files & "%include ""foo.h""",                             "",                              LF & LF & Line);
+      check_Place (Files & "%include ""foo.h""" & LF,                        "%include ""bar.h""" & LF,       LF & Line & LF);
+      check_Place (Files & "%include ""foo.h""" & LF,                        LF & "%include ""bar.h""" & LF,  LF & Line);
+      check_Place (Files & "%include ""foo.h""" & LF & LF & Other,           LF & "%include ""bar.h""" & LF,  Line);
+      check_Place (Files & "%include ""foo.h""" & LF & Other,                "// Last.",                      Line);
+      check_Place (Files & "%import ""foo.h"""  & LF,                        "",                              LF & Line);
+      check_Place (Files & "%include ""part.i""" & LF & "%include ""bar.h""" & LF, "",                        LF & Line);     -- It is known only that 'part.i' has it.
+
+      -- Where the interface file has the declarations in itself, it follows them.
+      --
+      declare
+         Own   : constant String := Files & "std::vector<int> ages ();" & LF;
+         Table : constant String := "%template (int_Set) std::set<int>;" & LF;
+
+
+         function applied (Text : in String) return String
+         is (applied (Fixes (unknown ("std::vector<(int)>"), Options => "-c++", Text => Text) (1), Text));
+
+      begin
+         assert (applied (Own) = Own & LF & "// The instances of templates which the headers use." & LF & Other,
+                 "An instance goes after the declarations ... failed !");
+         assert (applied (Own & LF & Table & LF & "int f ();" & LF) = Own & LF & Table & Other & LF & "int f ();" & LF,
+                 "An instance goes with the others ... failed !");
+      end;
+   end instance_Places_Test;
+
+
+
+   procedure Bases_Test
+   --
+   -- An instance which a class is derived from must be named ahead of the class.
+   --
+   is
+      function Message (Base : in String;   Line : in Positive := 1;
+                                            File : in String   := "foo.h") return String
+      is (  File & ":" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left)
+          & ": Warning 401: Nothing known about base class '" & Base & "'. Ignored.");
+
+      Text : constant String := Head & "%include ""base.h""" & LF & "%include ""foo.h""" & LF;
+
+   begin
+      make ("base.h",   "template <class T> class Base {T item;};"                       & LF
+                      & "struct Early {int i;};"                                         & LF);
+      make ("foo.h",    "class Foo  : public Base< int > {};"                            & LF
+                      & "class Self : public Base<Self> {};"                             & LF
+                      & "template <class T> class Own {};"                               & LF
+                      & "class Mine : public Own<int> {};"                               & LF
+                      & "template <class T> class Pool : public Base<T> {};"             & LF);
+
+      check (Labels (Fixes (Message ("Base< int >"), "-c++", Text => Text)), "Add %template (int_Base) Base<int>;|");
+      check (applied (Fixes (Message ("Base< int >"), "-c++", Text => Text) (1), Text),
+               Head
+             & "%include ""base.h"""                      & LF
+             & LF
+             & "%template (int_Base) Base<int>;"          & LF
+             & LF
+             & "%include ""foo.h"""                       & LF);
+
+      check (Labels (Fixes ("foo.h:1: Warning 862: The base class 'Base<(int)>' of class 'Foo' is not known, and is ignored.", "-c++", Text => Text)),
+             "Add %template (int_Base) Base<int>;|");
+
+      -- There is no place between the two, when they are in one header.
+      --
+      check (Labels (Fixes (Message ("Base< Self >", 2), "-c++", Text => Text)), "");
+      check (Labels (Fixes (Message ("Own< int >",   4), "-c++", Text => Text)), "");
+
+      -- A class which is a template is made by the line that names its instance.
+      --
+      declare
+         Pool : constant String := "%template (Early_Pool) Pool<Early>;" & LF;
+      begin
+         check (applied (Fixes (Message ("Base< Early >", 5), "-c++", Text => Text & LF & Pool) (1), Text & LF & Pool),
+                  Head
+                & "%include ""base.h"""                   & LF
+                & LF
+                & "%template (Early_Base) Base<Early>;"   & LF
+                & LF
+                & "%include ""foo.h"""                    & LF
+                & LF
+                & Pool);
+      end;
+
+      make ("base.h", "");
+      make ("foo.h",    "template <class T> class Base {T item;};"                       & LF
+                      & "template <class T> class Pool : public Base<T> {};"             & LF);
+
+      declare
+         Pool : constant String := "%template (int_Pool) Pool<int>;" & LF;
+      begin
+         check (applied (Fixes (Message ("Base< int >", 2), "-c++", Text => Text & LF & Pool) (1), Text & LF & Pool),
+                Text & LF & "%template (int_Base) Base<int>;" & LF & Pool);
+      end;
+   end Bases_Test;
+
+
+
+   procedure Strings_Test
+   --
+   -- A string whose allocator SWIG can not work out.
+   --
+   is
+      Message   : constant String :=   "foo.h:1: Warning 861: Unable to bind the function 'f', as its type 'foo::String' is an instance of a "
+                                     & "template of which the interface makes none, so its size is not known ('%template' makes one).";
+      the_Fixes :          Vector;
+   begin
+      make ("foo.h",   "namespace foo {"                                                                             & LF
+                     & "template <class T> using Choice = std::conditional<SAFE, Safe<T>, std::allocator<T>>::type;" & LF
+                     & "using String = std::basic_string<char, std::char_traits<char>, Choice<char>>;"               & LF
+                     & "}"                                                                                           & LF);
+
+      the_Fixes := Fixes (Message, "-c++");
+      check (Labels (the_Fixes), "Add namespace foo { typedef std::string String; }|");
+      check (applied (the_Fixes (1), Plain),
+               Head
+             & "%include <std_string.i>" & LF
+             & LF
+             & "// Types which the headers use before they declare them, or without doing so." & LF
+             & "namespace foo { typedef std::string String; }     // So long as its allocator is that of std::string." & LF
+             & LF
+             & "%include ""foo.h"""      & LF);
+
+      -- Once it is there, a vector of them is one of 'std::string'.
+      --
+      declare
+         Text : constant String := Head & "namespace foo { typedef std::string String; }" & LF & "%include ""foo.h""" & LF;
+      begin
+         check (Labels (Fixes (Message, "-c++", Text => Text)), "");
+         check (Labels (Fixes (unknown ("std::vector<(foo::String)>"), "-c++", Text => Text)),
+                "Add %template (string_Vector) std::vector<std::string>;|");
+      end;
+   end Strings_Test;
 
 
 
@@ -291,6 +573,14 @@ is
              & "typedef Base *BasePtr;"  & LF
              & LF
              & "%include ""foo.h"""      & LF);
+
+      -- Nor is an instance of a template to be named again.
+      --
+      make ("base.i",   "%module base_c" & LF & "%include ""base.h""" & LF & "%template (Bases) std::vector<Base>;" & LF);
+
+      check (Labels (Fixes (unknown ("std::vector<(Base)>"),  Options => "-c++", Text => Text)), "");
+      check (Labels (Fixes (unknown ("std::vector<(p.Base)>"), Options => "-c++", Text => Text)),
+             "Add %template (Base_Pointer_Vector) std::vector<Base*>;|");
    end Modules_Test;
 
 
@@ -428,6 +718,10 @@ is
       Framework.add_test_Routine (T, all_Types_Test       'Access, "all Types Test");
       Framework.add_test_Routine (T, unsafe_Types_Test    'Access, "unsafe Types Test");
       Framework.add_test_Routine (T, Namespaces_Test      'Access, "Namespaces Test");
+      Framework.add_test_Routine (T, Instances_Test       'Access, "Instances Test");
+      Framework.add_test_Routine (T, instance_Places_Test 'Access, "instance Places Test");
+      Framework.add_test_Routine (T, Bases_Test           'Access, "Bases Test");
+      Framework.add_test_Routine (T, Strings_Test         'Access, "Strings Test");
       Framework.add_test_Routine (T, Modules_Test         'Access, "Modules Test");
       Framework.add_test_Routine (T, Ignores_Test         'Access, "Ignores Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
