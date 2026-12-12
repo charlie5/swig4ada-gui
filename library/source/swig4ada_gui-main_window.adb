@@ -4855,6 +4855,53 @@ is
 
 
 
+   function site_Item (Name : in String;   the_Site : in Site) return gtk.Menu_Item.Gtk_Menu_Item
+   --
+   -- An item which shows the_Site of the Name, as declaration_Site gives it, where it has a line.
+   --
+   is
+      Filename : constant String           := to_String (the_Site.Filename);
+      Header   : constant String           := ada.Directories.simple_Name (Filename);
+      Found    : constant String           := to_String (the_Site.Found);
+      Place    : constant String           := ", in " & Header & ", line" & the_Site.Line'Image;
+      Outer    : constant String           := (if Found'Length < Name'Length then Name (Name'First .. Name'Last - Found'Length - 2)     -- The scopes of the Name which the header leaves out.
+                                                                             else "");
+      Scopes   : constant String           := (if ada.Strings.fixed.Index (Outer, "::") = 0 then "the scope " else "the scopes ") & Outer;
+      the_Item : constant declaration_Item := new declaration_Item_Record;
+   begin
+      case the_Site.Kind
+      is
+         when Declared =>
+            gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the declaration of " & Found & Place);
+            the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the declaration of " & Found
+                                       & (if Outer = "" then ""
+                                                        else ". The header leaves out " & Scopes & ", as it may where a macro opens a namespace. "
+                                                           & "Else the name may be out of date"));
+            the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " declares " & Found
+                                                  & (if Outer = "" then "." else ", which leaves out " & Scopes & "."));
+         when Defined =>
+            gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the macro " & Name & Place);
+            the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the '#define' of " & Name);
+            the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " defines the macro " & Name & ".");
+
+         when Named =>
+            gtk.Menu_Item.Initialize_With_Label (the_Item, "Show where " & Name & " is named" & Place);
+            the_Item.Set_Tooltip_Text (  "No header which this file binds is seen to declare " & Name & ", but a macro may, as on "
+                                       & "this line, the first which names it. Show " & Filename & " beside the editor, at it");
+            the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " names " & Name
+                                                  & ", though no declaration of it is seen: a macro may declare it.");
+      end case;
+
+      the_Item.Filename := the_Site.Filename;
+      the_Item.Line     := the_Site.Line;
+      the_Item.Name     := the_Site.Found;
+      the_Item.On_Activate (on_show_Declaration'Access);
+
+      return gtk.Menu_Item.Gtk_Menu_Item (the_Item);
+   end site_Item;
+
+
+
    function declaration_Item_for (Name : in String) return gtk.Menu_Item.Gtk_Menu_Item
    --
    -- An item of the editor's menu, which shows where the headers which the interface file binds
@@ -4881,47 +4928,50 @@ is
          end;
       end if;
 
-      declare
-         Filename : constant String           := to_String (the_Site.Filename);
-         Header   : constant String           := ada.Directories.simple_Name (Filename);
-         Found    : constant String           := to_String (the_Site.Found);
-         Place    : constant String           := ", in " & Header & ", line" & the_Site.Line'Image;
-         Outer    : constant String           := (if Found'Length < Name'Length then Name (Name'First .. Name'Last - Found'Length - 2)     -- The scopes of the Name which the header leaves out.
-                                                                                else "");
-         Scopes   : constant String           := (if ada.Strings.fixed.Index (Outer, "::") = 0 then "the scope " else "the scopes ") & Outer;
-         the_Item : constant declaration_Item := new declaration_Item_Record;
-      begin
-         case the_Site.Kind
-         is
-            when Declared =>
-               gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the declaration of " & Found & Place);
-               the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the declaration of " & Found
-                                          & (if Outer = "" then ""
-                                                           else ". The header leaves out " & Scopes & ", as it may where a macro opens a namespace. "
-                                                              & "Else the name may be out of date"));
-               the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " declares " & Found
-                                                     & (if Outer = "" then "." else ", which leaves out " & Scopes & "."));
-            when Defined =>
-               gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the macro " & Name & Place);
-               the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the '#define' of " & Name);
-               the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " defines the macro " & Name & ".");
-
-            when Named =>
-               gtk.Menu_Item.Initialize_With_Label (the_Item, "Show where " & Name & " is named" & Place);
-               the_Item.Set_Tooltip_Text (  "No header which this file binds is seen to declare " & Name & ", but a macro may, as on "
-                                          & "this line, the first which names it. Show " & Filename & " beside the editor, at it");
-               the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " names " & Name
-                                                     & ", though no declaration of it is seen: a macro may declare it.");
-         end case;
-
-         the_Item.Filename := the_Site.Filename;
-         the_Item.Line     := the_Site.Line;
-         the_Item.Name     := the_Site.Found;
-         the_Item.On_Activate (on_show_Declaration'Access);
-
-         return gtk.Menu_Item.Gtk_Menu_Item (the_Item);
-      end;
+      return site_Item (Name, the_Site);
    end declaration_Item_for;
+
+
+
+   procedure find_Lost (Names    : in     Filenames.Vector;
+                        Headers  : in     Filenames.Vector;
+                        the_Site :    out Site;
+                        Name     :    out unbounded_String)
+   --
+   -- Where the Headers have a subprogram which the latest run no longer binds, by the Names
+   -- which C++ may give it, best first, as Bound.cpp_Names gives them: the first which a header
+   -- declares, else the first whose macro one defines, else the first which a line of one has,
+   -- as where a macro declares it (png) or pastes it together (gmp). The Name is that of them.
+   --
+   is
+      Rank : Natural := 0;     -- How well the_Site has it, from 3 for a declaration down to none.
+   begin
+      the_Site := (has_Headers => not Headers.is_Empty,
+                   others      => <>);
+      Name     := null_unbounded_String;
+
+      for Each of Names
+      loop
+         declare
+            This      : constant Site    := declaration_Site (Each, Headers);
+            this_Rank : constant Natural := (if This.Line = 0 then 0
+                                             else (case This.Kind
+                                                   is
+                                                      when Declared => 3,
+                                                      when Defined  => 2,
+                                                      when Named    => 1));
+         begin
+            if this_Rank > Rank
+            then
+               the_Site := This;
+               Name     := to_unbounded_String (Each);
+               Rank     := this_Rank;
+
+               exit when Rank = 3;
+            end if;
+         end;
+      end loop;
+   end find_Lost;
 
 
 
@@ -5159,6 +5209,43 @@ is
 
 
 
+   procedure on_go_to_Directive (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Selects the name which the directive acts on, in the editor, so that its own menu goes back
+   -- to the declaration. The directive is found again, nearest to its line, as the menu is made
+   -- from the marks, which the text may have left behind.
+   --
+   is
+      use gtk.Text_Iter;
+
+      the_Item : acting_Item_Record renames acting_Item_Record (Self.all);
+      Name     : constant String                         := to_String (the_Item.Name);
+      Text     : constant String                         := whole_Text (the_Text);
+      Names    : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Index    : constant Natural                        := Directive.nearest (Names, Name, the_Item.Line);
+      Start    :          Gtk_Text_Iter;
+      the_End  :          Gtk_Text_Iter;
+   begin
+      if Index = 0
+      then
+         show_Status ("The interface file no longer has a directive which acts on " & Name & ".");
+         return;
+      end if;
+
+      the_Text.Get_Iter_At_Offset (Start,   Characters_in (Text (Text'First .. Names (Index).Place.First - 1)));
+      the_Text.Get_Iter_At_Offset (the_End, Characters_in (Text (Text'First .. Names (Index).Place.Last)));
+      the_Text.Select_Range       (Start, the_End);
+      reveal_Cursor;
+
+      show_Status ("Line" & Names (Index).Line'Image & " of the interface file acts on " & Name & ".");
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_go_to_Directive;
+
+
+
    procedure prepend_Fixes (Menu : in out gtk.Menu.Gtk_Menu_Record'Class;   Message   : in String;
                                                                              Separated : in Boolean)
    --
@@ -5305,6 +5392,147 @@ is
          Menu.Show_All;
       end add_name_Fixes;
 
+      procedure add_lost_Items (Lost : in String)
+      --
+      -- For a subprogram which the latest run no longer binds, of the Ada name Lost: to show its
+      -- declaration, and to go to each directive of the interface file which acts on it, as an
+      -- '%ignore' which leaves it out, or one which leaves out its class.
+      --
+      is
+         package Item_Vectors is new ada.Containers.Vectors (Positive, Gtk_Menu_Item);
+
+         Headers  : constant Filenames.Vector := bound_Headers;
+         Names    : constant Filenames.Vector := Bound.cpp_Names (Lost);
+         Items    :          Item_Vectors.Vector;
+         the_Site :          main_Window.Site;     -- Not the place of the menu, which this name has here.
+         Name     :          unbounded_String;
+
+
+         procedure add_greyed (Label : in String;   Tip : in String)
+         is
+            the_Item : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label (Label);
+         begin
+            the_Item.Set_Tooltip_Text (Tip);
+            the_Item.Set_Sensitive    (False);
+            Items.append (the_Item);
+         end add_greyed;
+
+
+         procedure add_Directives
+         --
+         -- Those which act on the declaration, as the marks of the source tell, and those which
+         -- leave out or rename its class, at most three.
+         --
+         is
+            use type Directive.named_Kind;
+
+            Text   : constant String                           := whole_Text (the_Text);
+            Dirs   : constant Directive.named_Vectors.Vector   := Directive.Names_in (Text);
+            Header : constant String                           := to_String (the_Site.Filename);
+            Lines  : constant Declaration.line_Vectors.Vector  := source_Lines (to_String (Name), the_Site, Header);     -- Each overload.
+            Found  : constant String                           := to_String (the_Site.Found);
+            Member : constant String                           := last_Part (Found);
+            Scope  : constant String                           := (if Member'Length < Found'Length then Found (Found'First .. Found'Last - Member'Length - 2)
+                                                                                                    else "");
+            Count  :          Natural                          := 0;
+
+
+            function ends_with (Text : in String;   Suffix : in String) return Boolean
+            is (         Text'Length >= Suffix'Length
+                and then Text (Text'Last - Suffix'Length + 1 .. Text'Last) = Suffix);
+
+         begin
+            for Each of Dirs
+            loop
+               exit when Count = 3;
+
+               declare
+                  Named : constant String := to_String (Each.Name);
+                  Acts  :          Boolean := False;
+               begin
+                  if last_Part (Named) = Member
+                  then
+                     declare
+                        Sites : acted_Site_Vectors.Vector;
+                        Kind  : Directive.acted_Kind;
+                     begin
+                        find_Acted (Each, Dirs, Headers, Sites, Kind);
+                        Acts := (for some Acted of Sites => to_String (Acted.Filename) = Header and then Lines.contains (Acted.Line));
+                     end;
+
+                  elsif     Scope /= ""
+                    and then Each.Kind in Directive.Ignore | Directive.Rename
+                    and then (        Named = Scope
+                              or else ends_with (Scope, "::" & Named)
+                              or else ends_with (Named, "::" & Scope))
+                  then
+                     Acts := True;     -- Of its class.
+                  end if;
+
+                  if Acts
+                  then
+                     declare
+                        the_Item  : constant acting_Item := new acting_Item_Record;
+                        the_Label : Gtk_Label;
+                     begin
+                        Initialize_With_Label (the_Item, "Go to the directive: " & directive_Label (Each, Text));
+
+                        the_Label := Gtk_Label (the_Item.Get_Child);
+                        the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);     -- A directive may be of any length.
+                        the_Label.Set_Max_Width_Chars (100);
+
+                        the_Item.Name := Each.Name;
+                        the_Item.Line := Each.Line;
+                        the_Item.Set_Tooltip_Text ("Select its name in the editor, to change or remove it");
+                        the_Item.On_Activate (on_go_to_Directive'Access);
+                        Items.append (Gtk_Menu_Item (the_Item));
+                        Count := Count + 1;
+                     end;
+                  end if;
+               end;
+            end loop;
+
+            if Count = 0
+            then
+               add_greyed ("No directive of this file acts on " & Found,
+                           "So it is lost for another reason, as where a type which it uses is not known: see the warnings of the run");
+            end if;
+         end add_Directives;
+
+      begin
+         if        Headers.is_Empty
+           or else the_Filename /= run_Filename     -- The messages are of another file than the one which is edited.
+         then
+            return;
+         end if;
+
+         find_Lost (Names, Headers, the_Site, Name);
+
+         if Names.is_Empty
+         then
+            add_greyed (Lost & " is swig4ada's own, so no header declares it",
+                        "It is a destructor, an operator or a function which must not be called, of those which swig4ada makes for a class");
+
+         elsif the_Site.Line = 0
+         then
+            add_greyed ("No header which this file binds declares " & Names.first_Element,
+                        "Its Ada name may not be its C++ one: a class which has an operator-> is given the functions of the class which it "
+                        & "points to, and a function may be of a header which the file does not bind, as one of the C++ library");
+         else
+            Items.append (site_Item (to_String (Name), the_Site));
+            add_Directives;
+         end if;
+
+         Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+         for Each of reverse Items
+         loop
+            Menu.Prepend (Each);
+         end loop;
+
+         Menu.Show_All;
+      end add_lost_Items;
+
    begin
       if menu_Offset >= 0
       then   the_Messages.Get_Iter_At_Offset (Site, glib.Gint (menu_Offset));
@@ -5314,8 +5542,15 @@ is
       menu_Offset := -1;
 
       if Directive.undeclared_Name (message_At (Site)) /= ""     -- Of 'Check names', which swig4ada's fixes are not for.
-      then   add_name_Fixes (message_At (Site));
-      else   add_Fixes      (message_At (Site));
+      then
+         add_name_Fixes (message_At (Site));
+
+      elsif Bound.lost_Name (message_At (Site)) /= ""
+      then
+         add_lost_Items (Bound.lost_Name (message_At (Site)));
+
+      else
+         add_Fixes (message_At (Site));
       end if;
 
    exception
@@ -5561,43 +5796,6 @@ is
       when E : others =>
          show_Error (ada.Exceptions.exception_Message (E));
    end on_Back;
-
-
-
-   procedure on_go_to_Directive (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   --
-   -- Selects the name which the directive acts on, in the editor, so that its own menu goes back
-   -- to the declaration. The directive is found again, nearest to its line, as the menu is made
-   -- from the marks, which the text may have left behind.
-   --
-   is
-      use gtk.Text_Iter;
-
-      the_Item : acting_Item_Record renames acting_Item_Record (Self.all);
-      Name     : constant String                         := to_String (the_Item.Name);
-      Text     : constant String                         := whole_Text (the_Text);
-      Names    : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
-      Index    : constant Natural                        := Directive.nearest (Names, Name, the_Item.Line);
-      Start    :          Gtk_Text_Iter;
-      the_End  :          Gtk_Text_Iter;
-   begin
-      if Index = 0
-      then
-         show_Status ("The interface file no longer has a directive which acts on " & Name & ".");
-         return;
-      end if;
-
-      the_Text.Get_Iter_At_Offset (Start,   Characters_in (Text (Text'First .. Names (Index).Place.First - 1)));
-      the_Text.Get_Iter_At_Offset (the_End, Characters_in (Text (Text'First .. Names (Index).Place.Last)));
-      the_Text.Select_Range       (Start, the_End);
-      reveal_Cursor;
-
-      show_Status ("Line" & Names (Index).Line'Image & " of the interface file acts on " & Name & ".");
-
-   exception
-      when E : others =>
-         show_Error (ada.Exceptions.exception_Message (E));
-   end on_go_to_Directive;
 
 
 

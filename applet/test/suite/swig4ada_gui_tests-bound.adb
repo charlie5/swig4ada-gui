@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Bound,
+     swig4ada_GUI.Filenames,
      swig4ada_GUI.text_File,
 
      ada.Characters.latin_1,
@@ -206,6 +207,73 @@ is
 
 
 
+   procedure lost_Name_Test
+   is
+      procedure check (Message : in String;   Expected : in String)
+      is
+      begin
+         assert (lost_Name (Message) = Expected,   "'" & Message & "' is of '" & lost_Name (Message) & "' ... failed !");
+      end check;
+
+   begin
+      check ("Lost since the run before: geo_c.Circle.scale",                              "geo_c.Circle.scale");
+      check ("Lost since the run before: geo_c.Circle.scale, all 2 of its overloads",      "geo_c.Circle.scale");
+      check ("Lost since the run before: geo_c.Circle.""="", 1 of its 2 overloads",       "geo_c.Circle.""=""");
+      check ("Lost since the run before: 3 more, which are not listed.",                   "");
+      check ("nav.hpp:23: Warning 861: Unable to bind the function 'circle_area'.",        "");
+      check ("Creating package 'marks2b_c.Circle'",                                         "");     -- Of no blank where the name would be.
+      check ("",                                                                           "");
+   end lost_Name_Test;
+
+
+
+   procedure cpp_Names_Test
+   --
+   -- As swig4ada names what it binds.
+   --
+   is
+      use type swig4ada_GUI.Filenames.Vector;
+
+      procedure check (Name : in String;   Expected : in swig4ada_GUI.Filenames.Vector)
+      is
+         Names : constant swig4ada_GUI.Filenames.Vector := cpp_Names (Name);
+         Image :          unbounded_String;
+      begin
+         for Each of Names
+         loop
+            append (Image, " " & Each);
+         end loop;
+
+         assert (Names = Expected,   "'" & Name & "' is of" & to_String (Image) & " ... failed !");
+      end check;
+
+   begin
+      check ("shapes.Circle.scale",                 ["Circle::scale"]);
+      check ("outer.shapes.Circle.scale",           ["Circle::scale"]);                                             -- With '-namespace outer'.
+      check ("shapes.Binding.distance",             ["distance"]);                                                   -- Of no class.
+      check ("shapes.Circle.construct",             ["Circle::Circle", "Circle"]);                                  -- Else the class, as C++ may make it.
+      check ("shapes.Circle.new_Item",              ["Circle::Circle", "Circle"]);
+      check ("shapes.ogg_Track.play",               ["ogg_Track::play", "ogg::Track::play"]);                        -- Named after its namespace.
+      check ("shapes.ogg_Track.construct",          ["ogg_Track::ogg_Track", "ogg::Track::Track", "ogg_Track", "ogg::Track"]);
+      check ("tree_c.a_xmlEntity.nexte",            ["a_xmlEntity::nexte", "_xmlEntity::nexte", "a::xmlEntity::nexte"]);
+      check ("taglib_c.ByteVector.the_at",          ["ByteVector::the_at", "ByteVector::at"]);                       -- A reserved word.
+      check ("zlib_c.Binding.deflateInit_a",        ["deflateInit_a", "deflateInit_"]);
+      check ("flac_c.Binding.FLAC_a_stream_new",    ["FLAC_a_stream_new", "FLAC__stream_new"]);
+      check ("gmp_c.Binding.a_a_gmpz_add",          ["a_a_gmpz_add", "__gmpz_add"]);
+      check ("shapes.Circle.the_a_lead",            ["Circle::the_a_lead", "Circle::a_lead", "Circle::the__lead", "Circle::_lead"]);
+      check ("podofo_c.PdfFont.set_m_Map",          ["PdfFont::set_m_Map", "PdfFont::m_Map"]);                       -- That which sets a member variable.
+      check ("shapes.Binding.set_",                 ["set_"]);
+
+      check ("shapes.Circle.destruct",              []);
+      check ("shapes.Circle.destruct_0",            []);
+      check ("shapes.Circle.delete",                []);
+      check ("shapes.Circle.unbound_virtual_2",     []);
+      check ("shapes.Circle.""=""",                 []);
+      check ("scale",                               []);
+   end cpp_Names_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -219,6 +287,8 @@ is
       Framework.add_test_Routine (T, Subprograms_of_Test'Access, "Subprograms of Test");
       Framework.add_test_Routine (T, Note_Test          'Access, "Note Test");
       Framework.add_test_Routine (T, lost_Messages_Test 'Access, "lost Messages Test");
+      Framework.add_test_Routine (T, lost_Name_Test     'Access, "lost Name Test");
+      Framework.add_test_Routine (T, cpp_Names_Test     'Access, "cpp Names Test");
    end initialize;
 
 

@@ -65,6 +65,22 @@ is
    -- A line for each subprogram which is lost, as 'Lost since the run before: json_c.Value.asString',
    -- with its end, but for the Most of them. A line tells how many more there are.
 
+   function lost_Name (Message : in String) return String;
+   --
+   -- That of the subprogram which a line of 'lost_Messages' tells of, or "" where the Message
+   -- is not one, or tells how many more there are.
+
+
+   function cpp_Names (Name : in String) return Filenames.Vector;
+   --
+   -- What C++ may name the subprogram of the Name ('shapes.Circle.scale'), best first, to look
+   -- it up in the headers by. swig4ada names the package of a class after the class alone, but
+   -- where two classes have one name, after their namespace or outer class too ('shapes.ogg_Track',
+   -- of 'media::ogg::Track'), and puts the functions of no class in 'Binding'. A constructor is
+   -- 'construct', or 'new_Item' where C++ makes the object. None is given for what has no
+   -- declaration of its own: a destructor ('destruct', 'destruct_0', 'delete'), an operator,
+   -- or a function which must not be called ('unbound_virtual_1').
+
 
 
 private

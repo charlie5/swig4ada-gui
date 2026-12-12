@@ -223,9 +223,12 @@ is
 
 
 
+   lost_Prefix : constant String := "Lost since the run before: ";
+
+
    function lost_Messages (the_Change : in Change;   Most : in Positive := 100) return String
    is
-      Prefix : constant String := "Lost since the run before: ";
+      Prefix : String renames lost_Prefix;
       Result : unbounded_String;
       Listed : Natural := 0;
       Rest   : Natural := 0;     -- Those which are not listed.
@@ -252,6 +255,184 @@ is
 
       return to_String (Result);
    end lost_Messages;
+
+
+
+   function lost_Name (Message : in String) return String
+   is
+   begin
+      if not begins_with (Message, lost_Prefix)
+      then
+         return "";
+      end if;
+
+      declare
+         Rest  : constant String  := Message (Message'First + lost_Prefix'Length .. Message'Last);
+         Comma : constant Natural := Index (Rest, ",");
+         Name  : constant String  := (if Comma = 0 then Rest else Rest (Rest'First .. Comma - 1));
+      begin
+         return (if Index (Name, " ") /= 0 then "" else Name);     -- As how many more there are is of more words.
+      end;
+   end lost_Name;
+
+
+
+   function cpp_Names (Name : in String) return Filenames.Vector
+   is
+      Dot : constant Natural := Index (Name, ".", Going => ada.Strings.Backward);
+   begin
+      if Dot = 0
+      then
+         return [];
+      end if;
+
+      declare
+         Member : constant String  := Name (Dot + 1 .. Name'Last);
+         Outer  : constant String  := Name (Name'First .. Dot - 1);
+         Unit   : constant String  := Outer (Index (Outer, ".", Going => ada.Strings.Backward) + 1 .. Outer'Last);     -- The simple name of the package.
+         Result :          Filenames.Vector;
+
+
+         function unprefixed (Name : in String) return String
+         --
+         -- Without the 'the_' which swig4ada puts ahead of a reserved word of Ada, or of a name
+         -- which is another but for its case.
+         --
+         is (if begins_with (Name, "the_") and Name'Length > 4 then Name (Name'First + 4 .. Name'Last) else Name);
+
+
+         function underscored (Name : in String) return String
+         --
+         -- Without the 'a' which swig4ada puts beside an underscore where Ada allows none: at the
+         -- start ('a_lead'), at the end ('deflateInit_a') or after another ('FLAC_a_int32').
+         --
+         is
+            Result : unbounded_String := to_unbounded_String (Name);
+            Mark   : Natural;
+         begin
+            if begins_with (Name, "a_")
+            then
+               Delete (Result, 1, 1);
+            end if;
+
+            if         Length (Result) > 2
+              and then Slice (Result, Length (Result) - 1, Length (Result)) = "_a"
+            then
+               Delete (Result, Length (Result), Length (Result));
+            end if;
+
+            loop
+               Mark := Index (Result, "_a_");
+               exit when Mark = 0;
+               Delete (Result, Mark + 1, Mark + 1);
+            end loop;
+
+            return to_String (Result);
+         end underscored;
+
+
+         Members : Filenames.Vector;     -- What C++ may name the Member, best first.
+
+
+         procedure add_Members (Name : in String)
+         is
+         begin
+            Filenames.add (Name,                           To => Members);
+            Filenames.add (unprefixed  (Name),             To => Members);
+            Filenames.add (underscored (Name),             To => Members);
+            Filenames.add (underscored (unprefixed (Name)), To => Members);
+         end add_Members;
+
+
+         is_Constructor : constant Boolean := Member = "construct" or Member = "new_Item";
+
+
+         procedure add (Scope : in String)
+         is
+            Colons : constant Natural := Index (Scope, "::", Going => ada.Strings.Backward);
+            Class  : constant String  := Scope (Colons + (if Colons = 0 then Scope'First else 2) .. Scope'Last);
+         begin
+            if is_Constructor
+            then
+               Filenames.add (Scope & "::" & Class, To => Result);
+            else
+               for Each of Members
+               loop
+                  Filenames.add (Scope & "::" & Each, To => Result);
+               end loop;
+            end if;
+         end add;
+
+
+         function scoped (Unit : in String) return String
+         --
+         -- With each '_' as '::', as of the namespace or outer class which it is named after.
+         --
+         is
+            Result : unbounded_String;
+         begin
+            for Each of Unit
+            loop
+               if Each = '_'
+               then   append (Result, "::");
+               else   append (Result, Each);
+               end if;
+            end loop;
+
+            return to_String (Result);
+         end scoped;
+
+      begin
+         if        Member = "destruct"
+           or else Member = "destruct_0"
+           or else Member = "delete"
+           or else begins_with (Member, "unbound_virtual_")
+           or else Member (Member'First) = '"'
+         then
+            return [];
+         end if;
+
+         add_Members (Member);
+
+         if         begins_with (Member, "set_")     -- That which sets a member variable, which has a function of its own name too.
+           and then Member'Length > 4
+         then
+            add_Members (Member (Member'First + 4 .. Member'Last));
+         end if;
+
+         if Unit = "Binding"
+         then
+            return Members;
+         end if;
+
+         declare
+            Scopes : Filenames.Vector;     -- What C++ may name the class, best first.
+         begin
+            Filenames.add (Unit,                           To => Scopes);
+            Filenames.add (underscored (unprefixed (Unit)), To => Scopes);     -- 'a_xmlEntity', of 'struct _xmlEntity'.
+
+            if Index (Unit, "_") /= 0     -- Ada has no name which begins or ends with one, or has two together.
+            then
+               Filenames.add (scoped (Unit), To => Scopes);
+            end if;
+
+            for Each of Scopes
+            loop
+               add (Each);
+            end loop;
+
+            if is_Constructor     -- The class itself, as a constructor which C++ makes has no declaration.
+            then
+               for Each of Scopes
+               loop
+                  Filenames.add (Each, To => Result);
+               end loop;
+            end if;
+         end;
+
+         return Result;
+      end;
+   end cpp_Names;
 
 
 end swig4ada_GUI.Bound;
