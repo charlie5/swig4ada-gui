@@ -30,6 +30,21 @@ is
    -- How many characters are inserted or deleted, rather than bytes.
 
 
+   type Replacement is
+      record
+         Offset  : Natural;                                    -- How many characters of the text are ahead of the span which differs,
+         Deleted : Natural;                                    -- how many it has of the old text,
+         Text    : ada.Strings.unbounded.unbounded_String;     -- and what the new text has in their place, as UTF-8.
+      end record;
+
+   function Difference (old_Text : in String;   new_Text : in String) return Replacement;
+   --
+   -- The least span of the old_Text which, replaced, makes it the new_Text: what both begin
+   -- and end with is left as it is, so that the cursor there keeps its place, as when the file
+   -- is read again after another program changed it. Both are UTF-8, and the span is of whole
+   -- characters. Nothing differs where the Replacement deletes and inserts nothing.
+
+
    --------------
    --- Attributes
    --

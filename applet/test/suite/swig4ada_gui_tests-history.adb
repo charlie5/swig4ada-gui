@@ -276,6 +276,47 @@ is
 
 
 
+   procedure Difference_Test
+   --
+   -- The span which two texts differ by, of whole characters, which made into the new text
+   -- leaves the old one as the new.
+   --
+   is
+      e_Acute       : constant String := Character'Val (16#C3#) & Character'Val (16#A9#);     -- 'é',
+      e_Grave       : constant String := Character'Val (16#C3#) & Character'Val (16#A8#);     -- 'è', which begins as it does,
+      i_Tilde       : constant String := Character'Val (16#C4#) & Character'Val (16#A9#);     -- and 'ĩ', which ends as it does.
+
+
+      procedure check (old_Text : in String;   new_Text : in String;
+                       Offset   : in Natural;  Deleted  : in Natural;   Text : in String)
+      is
+         Found : constant Replacement := Difference (old_Text, new_Text);
+         Image : constant String      := Found.Offset'Image & Found.Deleted'Image & " '" & to_String (Found.Text) & "'";
+      begin
+         assert (Found.Offset = Offset and Found.Deleted = Deleted and Found.Text = Text,
+                 "of '" & old_Text & "' and '" & new_Text & "', it is" & Image & " ... failed !");
+      end check;
+
+   begin
+      check ("%ignore foo;",   "%ignore bar;",   Offset => 8,   Deleted => 3,   Text => "bar");
+      check ("abc",            "abc",            Offset => 3,   Deleted => 0,   Text => "");        -- None.
+      check ("abc",            "abXc",           Offset => 2,   Deleted => 0,   Text => "X");       -- Inserted,
+      check ("abXc",           "abc",            Offset => 2,   Deleted => 1,   Text => "");        -- or deleted.
+      check ("aa",             "aaa",            Offset => 2,   Deleted => 0,   Text => "a");       -- The end is not taken for the beginning too.
+      check ("",               "abc",            Offset => 0,   Deleted => 0,   Text => "abc");
+      check ("abc",            "",               Offset => 0,   Deleted => 3,   Text => "");
+
+      check (e_Acute,          e_Grave,          Offset => 0,   Deleted => 1,   Text => e_Grave);          -- Not half of a character.
+      check ("x" & e_Acute,    "x" & e_Grave,    Offset => 1,   Deleted => 1,   Text => e_Grave);
+      check (e_Acute,          i_Tilde,          Offset => 0,   Deleted => 1,   Text => i_Tilde);          -- Nor at the end.
+      check (e_Acute & "a",    e_Acute & "b",    Offset => 1,   Deleted => 1,   Text => "b");              -- The offset is of characters,
+      check ("a" & e_Acute,    "b" & e_Acute,    Offset => 0,   Deleted => 1,   Text => "b");
+      check (e_Acute & e_Acute & "x" & e_Acute,   e_Acute & e_Acute & e_Acute,
+                                                 Offset => 2,   Deleted => 1,   Text => "");               -- and so is what is deleted.
+   end Difference_Test;
+
+
+
    procedure random_Test
    --
    -- Makes many random edits, with undoing, redoing and saving among them.
@@ -446,6 +487,7 @@ is
       Framework.add_test_Routine (T, step_Test       'Access, "step Test");
       Framework.add_test_Routine (T, saved_Test      'Access, "saved Test");
       Framework.add_test_Routine (T, random_Test     'Access, "random Test");
+      Framework.add_test_Routine (T, Difference_Test 'Access, "Difference Test");
    end initialize;
 
 

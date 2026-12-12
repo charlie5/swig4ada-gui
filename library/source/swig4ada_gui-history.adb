@@ -24,6 +24,70 @@ is
 
 
 
+   function is_Further (Byte : in Character) return Boolean
+   is (Character'Pos (Byte) in 16#80# .. 16#BF#);
+   --
+   -- Whether the Byte is a further one of a character of UTF-8, rather than its first.
+
+
+
+   function Difference (old_Text : in String;   new_Text : in String) return Replacement
+   is
+      Shorter : constant Natural := Natural'Min (old_Text'Length, new_Text'Length);
+      Head    :          Natural := 0;     -- How many bytes both begin with,
+      Tail    :          Natural := 0;     -- and end with, after those.
+      Count   :          Natural := 0;     -- Of the characters of the Head.
+
+
+      function starts_Character (Text : in String;   Index : in Positive) return Boolean
+      is (Index > Text'Last or else not is_Further (Text (Index)));
+
+   begin
+      while Head < Shorter
+        and then old_Text (old_Text'First + Head) = new_Text (new_Text'First + Head)
+      loop
+         Head := Head + 1;
+      end loop;
+
+      while Head > 0                                                    -- Back to the start of a character, as two may differ only in their
+        and then not starts_Character (old_Text, old_Text'First + Head)     -- further bytes. Both are UTF-8 and begin alike, so it is one in both.
+      loop
+         Head := Head - 1;
+      end loop;
+
+      while Tail < Shorter - Head
+        and then old_Text (old_Text'Last - Tail) = new_Text (new_Text'Last - Tail)
+      loop
+         Tail := Tail + 1;
+      end loop;
+
+      while Tail > 0
+        and then is_Further (old_Text (old_Text'Last - Tail + 1))     -- The same byte in both.
+      loop
+         Tail := Tail - 1;
+      end loop;
+
+      for Each in old_Text'First .. old_Text'First + Head - 1
+      loop
+         if not is_Further (old_Text (Each))
+         then
+            Count := Count + 1;
+         end if;
+      end loop;
+
+      declare
+         Deleted : constant Edit := (Kind   => Deletion,
+                                     Offset => Count,
+                                     Text   => to_unbounded_String (old_Text (old_Text'First + Head .. old_Text'Last - Tail)));
+      begin
+         return (Offset  => Count,
+                 Deleted => Length (Deleted),
+                 Text    => to_unbounded_String (new_Text (new_Text'First + Head .. new_Text'Last - Tail)));
+      end;
+   end Difference;
+
+
+
    --------------
    --- Attributes
    --

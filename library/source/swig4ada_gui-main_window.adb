@@ -167,6 +167,10 @@ is
    cursor_Label    : Gtk_Label;
 
    the_Filename    : unbounded_String;    -- The full name of the interface file, empty until it has one.
+   disk_Text       : unbounded_String;    -- The file as it was last read or written here, or seen and kept from,
+   disk_Time       : ada.Calendar.Time         := ada.Calendar.Time_Of (1901, 1, 1);     -- when it was written then,
+   disk_Size       : ada.Directories.File_Size := 0;                                       -- and its size, so that a change by another program is seen.
+   checking_Disk   : Boolean := False;    -- While the user is asked whether to read it again.
    suggested_Name  : unbounded_String := to_unbounded_String ("untitled.i");     -- While it has none.
    header_Folder   : unbounded_String := to_unbounded_String ("/usr/include");   -- Where headers were last chosen.
 
@@ -1151,6 +1155,192 @@ is
 
 
 
+   ------------------
+   --- The file itself
+   --
+   -- Another program may change the interface file while it is edited here, as an editor or
+   -- 'git checkout' may. It is read again then, as one edit, which undo takes back.
+   --
+
+   procedure disk_is (Text : in String)
+   --
+   -- Notes the Text as that of the interface file, as it was read or written here, or as the
+   -- user chose to keep the edits here rather than read it.
+   --
+   is
+      Filename : constant String := to_String (the_Filename);
+   begin
+      disk_Text := to_unbounded_String (Text);
+      disk_Time := ada.Directories.Modification_Time (Filename);
+      disk_Size := ada.Directories.Size              (Filename);
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error =>
+         null;     -- It is not there, so there is no change to see.
+   end disk_is;
+
+
+
+   function disk_Changed return Boolean
+   --
+   -- Whether the interface file has another text than it had when 'disk_is' was told of it.
+   -- One which is written again with the same text, as by 'touch', is noted as it is now.
+   --
+   is
+      use type ada.Calendar.Time,
+               ada.Directories.File_Size;
+
+      Filename : constant String := to_String (the_Filename);
+   begin
+      if        Filename = ""
+        or else not ada.Directories.Exists (Filename)     -- Saving writes it again.
+        or else (    ada.Directories.Modification_Time (Filename) = disk_Time
+                 and ada.Directories.Size              (Filename) = disk_Size)
+      then
+         return False;
+      end if;
+
+      declare
+         Text : constant String := text_File.load (Filename);
+      begin
+         if Text = disk_Text
+         then
+            disk_is (Text);
+            return False;
+         end if;
+      end;
+
+      return True;
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error
+         | ada.IO_Exceptions.Device_Error =>
+         return False;     -- As when it is removed meanwhile.
+   end disk_Changed;
+
+
+
+   procedure read_Again (Text : in String)
+   --
+   -- Makes the text of the editor the Text, which is that of the interface file, by one edit of
+   -- the span which differs, so that the cursor keeps its place where that is outside of it,
+   -- and one undo takes it back. The text is then as it was saved.
+   --
+   is
+      use type glib.Gint;
+
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      the_Text.Get_Bounds (Start, the_End);
+
+      declare
+         Change : constant History.Replacement := History.Difference (the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True),
+                                                                      Text);
+      begin
+         if Change.Deleted > 0 or Length (Change.Text) > 0
+         then
+            the_Text.Get_Iter_At_Offset (Start,   glib.Gint (Change.Offset));
+            the_Text.Get_Iter_At_Offset (the_End, glib.Gint (Change.Offset + Change.Deleted));
+
+            the_Text.Begin_User_Action;
+            the_Text.Delete (Start, the_End);
+            the_Text.Insert (Start, to_String (Change.Text));
+            the_Text.End_User_Action;
+         end if;
+      end;
+
+      the_History.mark_Saved;
+      the_Text.Set_Modified (False);
+      disk_is (Text);
+
+      show_History;
+      show_Title;
+   end read_Again;
+
+
+
+   procedure check_Disk (Asking : in Boolean)
+   --
+   -- Reads the interface file again where another program changed it: at once where it has no
+   -- edits here which are not saved, else where the user agrees, but for a text which is not
+   -- UTF-8. Unless Asking, as while the user is in another window, that is left until later.
+   --
+   is
+   begin
+      if        checking_Disk
+        or else not disk_Changed
+      then
+         return;
+      end if;
+
+      checking_Disk := True;
+
+      declare
+         Text : constant String := text_File.load (to_String (the_Filename));
+      begin
+         if not is_UTF_8 (Text)
+         then
+            disk_is (Text);
+            show_Status ("'" & short_Name & "' was changed by another program, to what is not UTF-8 text, so it is not read again.");
+
+         elsif not the_Text.Get_Modified
+         then
+            read_Again (Text);
+            show_Status ("Read '" & short_Name & "' again, as another program changed it. Undo brings back what was here.");
+
+         elsif Asking
+         then
+            if agreed ("'" & short_Name & "' was changed by another program, and has edits here which are not saved. "
+                       & "Read it again? Undo then brings the edits back.")
+            then
+               read_Again (Text);
+               show_Status ("Read '" & short_Name & "' again, as another program changed it. Undo brings back the edits.");
+            else
+               disk_is (Text);     -- So as not to ask again, unless it changes again.
+               show_Status ("Kept the edits here. Saving '" & short_Name & "' writes over what the other program changed.");
+            end if;
+         end if;
+      end;
+
+      checking_Disk := False;
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error
+         | ada.IO_Exceptions.Device_Error =>
+         checking_Disk := False;     -- As when it is removed meanwhile.
+   end check_Disk;
+
+
+
+   function on_disk_Tick return Boolean
+   --
+   -- Each second, as there is no Gtk binding of a file monitor here, but not while a dialog
+   -- or a menu holds the input, as when saving asks whether to write over the change: the
+   -- window may still be active under it, as where there is no window manager. True is
+   -- returned, so as to be called again.
+   --
+   is
+   begin
+      if gtk.Main.Grab_Get_Current = null
+      then
+         check_Disk (Asking => the_Window.Is_Active);
+      end if;
+
+      return True;
+
+   exception
+      when E : others =>
+         checking_Disk := False;
+         show_Error (ada.Exceptions.exception_Message (E));
+         return True;
+   end on_disk_Tick;
+
+
+
    procedure Document_is (Filename : in String;   Text : in String)
    is
       use gtk.Text_Iter;
@@ -1187,6 +1377,7 @@ is
          if is_UTF_8 (Text)
          then
             Document_is (Name, Text);
+            disk_is     (Text);
             show_Status ("Opened '" & Name & "'.");
          else
             show_Error ("'" & Name & "' is not UTF-8 text, which is all that can be edited.");
@@ -1243,11 +1434,26 @@ is
    begin
       Saved := False;
 
-      the_Text.Get_Bounds (Start, the_End);
-      text_File.save (Filename, the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True));
+      if         Filename = the_Filename
+        and then disk_Changed
+        and then not agreed ("'" & short_Name & "' was changed by another program since it was read here. Save over its changes?")
+      then
+         show_Status ("Not saved, so as to keep what the other program changed.");
+         return;
+      end if;
 
-      the_Filename := to_unbounded_String (Filename);
-      Saved        := True;
+      the_Text.Get_Bounds (Start, the_End);
+
+      declare
+         Text : constant String := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+      begin
+         text_File.save (Filename, Text);
+
+         the_Filename := to_unbounded_String (Filename);
+         Saved        := True;
+
+         disk_is (Text);
+      end;
 
       the_History.mark_Saved;
       the_Text.Set_Modified (False);
@@ -4476,6 +4682,8 @@ is
       Ticker : glib.Main.G_Source_Id;
       pragma Unreferenced (Ticker);
    begin
+      check_Disk (Asking => True);     -- So that the text which is run on is that which is shown.
+
       if        the_Filename = ""
         or else the_Text.Get_Modified
       then
@@ -6446,6 +6654,8 @@ is
       editor_Box   : Gtk_Box;     -- The find bar, over the editor and the source beside it.
       Panes        : Gtk_Paned;
       Footer       : Gtk_Box;
+      disk_Ticker  : glib.Main.G_Source_Id;
+      pragma Unreferenced (disk_Ticker);
 
 
       procedure add_Button (Button : out Gtk_Button;   Label : in String;
@@ -6851,6 +7061,9 @@ is
       Document_is (Filename => "", Text => "");
       text_View.Grab_Focus;
       the_Window.Show_All;
+
+      disk_Ticker := glib.Main.Timeout_Add (Interval => 1000,     -- Milliseconds.
+                                            Func     => on_disk_Tick'Access);
       set_Colours;     -- Now that the theme's are known.
 
       if Filename /= ""
