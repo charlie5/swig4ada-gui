@@ -72,6 +72,42 @@ is
                              & "end geo_c.Circle;";                                                                        -- No private part, nor line end.
 
 
+   procedure declared_At_Test
+   --
+   -- The line of a subprogram in its spec, and the name of that.
+   --
+   is
+      procedure check (Spec : in String;   Subprogram : in String;   Line : in Natural)
+      is
+         Found : constant Natural := declared_At (Spec, Subprogram);
+      begin
+         assert (Found = Line,   Subprogram & " is at line" & Found'Image & ", not" & Line'Image & " ... failed !");
+      end check;
+
+   begin
+      check (Spec,    "geo_c.Circle.scale",       19);     -- The first overload.
+      check (Spec,    "geo_c.circle.SCALE",       19);     -- As Ada has it.
+      check (Spec,    "geo_c.Circle.construct",   18);
+      check (Spec,    "geo_c.Circle.destruct",    29);     -- After 'overriding' on a line of its own,
+      check (Spec,    "geo_c.Circle.spin",        30);     -- or ahead of it.
+      check (Spec,    "geo_c.Circle.reset",       33);
+      check (Spec,    "geo_c.Circle.count_v1",     0);     -- Of the private part.
+      check (Spec,    "geo_c.Shape.scale",         0);     -- Of another package.
+      check (Spec,    "geo_c.Circle.grow",         0);
+      check (Spec,    "geo_c.Circle.commented",    0);
+      check (Other,   "geo_c.Circle.grow",         5);
+      check (Other,   "geo_c.Circle.area",        10);     -- With no line end after its spec.
+      check ("",      "geo_c.Circle.area",         0);
+
+      assert (spec_Name ("geo_c.Circle.scale")      = "geo_c-circle.ads",       "the spec of a class ... failed !");
+      assert (spec_Name ("shapes.ogg_Track.play")   = "shapes-ogg_track.ads",   "the spec of a class in a namespace ... failed !");
+      assert (spec_Name ("a.f")                     = "a.ads",                  "the spec of the root ... failed !");
+      assert (spec_Name ("f")                       = "",                       "no package ... failed !");
+      assert (spec_Name (".f")                      = "",                       "an empty package ... failed !");
+   end declared_At_Test;
+
+
+
    procedure Subprograms_Test
    is
       Count : constant Natural := compared (Subprograms_in (Spec), no_Set).Count;
@@ -348,6 +384,7 @@ is
       Framework.add_test_Routine (T, lost_Messages_Test 'Access, "lost Messages Test");
       Framework.add_test_Routine (T, Image_Test         'Access, "Image Test");
       Framework.add_test_Routine (T, gained_Messages_Test'Access, "gained Messages Test");
+      Framework.add_test_Routine (T, declared_At_Test   'Access, "declared At Test");
       Framework.add_test_Routine (T, lost_Name_Test     'Access, "lost Name Test");
       Framework.add_test_Routine (T, cpp_Names_Test     'Access, "cpp Names Test");
    end initialize;

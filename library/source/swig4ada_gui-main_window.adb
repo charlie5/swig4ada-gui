@@ -6226,6 +6226,50 @@ is
          end add_greyed;
 
 
+         procedure add_spec_Item
+         --
+         -- For a subprogram gained: to show its declaration in the spec which the run wrote.
+         --
+         is
+            Name : constant String := Bound.spec_Name (Subprogram);
+            Spec : constant String := (if Name = "" then ""
+                                                    else Compiler.specs_Folder (to_String (run_Filename), to_String (run_Options)) & "/" & Name);
+         begin
+            if        Spec = ""
+              or else not Filenames.is_Readable (Spec)
+            then
+               add_greyed ("Its spec, " & Name & ", is no longer there",
+                           "A later run may have removed it, or written its package elsewhere");
+               return;
+            end if;
+
+            declare
+               Line     : constant Natural          := Bound.declared_At (text_File.load (Spec), Subprogram);
+               Own      : constant String           := Subprogram (ada.Strings.fixed.Index (Subprogram, ".", Going => ada.Strings.Backward) + 1
+                                                                   .. Subprogram'Last);
+               the_Item : constant declaration_Item := new declaration_Item_Record;
+            begin
+               if Line = 0
+               then
+                  add_greyed (Name & " does not declare " & Own & " now",
+                              "A later run may have written it again");
+                  return;
+               end if;
+
+               gtk.Menu_Item.Initialize_With_Label (the_Item, "Show it in " & Name & ", line" & Line'Image);
+               the_Item.Set_Tooltip_Text ("Show the spec which the run wrote beside the editor, at the declaration of " & Own);
+
+               the_Item.Filename := to_unbounded_String (Spec);
+               the_Item.Line     := Line;
+               the_Item.Name     := to_unbounded_String (Own);
+               the_Item.Note     := to_unbounded_String ("Line" & Line'Image & " of " & Name & " declares " & Subprogram & ".");
+               the_Item.On_Activate (on_show_Declaration'Access);
+
+               Items.append (Gtk_Menu_Item (the_Item));
+            end;
+         end add_spec_Item;
+
+
          procedure add_Directives
          --
          -- Those which act on the declaration, as the marks of the source tell, and those which
@@ -6344,6 +6388,11 @@ is
          else
             Items.append (site_Item (to_String (Name), the_Site));
             add_Directives;
+         end if;
+
+         if not is_Lost     -- Which the spec no longer has.
+         then
+            add_spec_Item;
          end if;
 
          prepend_Warnings (Menu, Warnings);

@@ -28,6 +28,17 @@ is
    -- named within its package. Its private part has but what the visible part needs, as the
    -- imports of overloads and their renamings.
 
+   function declared_At (Spec : in String;   Subprogram : in String) return Natural;
+   --
+   -- The line of the visible part of the Spec which begins the declaration of the first of the
+   -- Subprogram's overloads ('shapes.Circle.scale'), else zero. Its case is not minded, as Ada's
+   -- is not.
+
+   function spec_Name (Subprogram : in String) return String;
+   --
+   -- The simple name of the spec of the package of the Subprogram, as swig4ada names it
+   -- ('shapes.Circle.scale' is of 'shapes-circle.ads'), else "" where it has no package.
+
    function Subprograms_of (Specs : in Filenames.Vector) return Set;
    --
    -- Of the files, by their full names.

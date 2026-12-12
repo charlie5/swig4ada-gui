@@ -1,9 +1,10 @@
 with
      swig4ada_GUI.text_File,
 
+     ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Strings.fixed,
-     ada.Strings.maps;
+     ada.Strings.maps.constants;
 
 
 package body swig4ada_GUI.Bound
@@ -66,7 +67,14 @@ is
 
 
 
-   function Subprograms_in (Spec : in String) return Set
+   generic
+      with procedure take (Unit : in String;   Name : in String;   Line : in Positive);
+   procedure for_each_Subprogram (Spec : in String);
+   --
+   -- Takes each subprogram which the visible part of the Spec declares, with the name of its
+   -- package (the Unit), and the number of the Line which begins its declaration.
+
+   procedure for_each_Subprogram (Spec : in String)
    is
       use ada.Strings.maps;
 
@@ -74,11 +82,10 @@ is
       Opening : constant String        := "package ";
       Closing : constant String        := " is";
 
-      Result  : Set      := (is_Known => True,
-                             others   => <>);
       Unit    : unbounded_String;     -- The name of the package, once its line has come.
       First   : Positive := Spec'First;
       Last    : Natural;
+      Number  : Positive := 1;        -- That of the line from First.
    begin
       while First <= Spec'Last
       loop
@@ -107,17 +114,82 @@ is
                begin
                   if Name /= ""
                   then
-                     add (to_String (Unit) & "." & Name, To => Result);
+                     take (to_String (Unit), Name, Number);
                   end if;
                end;
             end if;
          end;
 
-         First := Last + 2;
+         First  := Last + 2;
+         Number := Number + 1;
       end loop;
+   end for_each_Subprogram;
 
+
+
+   function Subprograms_in (Spec : in String) return Set
+   is
+      Result : Set := (is_Known => True,
+                       others   => <>);
+
+
+      procedure take (Unit : in String;   Name : in String;   Line : in Positive)
+      is
+         pragma Unreferenced (Line);
+      begin
+         add (Unit & "." & Name, To => Result);
+      end take;
+
+      procedure take_all is new for_each_Subprogram (take);
+
+   begin
+      take_all (Spec);
       return Result;
    end Subprograms_in;
+
+
+
+   function declared_At (Spec : in String;   Subprogram : in String) return Natural
+   is
+      use ada.Characters.handling;
+
+      Result : Natural := 0;
+
+
+      procedure take (Unit : in String;   Name : in String;   Line : in Positive)
+      is
+      begin
+         if         Result = 0
+           and then to_Lower (Unit & "." & Name) = to_Lower (Subprogram)     -- As Ada has it.
+         then
+            Result := Line;
+         end if;
+      end take;
+
+      procedure take_all is new for_each_Subprogram (take);
+
+   begin
+      take_all (Spec);
+      return Result;
+   end declared_At;
+
+
+
+   function spec_Name (Subprogram : in String) return String
+   is
+      use ada.Strings.maps;
+
+      Dot : constant Natural := Index (Subprogram, ".", Going => ada.Strings.Backward);
+   begin
+      if Dot <= Subprogram'First
+      then
+         return "";
+      end if;
+
+      return   translate (translate (Subprogram (Subprogram'First .. Dot - 1), constants.lower_case_Map),
+                          to_Mapping (".", "-"))
+             & ".ads";
+   end spec_Name;
 
 
 
