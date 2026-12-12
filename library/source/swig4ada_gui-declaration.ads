@@ -126,6 +126,13 @@ is
    -- header.
 
 
+   function begun_At (Line : in Positive;   the_Uses : in Use_Vector) return Natural;
+   --
+   -- That which the declaration that the Line is of begins at, given the Uses of the header:
+   -- that of the last to begin at the Line or ahead of it, as SWIG tells of a declaration at
+   -- the line which it ends at. Zero where none does.
+
+
    function derived_From (Class : in String;   the_Uses : in Use_Vector) return Filenames.Vector;
    --
    -- The names, with their scopes, of the classes which the Uses define as derived from the Class

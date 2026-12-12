@@ -677,6 +677,35 @@ is
 
 
 
+   procedure begun_At_Test
+   is
+      Text : constant String :=   "#include ""kinds.h"""                          & LF     --  1
+                                & ""                                              & LF     --  2
+                                & "int"                                           & LF     --  3
+                                & "   use_kind_twice (kind_t k,"                  & LF     --  4
+                                & "                   int    n);"                 & LF     --  5
+                                & ""                                              & LF     --  6
+                                & "class Circle"                                  & LF     --  7
+                                & "{"                                             & LF     --  8
+                                & "public:"                                       & LF     --  9
+                                & "   void scale (kind_t by"                      & LF     -- 10
+                                & "              );"                              & LF     -- 11
+                                & "};"                                            & LF     -- 12
+                                & "int use_kind (kind_t k);"                      & LF;    -- 13
+
+      the_Uses : constant Use_Vector := Uses (Text);
+
+   begin
+      assert (begun_At ( 5, the_Uses) =  3,   "Line 5 is of" & begun_At ( 5, the_Uses)'Image & " ... failed !");     -- Where SWIG tells of it,
+      assert (begun_At ( 3, the_Uses) =  3,   "Line 3 is of" & begun_At ( 3, the_Uses)'Image & " ... failed !");     -- where it begins,
+      assert (begun_At (11, the_Uses) = 10,   "Line 11 is of" & begun_At (11, the_Uses)'Image & " ... failed !");    -- of a member,
+      assert (begun_At (13, the_Uses) = 13,   "Line 13 is of" & begun_At (13, the_Uses)'Image & " ... failed !");
+      assert (begun_At ( 1, the_Uses) =  0,   "Line 1 is of" & begun_At ( 1, the_Uses)'Image & " ... failed !");     -- and of none.
+      assert (begun_At ( 7, []) = 0,          "Line 7 is of" & begun_At ( 7, [])'Image & " ... failed !");
+   end begun_At_Test;
+
+
+
    procedure derived_From_Test
    is
       Text : constant String :=   "namespace geo"                                          & LF     --  1
@@ -741,6 +770,7 @@ is
       Framework.add_test_Routine (T, named_At_Test   'Access, "named_At Test");
       Framework.add_test_Routine (T, near_Test       'Access, "near Test");
       Framework.add_test_Routine (T, declaring_Lines_Test'Access, "declaring_Lines Test");
+      Framework.add_test_Routine (T, begun_At_Test       'Access, "begun_At Test");
       Framework.add_test_Routine (T, derived_From_Test   'Access, "derived_From Test");
    end initialize;
 

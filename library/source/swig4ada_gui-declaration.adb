@@ -1443,6 +1443,23 @@ is
 
 
 
+   function begun_At (Line : in Positive;   the_Uses : in Use_Vector) return Natural
+   is
+      Result : Natural := 0;
+   begin
+      for Each of the_Uses
+      loop
+         if Each.Line in Result + 1 .. Line
+         then
+            Result := Each.Line;
+         end if;
+      end loop;
+
+      return Result;
+   end begun_At;
+
+
+
    function derived_From (Class : in String;   the_Uses : in Use_Vector) return Filenames.Vector
    is
       Result : Filenames.Vector;

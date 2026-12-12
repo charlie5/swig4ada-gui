@@ -3112,11 +3112,11 @@ is
 
 
 
-   function source_Warnings return source_Warning_Vectors.Vector
+   function file_Warnings (Source : in String;   last_Line : in Natural) return source_Warning_Vectors.Vector
    --
-   -- The messages which are about the file that the source shows, in their order, but for
-   -- those which tell of progress, so that its errors are among them. One which is about the
-   -- end of the file is of its last line.
+   -- The messages which are about the Source, a file of an absolute name, in their order, but
+   -- for those which tell of progress, so that its errors are among them. One which is about the
+   -- end of the file is of its last_Line, or is left out where that is zero.
    --
    is
       use ada.Strings.fixed;
@@ -3124,7 +3124,6 @@ is
       use type glib.Gint;
 
       Messages : constant String := whole_Text (the_Messages);
-      Source   : constant String := to_String (source_Filename);
       Result   :          source_Warning_Vectors.Vector;
       First    :          Positive  := Messages'First;
       Last     :          Natural;
@@ -3145,8 +3144,9 @@ is
                begin
                   if         the_Place.Length > 0
                     and then place_File (the_Place) = Source
+                    and then (the_Place.Line /= 0 or last_Line /= 0)
                   then
-                     Result.append (source_Warning' (Line    => (if the_Place.Line = 0 then Positive (the_Source.Get_Line_Count)
+                     Result.append (source_Warning' (Line    => (if the_Place.Line = 0 then last_Line
                                                                                        else the_Place.Line),
                                                      Message => Line,
                                                      Text    => to_unbounded_String (Text)));
@@ -3160,7 +3160,15 @@ is
       end loop;
 
       return Result;
-   end source_Warnings;
+   end file_Warnings;
+
+
+
+   function source_Warnings return source_Warning_Vectors.Vector
+   --
+   -- Those of the file that the source shows.
+   --
+   is (file_Warnings (to_String (source_Filename),   last_Line => Natural (the_Source.Get_Line_Count)));
 
 
 
@@ -5246,6 +5254,21 @@ is
 
 
 
+   procedure on_go_to_Message (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      the_Item : message_Item_Record renames message_Item_Record (Self.all);
+   begin
+      select_Message (the_Item.Line);
+      messages_View.Grab_Focus;
+      show_Status ("Right click the message, or press Shift+F10, for what may be done about it.");
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_go_to_Message;
+
+
+
    procedure prepend_Fixes (Menu : in out gtk.Menu.Gtk_Menu_Record'Class;   Message   : in String;
                                                                              Separated : in Boolean)
    --
@@ -5279,6 +5302,45 @@ is
          end;
       end loop;
    end prepend_Fixes;
+
+
+
+   procedure prepend_Warnings (Menu   : in out gtk.Menu.Gtk_Menu_Record'Class;
+                               Chosen : in     source_Warning_Vectors.Vector)
+   --
+   -- Puts an item for each of the Chosen messages, which goes to it, followed by its fixes,
+   -- ahead of what the Menu has, with a separator after them where there are any.
+   --
+   is
+   begin
+      if Chosen.is_Empty
+      then
+         return;
+      end if;
+
+      Menu.Prepend (gtk.Separator_Menu_Item.Gtk_Separator_Menu_Item_New);
+
+      for Each of reverse Chosen
+      loop
+         prepend_Fixes (Menu, to_String (Each.Text), Separated => False);
+
+         declare
+            the_Item  : constant message_Item := new message_Item_Record;
+            the_Label : gtk.Label.Gtk_Label;
+         begin
+            gtk.Menu_Item.Initialize_With_Label (the_Item, to_String (Each.Text));
+
+            the_Label := gtk.Label.Gtk_Label (the_Item.Get_Child);
+            the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);
+            the_Label.Set_Max_Width_Chars (100);
+
+            the_Item.Line := Each.Message;
+            the_Item.Set_Tooltip_Text ("Go to this message, among those of the latest run");
+            the_Item.On_Activate      (on_go_to_Message'Access);
+            Menu.Prepend (the_Item);
+         end;
+      end loop;
+   end prepend_Warnings;
 
 
 
@@ -5395,8 +5457,10 @@ is
       procedure add_lost_Items (Lost : in String)
       --
       -- For a subprogram which the latest run no longer binds, of the Ada name Lost: to show its
-      -- declaration, and to go to each directive of the interface file which acts on it, as an
-      -- '%ignore' which leaves it out, or one which leaves out its class.
+      -- declaration, to go to each directive of the interface file which acts on it, as an
+      -- '%ignore' which leaves it out, or one which leaves out its class, and to go to each
+      -- message of the run about its declaration, as of a type which it uses that is not known,
+      -- with the fixes of each.
       --
       is
          package Item_Vectors is new ada.Containers.Vectors (Positive, Gtk_Menu_Item);
@@ -5404,6 +5468,7 @@ is
          Headers  : constant Filenames.Vector := bound_Headers;
          Names    : constant Filenames.Vector := Bound.cpp_Names (Lost);
          Items    :          Item_Vectors.Vector;
+         Warnings :          source_Warning_Vectors.Vector;
          the_Site :          main_Window.Site;     -- Not the place of the menu, which this name has here.
          Name     :          unbounded_String;
 
@@ -5430,6 +5495,7 @@ is
             Dirs   : constant Directive.named_Vectors.Vector   := Directive.Names_in (Text);
             Header : constant String                           := to_String (the_Site.Filename);
             Lines  : constant Declaration.line_Vectors.Vector  := source_Lines (to_String (Name), the_Site, Header);     -- Each overload.
+            Uses   : constant Declaration.Use_Vector           := known_Headers (Header).the_Uses;
             Found  : constant String                           := to_String (the_Site.Found);
             Member : constant String                           := last_Part (Found);
             Scope  : constant String                           := (if Member'Length < Found'Length then Found (Found'First .. Found'Last - Member'Length - 2)
@@ -5492,10 +5558,23 @@ is
                end;
             end loop;
 
-            if Count = 0
+            for Each of file_Warnings (Header,   last_Line => 0)     -- Those about its declaration, which SWIG tells of at its last line.
+            loop
+               exit when Natural (Warnings.Length) = 3;
+
+               if        Lines.contains (Each.Line)
+                 or else Lines.contains (Declaration.begun_At (Each.Line, Uses))
+               then
+                  Warnings.append (Each);
+               end if;
+            end loop;
+
+            if         Count = 0
+              and then Warnings.is_Empty
             then
                add_greyed ("No directive of this file acts on " & Found,
-                           "So it is lost for another reason, as where a type which it uses is not known: see the warnings of the run");
+                           "Nor is a message of the latest run about its declaration. One about its class, or about a type which it uses, "
+                           & "may tell why it is lost");
             end if;
          end add_Directives;
 
@@ -5523,6 +5602,7 @@ is
             add_Directives;
          end if;
 
+         prepend_Warnings (Menu, Warnings);
          Menu.Prepend (Gtk_Separator_Menu_Item_New);
 
          for Each of reverse Items
@@ -5799,21 +5879,6 @@ is
 
 
 
-   procedure on_go_to_Message (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   is
-      the_Item : message_Item_Record renames message_Item_Record (Self.all);
-   begin
-      select_Message (the_Item.Line);
-      messages_View.Grab_Focus;
-      show_Status ("Right click the message, or press Shift+F10, for what may be done about it.");
-
-   exception
-      when E : others =>
-         show_Error (ada.Exceptions.exception_Message (E));
-   end on_go_to_Message;
-
-
-
    procedure on_source_Menu (Self  : access Gtk_Text_View_Record'Class;
                              Popup : not null access Gtk_Widget_Record'Class)
    --
@@ -5866,34 +5931,7 @@ is
             end if;
          end loop;
 
-         if Chosen.is_Empty
-         then
-            return;
-         end if;
-
-         Menu.Prepend (Gtk_Separator_Menu_Item_New);
-
-         for Each of reverse Chosen
-         loop
-            prepend_Fixes (Menu, to_String (Each.Text), Separated => False);
-
-            declare
-               the_Item  : constant message_Item := new message_Item_Record;
-               the_Label : gtk.Label.Gtk_Label;
-            begin
-               Initialize_With_Label (the_Item, to_String (Each.Text));
-
-               the_Label := gtk.Label.Gtk_Label (the_Item.Get_Child);
-               the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);
-               the_Label.Set_Max_Width_Chars (100);
-
-               the_Item.Line := Each.Message;
-               the_Item.Set_Tooltip_Text ("Go to this message, among those of the latest run");
-               the_Item.On_Activate      (on_go_to_Message'Access);
-               Menu.Prepend (the_Item);
-            end;
-         end loop;
-
+         prepend_Warnings (Menu, Chosen);
          Menu.Show_All;
       end add_Warnings;
 
