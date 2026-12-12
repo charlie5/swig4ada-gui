@@ -774,4 +774,73 @@ is
    end undeclared_Name;
 
 
+
+   changed_To : constant String := " is changed to ";
+
+
+   function changed_Message (Filename : in String;   Line : in Positive;
+                                                     From : in String;
+                                                     To   : in String) return String
+   is
+   begin
+      return Filename & ":" & ada.Strings.fixed.Trim (Line'Image, ada.Strings.Left) & ": " & From & changed_To & To & ".";
+   end changed_Message;
+
+
+
+   checked : constant String := "Checked ";
+
+
+   function Summary (Names   : in Natural;   Headers : in Natural;
+                     Missing : in Natural;   Sure    : in Natural) return String
+   is
+      function Count_of (Number : in Natural;   Noun : in String) return String
+      is (ada.Strings.fixed.Trim (Number'Image, ada.Strings.Left) & " " & Noun & (if Number = 1 then "" else "s"));
+   begin
+      return  checked & Count_of (Names, "name") & " of directives, in " & Count_of (Headers, "header")
+            & (if    Missing = 0 then ": each is declared."
+               elsif Missing = 1 then ": 1 is not, so its directive does nothing, unless a macro makes the name."
+               else                   ":" & Missing'Image & " are not, so their directives do nothing, unless a macro makes the name.")
+            & (if    Sure    = 0 then ""
+               elsif Missing = 1 then " It has but one near name, and the menu of its message changes it to that."
+               elsif Sure    = 1 then " 1 of them has but one near name, and the menu of its message changes it to that."
+               else                   Sure'Image & " of them have but one near name, and the menu of a message changes each to it.");
+   end Summary;
+
+
+
+   function is_of_Check (Message : in String) return Boolean
+   is
+      use ada.Strings.fixed;
+
+      Changed : constant Natural := Index (Message, changed_To);
+   begin
+      if        undeclared_Name (Message) /= ""
+        or else (         Message'Length > checked'Length
+                 and then Message (Message'First .. Message'First + checked'Length - 1) = checked
+                 and then Index (Message, " of directives, in ") /= 0)
+      then
+         return True;
+      end if;
+
+      if        Changed = 0
+        or else Message (Message'Last) /= '.'
+      then
+         return False;
+      end if;
+
+      declare
+         From  : String renames Message (Message'First .. Changed - 1);
+         To    : String renames Message (Changed + changed_To'Length .. Message'Last - 1);
+         Colon : constant Natural := Index (From, ": ", Going => ada.Strings.Backward);
+      begin
+         return         Colon /= 0
+                and then Colon + 2 <= From'Last
+                and then Index (From (Colon + 2 .. From'Last), " ") = 0
+                and then To'Length > 0
+                and then Index (To, " ") = 0;
+      end;
+   end is_of_Check;
+
+
 end swig4ada_GUI.Directive;

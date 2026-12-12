@@ -2338,17 +2338,59 @@ is
 
 
 
-   procedure check_Names (Before : in String := "";
-                          Done   : in String := "")
+   procedure remove_Check_Messages
    --
-   -- Lists the names which the directives of the interface file act on, as it is edited, but
-   -- which neither the headers which it binds nor the interface file itself declare, as where a
-   -- name is misspelt or the library has changed it, so that the directive does nothing. What
-   -- is Before is told of ahead of what is found, as what was done to the interface file, and
-   -- the messages which are Done, as of what was changed, are put ahead of those of the check.
+   -- Those of the latest check of the names, which a new one replaces.
    --
    is
       use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      for Line in reverse 0 .. the_Messages.Get_Line_Count - 1
+      loop
+         the_Messages.Get_Iter_At_Line (Start, Line);
+         the_End := Start;
+
+         if not Ends_Line (the_End)
+         then
+            Forward_To_Line_End (the_End, Ignored);
+         end if;
+
+         if Directive.is_of_Check (the_Messages.Get_Text (Start, the_End, Include_Hidden_Chars => True))
+         then
+            Forward_Line (the_End, Ignored);     -- With its line end.
+            the_Messages.Delete (Start, the_End);
+         end if;
+      end loop;
+   end remove_Check_Messages;
+
+
+
+   procedure check_Names (Before  : in     String;
+                          Done    : in     String;
+                          Quiet   : in     Boolean;
+                          Missing :    out Natural)
+   --
+   -- Lists the names which the directives of the interface file act on, as it is edited, but
+   -- which neither the headers which it binds nor the interface file itself declare, as where a
+   -- name is misspelt or the library has changed it, so that the directive does nothing; and
+   -- tells how many are Missing. The messages of an earlier check are replaced, but those of a
+   -- run of swig4ada, or of a compiler, on the interface file are kept, ahead.
+   --
+   -- Unless Quiet, as after such a run, what is found is told of in the status, as is why none
+   -- can be checked, and the first name listed is selected. What is Before is told of ahead of
+   -- what is found, as what was done to the interface file, and the messages which are Done,
+   -- as of what was changed, are put ahead of those of the check.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
 
       LF : constant Character := ada.Characters.latin_1.LF;
 
@@ -2356,33 +2398,59 @@ is
       Names   : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
       Own     : constant String                         := Directive.own_Text (Text);
       Headers : constant Filenames.Vector               := bound_Headers;
-      Missing :          Natural                        := 0;
+      First   :          glib.Gint;                                                     -- The line of the messages which those of the check begin at.
 
 
-      function Count_of (Number : in Natural;   Noun : in String) return String
-      is (ada.Strings.fixed.Trim (Number'Image, ada.Strings.Left) & " " & Noun & (if Number = 1 then "" else "s"));
+      procedure tell (Status : in String)
+      is
+      begin
+         if not Quiet
+         then
+            show_Status (Before & Status);
+         end if;
+      end tell;
 
    begin
+      Missing := 0;
+
       if the_Filename = ""
       then
-         show_Status (Before & "Save the interface file first, so that the messages can name it.");
+         tell ("Save the interface file first, so that the messages can name it.");
          return;
 
       elsif Headers.is_Empty
       then
-         show_Status (Before & "This file binds no header to look the names of its directives up in.");
+         tell ("This file binds no header to look the names of its directives up in.");
          return;
       end if;
 
-      the_Messages.Set_Text ("");
+      if the_Filename = run_Filename     -- The messages are of a run on the interface file, which are kept.
+      then
+         remove_Check_Messages;
+      else
+         the_Messages.Set_Text ("");
+         has_Context := False;
+      end if;
+
+      declare
+         the_End : Gtk_Text_Iter;
+      begin
+         the_Messages.Get_End_Iter (the_End);
+
+         if not Starts_Line (the_End)     -- The last of a run may have no line end.
+         then
+            add_Message ([1 => LF]);
+         end if;
+      end;
+
+      First      := the_Messages.Get_Line_Count - 1 + glib.Gint (ada.Strings.fixed.Count (Done, [1 => LF]));
+      run_Folder := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));     -- Which the messages name the file from.
       add_Message (Done);
-      run_Folder  := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));     -- Which the messages name the file from.
-      has_Context := False;
       sure_Changes.clear;
 
       if Names.is_Empty     -- As when the last of them has been removed.
       then
-         show_Status (Before & "No directive of this file names a declaration, as %ignore, %rename, %warnfilter, %feature and %newobject do.");
+         tell ("No directive of this file names a declaration, as %ignore, %rename, %warnfilter, %feature and %newobject do.");
          return;
       end if;
 
@@ -2412,26 +2480,26 @@ is
       end loop;
 
       declare
-         Summary : constant String := "Checked " & Count_of (Natural (Names.Length), "name") & " of directives, in "
-                                    & Count_of (Natural (Headers.Length), "header")
-                                    & (if    Missing = 0 then ": each is declared."
-                                       elsif Missing = 1 then ": 1 is not, so its directive does nothing, unless a macro makes the name."
-                                       else                   ":" & Missing'Image & " are not, so their directives do nothing, unless a macro makes the name.");
-         Sure    : constant Natural := Natural (sure_Changes.Length);
-         Note    : constant String  := (if    Sure    = 0 then ""
-                                        elsif Missing = 1 then " It has but one near name, and the menu of its message changes it to that."
-                                        elsif Sure    = 1 then " 1 of them has but one near name, and the menu of its message changes it to that."
-                                        else                   Sure'Image & " of them have but one near name, and the menu of a message changes each to it.");
+         Summary : constant String := Directive.Summary (Names   => Natural (Names  .Length),
+                                                         Headers => Natural (Headers.Length),
+                                                         Missing => Missing,
+                                                         Sure    => Natural (sure_Changes.Length));
          Start   : Gtk_Text_Iter;
          the_End : Gtk_Text_Iter;
          Ignored : Boolean;
       begin
-         add_Message (Summary & Note & LF);
-         show_Status (Before & Summary & Note);
-
-         if Missing > 0     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
+         if        not Quiet
+           or else Missing > 0
          then
-            the_Messages.Get_Iter_At_Line (Start, glib.Gint (ada.Strings.fixed.Count (Done, [1 => LF])));     -- After those which are Done.
+            add_Message (Summary & LF);
+         end if;
+
+         tell (Summary);
+
+         if         not Quiet
+           and then Missing > 0     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
+         then
+            the_Messages.Get_Iter_At_Line (Start, First);
             the_End := Start;
             Forward_To_Line_End (the_End, Ignored);
             the_Messages.Select_Range (Ins => Start, Bound => the_End);
@@ -2440,7 +2508,20 @@ is
 
    exception
       when E : others =>
-         show_Error ("Unable to check the names." & LF & ada.Exceptions.exception_Message (E));
+         if Quiet
+         then   add_Message ("Unable to check the names of the directives: " & ada.Exceptions.exception_Message (E) & LF);
+         else   show_Error  ("Unable to check the names." & LF & ada.Exceptions.exception_Message (E));
+         end if;
+   end check_Names;
+
+
+
+   procedure check_Names (Before : in String := "";
+                          Done   : in String := "")
+   is
+      Ignored : Natural;
+   begin
+      check_Names (Before, Done, Quiet => False, Missing => Ignored);
    end check_Names;
 
 
@@ -3114,6 +3195,7 @@ is
 
       Output    : unbounded_String;
       last_Line : Natural;
+      Missing   : Natural := 0;
    begin
       the_Generator.gather (Output);
 
@@ -3137,6 +3219,11 @@ is
          return True;
       end if;
 
+      if the_Generator.exit_Status = 0     -- As swig4ada says nothing of a directive whose name matches nothing.
+      then
+         check_Names (Before => "", Done => "", Quiet => True, Missing => Missing);
+      end if;
+
       if         the_Generator.exit_Status = 0
         and then compile_After
       then
@@ -3149,7 +3236,11 @@ is
 
       if the_Generator.exit_Status = 0
       then   show_Status (  "The binding has been generated."
-                          & (if ada.Strings.fixed.Index (whole_Text (the_Messages), ": Warning ") = 0
+                          & (if    Missing = 1 then " 1 name of its directives is declared in no header."
+                             elsif Missing > 1 then Missing'Image & " names of its directives are declared in no header."
+                             else                   "")
+                          & (if         ada.Strings.fixed.Index (whole_Text (the_Messages), ": Warning ") = 0
+                               and then Missing = 0
                              then   ""
                              else   " Right click a warning for what may be done about it. F8 goes to the next."));
       else   show_Status ("swig4ada failed, with exit status" & the_Generator.exit_Status'Image & ".");

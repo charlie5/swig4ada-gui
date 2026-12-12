@@ -146,5 +146,21 @@ is
    --
    -- The name which a message of not_Declared tells of, or "" for any other message.
 
+   function changed_Message (Filename : in String;   Line : in Positive;
+                                                     From : in String;
+                                                     To   : in String) return String;
+   --
+   -- That the name of a directive is changed, as 'foo.i:7: NAV_LIMT is changed to NAV_LIMIT.'.
+
+   function Summary (Names   : in Natural;   Headers : in Natural;
+                     Missing : in Natural;   Sure    : in Natural) return String;
+   --
+   -- Of a check of the Names of the directives of an interface file, in its Headers, of which
+   -- Missing are declared in none, and Sure of those have but one near name.
+
+   function is_of_Check (Message : in String) return Boolean;
+   --
+   -- Whether the message is one of those above, which a check of the names gives.
+
 
 end swig4ada_GUI.Directive;

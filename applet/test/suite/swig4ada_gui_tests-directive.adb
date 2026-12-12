@@ -399,6 +399,28 @@ is
       check (undeclared_Name ("foo.i:12: a b is declared in no header which this file binds."), "");
       check (undeclared_Name ("foo.i:12:  is declared in no header which this file binds."),    "");
       check (undeclared_Name (" is declared in no header which this file binds."),              "");
+
+      check (changed_Message ("foo.i", 7, "NAV_LIMT", "NAV_LIMIT"), "foo.i:7: NAV_LIMT is changed to NAV_LIMIT.");
+
+      check (Summary (7, 2, 0, 0), "Checked 7 names of directives, in 2 headers: each is declared.");
+      check (Summary (1, 1, 1, 1), "Checked 1 name of directives, in 1 header: 1 is not, so its directive does nothing, unless a macro makes the name."
+                                 & " It has but one near name, and the menu of its message changes it to that.");
+      check (Summary (7, 2, 6, 1), "Checked 7 names of directives, in 2 headers: 6 are not, so their directives do nothing, unless a macro makes the name."
+                                 & " 1 of them has but one near name, and the menu of its message changes it to that.");
+      check (Summary (7, 2, 6, 4), "Checked 7 names of directives, in 2 headers: 6 are not, so their directives do nothing, unless a macro makes the name."
+                                 & " 4 of them have but one near name, and the menu of a message changes each to it.");
+
+      assert (is_of_Check (Message),                                          "that of not_Declared is not of a check ... failed !");     -- Each message of a check,
+      assert (is_of_Check (changed_Message ("foo.i", 7, "a::b", "a::c")),     "that of changed_Message is not of a check ... failed !");
+      assert (is_of_Check (Summary (7, 2, 6, 4)),                             "a summary is not of a check ... failed !");
+
+      assert (not is_of_Check ("foo.i:12: Warning 861: Not bound."),           "a warning is of a check ... failed !");                    -- but no other.
+      assert (not is_of_Check ("Checked the wrapper."),                        "another which begins alike is of a check ... failed !");
+      assert (not is_of_Check ("foo.i:7: the type is changed to int."),        "one with more words is of a check ... failed !");
+      assert (not is_of_Check ("foo.i:7: a is changed to bc"),                 "one with no full stop is of a check ... failed !");
+      assert (not is_of_Check ("foo.i:7: a is changed to ."),                  "one with no new name is of a check ... failed !");
+      assert (not is_of_Check ("foo.i:7: a is changed to b c."),               "one with a new name of two words is of a check ... failed !");
+      assert (not is_of_Check ("name is changed to b."),                       "one with no place is of a check ... failed !");
    end Messages_Test;
 
 
