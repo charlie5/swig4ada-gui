@@ -51,8 +51,17 @@ is
 
 
 
-   function Matches_in (Text : in String;   Pattern    : in String;
-                                            match_Case : in Boolean) return Match_Vector
+   function is_of_Word (Char : in wide_wide_Character) return Boolean
+   is (       Char in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'
+       or else (    wide_wide_Character'Pos (Char) >= 16#80#
+                and (   ada.wide_wide_Characters.Handling.is_Letter (Char)
+                     or ada.wide_wide_Characters.Handling.is_Digit  (Char))));
+
+
+
+   function Matches_in (Text : in String;   Pattern     : in String;
+                                            match_Case  : in Boolean;
+                                            whole_Words : in Boolean) return Match_Vector
    --
    -- The Text is read a character at a time, so that an offset is that of a character, and so
    -- that it is not copied: a header may be large (simdjson.h is of 11 MB), and a copy on the
@@ -89,8 +98,29 @@ is
       the_Pattern : constant wide_wide_String := decoded (Pattern);
 
       Result : Match_Vector;
-      From   : Positive := Text'First;     -- The index of the character which may begin a match,
-      Offset : Natural  := 0;              -- and its offset.
+      From   : Positive            := Text'First;     -- The index of the character which may begin a match,
+      Offset : Natural             := 0;              -- its offset,
+      Before : wide_wide_Character := ' ';            -- and the character ahead of it, none being of a word.
+
+
+      function is_Bounded (After : in Positive) return Boolean
+      --
+      -- Whether the match which begins at From and ends ahead of the index After is not a part
+      -- of a word, where the Pattern's ends are of one.
+      --
+      is
+         Index : Positive            := After;
+         Next  : wide_wide_Character := ' ';
+      begin
+         if After <= Text'Last
+         then
+            read_Character (Text, Index, Next);
+         end if;
+
+         return     not (is_of_Word (the_Pattern (the_Pattern'First)) and is_of_Word (Before))
+            and then not (is_of_Word (the_Pattern (the_Pattern'Last))  and is_of_Word (Next));
+      end is_Bounded;
+
    begin
       if the_Pattern'Length = 0
       then
@@ -102,11 +132,13 @@ is
          declare
             Index : Positive := From;
             Next  : Positive;              -- That of the character after the one at From.
+            First : wide_wide_Character;   -- The one at From.
             Char  : wide_wide_Character;
             Count : Natural  := 0;         -- Of the characters of the Pattern which match.
          begin
             read_Character (Text, Index, Char);
-            Next := Index;
+            Next  := Index;
+            First := Char;
 
             if folded (Char) = the_Pattern (the_Pattern'First)
             then
@@ -122,15 +154,18 @@ is
                end loop;
             end if;
 
-            if Count = the_Pattern'Length
+            if         Count = the_Pattern'Length
+              and then (not whole_Words or else is_Bounded (After => Index))
             then
                Result.append (Match' (Offset => Offset,
                                       Length => the_Pattern'Length));
                From   := Index;
                Offset := Offset + the_Pattern'Length;
+               Before := Char;     -- The last of the match.
             else
                From   := Next;
                Offset := Offset + 1;
+               Before := First;
             end if;
          end;
       end loop;

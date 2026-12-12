@@ -111,6 +111,7 @@ is
    find_Entry      : gtk.Search_Entry.Gtk_Search_Entry;
    replace_Entry   : Gtk_Entry;
    case_Check      : gtk.Check_Button.Gtk_Check_Button;
+   words_Check     : gtk.Check_Button.Gtk_Check_Button;
    found_Label     : Gtk_Label;           -- Which match is selected, of how many.
    text_Found      : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks each match in view,
    text_Current    : gtk.Text_Tag.Gtk_Text_Tag;     -- and the one which the search is at, in the text and the source, which share them,
@@ -1552,7 +1553,8 @@ is
 
       the_Matches := Search.Matches_in (searched_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True),
                                         find_Entry.Get_Text,
-                                        match_Case => case_Check.Get_Active);
+                                        match_Case  => case_Check .Get_Active,
+                                        whole_Words => words_Check.Get_Active);
 
       if         Searched = in_Messages
         and then glib.Properties.Get_Property (progress_Tag, gtk.Text_Tag.Invisible_Property)     -- 'Warnings only' hides the lines of progress,
@@ -5941,7 +5943,10 @@ is
 
 
 
-   procedure on_Case_toggled (Self : access gtk.Toggle_Button.Gtk_Toggle_Button_Record'Class)
+   procedure on_Option_toggled (Self : access gtk.Toggle_Button.Gtk_Toggle_Button_Record'Class)
+   --
+   -- Of 'Match case' or of 'Whole words'.
+   --
    is
       pragma Unreferenced (Self);
    begin
@@ -5950,7 +5955,7 @@ is
    exception
       when E : others =>
          show_Error (ada.Exceptions.exception_Message (E));
-   end on_Case_toggled;
+   end on_Option_toggled;
 
 
 
@@ -6744,8 +6749,13 @@ is
 
          gtk.Check_Button.Gtk_New (case_Check, "Match case");
          case_Check.Set_Tooltip_Text ("Find only what has the same capitals");
-         case_Check.On_Toggled       (on_Case_toggled'Access);
+         case_Check.On_Toggled       (on_Option_toggled'Access);
          find_Bar.Pack_Start (case_Check, Expand => False, Padding => 4);
+
+         gtk.Check_Button.Gtk_New (words_Check, "Whole words");
+         words_Check.Set_Tooltip_Text ("Find only what is not a part of a longer name: 'free' but not 'xmlFree' nor 'freeList'");
+         words_Check.On_Toggled       (on_Option_toggled'Access);
+         find_Bar.Pack_Start (words_Check, Expand => False, Padding => 4);
 
          Gtk_New (found_Label);
          found_Label.Set_Width_Chars (20);

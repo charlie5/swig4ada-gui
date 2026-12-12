@@ -19,12 +19,16 @@ is
    subtype Match_Vector  is     Match_Vectors.Vector;
 
 
-   function Matches_in (Text : in String;   Pattern    : in String;
-                                            match_Case : in Boolean) return Match_Vector;
+   function Matches_in (Text : in String;   Pattern     : in String;
+                                            match_Case  : in Boolean;
+                                            whole_Words : in Boolean) return Match_Vector;
    --
    -- Each place where the Pattern is in the Text, in order, none overlapping the one before.
-   -- Both are UTF-8. Unless match_Case, a letter matches either case of itself. There are none
-   -- of an empty Pattern.
+   -- Both are UTF-8. Unless match_Case, a letter matches either case of itself. With whole_Words,
+   -- where the Pattern begins with a character of a word (a letter, a digit or '_'), the Text
+   -- has none just ahead of the place, and where it ends with one, none just after, so that
+   -- 'free' is not found in 'xmlFree' nor 'Shape' in 'Shapes', but 'free (' is in 'free (p)'.
+   -- There are none of an empty Pattern.
 
 
    function following (the_Matches : in Match_Vector;   From   : in Natural) return Natural;
