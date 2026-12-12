@@ -47,6 +47,14 @@ is
 
 
 
+   function support_Filename return String
+   is
+   begin
+      return Folder & "/support";
+   end support_Filename;
+
+
+
    function load return option_Map
    is
       use ada.Strings.fixed;
@@ -154,6 +162,29 @@ is
 
       save (the_Options);
    end Options_are;
+
+
+
+   function support_Folder return String
+   is
+      use ada.Strings.fixed;
+   begin
+      if not exists (support_Filename)
+      then
+         return "";
+      end if;
+
+      return trim (text_File.load (support_Filename), Separators, Separators);
+   end support_Folder;
+
+
+
+   procedure support_Folder_is (Now : in String)
+   is
+   begin
+      create_Path    (Folder);
+      text_File.save (support_Filename, Now & LF);
+   end support_Folder_is;
 
 
 end swig4ada_GUI.saved_Options;

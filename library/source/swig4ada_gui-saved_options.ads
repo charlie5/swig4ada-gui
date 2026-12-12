@@ -19,4 +19,13 @@ is
    -- Both raise an exception when the options can not be read or written.
 
 
+   function  support_Folder    return String;
+   --
+   -- Where swig4ada's support packages are ('swig.ads' and the others), which the specs of a
+   -- binding need, as the user last chose it, or empty when none is remembered. It is kept in
+   -- 'swig4ada_gui/support', beside the options.
+
+   procedure support_Folder_is (Now : in String);
+
+
 end swig4ada_GUI.saved_Options;

@@ -96,6 +96,21 @@ is
 
 
 
+   procedure support_Test
+   is
+   begin
+      assert (support_Folder = "",   "no support folder should be known at first ... failed !");
+
+      support_Folder_is ("/a/swig4ada");
+      support_Folder_is ("/b/swig 4 ada");
+      Options_are       ("-DX", for_File => "/a/foo.i");
+
+      assert (support_Folder = "/b/swig 4 ada",   "the support folder is '" & support_Folder & "' ... failed !");
+      check ("/a/foo.i", "-DX");     -- Kept apart from the options.
+   end support_Test;
+
+
+
    overriding
    procedure set_Up (T : in out Test)
    is
@@ -127,6 +142,7 @@ is
       Framework.add_test_Routine (T, clear_Test       'Access, "clear Test");
       Framework.add_test_Routine (T, Separators_Test  'Access, "Separators Test");
       Framework.add_test_Routine (T, damaged_File_Test'Access, "damaged File Test");
+      Framework.add_test_Routine (T, support_Test     'Access, "support Test");
    end initialize;
 
 

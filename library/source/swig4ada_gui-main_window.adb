@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Compiler,
      swig4ada_GUI.Directive,
      swig4ada_GUI.Draft,
      swig4ada_GUI.Filenames,
@@ -55,6 +56,7 @@ with
      ada.Strings.unbounded,
      ada.Strings.UTF_Encoding.Strings,
 
+     ada.Calendar,
      ada.Characters.latin_1,
      ada.Directories,
      ada.Exceptions,
@@ -81,6 +83,7 @@ is
    undo_Button     : Gtk_Button;
    redo_Button     : Gtk_Button;
    generate_Button : Gtk_Button;
+   compile_Button  : Gtk_Button;
    options_Entry   : Gtk_Entry;
 
    the_Text        : Gtk_Text_Buffer;     -- The interface file, as edited.
@@ -110,8 +113,16 @@ is
    the_Generator   : Generator.item;
    run_Folder      : unbounded_String;    -- Where swig4ada was last run,
    run_Filename    : unbounded_String;    -- and on what,
-   run_Options     : unbounded_String;    -- and how.
+   run_Options     : unbounded_String;    -- and how,
+   run_Start       : ada.Calendar.Time;   -- and when,
+   run_Output      : unbounded_String;    -- and all that it put out.
    part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
+
+   compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated.
+   the_Commands    : Compiler.Command_Vector;     -- Those of compiling it which are yet to be run.
+   compile_Output  : unbounded_String;    -- What they have put out.
+   compile_Failed  : Boolean := False;    -- Whether any has failed.
+   spec_Count      : Natural := 0;        -- How many specs are compiled.
 
    the_Context     : Fix.Context;         -- For dealing with the messages of that run,
    has_Context     : Boolean := False;    -- once a menu has been asked for on one of them.
@@ -252,9 +263,10 @@ is
 
 
 
-   procedure add_Message (Text : in String)
+   procedure add_Message (Text : in String;   Progress : in Boolean := False)
    --
-   -- The Text may be of several lines.
+   -- The Text may be of several lines. Those which only tell how far a run has got are hidden
+   -- with the progress of swig4ada: all of them where Progress is True.
    --
    is
       use gtk.Text_Iter;
@@ -286,7 +298,7 @@ is
             the_Messages.Insert_With_Tags (the_End, to_UTF_8 (Text (First .. Rest - 1)), place_Tag);
             the_Messages.Insert           (the_End, to_UTF_8 (Text (Rest  .. Last)));
 
-            if Message.is_Progress (Line)
+            if Progress or else Message.is_Progress (Line)
             then
                declare
                   line_Start : Gtk_Text_Iter;
@@ -573,6 +585,36 @@ is
          return Filename;
       end;
    end chosen_File;
+
+
+
+   function chosen_Folder (Title : in String;   From : in String) return String
+   --
+   -- The folder which the user picks, starting in the folder From, or "" when the dialog is
+   -- cancelled.
+   --
+   is
+      use
+           gtk.Dialog,
+           gtk.File_Chooser,
+           gtk.File_Chooser_Dialog;
+
+      Dialog  : Gtk_File_Chooser_Dialog;
+      Success : Boolean;
+      pragma Unreferenced (Success);
+   begin
+      open_Chooser (Dialog, Title, "Choose", Action_Select_Folder);
+      Success := Set_Current_Folder (+Dialog, From);     -- Else it shows the files used of late, among which no folder may be chosen.
+
+      declare
+         Accepted : constant Boolean := Dialog.Run = Gtk_Response_Accept;
+         Folder   : constant String  := (if Accepted then Get_Filename (+Dialog)
+                                                     else "");
+      begin
+         Dialog.Destroy;
+         return Folder;
+      end;
+   end chosen_Folder;
 
 
 
@@ -1410,6 +1452,189 @@ is
    --- Generating
    --
 
+   procedure set_Running (Now : in Boolean)
+   --
+   -- Whether swig4ada or a compiler is running, when neither may be started again.
+   --
+   is
+   begin
+      generate_Button.Set_Sensitive (not Now);
+      compile_Button .Set_Sensitive (not Now);
+   end set_Running;
+
+
+
+   procedure rid_check_Folder
+   is
+      use ada.Directories;
+   begin
+      if exists (Compiler.check_Folder)
+      then
+         delete_Tree (Compiler.check_Folder);
+      end if;
+
+   exception
+      when others =>
+         null;     -- Only a folder for scratch is left.
+   end rid_check_Folder;
+
+
+
+   procedure select_first_Error (From : in glib.Gint)
+   --
+   -- Of the messages from the line, so that they show it, rather than the end of all that the
+   -- compilers told of it.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      for Line in From .. the_Messages.Get_Line_Count - 1
+      loop
+         the_Messages.Get_Iter_At_Line (Start, Line);
+
+         if Compiler.error_Count (message_At (Start)) > 0
+         then
+            the_End := Start;
+
+            if not Ends_Line (the_End)
+            then
+               Forward_To_Line_End (the_End, Ignored);
+            end if;
+
+            the_Messages.Select_Range (Ins => Start, Bound => the_End);     -- Which the messages are scrolled to, once idle.
+            return;
+         end if;
+      end loop;
+   end select_first_Error;
+
+
+
+   procedure finish_Compiling
+   --
+   -- Shows the errors, each once.
+   --
+   is
+      use type glib.Gint;
+
+      Errors : constant String    := Compiler.Errors_in (to_String (compile_Output), to_String (run_Folder));
+      Count  : constant Natural   := Compiler.error_Count (Errors);
+      Specs  : constant String    := "its wrapper" & (if spec_Count = 0 then "" else " and its" & spec_Count'Image & " specs");
+      First  : constant glib.Gint := the_Messages.Get_Line_Count - 1;     -- The line which the errors begin on.
+   begin
+      add_Message (Errors);
+      rid_check_Folder;
+
+      if compile_Failed
+      then
+         select_first_Error (From => First);
+      end if;
+
+      if compile_Failed
+      then
+         show_Status (  "The binding does not compile"
+                      & (if Count = 0 then ". See the messages."
+                                      else ":" & Count'Image & " error" & (if Count = 1 then "" else "s")
+                                         & ", in the files which swig4ada wrote."));
+      else
+         add_Message ("The binding compiles." & ada.Characters.latin_1.LF, Progress => True);
+         show_Status ("The binding compiles: " & Specs & ".");
+      end if;
+
+      set_Running (False);
+   end finish_Compiling;
+
+
+
+   function on_compile_Tick return Boolean
+   --
+   -- Gathers what the compilers put out, and runs each in turn. The ticks go on while True is
+   -- returned.
+   --
+   is
+      Output : unbounded_String;
+   begin
+      the_Generator.gather (Output);
+      append (compile_Output, Output);
+
+      if the_Generator.is_Running
+      then
+         return True;
+      end if;
+
+      compile_Failed := compile_Failed or else the_Generator.exit_Status /= 0;
+
+      if not the_Commands.is_Empty
+      then
+         the_Generator.run (the_Commands.first_Element, in_Folder => Compiler.check_Folder);
+         the_Commands.delete_First;
+         return True;
+      end if;
+
+      finish_Compiling;
+      return False;
+
+   exception
+      when E : others =>
+         rid_check_Folder;
+         set_Running (False);
+         show_Error ("Unable to compile the binding." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+         return False;
+   end on_compile_Tick;
+
+
+
+   procedure start_Compiling
+   --
+   -- Of the binding which swig4ada has just written.
+   --
+   is
+      Folder  : constant String := Compiler.check_Folder;
+      Project : constant String := Folder & "/check.gpr";
+
+      the_Plan : Compiler.Plan;
+      Ticker   : glib.Main.G_Source_Id;
+      pragma Unreferenced (Ticker);
+   begin
+      the_Plan := Compiler.to_Plan (Filename => to_String (run_Filename),
+                                    Options  => to_String (run_Options),
+                                    Messages => to_String (run_Output),
+                                    Since    => run_Start,
+                                    Support  => saved_Options.support_Folder);
+      rid_check_Folder;
+      ada.Directories.create_Path (Folder);
+      text_File.save (Project, Compiler.project_Text (the_Plan));
+
+      the_Commands   := Compiler.Commands (the_Plan, Project);
+      compile_Output := null_unbounded_String;
+      compile_Failed := False;
+      spec_Count     := Natural (the_Plan.Specs.Length);
+
+      add_Message (  "Compiling the wrapper"
+                   & (if spec_Count = 0 then "" else " and" & spec_Count'Image & " specs")
+                   & "." & ada.Characters.latin_1.LF,
+                   Progress => True);
+      show_Status ("Compiling the binding of '" & short_Name & "' ...");
+
+      the_Generator.run (the_Commands.first_Element, in_Folder => Folder);
+      the_Commands.delete_First;
+
+      Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
+                                       Func     => on_compile_Tick'Access);
+   exception
+      when E : others =>
+         rid_check_Folder;
+         set_Running (False);
+         show_Error ("Unable to compile the binding." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end start_Compiling;
+
+
+
    function on_Tick return Boolean
    --
    -- Shows what swig4ada has put out since the last tick, a whole line at a time so as
@@ -1423,7 +1648,8 @@ is
    begin
       the_Generator.gather (Output);
 
-      append (part_Line, Output);
+      append (run_Output, Output);
+      append (part_Line,  Output);
       last_Line := Index (part_Line, [1 => LF], Going => ada.Strings.Backward);
 
       if not the_Generator.is_Running
@@ -1442,6 +1668,16 @@ is
          return True;
       end if;
 
+      if         the_Generator.exit_Status = 0
+        and then compile_After
+      then
+         compile_After := False;
+         start_Compiling;
+         return False;
+      end if;
+
+      compile_After := False;
+
       if the_Generator.exit_Status = 0
       then   show_Status (  "The binding has been generated."
                           & (if ada.Strings.fixed.Index (whole_Text (the_Messages), ": Warning ") = 0
@@ -1450,7 +1686,7 @@ is
       else   show_Status ("swig4ada failed, with exit status" & the_Generator.exit_Status'Image & ".");
       end if;
 
-      generate_Button.Set_Sensitive (True);
+      set_Running (False);
       return False;
    end on_Tick;
 
@@ -1477,6 +1713,8 @@ is
       run_Folder   := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));
       run_Filename := the_Filename;
       run_Options  := to_unbounded_String (options_Entry.Get_Text);
+      run_Start    := ada.Calendar.Clock;
+      run_Output   := null_unbounded_String;
       has_Context  := False;
 
       the_Messages.Set_Text ("");
@@ -1485,7 +1723,7 @@ is
       the_Generator.start (Filename => to_String (the_Filename),
                            Options  => options_Entry.Get_Text);
 
-      generate_Button.Set_Sensitive (False);
+      set_Running (True);
       show_Status ("Generating the binding of '" & short_Name & "' ...");
 
       Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
@@ -1494,6 +1732,70 @@ is
       when E : others =>
          show_Error (ada.Exceptions.exception_Message (E));
    end generate;
+
+
+
+   function support_Known return Boolean
+   --
+   -- Asks where the support packages are, unless a folder which has them is remembered.
+   --
+   is
+      use ada.Directories;
+
+      Remembered : constant String := saved_Options.support_Folder;
+   begin
+      if Remembered /= "" and then exists (Remembered & "/swig.ads")
+      then
+         return True;
+      end if;
+
+      declare
+         Folder : constant String := chosen_Folder ("Choose the folder of swig4ada's support packages: 'swig.ads', 'swig-pointers.ads' and the others",
+                                                    From => (if the_Filename = "" then current_Directory
+                                                                                  else containing_Directory (to_String (the_Filename))));
+      begin
+         if Folder = ""
+         then
+            return False;
+         end if;
+
+         if not exists (Folder & "/swig.ads")
+         then
+            show_Error ("There is no 'swig.ads' in '" & Folder & "'. The support packages come with swig4ada, at the root of its sources.");
+            return False;
+         end if;
+
+         saved_Options.support_Folder_is (Folder);
+         return True;
+      end;
+   end support_Known;
+
+
+
+   procedure compile
+   --
+   -- Generates the binding, and then compiles it.
+   --
+   is
+   begin
+      if not support_Known
+      then
+         return;
+      end if;
+
+      compile_After := True;
+      generate;
+
+      if not the_Generator.is_Running     -- As when it was not saved.
+      then
+         compile_After := False;
+      end if;
+
+   exception
+      when E : others =>
+         compile_After := False;
+         show_Error (ada.Exceptions.exception_Message (E));
+   end compile;
 
 
 
@@ -1600,8 +1902,18 @@ is
    is
       pragma Unreferenced (Self);
    begin
+      compile_After := False;
       generate;
    end on_Generate;
+
+
+
+   procedure on_Compile (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      compile;
+   end on_Compile;
 
 
 
@@ -1979,6 +2291,7 @@ is
       pragma Unreferenced (Self);
    begin
       the_Generator.stop;
+      rid_check_Folder;
       gtk.Main.Main_Quit;
    end on_Destroy;
 
@@ -2095,6 +2408,7 @@ is
          end;
 
          add_Button (generate_Button, "Generate",         on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
+         add_Button (compile_Button,  "Compile",          on_Compile 'Access, "Generate the binding, and compile its wrapper and its specs, to check that they build (F6)");
 
          add_Key (new_Button,      GDK_LC_n, Control_Mask);
          add_Key (draft_Button,    GDK_LC_n, Control_Mask or Shift_Mask);
@@ -2105,6 +2419,7 @@ is
          add_Key (redo_Button,     GDK_LC_z, Control_Mask or Shift_Mask);
          add_Key (redo_Button,     GDK_LC_y, Control_Mask);
          add_Key (generate_Button, GDK_F5,   0);
+         add_Key (compile_Button,  GDK_F6,   0);
 
          Gtk_New (options_Label, "Options");
          Gtk_New (options_Entry);

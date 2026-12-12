@@ -10,7 +10,8 @@ with
 package swig4ada_GUI.Generator
 --
 -- Runs swig4ada on an interface file, as a process of its own, so that the GUI may still
--- be used while it works.
+-- be used while it works. Other programs, such as the compilers which check the binding,
+-- are run in the same way.
 --
 is
    type Item is tagged limited private;
@@ -40,6 +41,14 @@ is
    -- and any relative path in the Options is taken from there.
    --
    -- Raises not_Found when swig4ada is not on the PATH.
+
+
+   procedure run    (Self : in out Item;   Command   : in String;
+                                           in_Folder : in String);
+   --
+   -- Runs the Command, a program with its arguments, written as for 'to_Arguments'.
+   --
+   -- Raises not_Found when the program is not on the PATH.
 
    procedure gather (Self : in out Item;   Output : out ada.Strings.unbounded.unbounded_String);
    --

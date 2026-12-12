@@ -31,17 +31,18 @@ is
    --- Operations
    --
 
-   procedure start (Self : in out Item;   Filename : in String;
-                                          Options  : in String)
+   procedure spawn (Self : in out Item;   Program       : in     String;
+                                          the_Arguments : in out GNAT.OS_Lib.Argument_List;
+                                          in_Folder     : in     String)
+   --
+   -- The Arguments are freed.
+   --
    is
       use
            GNAT.OS_Lib,
            ada.Directories;
 
-      prior_Folder  : constant String        := current_Directory;
-      the_Arguments :          Argument_List := [new String' ("-ada")]
-                                              & to_Arguments (Options)
-                                              & [new String' (simple_Name (Filename))];
+      prior_Folder : constant String := current_Directory;
 
 
       procedure clean_up
@@ -58,10 +59,10 @@ is
    begin
       -- GNAT.Expect can not be told of a folder to run in, so the GUI visits it for the spawn.
       --
-      set_Directory (containing_Directory (Filename));
+      set_Directory (in_Folder);
 
       GNAT.Expect.non_blocking_Spawn (Self.Process,
-                                      Command    => "swig4ada",
+                                      Command    => Program,
                                       Args       => the_Arguments,
                                       Err_to_Out => True);
       Self.Running := True;
@@ -70,12 +71,51 @@ is
    exception
       when GNAT.Expect.invalid_Process =>
          clean_up;
-         raise not_Found with "'swig4ada' could not be run. Is it on the PATH?";
+         raise not_Found with "'" & Program & "' could not be run. Is it on the PATH?";
 
       when others =>
          clean_up;
          raise;
+   end spawn;
+
+
+
+   procedure start (Self : in out Item;   Filename : in String;
+                                          Options  : in String)
+   is
+      use
+           GNAT.OS_Lib,
+           ada.Directories;
+
+      the_Arguments : Argument_List := [new String' ("-ada")]
+                                     & to_Arguments (Options)
+                                     & [new String' (simple_Name (Filename))];
+   begin
+      Self.spawn ("swig4ada", the_Arguments, in_Folder => containing_Directory (Filename));
    end start;
+
+
+
+   procedure run (Self : in out Item;   Command   : in String;
+                                        in_Folder : in String)
+   is
+      use GNAT.OS_Lib;
+
+      the_Words : Argument_List := to_Arguments (Command);
+   begin
+      if the_Words'Length = 0
+      then
+         raise constraint_Error with "No command is given.";
+      end if;
+
+      declare
+         Program       : constant String        := the_Words (the_Words'First).all;
+         the_Arguments :          Argument_List := the_Words (the_Words'First + 1 .. the_Words'Last);
+      begin
+         free (the_Words (the_Words'First));
+         Self.spawn (Program, the_Arguments, in_Folder);
+      end;
+   end run;
 
 
 

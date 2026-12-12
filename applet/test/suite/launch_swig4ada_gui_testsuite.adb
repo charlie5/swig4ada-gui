@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI_Tests.Compiler,
      swig4ada_GUI_Tests.Declaration,
      swig4ada_GUI_Tests.Directive,
      swig4ada_GUI_Tests.Draft,
@@ -24,6 +25,7 @@ is
    the_Suite : constant ahven.Framework.test_Suite_access := ahven.Framework.create_Suite ("All Swig4Ada GUI Tests");
 
 begin
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Compiler     .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Declaration  .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Directive    .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Draft        .Test);
