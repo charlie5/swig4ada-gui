@@ -285,6 +285,7 @@ is
       check ("items",     Line => 4,   Expected => "a::Foo::items");      -- A function of it.
       check ("make",      Line => 7,   Expected => "a::make");            -- A template.
       check ("height",    Line => 8,   Expected => "a::height");          -- After the parentheses of another.
+      check ("size",      Line => 8,   Expected => "size");               -- Which its value calls.
       check ("add",       Line => 10,  Expected => "add");                -- In no namespace.
 
       check ("kind",      Line => 4,   Expected => "kind");               -- A parameter.
@@ -301,22 +302,158 @@ is
 
 
 
+   procedure declared_At_Test
+   --
+   -- Where a name is declared, as seen from a line, and the macros which are defined.
+   --
+   is
+      Text     : constant String     :=   "namespace a {"                                   & LF     --  1
+                                        & "class Foo;"                                      & LF     --  2
+                                        & "enum Color { RED, GREEN };"                      & LF     --  3
+                                        & "class Foo : public Base {"                       & LF     --  4
+                                        & "public:"                                         & LF     --  5
+                                        & "   int f (int);"                                 & LF     --  6
+                                        & "   int f (double);"                              & LF     --  7
+                                        & "   Color c;"                                     & LF     --  8
+                                        & "   typedef int Color;"                           & LF     --  9
+                                        & "   Color d;"                                     & LF     -- 10
+                                        & "};"                                              & LF     -- 11
+                                        & "int f (long);"                                   & LF     -- 12
+                                        & "void use (Foo* foo, Color c);"                   & LF     -- 13
+                                        & "}"                                               & LF     -- 14
+                                        & "namespace b {"                                   & LF     -- 15
+                                        & "enum Color { BLUE };"                            & LF     -- 16
+                                        & "}"                                               & LF     -- 17
+                                        & "void outer (a::Color x, b::Color y, Base* z);"   & LF     -- 18
+                                        & "#define LIMIT 10"                                & LF     -- 19
+                                        & "#  define  LIMIT2(x) x"                          & LF     -- 20
+                                        & "#ifdef BIG"                                      & LF     -- 21
+                                        & "#define LIMIT 20"                                & LF     -- 22
+                                        & "#endif"                                          & LF     -- 23
+                                        & "namespace a {"                                   & LF     -- 24
+                                        & "using Alias = Color;"                            & LF     -- 25
+                                        & "template <class T> struct Box : Base<T> {"       & LF     -- 26
+                                        & "   using type = Color;"                          & LF     -- 27
+                                        & "   operator Color () const;"                     & LF     -- 28
+                                        & "   Color tint{RED};"                             & LF     -- 29
+                                        & "   enum Shade { DARK = 1, LIGHT };"              & LF     -- 30
+                                        & "};"                                              & LF     -- 31
+                                        & "}"                                               & LF     -- 32
+                                        & "typedef Alias (*Maker) (int (*inner) (Foo));"    & LF     -- 33
+                                        & "struct Thing;"                                   & LF     -- 34
+                                        & "namespace b { struct Thing { int x; }; }"        & LF     -- 35
+                                        & "void g (int);"                                   & LF     -- 36
+                                        & "void g (long);"                                  & LF     -- 37
+                                        & "void g (char);"                                  & LF     -- 38
+                                        & "#define LIMIT 30"                                & LF;    -- 39
+      the_Uses : constant Use_Vector := Uses (Text);
+
+
+      function use_At (Line : in Positive) return Type_Use
+      is
+      begin
+         for Each of the_Uses
+         loop
+            if Each.Line = Line
+            then
+               return Each;
+            end if;
+         end loop;
+
+         raise program_Error with "no declaration begins at line" & Line'Image;
+      end use_At;
+
+
+      procedure check (Name : in String;   Line : in Positive;   Expected : in Natural)
+      is
+         Actual : constant Natural := declared_At (Name, Line, the_Uses);
+      begin
+         assert (Actual = Expected,   "'" & Name & "' from line" & Line'Image & " is declared at" & Actual'Image & ", not" & Expected'Image & " ... failed !");
+      end check;
+
+
+      procedure check_Macro (Name : in String;   Line : in Positive;   Expected : in Natural)
+      is
+         Actual : constant Natural := defined_At (Name, Line, Text);
+      begin
+         assert (Actual = Expected,   "'" & Name & "' from line" & Line'Image & " is defined at" & Actual'Image & ", not" & Expected'Image & " ... failed !");
+      end check_Macro;
+
+   begin
+      assert (    use_At (4).Names.contains ("Foo"),    "the class is declared ... failed !");
+      assert (not use_At (4).Names.contains ("Base"),   "its base is not declared ... failed !");
+      assert (qualified ("Base", 4, the_Uses) = "Base",  "its base is not given the scopes of the class ... failed !");
+      assert (    use_At (4).is_Definition,             "the class is defined ... failed !");
+      assert (not use_At (2).is_Definition,             "the declaration ahead of it is no definition ... failed !");
+
+      assert (    use_At (25).Names.contains ("Alias"),   "an alias is declared ... failed !");
+      assert (not use_At (25).Names.contains ("Color"),   "what it stands for is not ... failed !");
+
+      for Each in 1 .. 6     -- Of the class template, which is read as one declaration.
+      loop
+         declare
+            Name : constant String := (case Each is
+                                          when 1 => "Box",     when 2 => "type",  when 3 => "tint",
+                                          when 4 => "Shade",   when 5 => "DARK",  when others => "LIGHT");
+         begin
+            assert (use_At (26).Names.contains (Name),   "the template declares '" & Name & "' ... failed !");
+         end;
+      end loop;
+
+      assert (not use_At (26).Names.contains ("Color"),   "a value, a conversion and a type do not declare 'Color' ... failed !");
+      assert (not use_At (26).Names.contains ("RED"),     "the value within braces does not declare 'RED' ... failed !");
+
+      assert (    use_At (33).Names.contains ("Maker"),   "the pointer to a function is declared ... failed !");
+      assert (not use_At (33).Names.contains ("Alias"),   "what it returns is not ... failed !");
+      assert (not use_At (33).Names.contains ("inner"),   "nor is a pointer among its parameters ... failed !");
+
+      check ("Foo",       Line => 13,  Expected => 4);      -- The definition, rather than the declaration ahead,
+      check ("Foo",       Line => 2,   Expected => 4);      -- even from that,
+      check ("Foo",       Line => 4,   Expected => 2);      -- which the definition leads back to.
+      check ("f",         Line => 6,   Expected => 7);      -- An overload, to the next,
+      check ("f",         Line => 7,   Expected => 6);      -- going round, and that of the class rather than of the namespace.
+      check ("Color",     Line => 10,  Expected => 9);      -- The innermost, which hides the others.
+      check ("Color",     Line => 13,  Expected => 3);      -- That of the namespace which the line is in.
+      check ("b::Color",  Line => 18,  Expected => 16);     -- As the Name has it.
+      check ("a::Color",  Line => 18,  Expected => 3);
+      check ("Foo::f",    Line => 13,  Expected => 6);      -- Not that of the namespace, at line 12.
+      check ("a::Foo::f", Line => 18,  Expected => 6);
+      check ("RED",       Line => 13,  Expected => 3);      -- A literal of an enumeration,
+      check ("BLUE",      Line => 1,   Expected => 16);     -- and the last.
+      check ("Base",      Line => 18,  Expected => 0);      -- Not declared in the header.
+      check ("Nothing",   Line => 5,   Expected => 0);
+      check ("Thing",     Line => 18,  Expected => 34);     -- That which is seen from the line, though the other is defined.
+      check ("g",         Line => 37,  Expected => 38);     -- The next overload, not the first.
+
+      check_Macro ("LIMIT",  Line => 1,   Expected => 19);
+      check_Macro ("LIMIT",  Line => 19,  Expected => 22);     -- The next, not that of 'LIMIT2',
+      check_Macro ("LIMIT",  Line => 22,  Expected => 39);     -- nor the first,
+      check_Macro ("LIMIT",  Line => 39,  Expected => 19);     -- going round.
+      check_Macro ("LIMIT2", Line => 1,   Expected => 20);     -- With blanks, and parameters.
+      check_Macro ("LIMIT2", Line => 20,  Expected => 0);      -- None but the one on the line.
+      check_Macro ("BIG",    Line => 1,   Expected => 0);      -- Which is only tested.
+      check_Macro ("Foo",    Line => 1,   Expected => 0);
+   end declared_At_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
    begin
       T.set_Name ("Declaration Tests");
 
-      Framework.add_test_Routine (T, Types_Test     'Access, "Types Test");
-      Framework.add_test_Routine (T, Structures_Test'Access, "Structures Test");
-      Framework.add_test_Routine (T, Others_Test    'Access, "Others Test");
-      Framework.add_test_Routine (T, Conditions_Test'Access, "Conditions Test");
-      Framework.add_test_Routine (T, Namespaces_Test'Access, "Namespaces Test");
-      Framework.add_test_Routine (T, Subject_Test   'Access, "Subject Test");
-      Framework.add_test_Routine (T, Overloads_Test 'Access, "Overloads Test");
-      Framework.add_test_Routine (T, Names_Test     'Access, "Names Test");
-      Framework.add_test_Routine (T, Uses_Test      'Access, "Uses Test");
-      Framework.add_test_Routine (T, qualified_Test 'Access, "qualified Test");
+      Framework.add_test_Routine (T, Types_Test      'Access, "Types Test");
+      Framework.add_test_Routine (T, Structures_Test 'Access, "Structures Test");
+      Framework.add_test_Routine (T, Others_Test     'Access, "Others Test");
+      Framework.add_test_Routine (T, Conditions_Test 'Access, "Conditions Test");
+      Framework.add_test_Routine (T, Namespaces_Test 'Access, "Namespaces Test");
+      Framework.add_test_Routine (T, Subject_Test    'Access, "Subject Test");
+      Framework.add_test_Routine (T, Overloads_Test  'Access, "Overloads Test");
+      Framework.add_test_Routine (T, Names_Test      'Access, "Names Test");
+      Framework.add_test_Routine (T, Uses_Test       'Access, "Uses Test");
+      Framework.add_test_Routine (T, qualified_Test  'Access, "qualified Test");
+      Framework.add_test_Routine (T, declared_At_Test'Access, "declared_At Test");
    end initialize;
 
 

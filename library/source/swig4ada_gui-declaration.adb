@@ -1072,13 +1072,20 @@ is
 
    function Use_of (Self : in Source;   the_Statement : in Statement) return Type_Use
    is
-      Result : Type_Use := (Line        => Self.the_Tokens (the_Statement.First).Line,
-                            Scope       => the_Statement.Scope,
-                            is_Template => Image (Self, the_Statement.First) = "template",
-                            others      => <>);
-      Each   : Positive := the_Statement.First;
-      Last   : Positive;
-      Depth  : Natural  := 0;     -- Of the parentheses which the token is within, as of the parameters of a function.
+      Result : Type_Use := (Line          => Self.the_Tokens (the_Statement.First).Line,
+                            Scope         => the_Statement.Scope,
+                            is_Template   => Image (Self, the_Statement.First) = "template",
+                            is_Definition => Image (Self, the_Statement.Last)  = "{",
+                            others        => <>);
+      Each        : Positive := the_Statement.First;
+      Last        : Positive;
+      Depth       : Natural  := 0;          -- Of the parentheses which the token is within, as of the parameters of a function.
+      Braces      : Natural  := 0;          -- Of the braces, as of the body of a class template, which is read as one declaration.
+      enum_Level  : Natural  := 0;          -- That of the braces of the literals of an enumeration, while the token is within them.
+      enum_Seen   : Boolean  := False;      -- An 'enum' has come since the latest brace or ';', so the next '{' begins its literals.
+      in_Bases    : Boolean  := False;      -- Those of a class, after its name and the ':', which it does not declare.
+      in_Value    : Boolean  := False;      -- The token is within a value, from an '=' up to the ',' or ';' which ends it.
+      value_Level : Natural  := 0;          -- That of the braces which the '=' is within.
    begin
       while Each < the_Statement.Last
       loop
@@ -1093,15 +1100,70 @@ is
          then
             Depth := Depth - 1;
 
+         elsif Depth = 0 and then Image (Self, Each) = "{"
+         then
+            Braces     := Braces + 1;
+            enum_Level := (if enum_Seen then Braces else enum_Level);
+            enum_Seen  := False;
+            in_Bases   := False;
+
+         elsif Depth = 0 and then Image (Self, Each) = "}"
+         then
+            enum_Level := (if Braces = enum_Level then 0 else enum_Level);
+            Braces     := (if Braces = 0 then 0 else Braces - 1);
+            in_Value   := in_Value and then Braces >= value_Level;
+            enum_Seen  := False;
+
+         elsif Depth = 0 and then Image (Self, Each) = ";"
+         then
+            in_Value  := False;
+            enum_Seen := False;
+
+         elsif         Depth = 0
+              and then Image (Self, Each) = "="
+              and then not in_Value
+         then
+            in_Value    := True;
+            value_Level := Braces;
+
+         elsif         Depth = 0
+              and then Image (Self, Each) = ","
+              and then in_Value
+              and then Braces = value_Level
+         then
+            in_Value := False;
+
          elsif is_Identifier (Self, Each)
          then
-            if         Depth = 0     -- A parameter is not declared beyond the function.
-              and then (        Image (Self, Each + 1) in "(" | ";" | "=" | "[" | "," | "{"
-                        or else (         Each > the_Statement.First                         -- The head of a class which has bases.
-                                 and then Image (Self, Each - 1) in "class" | "struct" | "union"
-                                 and then Image (Self, Each + 1) in ":" | "final"))
+            enum_Seen := enum_Seen or else Image (Self, Each) = "enum";
+
+            if         Depth = 1                                         -- The name of a pointer to a function, as in 'typedef int (*f) (int);'.
+              and then Each > the_Statement.First + 1
+              and then Image (Self, Each - 1) = "*"
+              and then Image (Self, Each - 2) = "("
+              and then Image (Self, Each + 1) = ")"
+              and then not in_Value
             then
                Result.Names.include (Image (Self, Each));
+
+            elsif      Depth = 0     -- A parameter is not declared beyond the function,
+              and then not in_Bases
+              and then not in_Value  -- nor is what a value names,
+              and then not (Each > the_Statement.First and then Image (Self, Each - 1) = "operator")     -- nor the type which an operator converts to,
+              and then not (Image (Self, Each + 1) = "(" and then Image (Self, Each + 2) in "*" | "&")      -- nor that which a pointer to a function returns.
+            then
+               if        Image (Self, Each + 1) in "(" | ";" | "=" | "[" | "," | "{"
+                 or else (Image (Self, Each + 1) = "}" and then enum_Level /= 0 and then Braces = enum_Level)     -- The last literal of an enumeration.
+               then
+                  Result.Names.include (Image (Self, Each));
+
+               elsif         Each > the_Statement.First                         -- The head of a class which has bases.
+                     and then Image (Self, Each - 1) in "class" | "struct" | "union"
+                     and then Image (Self, Each + 1) in ":" | "final"
+               then
+                  Result.Names.include (Image (Self, Each));
+                  in_Bases := True;
+               end if;
             end if;
 
             loop
@@ -1143,44 +1205,247 @@ is
 
 
 
+   function is_Fundamental (Name : in String) return Boolean
+   --
+   -- Whether it is a keyword which names a fundamental type, which a template may be given.
+   --
+   is (Name in "bool"   | "char"     | "char8_t"  | "char16_t" | "char32_t" | "double" | "float"
+             | "int"    | "long"     | "short"    | "signed"   | "unsigned" | "wchar_t");
+
+
+
+   function is_Keyword (Name : in String) return Boolean
+   is
+   begin
+      return        is_Fundamental (Name)
+             or else Name in "alignas"      | "alignof"          | "asm"              | "auto"         | "break"
+                           | "case"         | "catch"            | "class"            | "concept"      | "const"
+                           | "consteval"    | "constexpr"        | "constinit"        | "const_cast"   | "continue"
+                           | "co_await"     | "co_return"        | "co_yield"         | "decltype"     | "default"
+                           | "delete"       | "do"               | "dynamic_cast"     | "else"         | "enum"
+                           | "explicit"     | "export"           | "extern"           | "false"        | "final"
+                           | "for"          | "friend"           | "goto"             | "if"           | "inline"
+                           | "mutable"      | "namespace"        | "new"              | "noexcept"     | "nullptr"
+                           | "operator"     | "override"         | "private"          | "protected"    | "public"
+                           | "register"     | "reinterpret_cast" | "requires"         | "restrict"     | "return"
+                           | "sizeof"       | "static"           | "static_assert"    | "static_cast"  | "struct"
+                           | "switch"       | "template"         | "this"             | "thread_local" | "throw"
+                           | "true"         | "try"              | "typedef"          | "typeid"       | "typename"
+                           | "union"        | "using"            | "virtual"          | "void"         | "volatile"
+                           | "while";
+   end is_Keyword;
+
+
+
+   function nearest (Line : in Positive;   the_Uses : in Use_Vector) return Natural
+   --
+   -- The index of the declaration which the Line is in, or of the last before it. Zero where
+   -- the Line is ahead of every declaration.
+   --
+   is
+      Result : Natural := 0;
+   begin
+      for Each in the_Uses.first_Index .. the_Uses.last_Index
+      loop
+         exit when the_Uses (Each).Line > Line;
+         Result := Each;
+      end loop;
+
+      return Result;
+   end nearest;
+
+
+
    function qualified (Name : in String;   Line     : in Positive;
                                             the_Uses : in Use_Vector) return String
    is
-      Nearest : Natural := 0;     -- The declaration which the Line is in, or the last before it.
+      Here : constant Natural := nearest (Line, the_Uses);
    begin
-      if Name in "alignas"      | "alignof"          | "asm"              | "auto"         | "break"
-               | "case"         | "catch"            | "class"            | "concept"      | "const"
-               | "consteval"    | "constexpr"        | "constinit"        | "const_cast"   | "continue"
-               | "co_await"     | "co_return"        | "co_yield"         | "decltype"     | "default"
-               | "delete"       | "do"               | "dynamic_cast"     | "else"         | "enum"
-               | "explicit"     | "export"           | "extern"           | "false"        | "final"
-               | "for"          | "friend"           | "goto"             | "if"           | "inline"
-               | "mutable"      | "namespace"        | "new"              | "noexcept"     | "nullptr"
-               | "operator"     | "override"         | "private"          | "protected"    | "public"
-               | "register"     | "reinterpret_cast" | "requires"         | "restrict"     | "return"
-               | "sizeof"       | "static"           | "static_assert"    | "static_cast"  | "struct"
-               | "switch"       | "template"         | "this"             | "thread_local" | "throw"
-               | "true"         | "try"              | "typedef"          | "typeid"       | "typename"
-               | "union"        | "using"            | "virtual"          | "void"         | "volatile"
-               | "while"
+      if is_Keyword (Name) and then not is_Fundamental (Name)
       then
          return "";
       end if;
 
-      for Each in the_Uses.first_Index .. the_Uses.last_Index
-      loop
-         exit when the_Uses (Each).Line > Line;
-         Nearest := Each;
-      end loop;
-
-      if         Nearest /= 0
-        and then the_Uses (Nearest).Names.contains (Name)
+      if         Here /= 0
+        and then the_Uses (Here).Names.contains (Name)
       then
-         return to_String (the_Uses (Nearest).Scope) & Name;
+         return to_String (the_Uses (Here).Scope) & Name;
       end if;
 
       return Name;
    end qualified;
+
+
+
+   function declared_At (Name : in String;   Line     : in Positive;
+                                              the_Uses : in Use_Vector) return Natural
+   is
+      use
+           ada.Strings,
+           ada.Strings.fixed;
+
+      Colons     : constant Natural := Index (Name, "::", Going => Backward);
+      Last_Part  : constant String  := (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
+      Here       : constant Natural := nearest (Line, the_Uses);
+      here_Scope : constant String  := (if Here = 0 then "" else to_String (the_Uses (Here).Scope));
+
+
+      type Rank is
+         record
+            is_Visible    : Boolean;     -- It is within the scopes which the Line is in, as C++ would see it from there,
+            Depth         : Natural;     -- and the innermost of those, which hides the others, is the deepest.
+            is_Definition : Boolean;
+            is_After      : Boolean;     -- It comes after the Line.
+         end record;
+
+
+      function "<" (Left, Right : in Rank) return Boolean
+      --
+      -- Whether the Left is the worse.
+      --
+      is (if    Left.is_Visible    /= Right.is_Visible    then Right.is_Visible
+          elsif Left.Depth         /= Right.Depth         then Left.Depth < Right.Depth
+          elsif Left.is_Definition /= Right.is_Definition then Right.is_Definition
+          else                                                 Right.is_After and not Left.is_After);
+
+
+      Best      : Natural := 0;
+      best_Rank : Rank    := (is_Visible | is_Definition | is_After => False,     -- The worst, which is not read while Best is zero.
+                              Depth                                 => 0);
+   begin
+      for Each in the_Uses.first_Index .. the_Uses.last_Index     -- In order, so that the first of those which rank alike is kept.
+      loop
+         if         Each /= Here
+           and then the_Uses (Each).Names.contains (Last_Part)
+         then
+            declare
+               Full : constant String := to_String (the_Uses (Each).Scope) & Last_Part;
+            begin
+               if        Full = Name
+                 or else (         Full'Length >= Name'Length + 2
+                          and then Full (Full'Last - Name'Length - 1 .. Full'Last) = "::" & Name)
+               then
+                  declare
+                     Outer    : constant String  := Full (Full'First .. Full'Last - Name'Length);     -- The scopes which the Name leaves out.
+                     Visible  : constant Boolean :=          here_Scope'Length >= Outer'Length
+                                                    and then here_Scope (here_Scope'First .. here_Scope'First + Outer'Length - 1) = Outer;
+                     the_Rank : constant Rank    := (is_Visible    => Visible,
+                                                     Depth         => (if Visible then Outer'Length else 0),
+                                                     is_Definition => the_Uses (Each).is_Definition,
+                                                     is_After      => the_Uses (Each).Line > Line);
+                  begin
+                     if Best = 0 or else best_Rank < the_Rank
+                     then
+                        Best      := Each;
+                        best_Rank := the_Rank;
+                     end if;
+                  end;
+               end if;
+            end;
+         end if;
+      end loop;
+
+      return (if Best = 0 then 0 else the_Uses (Best).Line);
+   end declared_At;
+
+
+
+   function defined_At (Name : in String;   Line : in Positive;
+                                             Text : in String) return Natural
+   is
+      use ada.Strings.fixed;
+
+
+      function defines (the_Line : in String) return Boolean
+      --
+      -- Whether it is a '#define' of the macro of the Name.
+      --
+      is
+         Cursor : Natural := the_Line'First;
+
+
+         procedure skip_Blanks
+         is
+         begin
+            while Cursor <= the_Line'Last and then the_Line (Cursor) in ' ' | HT
+            loop
+               Cursor := Cursor + 1;
+            end loop;
+         end skip_Blanks;
+
+
+         function takes (Word : in String) return Boolean
+         --
+         -- Whether the Word is at the Cursor, which is then moved past it.
+         --
+         is
+         begin
+            if         the_Line'Last - Cursor + 1 >= Word'Length
+              and then the_Line (Cursor .. Cursor + Word'Length - 1) = Word
+            then
+               Cursor := Cursor + Word'Length;
+               return True;
+            end if;
+
+            return False;
+         end takes;
+
+      begin
+         skip_Blanks;
+
+         if not takes ("#")
+         then
+            return False;
+         end if;
+
+         skip_Blanks;
+
+         if        not takes ("define")
+           or else Cursor > the_Line'Last
+           or else the_Line (Cursor) not in ' ' | HT
+         then
+            return False;
+         end if;
+
+         skip_Blanks;
+
+         return          takes (Name)
+                and then (Cursor > the_Line'Last or else not Header.is_Word (the_Line (Cursor)));
+      end defines;
+
+
+      First  : Natural  := 0;     -- Of the lines which define it.
+      Number : Positive := 1;     -- That of the line which begins at the Start.
+      Start  : Positive := Text'First;
+      Last   : Natural;
+   begin
+      if Name = ""
+      then
+         return 0;
+      end if;
+
+      while Start <= Text'Last
+      loop
+         Last := Index (Text, [1 => LF], From => Start);
+         Last := (if Last = 0 then Text'Last else Last - 1);
+
+         if         Number /= Line
+           and then defines (Text (Start .. Last))
+         then
+            if Number > Line
+            then
+               return Number;
+            end if;
+
+            First := (if First = 0 then Number else First);
+         end if;
+
+         Start  := Last + 2;
+         Number := Number + 1;
+      end loop;
+
+      return First;
+   end defined_At;
 
 
 end swig4ada_GUI.Declaration;

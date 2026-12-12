@@ -73,6 +73,8 @@ is
          Names       : Header.Name_Set;                            -- Those which it declares, with no Scope.
          Types       : Filenames.Vector;                           -- What it uses, as in the header, such as 'std::vector<Bar>'.
          is_Template : Boolean;
+
+         is_Definition : Boolean := False;                         -- It ends with a body, as 'class Foo {' does, rather than with ';'.
       end record;
 
    package Use_Vectors is new ada.Containers.Vectors (Positive, Type_Use);
@@ -94,6 +96,30 @@ is
    -- of a parameter, or of what is declared elsewhere, and is as the header has it. A keyword of
    -- C or C++ names nothing, so is "", but for those of the fundamental types, which a template
    -- may be given.
+
+
+   function is_Keyword (Name : in String) return Boolean;
+   --
+   -- Of C or C++, such as 'class', or of a fundamental type, such as 'int'.
+
+
+   function declared_At (Name : in String;   Line     : in Positive;
+                                              the_Uses : in Use_Vector) return Natural;
+   --
+   -- The line which a declaration of the Name begins at, for the Name as a header has it on the
+   -- Line, given the Uses of that header. Zero where none declares it, but the declaration which
+   -- the Line is in. Of several, that is chosen which is within the scopes which the Line is
+   -- in, as C++ would see it from there, and of those the innermost; then a definition, as of a
+   -- class, rather than a declaration of it ahead; then the first after the Line, going round
+   -- from the end. So a declaration ahead leads to the definition, and that back to it, and an
+   -- overload of a function to the next.
+
+
+   function defined_At (Name : in String;   Line : in Positive;
+                                             Text : in String) return Natural;
+   --
+   -- The line of the '#define' of the macro of the Name, in the Text of a header, which is the
+   -- first after the Line, going round from the end. Zero where there is none, but on the Line.
 
 
 end swig4ada_GUI.Declaration;

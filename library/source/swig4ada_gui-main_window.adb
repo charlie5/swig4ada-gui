@@ -6,6 +6,7 @@ with
      swig4ada_GUI.Filenames,
      swig4ada_GUI.Fix,
      swig4ada_GUI.Generator,
+     swig4ada_GUI.Header,
      swig4ada_GUI.History,
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
@@ -63,6 +64,7 @@ with
 
      ada.Calendar,
      ada.Characters.latin_1,
+     ada.Containers.Vectors,
      ada.Directories,
      ada.Exceptions,
      ada.Unchecked_Deallocation;
@@ -125,7 +127,9 @@ is
    source_Offset   : Integer := -1;                 -- Where in it the menu is asked for, or -1 when that is at its cursor.
    source_Uses     : Declaration.Use_Vector;        -- What it declares, for the names which directives are put in for,
    uses_Read       : Boolean := False;              -- once that has been read.
-   line_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the line of the source which is gone to.
+   line_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the line of the source which is gone to,
+   source_Line     : Natural := 0;                  -- which is this, or zero for none.
+   line_Start      : gtk.Text_Mark.Gtk_Text_Mark;   -- Of the line of the source's cursor, which it is scrolled to.
    swig_Library    : unbounded_String;    -- Where swig4ada has its library, empty when it can not tell,
    library_Asked   : Boolean := False;    -- once it has been asked.
 
@@ -194,6 +198,26 @@ is
       end record;
 
    type source_Item is access all source_Item_Record'Class;
+
+
+   type line_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         Line : Positive;              -- Of the source, which a declaration begins at,
+         Name : unbounded_String;      -- and the name which it declares.
+      end record;
+
+   type line_Item is access all line_Item_Record'Class;
+
+
+   type source_Place is
+      record
+         Cursor : Natural;     -- The offset of the source's cursor,
+         Line   : Natural;     -- and the line which is marked, or zero for none.
+      end record;
+
+   package source_Place_Vectors is new ada.Containers.Vectors (Positive, source_Place);
+
+   source_Trail : source_Place_Vectors.Vector;     -- Where each declaration was gone to from, the latest last, for Alt+Left.
 
 
 
@@ -1764,15 +1788,21 @@ is
 
    function scroll_Source return Boolean
    --
-   -- To its cursor, with the lines before it, which tell of it. False is returned, so as to be
-   -- called but once.
+   -- To the line of its cursor, with the lines before it, which tell of it, and from the start of
+   -- the line, rather than from the cursor, which may be at a name within it. False is returned,
+   -- so as to be called but once.
    --
    is
+      Site : gtk.Text_Iter.Gtk_Text_Iter;
    begin
-      source_View.Scroll_To_Mark (the_Source.Get_Insert, Within_Margin => 0.0,
-                                                         Use_Align     => True,
-                                                         Xalign        => 0.0,
-                                                         Yalign        => 0.3);
+      the_Source.Get_Iter_At_Mark (Site, the_Source.Get_Insert);
+      gtk.Text_Iter.Set_Line_Offset (Site, 0);
+      the_Source.Move_Mark (line_Start, Site);
+
+      source_View.Scroll_To_Mark (line_Start, Within_Margin => 0.0,
+                                              Use_Align     => True,
+                                              Xalign        => 0.0,
+                                              Yalign        => 0.3);
       return False;
    end scroll_Source;
 
@@ -1780,6 +1810,37 @@ is
 
    function is_Ada_File (Filename : in String) return Boolean
    is (ada.Directories.Extension (Filename) in "ads" | "adb" | "ada" | "gpr");
+
+
+
+   procedure mark_source_Line (Line : in Natural)
+   --
+   -- Marks the Line of the source, or none where it is zero, and tells it beside the name of
+   -- the file.
+   --
+   is
+      use type glib.Gint;
+
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      the_Source.Get_Bounds (Start, the_End);
+      the_Source.Remove_Tag (line_Tag, Start, the_End);
+
+      source_Line := (if Line in 1 .. Natural (the_Source.Get_Line_Count) then Line else 0);
+
+      if source_Line /= 0
+      then
+         the_Source.Get_Iter_At_Line (Start, glib.Gint (source_Line) - 1);
+         the_End := Start;
+         gtk.Text_Iter.Forward_Line (the_End, Ignored);
+
+         the_Source.Apply_Tag (line_Tag, Start, the_End);
+      end if;
+
+      source_Label.Set_Text (to_String (source_Filename) & (if source_Line /= 0 then ", line" & source_Line'Image else ""));
+   end mark_source_Line;
 
 
 
@@ -1796,8 +1857,6 @@ is
       use type glib.Gint;
 
       Start   : Gtk_Text_Iter;
-      the_End : Gtk_Text_Iter;
-      Ignored : Boolean;
       Scroll  : glib.Main.G_Source_Id;
       pragma Unreferenced (Scroll);
    begin
@@ -1805,7 +1864,8 @@ is
 
       source_Filename := to_unbounded_String (Filename);
       uses_Read       := False;
-      source_Uses.clear;
+      source_Uses .clear;
+      source_Trail.clear;
 
       if not is_Ada_File (Filename)
       then
@@ -1815,25 +1875,14 @@ is
       declare
          Marked : constant Boolean := Line in 1 .. Natural (the_Source.Get_Line_Count);
       begin
-         if Line = 0
-         then
-            the_Source.Get_Start_Iter (Start);
-
-         elsif not Marked
-         then
-            the_Source.Get_End_Iter (Start);
-
-         else
-            the_Source.Get_Iter_At_Line (Start, glib.Gint (Line) - 1);
-            the_End := Start;
-            Forward_Line (the_End, Ignored);
-
-            the_Source.Apply_Tag (line_Tag, Start, the_End);
+         if    Line = 0     then   the_Source.Get_Start_Iter   (Start);
+         elsif not Marked   then   the_Source.Get_End_Iter     (Start);
+         else                      the_Source.Get_Iter_At_Line (Start, glib.Gint (Line) - 1);
          end if;
 
+         mark_source_Line (if Marked then Line else 0);
          the_Source.Place_Cursor (Start);
 
-         source_Label.Set_Text         (Filename & (if Marked then ", line" & Line'Image else ""));
          source_Label.Set_Tooltip_Text (Filename & ", which may be read but not edited here");
       end;
 
@@ -1911,10 +1960,189 @@ is
       search_in (Source => False);
       source_Box.Hide;
       the_Source.Set_Text ("");
-      source_Uses.clear;
+      source_Uses .clear;
+      source_Trail.clear;
       uses_Read := False;
       text_View.Grab_Focus;
    end close_Source;
+
+
+
+   procedure read_source_Uses
+   --
+   -- What the source declares, unless that is read already. It is read but once for each file
+   -- shown, as that takes a while for a large header (1.6 s for simdjson.h).
+   --
+   is
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      if not uses_Read
+      then
+         the_Source.Get_Bounds (Start, the_End);
+         source_Uses := Declaration.Uses (the_Source.Get_Text (Start, the_End, Include_Hidden_Chars => True));
+         uses_Read   := True;
+      end if;
+   end read_source_Uses;
+
+
+
+   function source_Line_at (Offset : in Integer) return Positive
+   --
+   -- The line of the source which the Offset is on, or its cursor where that is -1.
+   --
+   is
+      use type glib.Gint;
+
+      Site : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      if Offset >= 0
+      then   the_Source.Get_Iter_At_Offset (Site, glib.Gint (Offset));
+      else   the_Source.Get_Iter_At_Mark   (Site, the_Source.Get_Insert);
+      end if;
+
+      return Positive (gtk.Text_Iter.Get_Line (Site) + 1);
+   end source_Line_at;
+
+
+
+   function declaration_Line (Name : in String;   Line : in Positive) return Natural
+   --
+   -- That which a declaration of the Name begins at, in the source, as seen from the Line, or
+   -- else that of a '#define' of the macro of the Name. Zero where there is none but at the Line.
+   --
+   is
+      Found : Natural;
+   begin
+      read_source_Uses;
+      Found := Declaration.declared_At (Name, Line, source_Uses);
+
+      if Found = 0
+      then
+         declare
+            Start   : gtk.Text_Iter.Gtk_Text_Iter;
+            the_End : gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            the_Source.Get_Bounds (Start, the_End);
+            Found := Declaration.defined_At (Name, Line, the_Source.Get_Text (Start, the_End, Include_Hidden_Chars => True));
+         end;
+      end if;
+
+      return Found;
+   end declaration_Line;
+
+
+
+   function name_Site (Name : in String;   Line : in Positive) return gtk.Text_Iter.Gtk_Text_Iter
+   --
+   -- Where the last part of the Name is, as a word, on the Line of the source or on one of those
+   -- after it, as the name of a template comes after its parameters. The start of the Line where
+   -- it is not found.
+   --
+   is
+      use
+           ada.Strings,
+           ada.Strings.fixed;
+
+      use type glib.Gint;
+
+      Colons  : constant Natural := Index (Name, "::", Going => Backward);
+      Word    : constant String  := (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
+      Start   :          gtk.Text_Iter.Gtk_Text_Iter;
+      the_End :          gtk.Text_Iter.Gtk_Text_Iter;
+      Ignored :          Boolean;
+   begin
+      the_Source.Get_Iter_At_Line (Start, glib.Gint (Line) - 1);
+      the_End := Start;
+      gtk.Text_Iter.Forward_Lines (the_End, 20, Ignored);
+
+      declare
+         Text  : constant String := the_Source.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         From  :          Positive := Text'First;
+         Found :          Natural;
+         Count :          Natural  := 0;     -- Of the characters ahead of it, as a letter of UTF-8 may be of more than one byte.
+         Site  :          gtk.Text_Iter.Gtk_Text_Iter := Start;
+      begin
+         if Word = ""
+         then
+            return Start;
+         end if;
+
+         loop
+            Found := Index (Text, Word, From);
+            exit when Found = 0;
+
+            if         (Found = Text'First                  or else not Header.is_Word (Text (Found - 1)))
+              and then (Found + Word'Length > Text'Last     or else not Header.is_Word (Text (Found + Word'Length)))
+            then
+               for Each of Text (Text'First .. Found - 1)
+               loop
+                  if Character'Pos (Each) not in 16#80# .. 16#BF#     -- Not a byte which goes on from the one before.
+                  then
+                     Count := Count + 1;
+                  end if;
+               end loop;
+
+               gtk.Text_Iter.Forward_Chars (Site, glib.Gint (Count), Ignored);
+               return Site;
+            end if;
+
+            From := Found + 1;
+         end loop;
+      end;
+
+      return Start;
+   end name_Site;
+
+
+
+   procedure go_to_Declaration (Name : in String;   Line : in Positive)
+   --
+   -- Puts the source's cursor at the Name, which the Line declares, marks its line, and scrolls
+   -- to it. Where the cursor was, and the line which was marked, are kept for Alt+Left.
+   --
+   is
+      use type glib.Gint;
+
+      Cursor : gtk.Text_Iter.Gtk_Text_Iter;
+      Site   : constant gtk.Text_Iter.Gtk_Text_Iter := name_Site (Name, Line);
+      Scroll : glib.Main.G_Source_Id;
+      pragma Unreferenced (Scroll);
+   begin
+      the_Source.Get_Iter_At_Mark (Cursor, the_Source.Get_Insert);
+      source_Trail.append (source_Place' (Cursor => Natural (gtk.Text_Iter.Get_Offset (Cursor)),
+                                          Line   => source_Line));
+
+      mark_source_Line (Positive (gtk.Text_Iter.Get_Line (Site) + 1));
+      the_Source.Place_Cursor (Site);
+      source_View.Grab_Focus;
+
+      Scroll := glib.Main.Idle_Add (scroll_Source'Access);     -- Once Gtk has laid out the text so far.
+      show_Status ("Line" & Positive'Image (source_Line) & " declares " & Name & ". Alt+Left goes back.");
+   end go_to_Declaration;
+
+
+
+   procedure go_Back
+   --
+   -- To where the latest declaration was gone to from.
+   --
+   is
+      use type glib.Gint;
+
+      Last   : constant source_Place := source_Trail.last_Element;
+      Cursor : gtk.Text_Iter.Gtk_Text_Iter;
+      Scroll : glib.Main.G_Source_Id;
+      pragma Unreferenced (Scroll);
+   begin
+      source_Trail.delete_Last;
+      mark_source_Line (Last.Line);
+
+      the_Source.Get_Iter_At_Offset (Cursor, glib.Gint (Last.Cursor));
+      the_Source.Place_Cursor (Cursor);
+
+      Scroll := glib.Main.Idle_Add (scroll_Source'Access);
+   end go_Back;
 
 
 
@@ -2075,36 +2303,16 @@ is
    -- "" when there is none.
    --
    is
-      use gtk.Text_Iter;
-
-      use type glib.Gint;
-
       Name : constant String := Name_in (the_Source, Offset);
-      Site :          Gtk_Text_Iter;
    begin
       if Name = ""
       then
          return "";
       end if;
 
-      if not uses_Read
-      then
-         declare
-            Start   : Gtk_Text_Iter;
-            the_End : Gtk_Text_Iter;
-         begin
-            the_Source.Get_Bounds (Start, the_End);
-            source_Uses := Declaration.Uses (the_Source.Get_Text (Start, the_End, Include_Hidden_Chars => True));
-            uses_Read   := True;
-         end;
-      end if;
+      read_source_Uses;
 
-      if Offset >= 0
-      then   the_Source.Get_Iter_At_Offset (Site, glib.Gint (Offset));
-      else   the_Source.Get_Iter_At_Mark   (Site, the_Source.Get_Insert);
-      end if;
-
-      return Declaration.qualified (Name, Line     => Positive (Get_Line (Site) + 1),
+      return Declaration.qualified (Name, Line     => source_Line_at (Offset),
                                           the_Uses => source_Uses);
    end source_Name;
 
@@ -3546,11 +3754,38 @@ is
 
 
 
+   procedure on_Declaration (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      the_Item : line_Item_Record renames line_Item_Record (Self.all);
+   begin
+      go_to_Declaration (to_String (the_Item.Name), the_Item.Line);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Declaration;
+
+
+
+   procedure on_Back (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      go_Back;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Back;
+
+
+
    procedure on_source_Menu (Self  : access Gtk_Text_View_Record'Class;
                              Popup : not null access Gtk_Widget_Record'Class)
    --
-   -- Puts the directives which take a name ahead of what Gtk has in the menu, with the name
-   -- which the menu is asked for on, to go into the interface file at its cursor. An Ada file
+   -- Puts ahead of what Gtk has in the menu: an item which goes to the declaration of the name
+   -- which the menu is asked for on, one which goes back from the latest, and the directives
+   -- which take a name, to go into the interface file at its cursor with that name. An Ada file
    -- is given none, as its names are not those of the headers.
    --
    is
@@ -3563,6 +3798,18 @@ is
 
       Menu   : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
       Offset : constant Integer := source_Offset;
+
+      Items  : array (1 .. 3) of Gtk_Menu_Item;
+      Count  : Natural := 0;
+
+
+      procedure add (the_Item : in Gtk_Menu_Item)
+      is
+      begin
+         Count         := Count + 1;
+         Items (Count) := the_Item;
+      end add;
+
    begin
       source_Offset := -1;
 
@@ -3572,8 +3819,48 @@ is
       end if;
 
       declare
-         Name : constant String := source_Name (Offset);
+         Raw  : constant String   := Name_in (the_Source, Offset);     -- As the header has it.
+         Name : constant String   := source_Name (Offset);             -- As a directive is to name it.
+         Line : constant Positive := source_Line_at (Offset);
       begin
+         if         Raw /= ""
+           and then not Declaration.is_Keyword (Raw)
+         then
+            declare
+               Found : constant Natural := declaration_Line (Raw, Line);
+            begin
+               if Found = 0
+               then
+                  add (Gtk_Menu_Item_New_With_Label (Raw & " is not declared elsewhere in this file"));
+                  Items (Count).Set_Sensitive (False);
+               else
+                  declare
+                     the_Item : constant line_Item := new line_Item_Record;
+                  begin
+                     Initialize_With_Label (the_Item, "Go to the declaration of " & Raw & ", line" & Found'Image);
+
+                     the_Item.Line := Found;
+                     the_Item.Name := to_unbounded_String (Raw);
+                     the_Item.Set_Tooltip_Text ("Show where this file declares " & Raw & ", or defines it as a macro. Alt+Left comes back.");
+                     the_Item.On_Activate      (on_Declaration'Access);
+
+                     add (Gtk_Menu_Item (the_Item));
+                  end;
+               end if;
+            end;
+         end if;
+
+         if not source_Trail.is_Empty
+         then
+            declare
+               Back : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Back to line" & Positive'Image (source_Line_at (source_Trail.last_Element.Cursor)));
+            begin
+               Back.Set_Tooltip_Text ("Where the latest declaration was gone to from (Alt+Left)");
+               Back.On_Activate      (on_Back'Access);
+               add (Back);
+            end;
+         end if;
+
          if Name /= ""
          then
             declare
@@ -3581,13 +3868,22 @@ is
             begin
                the_Item.Set_Submenu      (insert_Menu (Offset => -1, Named => True, Name => Name));
                the_Item.Set_Tooltip_Text ("Put a directive for " & Name & " into the interface file, at its cursor");
-
-               Menu.Prepend (Gtk_Separator_Menu_Item_New);
-               Menu.Prepend (the_Item);
-               Menu.Show_All;
+               add (the_Item);
             end;
          end if;
       end;
+
+      if Count /= 0
+      then
+         Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+         for Each in reverse 1 .. Count
+         loop
+            Menu.Prepend (Items (Each));
+         end loop;
+
+         Menu.Show_All;
+      end if;
 
    exception
       when E : others =>
@@ -3626,8 +3922,9 @@ is
                             Event : in     gdk.Event.Gdk_Event_Key) return Boolean
    --
    -- Of the window, before the widget which has the focus is given the key. F3 and Shift+F3 go
-   -- to the next match and to the one before, wherever the focus is. Escape closes the source,
-   -- where that has the focus, else the find bar. True is returned when the key is dealt with.
+   -- to the next match and to the one before, wherever the focus is. Escape closes the find
+   -- bar, else the source, where that has the focus. Alt+Left goes back from the declaration
+   -- which the source was taken to. True is returned when the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -3637,10 +3934,19 @@ is
            gdk.Types.Keysyms;
 
       Shifted : constant Boolean := (Event.State and Shift_Mask) /= 0;
+      Alt     : constant Boolean := (Event.State and Mod1_Mask)  /= 0;
    begin
       if Event.Keyval = GDK_F3
       then
          find_Next (Forward => not Shifted);
+         return True;
+
+      elsif    Event.Keyval in GDK_Left | GDK_KP_Left
+        and then Alt
+        and then source_View.Has_Focus
+        and then not source_Trail.is_Empty
+      then
+         go_Back;
          return True;
 
       elsif    Event.Keyval = GDK_Escape
@@ -3933,6 +4239,14 @@ is
          source_Bar.Pack_End (close_Button, Expand => False);
 
          gtk.Text_Buffer.Gtk_New (the_Source, Table => the_Text.Get_Tag_Table);     -- So that its syntax is coloured as the text's is.
+
+         declare
+            Start : gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            the_Source.Get_Start_Iter (Start);
+            line_Start := the_Source.Create_Mark (Where => Start);
+         end;
+
          Gtk_New (source_View, the_Source);
          source_View.Set_Editable (False);
          source_View.On_Focus_In_Event     (on_view_Focus  'Access);
