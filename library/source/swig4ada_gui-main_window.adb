@@ -22,6 +22,7 @@ with
      gtk.Box,
      gtk.Button,
      gtk.Check_Button,
+     gtk.Css_Provider,
      gtk.Dialog,
      gtk.Enums,
      gtk.File_Chooser,
@@ -39,6 +40,7 @@ with
      gtk.Search_Entry,
      gtk.Separator_Menu_Item,
      gtk.Style_Context,
+     gtk.Style_Provider,
      gtk.Text_Buffer,
      gtk.Text_Iter,
      gtk.Text_Mark,
@@ -54,6 +56,7 @@ with
      gdk.RGBA,
      gdk.Types.Keysyms,
 
+     glib.Error,
      glib.Main,
      glib.Object,
      glib.Properties,
@@ -137,6 +140,10 @@ is
 
    type Searchable is (in_Text, in_Source, in_Messages);
    Searched        : Searchable := in_Text;     -- Which of them the find bar searches: that which had the focus last.
+
+   zoom_Style      : gtk.Css_Provider.Gtk_Css_Provider;     -- Makes the text of the views as large as the Zoom, in percent of that of the theme.
+   the_Zoom        : saved_Options.Zoom_Percent := 100;
+   zoom_Scrolled   : glib.Gdouble := 0.0;                    -- How far the wheel has turned with Ctrl held, less the steps zoomed by.
 
    replace_Button  : Gtk_Button;          -- Which, as what is replaced, are of no use but in the text.
    all_Button      : Gtk_Button;
@@ -6998,6 +7005,121 @@ is
 
 
 
+   procedure zoom_to (Percent : in saved_Options.Zoom_Percent;
+                      Saving  : in Boolean := True)
+   --
+   -- Makes the text of the editor, the source and the messages that large, in percent of that
+   -- of the theme, by the style of every text view, and tells it in the status and remembers it
+   -- for the next session, where Saving. Their margins are fitted to the numbers once Gtk has
+   -- styled them again (on_view_Style_updated).
+   --
+   is
+      Error : aliased glib.Error.GError;
+   begin
+      the_Zoom := Percent;
+
+      if not zoom_Style.Load_From_Data ("textview { font-size:" & Percent'Image & "%; }", Error'Access)
+      then
+         show_Status ("Unable to zoom: " & glib.Error.Get_Message (Error));
+         glib.Error.Error_Free (Error);
+         return;
+      end if;
+
+      if Saving
+      then
+         show_Status ("The text is at" & Percent'Image & "% of its size: Ctrl++ and Ctrl+- zoom in and out, as Ctrl and the wheel do, and Ctrl+0 back.");
+         saved_Options.Zoom_is (Percent);
+      end if;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to remember the zoom: " & ada.Exceptions.exception_Message (E));
+   end zoom_to;
+
+
+
+   procedure zoom_by (Steps : in Integer)
+   --
+   -- Zooms in by so many steps of 10%, or out where they are fewer than none, as far as the
+   -- range of the zoom goes.
+   --
+   is
+      use saved_Options;
+
+      Goal : constant Integer := Integer'Max (Zoom_Percent'First,
+                                              Integer'Min (Zoom_Percent'Last, the_Zoom + 10 * Steps));
+   begin
+      if Goal = the_Zoom
+      then
+         show_Status ("The text is at" & Goal'Image & "% of its size, which is as far as it goes.");
+      else
+         zoom_to (Goal);
+      end if;
+   end zoom_by;
+
+
+
+   function on_zoom_Scroll (Self  : access Gtk_Widget_Record'Class;
+                            Event : in     gdk.Event.Gdk_Event_Scroll) return Boolean
+   --
+   -- Of the window around a view, before it scrolls: zooms in as the wheel is turned up with
+   -- Ctrl held, and out as it is turned down, a step for each turn of the wheel, which a
+   -- touchpad makes in fractions. True is returned then, so that the view does not also scroll.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use type glib.Gdouble,
+               gdk.Types.Gdk_Modifier_Type;
+
+      Steps : Integer := 0;
+   begin
+      if (Event.State and gdk.Types.Control_Mask) = 0
+      then
+         return False;
+      end if;
+
+      case Event.Direction
+      is
+         when gdk.Event.Scroll_Up     =>   Steps :=  1;
+         when gdk.Event.Scroll_Down   =>   Steps := -1;
+
+         when gdk.Event.Scroll_Smooth =>
+            zoom_Scrolled := zoom_Scrolled - Event.Delta_Y;     -- Which is less than none as the wheel turns up.
+            Steps         := Integer (glib.Gdouble'Truncation (zoom_Scrolled));
+            zoom_Scrolled := zoom_Scrolled - glib.Gdouble (Steps);
+
+         when others =>
+            null;
+      end case;
+
+      if Steps /= 0
+      then
+         zoom_by (Steps);
+      end if;
+
+      return True;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to zoom: " & ada.Exceptions.exception_Message (E));
+         return True;
+   end on_zoom_Scroll;
+
+
+
+   procedure on_view_Style_updated (Self : access Gtk_Widget_Record'Class)
+   --
+   -- Of the editor or the source, as its font changes, by the zoom or the theme: fits its margin
+   -- to the numbers of its lines.
+   --
+   is
+   begin
+      fit_Numbers (Gtk_Text_View (Self));
+   end on_view_Style_updated;
+
+
+
    procedure go_to_Line
    --
    -- Asks for a line, or a line and its column, and puts the cursor there: in the source where
@@ -7107,8 +7229,9 @@ is
    -- what the directive at the editor's cursor acts on. Escape closes the find
    -- bar, else the source, where that has the focus. Alt+Left goes back from the declaration
    -- which the source was taken to. Ctrl+/ puts lines of the editor in a comment, or out of
-   -- one, rather than select all, as Gtk would. Ctrl+L goes to a line. True is returned when
-   -- the key is dealt with.
+   -- one, rather than select all, as Gtk would. Ctrl+L goes to a line. Ctrl++ (or Ctrl+=)
+   -- and Ctrl+- zoom in and out, and Ctrl+0 back to the size of the theme. True is returned
+   -- when the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -7134,6 +7257,24 @@ is
         and then (Event.State and Control_Mask) /= 0
       then
          go_to_Line;
+         return True;
+
+      elsif    Event.Keyval in GDK_plus | GDK_equal | GDK_KP_Add
+        and then (Event.State and Control_Mask) /= 0
+      then
+         zoom_by (1);
+         return True;
+
+      elsif    Event.Keyval in GDK_minus | GDK_underscore | GDK_KP_Subtract
+        and then (Event.State and Control_Mask) /= 0
+      then
+         zoom_by (-1);
+         return True;
+
+      elsif    Event.Keyval in GDK_0 | GDK_KP_0
+        and then (Event.State and Control_Mask) /= 0
+      then
+         zoom_to (100);
          return True;
 
       elsif    Event.Keyval in GDK_slash | GDK_KP_Divide
@@ -7262,6 +7403,7 @@ is
          Gtk_New (Scroller);
          Scroller.Set_Policy (Policy_Automatic, Policy_Automatic);
          Scroller.Add (View);
+         Scroller.On_Scroll_Event (on_zoom_Scroll'Access);     -- Ahead of the scroll, which its own handler makes.
 
          return Scroller;
       end scrolled;
@@ -7373,6 +7515,7 @@ is
       text_View.On_Focus_In_Event     (on_view_Focus'Access);
       text_View.On_Populate_Popup     (on_text_Menu 'Access);
       text_View.On_Query_Tooltip      (on_text_Tooltip'Access);
+      text_View.On_Style_Updated      (on_view_Style_updated'Access);
       text_View.Set_Has_Tooltip       (True);
       the_Text := text_View.Get_Buffer;
       fit_Numbers (text_View);
@@ -7488,6 +7631,7 @@ is
          Gtk_New (source_View, the_Source);
          source_View.Set_Editable (False);
          source_View.On_Draw               (on_numbers_Draw'Access, After => True);
+         source_View.On_Style_Updated      (on_view_Style_updated'Access);
          fit_Numbers (source_View);
          source_View.On_Focus_In_Event     (on_view_Focus  'Access);
          the_Source .On_Mark_Set           (on_Mark_set    'Access);
@@ -7643,6 +7787,16 @@ is
       disk_Ticker := glib.Main.Timeout_Add (Interval => 1000,     -- Milliseconds.
                                             Func     => on_disk_Tick'Access);
       set_Colours;     -- Now that the theme's are known.
+
+      gtk.Css_Provider.Gtk_New (zoom_Style);
+      gtk.Style_Context.Add_Provider_For_Screen (the_Window.Get_Screen, gtk.Css_Provider."+" (zoom_Style),
+                                                 Priority => gtk.Style_Provider.Priority_Application);
+      begin
+         zoom_to (saved_Options.Zoom, Saving => False);
+      exception
+         when E : others =>
+            show_Status ("Unable to read the zoom: " & ada.Exceptions.exception_Message (E));
+      end;
 
       if Filename /= ""
       then

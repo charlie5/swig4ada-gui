@@ -211,4 +211,35 @@ is
    end support_Folder_is;
 
 
+
+   function Zoom return Zoom_Percent
+   is
+      use ada.Strings.fixed;
+   begin
+      if not exists (Filename ("zoom"))
+      then
+         return 100;
+      end if;
+
+      declare
+         Value : constant Integer := Integer'Value (trim (text_File.load (Filename ("zoom")), Separators, Separators));
+      begin
+         return (if Value in Zoom_Percent then Value else 100);
+      end;
+
+   exception
+      when constraint_Error =>     -- Not a number.
+         return 100;
+   end Zoom;
+
+
+
+   procedure Zoom_is (Now : in Zoom_Percent)
+   is
+   begin
+      create_Path    (Folder);
+      text_File.save (Filename ("zoom"), ada.Strings.fixed.trim (Now'Image, ada.Strings.Left) & LF);
+   end Zoom_is;
+
+
 end swig4ada_GUI.saved_Options;

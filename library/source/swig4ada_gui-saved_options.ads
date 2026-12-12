@@ -35,4 +35,15 @@ is
    procedure support_Folder_is (Now : in String);
 
 
+   subtype Zoom_Percent is Positive range 50 .. 300;
+
+   function  Zoom    return Zoom_Percent;
+   --
+   -- How large the text of the editor, the source and the messages is, in percent of that of
+   -- the theme, as the user last made it, or 100 when none is remembered or it is damaged or out
+   -- of the range. It is kept in 'swig4ada_gui/zoom'.
+
+   procedure Zoom_is (Now : in Zoom_Percent);
+
+
 end swig4ada_GUI.saved_Options;

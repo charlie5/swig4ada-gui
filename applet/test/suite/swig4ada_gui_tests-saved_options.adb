@@ -131,6 +131,40 @@ is
 
 
 
+   procedure zoom_Test
+   is
+      zoom_File : constant String := scratch_Folder & "/swig4ada_gui/zoom";
+
+      procedure check_Zoom (Saved : in String;   Expected : in Zoom_Percent)
+      is
+      begin
+         swig4ada_GUI.text_File.save (zoom_File, Saved);
+         assert (Zoom = Expected,   "'" & Saved & "' is a zoom of" & Zoom'Image & " ... failed !");
+      end check_Zoom;
+
+   begin
+      assert (Zoom = 100,   "the zoom should be 100% at first ... failed !");
+
+      Zoom_is (120);
+      Zoom_is (90);
+      Options_are ("-DX", for_File => "/a/foo.i");
+
+      assert (Zoom = 90,   "the zoom is" & Zoom'Image & " ... failed !");
+      check ("/a/foo.i", "-DX");     -- Kept apart from the options.
+
+      check_Zoom (" 150" & CR & LF,  150);     -- With blanks and a line end of DOS.
+      check_Zoom ("300",             300);     -- The ends of the range.
+      check_Zoom ("50",               50);
+      check_Zoom ("301",             100);     -- Out of it,
+      check_Zoom ("49",              100);
+      check_Zoom ("-20",             100);
+      check_Zoom ("99999999999",     100);     -- even of an Integer,
+      check_Zoom ("big",             100);     -- or damaged.
+      check_Zoom ("",                100);
+   end zoom_Test;
+
+
+
    overriding
    procedure set_Up (T : in out Test)
    is
@@ -164,6 +198,7 @@ is
       Framework.add_test_Routine (T, damaged_File_Test'Access, "damaged File Test");
       Framework.add_test_Routine (T, support_Test     'Access, "support Test");
       Framework.add_test_Routine (T, Libraries_Test   'Access, "Libraries Test");
+      Framework.add_test_Routine (T, zoom_Test        'Access, "zoom Test");
    end initialize;
 
 
