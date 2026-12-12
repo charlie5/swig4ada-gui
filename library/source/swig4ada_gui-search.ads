@@ -4,8 +4,9 @@ with
 
 package swig4ada_GUI.Search
 --
--- Finds a text within the interface file, as the editor's find bar does. A place is counted in
--- characters from the start of the text, as Gtk counts them, not in the bytes of UTF-8.
+-- Finds a text within the interface file, or the source beside it, as the find bar does. A place
+-- is counted in characters from the start of the text, as Gtk counts them, not in the bytes of
+-- UTF-8.
 --
 is
    type Match is
@@ -32,6 +33,11 @@ is
    -- The index of the first match which begins at or after the offset From, or of the last one
    -- which begins before the offset Before. Where there is none, the search wraps around, to
    -- the first match or to the last. Zero when there are no matches.
+
+   function first_at  (the_Matches : in Match_Vector;   From   : in Natural) return Positive;
+   --
+   -- The index of the first match which begins at or after the offset From, without wrapping
+   -- around: one past the last when none does. It halves the matches, as there may be many.
 
    function index_of  (the_Matches : in Match_Vector;   Offset : in Natural;
                                                         Length : in Natural) return Natural;

@@ -4,7 +4,8 @@ with
      ada.Characters.latin_1,
      ada.Strings.fixed,
      ada.Strings.UTF_Encoding,
-     ada.Strings.unbounded;
+     ada.Strings.unbounded,
+     ada.unchecked_Deallocation;
 
 
 package body swig4ada_GUI_Tests.Search
@@ -97,6 +98,33 @@ is
 
 
 
+   procedure Large_Test
+   --
+   -- A text which is larger than the stack, as a header may be (simdjson.h is of 11 MB), is
+   -- searched without a copy of it.
+   --
+   is
+      type String_Access is access String;
+      procedure free is new ada.unchecked_Deallocation (String, String_Access);
+
+      Size : constant := 20_000_000;
+      Big  :          String_Access := new String' (1 .. Size => 'x');
+   begin
+      Big (Size - 4 .. Size) := e_Acute & "Foo";     -- The 'é' is of two bytes, so the 'F' is at the offset Size - 4.
+
+      declare
+         Exact  : constant String := Image (Matches_in (Big.all, "foo", match_Case => True));
+         Folded : constant String := Image (Matches_in (Big.all, "foo", match_Case => False));
+      begin
+         free (Big);
+
+         assert (Exact  = "",             "'" & Exact  & "' should be none ... failed !");
+         assert (Folded = "19999996+3",   "'" & Folded & "' should be '19999996+3' ... failed !");
+      end;
+   end Large_Test;
+
+
+
    procedure Order_Test
    --
    -- Of going from one match to the next, or to the one before.
@@ -117,6 +145,13 @@ is
       assert (following (None, From   => 0) = 0,   "no match follows ... failed !");
       assert (preceding (None, Before => 9) = 0,   "no match precedes ... failed !");
 
+      assert (first_at (the_Matches, From => 0) = 1,   "the first is at the start ... failed !");
+      assert (first_at (the_Matches, From => 1) = 2,   "the second is after the first ... failed !");
+      assert (first_at (the_Matches, From => 2) = 2,   "the second is where it begins ... failed !");
+      assert (first_at (the_Matches, From => 3) = 3,   "the third is after the second ... failed !");
+      assert (first_at (the_Matches, From => 5) = 4,   "none is after the last, and it does not wrap around ... failed !");
+      assert (first_at (None,        From => 0) = 1,   "none is in no matches ... failed !");
+
       assert (index_of (the_Matches, Offset => 2, Length => 1) = 2,   "the second is selected ... failed !");
       assert (index_of (the_Matches, Offset => 2, Length => 2) = 0,   "a selection which is longer is no match ... failed !");
       assert (index_of (the_Matches, Offset => 1, Length => 1) = 0,   "a selection elsewhere is no match ... failed !");
@@ -133,6 +168,7 @@ is
       Framework.add_test_Routine (T, Matches_Test   'Access, "Matches Test");
       Framework.add_test_Routine (T, Characters_Test'Access, "Characters Test");
       Framework.add_test_Routine (T, Case_Test      'Access, "Case Test");
+      Framework.add_test_Routine (T, Large_Test     'Access, "Large Test");
       Framework.add_test_Routine (T, Order_Test     'Access, "Order Test");
    end initialize;
 

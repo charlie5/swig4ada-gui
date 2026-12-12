@@ -1,51 +1,138 @@
 with
-     ada.Strings.UTF_Encoding.wide_wide_Strings,
-     ada.Strings.wide_wide_Fixed,
      ada.wide_wide_Characters.Handling;
 
 
 package body swig4ada_GUI.Search
 is
 
+   procedure read_Character (Text : in String;   Index : in out Positive;
+                                                 Char  :    out wide_wide_Character)
+   --
+   -- Decodes the character of UTF-8 which begins at the Index, and moves the Index past it. A
+   -- byte which begins no character, or whose character is cut short, is taken for one of its
+   -- own (Gtk gives no such text).
+   --
+   is
+      Lead  : constant Natural := Character'Pos (Text (Index));
+      Count :          Natural;     -- Of the bytes which follow the lead.
+      Code  :          Natural;
+   begin
+      if    Lead < 16#80#              then   Count := 0;   Code := Lead;
+      elsif Lead in 16#C0# .. 16#DF#   then   Count := 1;   Code := Lead - 16#C0#;
+      elsif Lead in 16#E0# .. 16#EF#   then   Count := 2;   Code := Lead - 16#E0#;
+      elsif Lead in 16#F0# .. 16#F7#   then   Count := 3;   Code := Lead - 16#F0#;
+      else                                    Count := 0;   Code := Lead;
+      end if;
+
+      if Count > Text'Last - Index
+      then
+         Count := 0;
+         Code  := Lead;
+      end if;
+
+      for Each in 1 .. Count
+      loop
+         if Character'Pos (Text (Index + Each)) not in 16#80# .. 16#BF#
+         then
+            Count := 0;
+            Code  := Lead;
+            exit;
+         end if;
+      end loop;
+
+      for Each in 1 .. Count
+      loop
+         Code := Code * 64 + Character'Pos (Text (Index + Each)) - 16#80#;
+      end loop;
+
+      Char  := wide_wide_Character'Val (Code);
+      Index := Index + 1 + Count;
+   end read_Character;
+
+
+
    function Matches_in (Text : in String;   Pattern    : in String;
                                             match_Case : in Boolean) return Match_Vector
    --
-   -- Each is decoded, so that an index is that of a character.
+   -- The Text is read a character at a time, so that an offset is that of a character, and so
+   -- that it is not copied: a header may be large (simdjson.h is of 11 MB), and a copy on the
+   -- stack overflows it.
    --
    is
-      use
-           ada.Strings.UTF_Encoding,
-           ada.Strings.UTF_Encoding.wide_wide_Strings;
+      function folded (Char : in wide_wide_Character) return wide_wide_Character
+      is (if    match_Case                                then Char
+          elsif Char in 'A' .. 'Z'                        then wide_wide_Character'Val (wide_wide_Character'Pos (Char) + 32)
+          elsif wide_wide_Character'Pos (Char) < 16#80#   then Char
+          else                                                 ada.wide_wide_Characters.Handling.to_Lower (Char));
 
-      function folded (Item : in wide_wide_String) return wide_wide_String
-      is (if match_Case then Item
-                        else ada.wide_wide_Characters.Handling.to_Lower (Item));     -- Which keeps the length.
 
-      the_Text    : constant wide_wide_String := folded (Decode (Text));
-      the_Pattern : constant wide_wide_String := folded (Decode (Pattern));
+      function decoded (Item : in String) return wide_wide_String
+      --
+      -- Folded, unless the case is to match.
+      --
+      is
+         Result : wide_wide_String (1 .. Item'Length);     -- At most a character for each byte.
+         Last   : Natural  := 0;
+         Index  : Positive := Item'First;
+      begin
+         while Index <= Item'Last
+         loop
+            Last := Last + 1;
+            read_Character (Item, Index, Result (Last));
+            Result (Last) := folded (Result (Last));
+         end loop;
 
-      Mark   : constant Natural := (if         Text'Length >= BOM_8'Length     -- Decoding leaves out the mark of the order of bytes,
-                                      and then Text (Text'First .. Text'First + BOM_8'Length - 1) = BOM_8
-                                    then 1 else 0);                             -- which Gtk counts as a character.
-      Result :          Match_Vector;
-      From   :          Positive := the_Text'First;
-      Found  :          Natural;
+         return Result (1 .. Last);
+      end decoded;
+
+
+      the_Pattern : constant wide_wide_String := decoded (Pattern);
+
+      Result : Match_Vector;
+      From   : Positive := Text'First;     -- The index of the character which may begin a match,
+      Offset : Natural  := 0;              -- and its offset.
    begin
-      if        the_Pattern'Length = 0
-        or else the_Pattern'Length > the_Text'Length
+      if the_Pattern'Length = 0
       then
          return Result;
       end if;
 
-      while From <= the_Text'Last
+      while From <= Text'Last
       loop
-         Found := ada.Strings.wide_wide_Fixed.Index (the_Text, the_Pattern, From);
-         exit when Found = 0;
+         declare
+            Index : Positive := From;
+            Next  : Positive;              -- That of the character after the one at From.
+            Char  : wide_wide_Character;
+            Count : Natural  := 0;         -- Of the characters of the Pattern which match.
+         begin
+            read_Character (Text, Index, Char);
+            Next := Index;
 
-         Result.append (Match' (Offset => Found - the_Text'First + Mark,
-                                Length => the_Pattern'Length));
+            if folded (Char) = the_Pattern (the_Pattern'First)
+            then
+               Count := 1;
 
-         From := Found + the_Pattern'Length;
+               while Count < the_Pattern'Length
+                 and then Index <= Text'Last
+               loop
+                  read_Character (Text, Index, Char);
+                  exit when folded (Char) /= the_Pattern (the_Pattern'First + Count);
+
+                  Count := Count + 1;
+               end loop;
+            end if;
+
+            if Count = the_Pattern'Length
+            then
+               Result.append (Match' (Offset => Offset,
+                                      Length => the_Pattern'Length));
+               From   := Index;
+               Offset := Offset + the_Pattern'Length;
+            else
+               From   := Next;
+               Offset := Offset + 1;
+            end if;
+         end;
       end loop;
 
       return Result;
@@ -82,6 +169,28 @@ is
 
       return (if the_Matches.is_Empty then 0 else the_Matches.last_Index);
    end preceding;
+
+
+
+   function first_at (the_Matches : in Match_Vector;   From : in Natural) return Positive
+   is
+      Low  : Positive := the_Matches.first_Index;        -- The first which may be it,
+      High : Positive := the_Matches.last_Index + 1;     -- and one past the last.
+   begin
+      while Low < High
+      loop
+         declare
+            Middle : constant Positive := Low + (High - Low) / 2;
+         begin
+            if the_Matches (Middle).Offset < From
+            then   Low  := Middle + 1;
+            else   High := Middle;
+            end if;
+         end;
+      end loop;
+
+      return Low;
+   end first_at;
 
 
 
