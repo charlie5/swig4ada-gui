@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Directive,
      swig4ada_GUI.Draft,
      swig4ada_GUI.Filenames,
      swig4ada_GUI.Fix,
@@ -22,6 +23,7 @@ with
      gtk.Label,
      gtk.Main,
      gtk.Menu,
+     gtk.Menu_Button,
      gtk.Menu_Item,
      gtk.Message_Dialog,
      gtk.Paned,
@@ -108,6 +110,7 @@ is
    the_Context     : Fix.Context;         -- For dealing with the messages of that run,
    has_Context     : Boolean := False;    -- once a menu has been asked for on one of them.
    menu_Offset     : Integer := -1;       -- Where in the messages the menu is asked for, or -1 when that is at their cursor.
+   text_Offset     : Integer := -1;       -- Where in the text the menu is asked for, or -1 when that is at its cursor.
 
 
    type fix_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
@@ -116,6 +119,15 @@ is
       end record;
 
    type fix_Item is access all fix_Item_Record'Class;
+
+
+   type directive_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         the_Directive : Directive.Item;
+         Offset        : Integer;     -- Where in the text it goes, or -1 for at the cursor.
+      end record;
+
+   type directive_Item is access all directive_Item_Record'Class;
 
 
 
@@ -1015,6 +1027,190 @@ is
 
 
 
+   -------------
+   --- Inserting
+   --
+
+   function Characters_in (Text : in String) return glib.Gint
+   --
+   -- The Text is of UTF-8, as Gtk counts by character.
+   --
+   is
+      Count : glib.Gint := 0;
+
+      use type glib.Gint;
+   begin
+      for Each of Text
+      loop
+         if Character'Pos (Each) not in 16#80# .. 16#BF#     -- Not a byte which goes on with a character.
+         then
+            Count := Count + 1;
+         end if;
+      end loop;
+
+      return Count;
+   end Characters_in;
+
+
+
+   procedure insert (the_Directive : in Directive.Item;   Offset : in Integer)
+   --
+   -- Puts the directive on a line of its own at the Offset, or at the cursor where it is -1,
+   -- with the name which is there or which is selected, and selects what is to be typed over.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Site       :          Gtk_Text_Iter;
+      line_Start :          Gtk_Text_Iter;
+      line_End   :          Gtk_Text_Iter;
+      First      :          Gtk_Text_Iter;     -- Of what is selected: before it is put in, and after.
+      Last       :          Gtk_Text_Iter;
+      Ignored    :          Boolean;
+      has_Range  : constant Boolean := the_Text.Get_Has_Selection;
+   begin
+      if Offset >= 0
+      then   the_Text.Get_Iter_At_Offset (Site, glib.Gint (Offset));
+      else   the_Text.Get_Iter_At_Mark   (Site, the_Text.Get_Insert);
+      end if;
+
+      line_Start := Site;
+      line_End   := Site;
+      Set_Line_Offset (line_Start, 0);
+
+      if not Ends_Line (line_End)
+      then
+         Forward_To_Line_End (line_End, Ignored);
+      end if;
+
+      the_Text.Get_Selection_Bounds (First, Last, Ignored);
+
+      declare
+         Line     : constant String   := the_Text.Get_Text (line_Start, line_End);
+         Index    : constant Positive := Positive (Get_Line_Index (Site) + 1);
+         Selected : constant String   := (if         has_Range
+                                            and then Get_Line (First) = Get_Line (Last)
+                                            and then (Offset < 0 or else (Offset in Integer (Get_Offset (First)) .. Integer (Get_Offset (Last))))
+                                          then the_Text.Get_Text (First, Last)
+                                          else "");
+         Name     : constant String   := (if Selected /= ""
+                                          then Directive.Name_at (Selected, Index => Selected'Last + 1)
+                                          else Directive.Name_at (Line,     Index));
+
+         the_Insertion : constant Directive.Insertion := Directive.filled (the_Directive, Name);
+         Text          : constant String              := to_UTF_8 (to_String (the_Insertion.Text));
+         Lines         : String renames Text (Text'First .. Text'Last - 1);     -- Less the end of the last.
+         Start         : glib.Gint;
+      begin
+         the_Text.begin_User_Action;     -- So that all of it is undone at once.
+
+         case Directive.Place_for (Line, Index)
+         is
+            when Directive.Before =>
+               Start := Get_Offset (line_Start);
+               the_Text.Insert (line_Start, Text);
+
+            when Directive.Within =>
+               Start := Get_Offset (line_Start);
+               the_Text.Delete (line_Start, line_End);     -- Its blanks.
+               the_Text.Insert (line_Start, Lines);
+
+            when Directive.After =>
+               Start := Get_Offset (line_End) + 1;
+               the_Text.Insert (line_End, ada.Characters.latin_1.LF & Lines);
+         end case;
+
+         the_Text.end_User_Action;
+
+         if the_Insertion.First = 0
+         then
+            the_Text.Get_Iter_At_Offset (First, Start + Characters_in (Lines));
+            the_Text.Place_Cursor       (First);
+         else
+            the_Text.Get_Iter_At_Offset (First, Start + Characters_in (Text (Text'First .. the_Insertion.First - 1)));
+            the_Text.Get_Iter_At_Offset (Last,  Start + Characters_in (Text (Text'First .. the_Insertion.Last)));
+            the_Text.Select_Range       (Ins => First, Bound => Last);
+         end if;
+      end;
+
+      reveal_Cursor;
+      show_Status (to_String (the_Directive.Explanation));
+   end insert;
+
+
+
+   procedure on_Directive (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      the_Item : directive_Item_Record renames directive_Item_Record (Self.all);
+   begin
+      insert (the_Item.the_Directive, the_Item.Offset);
+
+   exception
+      when E : others =>
+         show_Error ("Unable to insert the directive." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_Directive;
+
+
+
+   function insert_Menu (Offset : in Integer) return gtk.Menu.Gtk_Menu
+   --
+   -- The directives, then a menu of the library files. Each goes in at the Offset, or at the
+   -- cursor where it is -1.
+   --
+   is
+      use
+           gtk.Menu,
+           gtk.Menu_Item,
+           gtk.Separator_Menu_Item;
+
+      the_Menu      : constant Gtk_Menu      := Gtk_Menu_New;
+      files_Menu    : constant Gtk_Menu      := Gtk_Menu_New;
+      files_Item    : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Library file");
+
+
+      procedure add (the_Items : in Directive.Vector;   To : in Gtk_Menu)
+      is
+         last_Group : Positive := 1;
+      begin
+         for Each of the_Items
+         loop
+            if Each.Group /= last_Group
+            then
+               To.Append (Gtk_Separator_Menu_Item_New);
+               last_Group := Each.Group;
+            end if;
+
+            declare
+               the_Item : constant directive_Item := new directive_Item_Record;
+            begin
+               Initialize_With_Label (the_Item, to_String (Each.Label));
+
+               the_Item.the_Directive := Each;
+               the_Item.Offset        := Offset;
+               the_Item.Set_Tooltip_Text (to_String (Each.Explanation));
+               the_Item.On_Activate      (on_Directive'Access);
+
+               To.Append (the_Item);
+            end;
+         end loop;
+      end add;
+
+   begin
+      add (Directive.Directives,    To => the_Menu);
+      add (Directive.library_Files, To => files_Menu);
+
+      files_Item.Set_Submenu (files_Menu);
+      the_Menu.Append (Gtk_Separator_Menu_Item_New);
+      the_Menu.Append (files_Item);
+
+      the_Menu.Show_All;
+      return the_Menu;
+   end insert_Menu;
+
+
+
    -----------
    --- Undoing
    --
@@ -1433,6 +1629,68 @@ is
 
 
 
+   function on_text_Press (Self  : access Gtk_Widget_Record'Class;
+                           Event : in     gdk.Event.Gdk_Event_Button) return Boolean
+   --
+   -- Notes where the menu of the editor is asked for, as Gtk does not move the cursor there.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gtk.Enums;
+
+      use type glib.Guint;
+
+      X, Y    :         glib.Gint;
+      Site    : aliased gtk.Text_Iter.Gtk_Text_Iter;
+      Ignored :         Boolean;
+   begin
+      text_Offset := -1;
+
+      if Event.Button = 3
+      then
+         text_View.Window_To_Buffer_Coords (Text_Window_Text, glib.Gint (Event.X),
+                                                              glib.Gint (Event.Y), X, Y);
+
+         Ignored     := text_View.Get_Iter_At_Location (Site'Access, X, Y);
+         text_Offset := Integer (gtk.Text_Iter.Get_Offset (Site));
+      end if;
+
+      return False;     -- So that Gtk shows the menu.
+   end on_text_Press;
+
+
+
+   procedure on_text_Menu (Self  : access Gtk_Text_View_Record'Class;
+                           Popup : not null access Gtk_Widget_Record'Class)
+   --
+   -- Puts the directives ahead of what Gtk has in the menu.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use
+           gtk.Menu,
+           gtk.Menu_Item,
+           gtk.Separator_Menu_Item;
+
+      Menu      : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
+      the_Item  : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Insert");
+   begin
+      the_Item.Set_Submenu (insert_Menu (text_Offset));
+      text_Offset := -1;
+
+      Menu.Prepend (Gtk_Separator_Menu_Item_New);
+      Menu.Prepend (the_Item);
+      Menu.Show_All;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to offer the directives: " & ada.Exceptions.exception_Message (E));
+   end on_text_Menu;
+
+
+
    procedure on_Fix (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
    is
    begin
@@ -1672,6 +1930,18 @@ is
          add_Button (save_as_Button,  "Save as",          on_save_As 'Access, "Write the interface file under another name (Shift+Ctrl+S)");
          add_Button (undo_Button,     "Undo",             on_Undo    'Access, "Undo the latest edit (Ctrl+Z)");
          add_Button (redo_Button,     "Redo",             on_Redo    'Access, "Redo the edit undone (Shift+Ctrl+Z, or Ctrl+Y)");
+         declare
+            insert_Button : gtk.Menu_Button.Gtk_Menu_Button;
+         begin
+            gtk.Menu_Button.Gtk_New (insert_Button);
+            insert_Button.Set_Label        ("Insert");
+            insert_Button.Set_Tooltip_Text ("Put a directive in at the cursor, with the name which it is on (Ctrl+I)");
+            insert_Button.Set_Popup        (insert_Menu (Offset => -1));
+            insert_Button.Add_Accelerator  (Signal_Clicked, Accelerators, GDK_LC_i, Control_Mask, Accel_Visible);
+
+            tool_Bar.Pack_Start (insert_Button, Expand => False);
+         end;
+
          add_Button (generate_Button, "Generate",         on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
 
          add_Key (new_Button,      GDK_LC_n, Control_Mask);
@@ -1697,6 +1967,8 @@ is
       -- The editor, over the messages.
       --
       Gtk_New (text_View);
+      text_View.On_Button_Press_Event (on_text_Press'Access);
+      text_View.On_Populate_Popup     (on_text_Menu 'Access);
       the_Text := text_View.Get_Buffer;
 
       Gtk_New (messages_View);

@@ -1,5 +1,6 @@
 with
      swig4ada_GUI_Tests.Declaration,
+     swig4ada_GUI_Tests.Directive,
      swig4ada_GUI_Tests.Draft,
      swig4ada_GUI_Tests.Fix,
      swig4ada_GUI_Tests.Generator,
@@ -23,6 +24,7 @@ is
 
 begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Declaration  .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Directive    .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Draft        .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Fix          .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Generator    .Test);

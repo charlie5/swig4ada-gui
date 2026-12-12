@@ -1,0 +1,253 @@
+with
+     ada.Characters.latin_1,
+     ada.Strings.fixed;
+
+
+package body swig4ada_GUI.Directive
+is
+   use
+        ada.Strings.unbounded;
+
+   LF : constant Character := ada.Characters.latin_1.LF;
+
+
+
+   function make (Label       : in String;   Explanation      : in String;
+                  Text        : in String;   Example          : in String := "";
+                                             unnamed_Selected : in String := "";
+                                             named_Selected   : in String := "";
+                  Group       : in Positive) return Item
+   is (Label            => to_unbounded_String (Label),
+       Explanation      => to_unbounded_String (Explanation),
+       Text             => to_unbounded_String (Text),
+       Example          => to_unbounded_String (Example),
+       unnamed_Selected => to_unbounded_String (unnamed_Selected),
+       named_Selected   => to_unbounded_String (named_Selected),
+       Group            => Group);
+
+
+
+   function Directives return Vector
+   is
+      inline_Text : constant String := "// Declarations, with their code.";
+      extend_Text : constant String := "   // The functions to add, with their code.";
+   begin
+      return [make ("%include ""header.h""",
+                    "Binds the declarations of a header. SWIG does not follow an #include, so put the headers whose types it uses ahead of it.",
+                    "%include ""header.h""",                          unnamed_Selected => "header.h",                          Group => 1),
+
+              make ("%import ""header.h""",
+                    "Gives the types and macros of a header, or of another module, and does not bind them. Put it ahead of the library files.",
+                    "%import ""header.h""",                           unnamed_Selected => "header.h",                          Group => 1),
+
+              make ("%{ #include ""header.h"" %}",
+                    "Code for the wrapper file alone, such as the headers which it must include to compile.",
+                    "%{" & LF & "#include ""header.h""" & LF & "%}",  unnamed_Selected => "header.h",                          Group => 1),
+
+              make ("%ignore name;",
+                    "Leaves a declaration out of the binding. Put it ahead of the header which declares it.",
+                    "%ignore @;",                                     "name",     unnamed_Selected => "name",                  Group => 2),
+
+              make ("%rename (new_name) name;",
+                    "Gives a declaration another name in Ada. Put it ahead of the header which declares it.",
+                    "%rename (new_name) @;",                          "old_name", unnamed_Selected => "new_name",
+                                                                                  named_Selected   => "new_name",              Group => 2),
+
+              make ("%warnfilter (861) name;",
+                    "Turns off a warning about a declaration: 861 is that it is not bound. Put it ahead of the header which declares it.",
+                    "%warnfilter (861) @;",                           "name",     unnamed_Selected => "name",                  Group => 2),
+
+              make ("%template (int_Vector) std::vector<int>;",
+                    "Names an instance of a template, which binds it. Put it after the headers which declare its types.",
+                    "%template ($_Vector) std::vector<@>;",           "int",      unnamed_Selected => "int_Vector) std::vector<int",   Group => 3),
+
+              make ("%feature(""notabstract"") Class;",
+                    "Says that a class is not abstract, where SWIG takes it for one as a definition is not shown to it. Put it ahead of the class.",
+                    "%feature(""notabstract"") @;",                   "Class",    unnamed_Selected => "Class",                 Group => 3),
+
+              make ("%feature(""director"") Class;",
+                    "Lets Ada override the virtual functions of a class, by the package Director of its binding. Put it ahead of the class.",
+                    "%feature(""director"") @;",                      "Class",    unnamed_Selected => "Class",                 Group => 3),
+
+              make ("%extend Class { ... }",
+                    "Adds functions to a class, whose code is compiled into the wrapper file.",
+                    "%extend @" & LF & "{" & LF & extend_Text & LF & "}",
+                                                                      "Class",    unnamed_Selected => "Class",
+                                                                                  named_Selected   => extend_Text,             Group => 3),
+
+              make ("%newobject function;",
+                    "Says that a function returns what its caller is to free, by the procedure free_<function> beside it. Put it ahead of the function.",
+                    "%newobject @;",                                  "function", unnamed_Selected => "function",              Group => 4),
+
+              make ("%apply int *OUTPUT { int *name };",
+                    "With <typemaps.i>, makes a pointer parameter of that name an output (OUTPUT), an input by value (INPUT), or both (INOUT).",
+                    "%apply int *OUTPUT { int *@ };",                 "name",     unnamed_Selected => "name",                  Group => 4),
+
+              make ("%constant int NAME = 0;",
+                    "Adds a constant to the binding, of the type and the value given.",
+                    "%constant int @ = 0;",                           "NAME",     unnamed_Selected => "NAME",
+                                                                                  named_Selected   => "0",                     Group => 4),
+
+              make ("%inline %{ ... %}",
+                    "Code which is both compiled into the wrapper file and bound, such as a function which the library lacks.",
+                    "%inline %{" & LF & inline_Text & LF & "%}",      unnamed_Selected => inline_Text,                         Group => 4)];
+   end Directives;
+
+
+
+   function library_Files return Vector
+   is
+      function File (Name : in String;   Explanation : in String;
+                                         Group       : in Positive) return Item
+      is (make ("%include <" & Name & ">", Explanation, "%include <" & Name & ">", Group => Group));
+
+      Named : constant String := ", of which each instance is named with %template.";
+
+   begin
+      return [File ("std_string.i",      "Binds std::string.",                                                       1),
+              File ("std_wstring.i",     "Binds std::wstring.",                                                      1),
+              File ("std_u16string.i",   "Binds std::u16string and std::u32string.",                                 1),
+              File ("std_string_view.i", "Binds std::string_view, of C++17.",                                        1),
+
+              File ("std_vector.i",      "Binds std::vector"   & Named,                                              2),
+              File ("std_list.i",        "Binds std::list"     & Named,                                              2),
+              File ("std_deque.i",       "Binds std::deque"    & Named,                                              2),
+              File ("std_set.i",         "Binds std::set"      & Named,                                              2),
+              File ("std_multiset.i",    "Binds std::multiset" & Named,                                              2),
+              File ("std_map.i",         "Binds std::map"      & Named,                                              2),
+              File ("std_multimap.i",    "Binds std::multimap" & Named,                                              2),
+              File ("std_pair.i",        "Binds std::pair"     & Named,                                              2),
+              File ("std_stack.i",       "Binds std::stack"    & Named,                                              2),
+              File ("std_complex.i",     "Binds std::complex"  & Named,                                              2),
+              File ("stl.i",             "Includes the files of the string, the vector, the map and the pair.",      2),
+
+              File ("std_shared_ptr.i",  "Binds std::shared_ptr" & Named,                                            3),
+              File ("std_unique_ptr.i",  "Binds std::unique_ptr, for objects which are moved and not copied.",      3),
+              File ("std_function.i",    "Binds std::function" & Named,                                              3),
+
+              File ("std_except.i",      "Declares the standard exceptions, so that a class derived from one is laid out.", 4),
+              File ("std_iostream.i",    "Binds the streams, such as std::ostream, which are used by pointer.",      4),
+              File ("std_sstream.i",     "Binds the string streams, which are used by pointer.",                     4),
+
+              File ("sys_types.i",       "Declares off_t, ssize_t, pid_t, time_t and the other types of POSIX.",     5),
+              File ("stdint.i",          "Declares intmax_t, int_fast32_t, int_least16_t and the like.",             5),
+              File ("limits.i",          "Declares CHAR_BIT, and the least and the greatest of each integer type.",  5),
+              File ("file.i",            "Declares FILE, of the C library, which is used by pointer.",               5),
+
+              File ("typemaps.i",        "Gives INPUT, OUTPUT and INOUT, for %apply to a pointer parameter.",        6),
+              File ("carrays.i",         "Gives %array_class, which makes a class of an array of a type.",           6),
+              File ("cpointer.i",        "Gives %pointer_class, which makes a class of one object of a type.",       6)];
+   end library_Files;
+
+
+
+   function is_of_Name (Each : in Character) return Boolean
+   is (Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | ':' | '~');
+
+
+
+   function Name_at (Line : in String;   Index : in Positive) return String
+   is
+      use ada.Strings.fixed;
+
+      First : Positive := Integer'Min (Index, Line'Last + 1);
+      Last  : Natural  := First - 1;
+
+      Start : constant Natural := Index_non_Blank (Line);
+      Words : constant String  := (if Start = 0 then "" else Line (Start .. Line'Last));
+
+
+      function begins_with (Prefix : in String) return Boolean
+      is (Words'Length >= Prefix'Length and then Words (Words'First .. Words'First + Prefix'Length - 1) = Prefix);
+
+   begin
+      if        begins_with ("#include")
+        or else begins_with ("%include")
+        or else begins_with ("%import")
+      then
+         return "";
+      end if;
+
+      while First > Line'First and then is_of_Name (Line (First - 1))
+      loop
+         First := First - 1;
+      end loop;
+
+      while Last < Line'Last and then is_of_Name (Line (Last + 1))
+      loop
+         Last := Last + 1;
+      end loop;
+
+      while First <= Last and then Line (First) = ':'     -- As '::foo', from the outermost scope.
+      loop
+         First := First + 1;
+      end loop;
+
+      while Last >= First and then Line (Last) = ':'
+      loop
+         Last := Last - 1;
+      end loop;
+
+      if        First > Last
+        or else Line (First) in '0' .. '9'
+        or else (First > Line'First and then Line (First - 1) in '%' | '#')
+      then
+         return "";
+      end if;
+
+      return Line (First .. Last);
+   end Name_at;
+
+
+
+   function filled (the_Item : in Item;   Name : in String) return Insertion
+   is
+      Used   : constant String  := (if Name = "" then to_String (the_Item.Example) else Name);
+      Colons : constant Natural := ada.Strings.fixed.Index (Used, "::", Going => ada.Strings.Backward);
+      Short  : constant String  := (if Colons = 0 then Used else Used (Colons + 2 .. Used'Last));
+      Text   : unbounded_String;
+   begin
+      for Each of to_String (the_Item.Text)
+      loop
+         case Each
+         is
+            when '@'    => append (Text, Used);
+            when '$'    => append (Text, Short);
+            when others => append (Text, Each);
+         end case;
+      end loop;
+
+      append (Text, LF);
+
+      declare
+         Selected : constant String  := to_String (if Name = "" or else the_Item.Example = ""
+                                                   then the_Item.unnamed_Selected
+                                                   else the_Item.named_Selected);
+         First    : constant Natural := (if Selected = "" then 0 else Index (Text, Selected));
+      begin
+         return (Text  => Text,
+                 First => First,
+                 Last  => (if First = 0 then 0 else First + Selected'Length - 1));
+      end;
+   end filled;
+
+
+
+   function Place_for (Line : in String;   Index : in Positive) return Place
+   is
+   begin
+      if ada.Strings.fixed.Index_non_Blank (Line) = 0
+      then
+         return Within;
+
+      elsif Index > Line'Last
+      then
+         return After;
+
+      else
+         return Before;
+      end if;
+   end Place_for;
+
+
+end swig4ada_GUI.Directive;
