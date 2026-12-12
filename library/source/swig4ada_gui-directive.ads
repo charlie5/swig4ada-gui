@@ -102,7 +102,7 @@ is
       record
          Name : ada.Strings.unbounded.unbounded_String;     -- That which a directive acts on,
          Line : Positive;                                   -- the line which the directive began on when its name was checked,
-         To   : ada.Strings.unbounded.unbounded_String;     -- and the name to change it to.
+         To   : ada.Strings.unbounded.unbounded_String;     -- and the name to change it to, or "" to remove the directive.
       end record;
 
    package change_Vectors is new ada.Containers.Vectors (Positive, Change);
@@ -111,7 +111,8 @@ is
    type Edit is
       record
          Place : Extent;                                    -- Of a text,
-         By    : ada.Strings.unbounded.unbounded_String;    -- and what is to take its place.
+         By    : ada.Strings.unbounded.unbounded_String;    -- what is to take its place,
+         Name  : ada.Strings.unbounded.unbounded_String;    -- and the name of the directive which it changes or removes.
       end record;
 
    package edit_Vectors is new ada.Containers.Vectors (Positive, Edit);
@@ -120,9 +121,11 @@ is
    function Edits_for (Changes : in change_Vectors.Vector;   Text : in String) return edit_Vectors.Vector;
    --
    -- Those which make the Changes of the names of the directives of the Text, as Names_in reads
-   -- it. The directive of each is found as 'nearest' finds it, so a Change is left out where no
-   -- directive of its name is left, and only the first of two which find one directive is made.
-   -- The last is first, so that each leaves the places of those after it as they are.
+   -- it, or remove the directives, as Removal_of would. The directive of each is found as
+   -- 'nearest' finds it, so a Change is left out where no directive of its name is left, and only
+   -- the first of two which find one directive is made. The last is first, so that each leaves
+   -- the places of those after it as they are, and none takes in what the one after it does, as
+   -- the blanks between two directives on a line, which the removal of either would take.
 
    function Removal_of (the_Named : in Named;   Text : in String) return Extent;
    --
@@ -151,6 +154,12 @@ is
                                                      To   : in String) return String;
    --
    -- That the name of a directive is changed, as 'foo.i:7: NAV_LIMT is changed to NAV_LIMIT.'.
+
+   function removed_Message (Filename : in String;   Line : in Positive;
+                                                     Name : in String) return String;
+   --
+   -- That a directive is removed, as 'foo.i:8: The directive of geo::Circle::spin is removed.',
+   -- where the Line is that which is now where it was.
 
    function Summary (Names   : in Natural;   Headers : in Natural;
                      Missing : in Natural;   Sure    : in Natural) return String;

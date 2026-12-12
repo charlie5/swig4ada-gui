@@ -174,7 +174,8 @@ is
    press_Offset    : Integer := -1;       -- Where in them the left button was last pressed, or -1 when that was beside their text.
    text_Offset     : Integer := -1;       -- Where in the text the menu is asked for, or -1 when that is at its cursor.
 
-   sure_Changes    : Directive.change_Vectors.Vector;     -- Of the names which the latest check found no header to declare, those which have but one near name, to change them to.
+   sure_Changes    : Directive.change_Vectors.Vector;     -- Of the names which the latest check found no header to declare, those which have but one near name, to change them to,
+   gone_Changes    : Directive.change_Vectors.Vector;     -- and those which have none, whose directives may be removed.
 
 
    type fix_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
@@ -2447,6 +2448,7 @@ is
       run_Folder := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));     -- Which the messages name the file from.
       add_Message (Done);
       sure_Changes.clear;
+      gone_Changes.clear;
 
       if Names.is_Empty     -- As when the last of them has been removed.
       then
@@ -2473,6 +2475,12 @@ is
                      sure_Changes.append (Directive.Change' (Name => Each.Name,
                                                              Line => Each.Line,
                                                              To   => Near.first_Element.Name));
+
+                  elsif Near.is_Empty
+                  then
+                     gone_Changes.append (Directive.Change' (Name => Each.Name,
+                                                             Line => Each.Line,
+                                                             To   => null_unbounded_String));
                   end if;
                end;
             end if;
@@ -4056,7 +4064,10 @@ is
          Span      : constant Directive.Extent := (if To = "" then Directive.Removal_of (the_Named, Text)
                                                               else the_Named.Place);
       begin
-         apply ([Directive.Edit' (Span, the_Item.To)], Text);
+         apply ([Directive.Edit' (Place => Span,
+                                  By    => the_Item.To,
+                                  Name  => the_Named.Name)],
+                Text);
 
          check_Names (Before => (if To = "" then "Removed the directive of " & Name
                                             else "Changed " & Name & " to " & To)
@@ -4070,37 +4081,82 @@ is
 
 
 
-   procedure on_every_Fix (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   procedure make_Every (Changes : in Directive.change_Vectors.Vector;   Verb : in String;
+                                                                          Noun : in String;
+                                                                          How  : in String)
    --
-   -- Changes each name which has but one near name, as the latest check found them, to it, as
-   -- one edit, then checks the names again. What is changed is told of among the messages, ahead
-   -- of those of the check, so that each change can be gone to.
+   -- Makes the Changes of the names which the latest check found, as one edit, then checks the
+   -- names again. Each is told of among the messages, ahead of those of the check, so that it can
+   -- be gone to, at the line which is now where it was, and all are told of in the status, as
+   -- 'Changed 5 names, each to its one near name.', by the Verb, the Noun and How.
    --
    is
-      pragma Unreferenced (Self);
+      use ada.Strings.fixed;
 
       LF : constant Character := ada.Characters.latin_1.LF;
 
-      Text  : constant String                       := whole_Text (the_Text);
-      Edits : constant Directive.edit_Vectors.Vector := Directive.Edits_for (sure_Changes, Text);
-      Done  :          unbounded_String;
+      Filename : constant String                        := ada.Directories.simple_Name (to_String (the_Filename));
+      Text     : constant String                        := whole_Text (the_Text);
+      Edits    : constant Directive.edit_Vectors.Vector := Directive.Edits_for (Changes, Text);
+      Done     :          unbounded_String;
+      Gone     :          Natural := 0;                                                              -- The lines which are taken out ahead of the edit.
    begin
-      for Each of reverse Edits     -- In the order of the text. A name has no line end, so the lines stay as they are.
+      for Each of reverse Edits     -- In the order of the text.
       loop
-         append (Done,   ada.Directories.simple_Name (to_String (the_Filename)) & ":"
-                       & ada.Strings.fixed.Trim (Natural'Image (ada.Strings.fixed.Count (Text (Text'First .. Each.Place.First - 1), [1 => LF]) + 1),
-                                                 ada.Strings.Left)
-                       & ": " & Text (Each.Place.First .. Each.Place.Last) & " is changed to " & to_String (Each.By) & "." & LF);
+         declare
+            Line : constant Positive := Count (Text (Text'First .. Each.Place.First - 1), [1 => LF]) + 1 - Gone;
+         begin
+            if Each.By = ""
+            then
+               append (Done, Directive.removed_Message (Filename, Line, Name => to_String (Each.Name)) & LF);
+               Gone := Gone + Count (Text (Each.Place.First .. Each.Place.Last), [1 => LF]);
+            else
+               append (Done, Directive.changed_Message (Filename, Line, From => to_String (Each.Name),
+                                                                         To   => to_String (Each.By)) & LF);
+            end if;
+         end;
       end loop;
 
       apply (Edits, Text);
-      check_Names (Before => "Changed" & Edits.Length'Image & (if Natural (Edits.Length) = 1 then " name" else " names") & ", each to its one near name. ",
+      check_Names (Before => Verb & Edits.Length'Image & " " & Noun & (if Natural (Edits.Length) = 1 then "" else "s") & ", " & How & ". ",
                    Done   => to_String (Done));
+   end make_Every;
+
+
+
+   procedure on_every_Change (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Of each name which has but one near name, as the latest check found them, to it.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      make_Every (sure_Changes, Verb => "Changed",
+                                Noun => "name",
+                                How  => "each to its one near name");
 
    exception
       when E : others =>
-         show_Error ("Unable to change the names." & LF & ada.Exceptions.exception_Message (E));
-   end on_every_Fix;
+         show_Error ("Unable to change the names." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_every_Change;
+
+
+
+   procedure on_every_Removal (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Of the directive of each name which has no near name, as the latest check found them.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      make_Every (gone_Changes, Verb => "Removed",
+                                Noun => "directive",
+                                How  => "of names which have no near name");
+
+   exception
+      when E : others =>
+         show_Error ("Unable to remove the directives." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_every_Removal;
 
 
 
@@ -4206,6 +4262,18 @@ is
 
          Menu.Prepend (Gtk_Separator_Menu_Item_New);
 
+         if Natural (gone_Changes.Length) > 1     -- One alone is offered by its own message.
+         then
+            declare
+               the_Item : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Remove every directive whose name has no near name ("
+                                                                                  & ada.Strings.fixed.Trim (gone_Changes.Length'Image, ada.Strings.Left)
+                                                                                  & " of them)");
+            begin
+               the_Item.On_Activate (on_every_Removal'Access);
+               Menu.Prepend (the_Item);
+            end;
+         end if;
+
          declare
             Whole : constant String  := Text (Names (Index).Whole.First .. Names (Index).Whole.Last);
             Ends  : constant Natural := ada.Strings.fixed.Index (Whole, [1 => ada.Characters.latin_1.LF]);
@@ -4221,7 +4289,7 @@ is
                                                                                   & ada.Strings.fixed.Trim (sure_Changes.Length'Image, ada.Strings.Left)
                                                                                   & " of them)");
             begin
-               the_Item.On_Activate (on_every_Fix'Access);
+               the_Item.On_Activate (on_every_Change'Access);
                Menu.Prepend (the_Item);
             end;
          end if;

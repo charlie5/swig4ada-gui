@@ -636,8 +636,14 @@ is
 
    function Edits_for (Changes : in change_Vectors.Vector;   Text : in String) return edit_Vectors.Vector
    is
+      type Wanted is
+         record
+            is_Wanted : Boolean := False;     -- Whether a Change is of it,
+            To        : unbounded_String;     -- and the name to change it to, or "" to remove the directive.
+         end record;
+
       Names  : constant named_Vectors.Vector := Names_in (Text);
-      To     : array (1 .. Natural (Names.Length)) of unbounded_String;     -- For each of the Names, the name to change it to, or "".
+      Wants  : array (1 .. Natural (Names.Length)) of Wanted;     -- For each of the Names.
       Result : edit_Vectors.Vector;
    begin
       for Each of Changes
@@ -646,19 +652,31 @@ is
             Index : constant Natural := nearest (Names, to_String (Each.Name), Each.Line);
          begin
             if         Index /= 0
-              and then To (Index) = ""
+              and then not Wants (Index).is_Wanted
             then
-               To (Index) := Each.To;
+               Wants (Index) := (is_Wanted => True,
+                                 To        => Each.To);
             end if;
          end;
       end loop;
 
-      for Each in reverse To'Range
+      for Each in reverse Wants'Range
       loop
-         if To (Each) /= ""
+         if Wants (Each).is_Wanted
          then
-            Result.append (Edit' (Place => Names (Each).Place,
-                                  By    => To (Each)));
+            declare
+               Place : Extent := (if Wants (Each).To = "" then Removal_of (Names (Each), Text)
+                                                          else Names (Each).Place);
+            begin
+               if not Result.is_Empty
+               then
+                  Place.Last := Natural'Min (Place.Last, Result.last_Element.Place.First - 1);
+               end if;
+
+               Result.append (Edit' (Place => Place,
+                                     By    => Wants (Each).To,
+                                     Name  => Names (Each).Name));
+            end;
          end if;
       end loop;
 
@@ -788,6 +806,19 @@ is
 
 
 
+   the_Directive_of : constant String := "The directive of ";
+   is_Removed       : constant String := " is removed.";
+
+
+   function removed_Message (Filename : in String;   Line : in Positive;
+                                                     Name : in String) return String
+   is
+   begin
+      return Filename & ":" & ada.Strings.fixed.Trim (Line'Image, ada.Strings.Left) & ": " & the_Directive_of & Name & is_Removed;
+   end removed_Message;
+
+
+
    checked : constant String := "Checked ";
 
 
@@ -814,7 +845,20 @@ is
       use ada.Strings.fixed;
 
       Changed : constant Natural := Index (Message, changed_To);
+      Removed : constant Natural := Index (Message, ": " & the_Directive_of);
    begin
+      if         Removed /= 0
+        and then Message'Length > is_Removed'Length
+        and then Message (Message'Last - is_Removed'Length + 1 .. Message'Last) = is_Removed
+      then
+         declare
+            Name : String renames Message (Removed + 2 + the_Directive_of'Length .. Message'Last - is_Removed'Length);
+         begin
+            return         Name'Length > 0
+                   and then Index (Name, " ") = 0;
+         end;
+      end if;
+
       if        undeclared_Name (Message) /= ""
         or else (         Message'Length > checked'Length
                  and then Message (Message'First .. Message'First + checked'Length - 1) = checked

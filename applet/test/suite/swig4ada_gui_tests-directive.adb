@@ -354,7 +354,9 @@ is
                                 & "%ignore aa;"               & LF     -- 2
                                 & "%rename(x) bb;"            & LF     -- 3
                                 & "%ignore aa;"               & LF     -- 4
-                                & "%feature(""f"") cc ""v"";" & LF;    -- 5
+                                & "%feature(""f"") cc ""v"";" & LF     -- 5
+                                & "%ignore dd;  %ignore ee;"  & LF     -- 6
+                                & "%ignore ff;"               & LF;    -- 7
 
       function "+" (Text : in String) return unbounded_String renames to_unbounded_String;
 
@@ -363,12 +365,15 @@ is
                                                    (+"bb", 3, +"BBB"),
                                                    (+"aa", 4, +"A3"),
                                                    (+"zz", 2, +"ZZ"),          -- whose directive is gone,
-                                                   (+"aa", 2, +"again")];      -- and a second for one directive.
+                                                   (+"aa", 2, +"again"),       -- and a second for one directive.
+                                                   (+"ee", 6, +""),            -- Removals, of two on one line,
+                                                   (+"dd", 6, +""),
+                                                   (+"ff", 7, +"")];           -- and of a line.
 
       Edits   : constant edit_Vectors.Vector   := Edits_for (Changes, Text);
       Changed :          unbounded_String      := +Text;
    begin
-      assert (Natural (Edits.Length) = 4,   "there are" & Edits.Length'Image & " edits ... failed !");
+      assert (Natural (Edits.Length) = 7,   "there are" & Edits.Length'Image & " edits ... failed !");
 
       for Each of Edits     -- In their order, which leaves the places of the rest as they are.
       loop
@@ -379,7 +384,8 @@ is
                                   & "%ignore AA;"                & LF
                                   & "%rename(x) BBB;"            & LF
                                   & "%ignore A3;"                & LF
-                                  & "%feature(""f"") CC ""v"";"  & LF);
+                                  & "%feature(""f"") CC ""v"";"  & LF
+                                  & ""                           & LF);
    end Edits_Test;
 
 
@@ -421,6 +427,13 @@ is
       assert (not is_of_Check ("foo.i:7: a is changed to ."),                  "one with no new name is of a check ... failed !");
       assert (not is_of_Check ("foo.i:7: a is changed to b c."),               "one with a new name of two words is of a check ... failed !");
       assert (not is_of_Check ("name is changed to b."),                       "one with no place is of a check ... failed !");
+
+      check  (removed_Message ("foo.i", 8, "geo::Circle::spin"), "foo.i:8: The directive of geo::Circle::spin is removed.");
+      assert (is_of_Check (removed_Message ("foo.i", 8, "a::b")),                    "that of removed_Message is not of a check ... failed !");
+      assert (not is_of_Check ("foo.i:8: The directive of  is removed."),            "one with no name is of a check ... failed !");
+      assert (not is_of_Check ("foo.i:8: The directive of a b is removed."),         "one with a name of two words is of a check ... failed !");
+      assert (not is_of_Check ("foo.i:8: The directive of geo::spin is removed"),    "one with no full stop is of a check ... failed !");
+      assert (not is_of_Check ("The directive of a is removed."),                    "one with no place is of a check ... failed !");
    end Messages_Test;
 
 
