@@ -1,6 +1,7 @@
 with
      ada.Characters.latin_1,
      ada.Strings.fixed,
+     ada.Strings.maps.constants,
      ada.Strings.unbounded;
 
 
@@ -212,6 +213,95 @@ is
 
       return Result;
    end Spans_of;
+
+
+
+   ---------
+   --- Ada
+   --
+
+   Reserved : constant String :=   " abort abs abstract accept access aliased all and array at begin body case constant declare delay"
+                                 & " delta digits do else elsif end entry exception exit for function generic goto if in interface is"
+                                 & " limited loop mod new not null of or others out overriding package parallel pragma private"
+                                 & " procedure protected raise range record rem renames requeue return reverse select separate some"
+                                 & " subtype synchronized tagged task terminate then type until use when while with xor ";
+   --
+   -- Those of Ada 2022, each between blanks.
+
+
+   function Ada_Spans_of (Text : in String) return Span_Vector
+   is
+      function is_of_Word (Char : in Character) return Boolean
+      is (Char in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' or else Character'Pos (Char) >= 16#80#);     -- A byte of UTF-8 is of a letter.
+
+      Result : Span_Vector;
+      Here   : Natural := Text'First;
+   begin
+      while Here <= Text'Last
+      loop
+         declare
+            Char : constant Character := Text (Here);
+            Last :          Natural   := Here;
+         begin
+            if         Char = '-'
+              and then Here < Text'Last
+              and then Text (Here + 1) = '-'
+            then
+               Last := ada.Strings.fixed.Index (Text, [1 => LF], From => Here);
+               Last := (if Last = 0 then Text'Last else Last - 1);
+               Result.append (Span' (Comment, Here, Last));
+
+            elsif Char = '"'     -- A string, in which '""' is a quote, and which a line end ends, where it is not closed.
+            then
+               Last := Here + 1;
+
+               while Last <= Text'Last
+                 and then Text (Last) /= LF
+               loop
+                  if Text (Last) = '"'
+                  then
+                     exit when Last = Text'Last or else Text (Last + 1) /= '"';
+                     Last := Last + 1;
+                  end if;
+
+                  Last := Last + 1;
+               end loop;
+
+               if Last > Text'Last or else Text (Last) = LF
+               then
+                  Last := Last - 1;
+               end if;
+
+               Result.append (Span' (Literal, Here, Last));
+
+            elsif      Char = '''
+              and then Here + 2 <= Text'Last
+              and then Text (Here + 2) = '''
+              and then not (Here > Text'First and then is_of_Word (Text (Here - 1)))     -- Not an attribute, nor a qualified expression (T'('x')).
+            then
+               Last := Here + 2;
+               Result.append (Span' (Literal, Here, Last));
+
+            elsif is_of_Word (Char)
+            then
+               while Last < Text'Last and then is_of_Word (Text (Last + 1))
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               if         (Here = Text'First or else Text (Here - 1) /= ''')     -- Not an attribute.
+                 and then ada.Strings.fixed.Index (Reserved, " " & ada.Strings.fixed.Translate (Text (Here .. Last), ada.Strings.maps.constants.lower_case_Map) & " ") /= 0
+               then
+                  Result.append (Span' (Directive, Here, Last));
+               end if;
+            end if;
+
+            Here := Last + 1;
+         end;
+      end loop;
+
+      return Result;
+   end Ada_Spans_of;
 
 
 

@@ -30,6 +30,14 @@ is
    -- and a comment or a string ends at the '%}' at the latest, as the block does.
 
 
+   function Ada_Spans_of (Text : in String) return Span_Vector;
+   --
+   -- Those of Ada, as of the specs which swig4ada writes, shown in the source: its comments, its
+   -- reserved words, which are coloured as directives are, and its strings and characters, as
+   -- literals. A word after an apostrophe is an attribute ('Access), and an apostrophe after a
+   -- name begins one, or a qualified expression, rather than a character (Item'Class).
+
+
    function are_Commented (Lines : in String) return Boolean;
    function Toggled       (Lines : in String) return String;
    --

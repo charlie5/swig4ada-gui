@@ -1180,9 +1180,12 @@ is
 
 
 
-   procedure apply_Syntax (Buffer : in Gtk_Text_Buffer)
+   procedure apply_Syntax (Buffer : in Gtk_Text_Buffer;
+                           of_Ada : in Boolean := False)
    --
-   -- Colours the whole of the Buffer's text, the editor's or the source's, by its syntax.
+   -- Colours the whole of the Buffer's text, the editor's or the source's, by its syntax: that
+   -- of Ada where of_Ada, as of a spec which swig4ada wrote, else that of an interface file,
+   -- which is near enough that of C.
    --
    is
       Start   : gtk.Text_Iter.Gtk_Text_Iter;
@@ -1203,9 +1206,11 @@ is
 
          procedure free is new ada.Unchecked_Deallocation (Offsets, Offsets_view);
 
-         Text      : constant String       := Buffer.Get_Text (Start, the_End, Include_Hidden_Chars => True);
-         Offset_of :          Offsets_view := new Offsets (Text'First .. Text'Last + 1);     -- Of the character which each byte begins, and of the end,
-         Count     :          glib.Gint    := 0;                                             -- as Gtk counts by character.
+         Text      : constant String             := Buffer.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         Spans     : constant Syntax.Span_Vector := (if of_Ada then Syntax.Ada_Spans_of (Text)
+                                                               else Syntax.Spans_of     (Text));
+         Offset_of :          Offsets_view       := new Offsets (Text'First .. Text'Last + 1);     -- Of the character which each byte begins, and of the end,
+         Count     :          glib.Gint          := 0;                                             -- as Gtk counts by character.
          First     :          gtk.Text_Iter.Gtk_Text_Iter;
          Last      :          gtk.Text_Iter.Gtk_Text_Iter;
       begin
@@ -1221,7 +1226,7 @@ is
 
          Offset_of (Offset_of'Last) := Count;
 
-         for Each of Syntax.Spans_of (Text)
+         for Each of Spans
          loop
             Buffer.Get_Iter_At_Offset (First, Offset_of (Each.First));
             Buffer.Get_Iter_At_Offset (Last,  Offset_of (Each.Last + 1));
@@ -2505,10 +2510,7 @@ is
       source_Trail.clear;
       forget_Marks;
 
-      if not is_Ada_File (Filename)
-      then
-         apply_Syntax (the_Source);
-      end if;
+      apply_Syntax (the_Source, of_Ada => is_Ada_File (Filename));
 
       declare
          Marked : constant Boolean := Line in 1 .. Natural (the_Source.Get_Line_Count);

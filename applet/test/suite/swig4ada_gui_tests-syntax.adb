@@ -18,9 +18,10 @@ is
 
 
 
-   function Image (Text : in String) return String
+   function Image (Text : in String;   of_Ada : in Boolean := False) return String
    --
-   -- Each span, as its letter with its text within [], and with '|' for an end of line.
+   -- Each span, as its letter with its text within [], and with '|' for an end of line. Those
+   -- of Ada where of_Ada, else those of an interface file.
    --
    is
       Letter : constant array (Kind) of Character := [Comment      => 'C',
@@ -28,9 +29,10 @@ is
                                                       Preprocessor => 'P',
                                                       Literal      => 'L',
                                                       Code         => 'K'];
-      Result : unbounded_String;
+      Spans  : constant Span_Vector := (if of_Ada then Ada_Spans_of (Text) else Spans_of (Text));
+      Result :          unbounded_String;
    begin
-      for Each of Spans_of (Text)
+      for Each of Spans
       loop
          if Result /= ""
          then
@@ -131,6 +133,52 @@ is
 
 
 
+   procedure Ada_Test
+   --
+   -- Of the specs which the source shows.
+   --
+   is
+      procedure check_Ada (Text : in String;   Expected : in String)
+      is
+         Found : constant String := Image (Text, of_Ada => True);
+      begin
+         assert (Found = Expected,   "'" & Found & "' should be '" & Expected & "' ... failed !");
+      end check_Ada;
+
+   begin
+      check_Ada ("package geo_c.Circle is",          "D[package] D[is]");
+      check_Ada ("PACKAGE Foo IS",                    "D[PACKAGE] D[IS]");                   -- Of any case.
+      check_Ada ("procedure scale; -- Of it.",        "D[procedure] C[-- Of it.]");          -- A comment, to the end of its line,
+      check_Ada ("x : Integer; -- One." & LF & "end;", "C[-- One.] D[end]");
+      check_Ada ("-- 'a' ""b""",                      "C[-- 'a' ""b""]");                    -- which holds what it may.
+      check_Ada ("x - -1",                            "");                                   -- Two minus signs apart.
+      check_Ada ("Name : constant String := ""a b"";", "D[constant] L[""a b""]");           -- A string,
+      check_Ada ("S := ""say """"hi"""""";",          "L[""say """"hi""""""]");              -- with quotes in it,
+      check_Ada ("S := ""open",                       "L[""open]");                          -- or not closed,
+      check_Ada ("S := ""open" & LF & "is",           "L[""open] D[is]");                    -- which its line ends.
+      check_Ada ("C : Character := 'a';",             "L['a']");                             -- A character,
+      check_Ada ("C := ''';",                         "L[''']");                             -- even of an apostrophe,
+      check_Ada ("C := 'a'",                          "L['a']");                             -- at the end of the text.
+      check_Ada ("Item'Class",                        "");                                   -- An attribute is not a character,
+      check_Ada ("Item'Access",                       "");                                   -- nor a word, though reserved,
+      check_Ada ("f (x)'Range",                       "");                                   -- after a ')' too,
+      check_Ada ("Item 'Access",                      "");                                   -- or a blank,
+      check_Ada ("T'('x')",                           "L['x']");                             -- nor a qualified expression.
+      check_Ada ("access all",                        "D[access] D[all]");
+      check_Ada ("type is_Done",                      "D[type]");                            -- A word which but begins with one,
+      check_Ada ("Reuse",                             "");                                   -- or ends with one,
+      check_Ada ("x_is",                              "");                                   -- or holds one after a '_',
+      check_Ada ("é is",                              "D[is]");
+      check_Ada ("éis",                               "");                                   -- or a letter of UTF-8.
+      check_Ada ("is",                                "D[is]");                              -- At the ends of the text.
+      check_Ada ("",                                  "");
+      check_Ada ("some",                              "D[some]");                            -- Of Ada 2022,
+      check_Ada ("xor",                               "D[xor]");                             -- the last,
+      check_Ada ("abort",                             "D[abort]");                           -- and the first.
+   end Ada_Test;
+
+
+
    procedure Slice_Test
    --
    -- The spans are of the indices of the Text, not of its characters.
@@ -201,6 +249,7 @@ is
       Framework.add_test_Routine (T, Literals_Test    'Access, "Literals Test");
       Framework.add_test_Routine (T, Code_Test        'Access, "Code Test");
       Framework.add_test_Routine (T, Slice_Test       'Access, "Slice Test");
+      Framework.add_test_Routine (T, Ada_Test         'Access, "Ada Test");
       Framework.add_test_Routine (T, Toggled_Test     'Access, "Toggled Test");
    end initialize;
 
