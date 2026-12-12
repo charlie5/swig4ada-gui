@@ -8,6 +8,7 @@ with
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
      swig4ada_GUI.saved_Options,
+     swig4ada_GUI.Syntax,
      swig4ada_GUI.text_File,
 
      gtk.Accel_Group,
@@ -29,6 +30,7 @@ with
      gtk.Paned,
      gtk.Scrolled_Window,
      gtk.Separator_Menu_Item,
+     gtk.Style_Context,
      gtk.Text_Buffer,
      gtk.Text_Iter,
      gtk.Text_Mark,
@@ -39,6 +41,7 @@ with
      gtk.Window,
 
      gdk.Event,
+     gdk.RGBA,
      gdk.Types.Keysyms,
 
      glib.Main,
@@ -54,7 +57,8 @@ with
 
      ada.Characters.latin_1,
      ada.Directories,
-     ada.Exceptions;
+     ada.Exceptions,
+     ada.Unchecked_Deallocation;
 
 
 package body swig4ada_GUI.main_Window
@@ -83,6 +87,8 @@ is
    text_View       : Gtk_Text_View;
    the_History     : History.item;        -- The edits of the text.
    Recording       : Boolean := True;     -- False while the text is changed other than by the user.
+   syntax_Tags     : array (Syntax.Kind) of gtk.Text_Tag.Gtk_Text_Tag;     -- Colour the parts of the text which Syntax finds.
+   colour_Pending  : Boolean := False;    -- The text is to be coloured again, before Gtk next draws it.
 
    the_Messages    : Gtk_Text_Buffer;     -- What swig4ada put out in its latest run.
    messages_View   : Gtk_Text_View;
@@ -1028,6 +1034,139 @@ is
 
 
    -------------
+   --- Colouring
+   --
+
+   procedure set_Colours
+   --
+   -- Those of the syntax. They are quiet, and lighter where the theme's text is light, as it is
+   -- on a dark background. The code of a block is shaded faintly by the colour of the text.
+   --
+   is
+      use gdk.RGBA;
+
+      use type glib.Gdouble;
+
+      Ink  : Gdk_RGBA;
+      Dark : Boolean;
+
+
+      procedure set_Ink (Kind : in Syntax.Kind;   on_Light : in String;   on_Dark : in String)
+      is
+         the_Colour : Gdk_RGBA;
+         Parsed     : Boolean;
+      begin
+         Parse (the_Colour, (if Dark then on_Dark else on_Light), Parsed);
+
+         if Parsed
+         then
+            Set_Property (syntax_Tags (Kind), gtk.Text_Tag.Foreground_Rgba_Property, the_Colour);
+         end if;
+      end set_Ink;
+
+   begin
+      gtk.Style_Context.Get_Style_Context (text_View).Get_Color (gtk.Enums.Gtk_State_Flag_Normal, Ink);
+      Dark := 0.299 * Ink.Red + 0.587 * Ink.Green + 0.114 * Ink.Blue > 0.5;     -- How bright the text is, to the eye.
+
+      set_Ink (Syntax.Comment,      on_Light => "#6a737d",   on_Dark => "#9aa4ae");
+      set_Ink (Syntax.Directive,    on_Light => "#0550ae",   on_Dark => "#79b8ff");
+      set_Ink (Syntax.Preprocessor, on_Light => "#8250df",   on_Dark => "#d2a8ff");
+      set_Ink (Syntax.Literal,      on_Light => "#116329",   on_Dark => "#7ee787");
+
+      Set_Property (syntax_Tags (Syntax.Code),
+                    gtk.Text_Tag.Paragraph_Background_Rgba_Property,
+                    (Ink.Red, Ink.Green, Ink.Blue, Alpha => 0.06));
+   end set_Colours;
+
+
+
+   function colour_Text (Unused : in Boolean) return Boolean
+   --
+   -- Colours the whole of the text by its syntax. False is returned, so as to be called but once.
+   --
+   is
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      colour_Pending := False;
+      the_Text.Get_Bounds (Start, the_End);
+
+      for Each of syntax_Tags
+      loop
+         the_Text.Remove_Tag (Each, Start, the_End);
+      end loop;
+
+      declare
+         use type glib.Gint;
+
+         type Offsets      is array (Positive range <>) of glib.Gint;
+         type Offsets_view is access Offsets;
+
+         procedure free is new ada.Unchecked_Deallocation (Offsets, Offsets_view);
+
+         Text      : constant String       := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         Offset_of :          Offsets_view := new Offsets (Text'First .. Text'Last + 1);     -- Of the character which each byte begins, and of the end,
+         Count     :          glib.Gint    := 0;                                             -- as Gtk counts by character.
+         First     :          gtk.Text_Iter.Gtk_Text_Iter;
+         Last      :          gtk.Text_Iter.Gtk_Text_Iter;
+      begin
+         for Each in Text'Range
+         loop
+            Offset_of (Each) := Count;
+
+            if Character'Pos (Text (Each)) not in 16#80# .. 16#BF#     -- Not a byte which goes on with a character.
+            then
+               Count := Count + 1;
+            end if;
+         end loop;
+
+         Offset_of (Offset_of'Last) := Count;
+
+         for Each of Syntax.Spans_of (Text)
+         loop
+            the_Text.Get_Iter_At_Offset (First, Offset_of (Each.First));
+            the_Text.Get_Iter_At_Offset (Last,  Offset_of (Each.Last + 1));
+            the_Text.Apply_Tag          (syntax_Tags (Each.Kind), First, Last);
+         end loop;
+
+         free (Offset_of);
+      end;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to colour the text: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end colour_Text;
+
+
+
+   package Idle_Sources is new glib.Main.Generic_Sources (Boolean);
+
+
+
+   procedure colour_Soon
+   --
+   -- Before Gtk next draws the text, so that no change is seen uncoloured, and once for all the
+   -- changes made meanwhile, as by an undo.
+   --
+   is
+      Colouring : glib.Main.G_Source_Id;
+      pragma Unreferenced (Colouring);
+   begin
+      if not colour_Pending
+      then
+         colour_Pending := True;
+         Colouring      := Idle_Sources.Idle_Add (colour_Text'Access,
+                                                  Data     => True,
+                                                  Priority => glib.Main.Priority_High_Idle);     -- Gtk draws at a lower priority.
+      end if;
+   end colour_Soon;
+
+
+
+   -------------
    --- Inserting
    --
 
@@ -1481,7 +1620,20 @@ is
    begin
       show_Cursor;
       show_History;
+      colour_Soon;
    end on_Text_changed;
+
+
+
+   procedure on_Style_updated (Self : access Gtk_Widget_Record'Class)
+   --
+   -- As where the theme is changed, from a light one to a dark.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      set_Colours;
+   end on_Style_updated;
 
 
 
@@ -1971,6 +2123,17 @@ is
       text_View.On_Populate_Popup     (on_text_Menu 'Access);
       the_Text := text_View.Get_Buffer;
 
+      for Each of syntax_Tags
+      loop
+         Each := the_Text.Create_Tag;
+      end loop;
+
+      pango.Enums.Set_Property (syntax_Tags (Syntax.Comment),
+                                gtk.Text_Tag.Style_Property,
+                                pango.Enums.Pango_Style_Italic);
+
+      text_View.On_Style_Updated (on_Style_updated'Access);
+
       Gtk_New (messages_View);
       messages_View.Set_Editable       (False);
       messages_View.Set_Cursor_Visible (False);
@@ -2055,6 +2218,7 @@ is
       Document_is (Filename => "", Text => "");
       text_View.Grab_Focus;
       the_Window.Show_All;
+      set_Colours;     -- Now that the theme's are known.
 
       if Filename /= ""
       then
