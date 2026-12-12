@@ -235,6 +235,10 @@ is
    --- Context
    --
 
+   function linked_Name (Symbol : in String) return String;     -- Ahead of its body, which is among those of the fixes.
+
+
+
    procedure read_Messages (Messages : in String;   Context : in out Fix.Context)
    is
       First : Positive := Messages'First;
@@ -250,12 +254,19 @@ is
          end if;
 
          declare
-            Line : String renames Messages (First .. Last - 1);
-            Name : constant String := unknown_Type (Line);
-            File : constant String := (if Name = "FILE"     -- The messages do not tell of its library file.
-                                       then "%include <file.i>"
-                                       else Quoted (Line, "which is not known.", After => " declares it"));
+            Line   : String renames Messages (First .. Last - 1);
+            Name   : constant String := unknown_Type (Line);
+            File   : constant String := (if Name = "FILE"     -- The messages do not tell of its library file.
+                                         then "%include <file.i>"
+                                         else Quoted (Line, "which is not known.", After => " declares it"));
+            Symbol : constant String := Compiler.missing_Symbol (Line);
+            Linked : constant String := (if Symbol = "" then "" else linked_Name (Symbol));
          begin
+            if Linked /= ""     -- The linker tells of a symbol again for each object which refers to it, and of each overload of a function.
+            then
+               add (Linked, To => Context.missing_Names);
+            end if;
+
             if Name /= ""
             then
                add (Name, To => Context.unknown_Types);
@@ -1972,6 +1983,41 @@ is
       end add_Missing;
 
 
+      procedure add_all_Missing
+      --
+      -- An '%ignore' of each which the libraries lack, as one fix, so as one edit, which one
+      -- undo takes back, where there is more of them than the fix of the Message adds.
+      --
+      is
+         Present : constant Filenames.Vector := Lines_of (Header.without_Comments (Text));
+         Total   : constant Natural          := Natural (Within.missing_Names.Length);
+         Ignores :          unbounded_String;
+         Count   :          Natural          := 0;
+      begin
+         for Each of Within.missing_Names
+         loop
+            declare
+               Line : constant String := "%ignore " & Each & ';';
+            begin
+               if not Present.contains (Line)
+               then
+                  append (Ignores, Line & LF);
+                  Count := Count + 1;
+               end if;
+            end;
+         end loop;
+
+         if Count > (if Result.is_Empty then 0 else 1)
+         then
+            add (Label   =>   "Leave out "
+                            & (if Count = Total then "all" & Total'Image
+                                                else trim (Count'Image, ada.Strings.Left) & " of the" & Total'Image)
+                            & " functions and variables which the libraries lack",
+                 Ignores => to_String (Ignores));
+         end if;
+      end add_all_Missing;
+
+
       Operator  : constant String  := Quoted (Message, "Can't wrap", After => " unless renamed");
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
       Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have.
@@ -1980,6 +2026,7 @@ is
       if Missing /= ""
       then
          add_Missing (Missing);
+         add_all_Missing;
          return Result;
       end if;
 

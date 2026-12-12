@@ -691,6 +691,59 @@ is
 
 
 
+   procedure all_Links_Test
+   --
+   -- Each which the libraries lack is ignored by one fix too, beside that of the message.
+   --
+   is
+      function Missing (Symbol : in String;   Object : in String := "foo_wrap.o") return String
+      is (Object & ":(.text+0x800): undefined reference to `" & Symbol & "'");
+
+      Take       : constant String := Missing ("shop::Shop::take() &&");
+      the_Others : constant String :=   Missing ("shop::Shop::add(int)")                  & LF
+                                      & Missing ("shop::Shop::add(int, int)")             & LF     -- An overload, which is left out by the same name,
+                                      & Missing ("shop::count", Object => "imports.o")    & LF
+                                      & Missing ("shop::count")                           & LF     -- and a symbol which another object refers to too.
+                                      & Missing ("vtable for shop::Till")                 & LF     -- One of which no declaration tells.
+                                      & "/usr/bin/ld: foo_wrap.o: in function `Ada_f':"   & LF;
+
+      function with_Ignores (Lines : in String) return String
+      is (Head & Lines & LF & "%include ""foo.h""" & LF);     -- With a blank line after them, as a fix puts them in.
+
+      the_Fixes : Vector;
+   begin
+      make ("foo.h", "int f (int i);" & LF);
+
+      the_Fixes := Fixes (Take, Options => "-c++", Besides => the_Others);
+      check (Labels (the_Fixes),   "Add %ignore shop::Shop::take;|Leave out all 3 functions and variables which the libraries lack|");
+      check (applied (the_Fixes (2), Plain),   with_Ignores (  "%ignore shop::Shop::take;" & LF
+                                                             & "%ignore shop::Shop::add;"  & LF
+                                                             & "%ignore shop::count;"      & LF));
+
+      -- Those which the interface file has already are not counted, nor added.
+      --
+      the_Fixes := Fixes (Take, Options => "-c++", Besides => the_Others,
+                                Text    => with_Ignores ("%ignore shop::count;" & LF));
+      check (Labels (the_Fixes),   "Add %ignore shop::Shop::take;|Leave out 2 of the 3 functions and variables which the libraries lack|");
+
+      the_Fixes := Fixes (Take, Options => "-c++", Besides => the_Others,
+                                Text    => with_Ignores ("%ignore shop::Shop::take;" & LF));     -- That of the message.
+      check (Labels (the_Fixes),   "Leave out 2 of the 3 functions and variables which the libraries lack|");
+      check (applied (the_Fixes (1), with_Ignores ("%ignore shop::Shop::take;" & LF)),
+             with_Ignores (  "%ignore shop::Shop::take;" & LF
+                           & "%ignore shop::Shop::add;"  & LF
+                           & "%ignore shop::count;"      & LF));
+
+      check (Labels (Fixes (Take, Options => "-c++", Besides => the_Others,
+                                  Text    => with_Ignores ("%ignore shop::Shop::take;" & LF & "%ignore shop::count;" & LF))),
+             "Leave out 1 of the 3 functions and variables which the libraries lack|");     -- That which is left, from another message.
+
+      check (Labels (Fixes (Take, Options => "-c++", Besides => Missing ("shop::Shop::take()"))),
+             "Add %ignore shop::Shop::take;|");     -- Of the same name.
+   end all_Links_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -805,6 +858,7 @@ is
       Framework.add_test_Routine (T, Modules_Test         'Access, "Modules Test");
       Framework.add_test_Routine (T, Ignores_Test         'Access, "Ignores Test");
       Framework.add_test_Routine (T, Links_Test           'Access, "Links Test");
+      Framework.add_test_Routine (T, all_Links_Test       'Access, "all Links Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");
