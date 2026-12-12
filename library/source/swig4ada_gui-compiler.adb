@@ -137,6 +137,26 @@ is
 
 
 
+   function created_Spec (Message : in String) return String
+   is
+      Prefix : constant String := "Creating package '";
+   begin
+      if        Message'Length < Prefix'Length
+        or else Message (Message'First .. Message'First + Prefix'Length - 1) /= Prefix     -- As where it only names a package.
+      then
+         return "";
+      end if;
+
+      declare
+         Packages : constant Filenames.Vector := Packages_in (Message);
+      begin
+         return (if Packages.is_Empty or else Packages.first_Element = "" then ""
+                                                                          else Packages.first_Element & ".ads");
+      end;
+   end created_Spec;
+
+
+
    function Specs_in (Folder   : in String;
                       Packages : in Filenames.Vector;
                       Since    : in ada.Calendar.Time) return Filenames.Vector

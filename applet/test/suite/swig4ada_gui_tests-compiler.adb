@@ -57,6 +57,15 @@ is
       check (specs_Folder ("/a/foo.i", ""),                                "/a");
       check (specs_Folder ("/a/foo.i", "-c++ -outdir out"),                "/a/out");
       check (specs_Folder ("/a/foo.i", "-o gen/foo.cpp -outdir /b"),       "/b");
+
+      check (created_Spec ("Creating package 'geo_c.Circle'"),             "geo_c-circle.ads");     -- As swig4ada names it.
+      check (created_Spec ("Creating package 'geo_c'"),                    "geo_c.ads");
+      check (created_Spec ("Creating package 'a.b_C.d'"),                  "a-b_c-d.ads");
+      check (created_Spec ("Creating package ''"),                         "");
+      check (created_Spec ("Creating package 'geo_c"),                     "");     -- Cut short.
+      check (created_Spec ("  Creating package 'geo_c.Circle'"),           "");
+      check (created_Spec ("Binding function: 'Creating package'"),        "");
+      check (created_Spec (""),                                            "");
    end Names_Test;
 
 

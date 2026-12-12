@@ -67,6 +67,11 @@ is
    -- Where swig4ada writes the specs, as the Options give it ('-outdir'), else the folder of
    -- the interface file.
 
+   function created_Spec (Message : in String) return String;
+   --
+   -- The simple name of the spec of the package which the Message tells of creating, as
+   -- swig4ada names it ('Creating package 'geo_c.Circle'' is of 'geo_c-circle.ads'), else "".
+
    function written_Specs (Filename : in String;   Options  : in String;
                                                    Messages : in String;
                                                    Since    : in ada.Calendar.Time) return Filenames.Vector;

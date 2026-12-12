@@ -5190,10 +5190,47 @@ is
 
 
 
+   function created_Spec (Line : in String) return String
+   --
+   -- The full name of the spec which the Line of the messages tells of creating, in the latest
+   -- run, else "".
+   --
+   is
+      Name : constant String := Compiler.created_Spec (Line);
+   begin
+      if        Name = ""
+        or else run_Filename = ""
+      then
+         return "";
+      end if;
+
+      return Compiler.specs_Folder (to_String (run_Filename), to_String (run_Options)) & "/" & Name;
+   end created_Spec;
+
+
+
+   procedure show_Spec (Filename : in String)
+   --
+   -- Which a run wrote, beside the editor.
+   --
+   is
+   begin
+      if Filenames.is_Readable (Filename)
+      then
+         show_Status ("");
+         show_Source (Filename);
+      else
+         show_Status ("'" & Filename & "' is no longer there: a later run may have removed it, or written its package elsewhere.");
+      end if;
+   end show_Spec;
+
+
+
    function on_message_Click (Self  : access Gtk_Widget_Record'Class;
                               Event : in     gdk.Event.Gdk_Event_Button) return Boolean
    --
-   -- Goes to the place which the message under the pointer is about, if it is about one.
+   -- Goes to the place which the message under the pointer is about, if it is about one, or
+   -- shows the spec which it tells of creating.
    --
    -- It is a click when the button comes up on the character which it went down on. Else the
    -- user is selecting text. A selection can not tell which, as a click on one is seen here
@@ -5228,6 +5265,10 @@ is
          if the_Place.Length > 0
          then
             go_to (the_Place);
+
+         elsif created_Spec (message_At (Site)) /= ""
+         then
+            show_Spec (created_Spec (message_At (Site)));
          end if;
       end;
 
@@ -6048,7 +6089,8 @@ is
    procedure on_message_Menu (Self  : access Gtk_Text_View_Record'Class;
                               Popup : not null access Gtk_Widget_Record'Class)
    --
-   -- Puts what may be done about the message ahead of what Gtk has in the menu, such as 'Copy'.
+   -- Puts what may be done about the message ahead of what Gtk has in the menu, such as 'Copy',
+   -- or the spec which it tells of creating.
    --
    is
       pragma Unreferenced (Self);
@@ -6315,6 +6357,30 @@ is
          Menu.Show_All;
       end add_listed_Items;
 
+      procedure add_spec_Item (Spec : in String)
+      --
+      -- To show the spec which the message tells of creating.
+      --
+      is
+         Name     : constant String      := ada.Directories.simple_Name (Spec);
+         the_Item : constant source_Item := new source_Item_Record;
+      begin
+         if Filenames.is_Readable (Spec)
+         then
+            gtk.Menu_Item.Initialize_With_Label (the_Item, "Show " & Name);
+            the_Item.Filename := to_unbounded_String (Spec);
+            the_Item.Set_Tooltip_Text ("Show " & Spec & ", which the run wrote, beside the editor, to be read");
+            the_Item.On_Activate      (on_show_Source'Access);
+         else
+            gtk.Menu_Item.Initialize_With_Label (the_Item, Name & " is no longer there");
+            the_Item.Set_Sensitive (False);
+         end if;
+
+         Menu.Prepend (Gtk_Separator_Menu_Item_New);
+         Menu.Prepend (the_Item);
+         Menu.Show_All;
+      end add_spec_Item;
+
    begin
       if menu_Offset >= 0
       then   the_Messages.Get_Iter_At_Offset (Site, glib.Gint (menu_Offset));
@@ -6334,6 +6400,10 @@ is
       elsif Bound.gained_Name (message_At (Site)) /= ""
       then
          add_listed_Items (Bound.gained_Name (message_At (Site)),   is_Lost => False);
+
+      elsif created_Spec (message_At (Site)) /= ""
+      then
+         add_spec_Item (created_Spec (message_At (Site)));
 
       else
          add_Fixes (message_At (Site));
