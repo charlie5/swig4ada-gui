@@ -305,6 +305,21 @@ is
 
 
 
+   function Indentation (Line : in String) return String
+   is
+      Last : Natural := Line'First - 1;
+   begin
+      while Last < Line'Last
+        and then Line (Last + 1) in ' ' | HT
+      loop
+         Last := Last + 1;
+      end loop;
+
+      return Line (Line'First .. Last);
+   end Indentation;
+
+
+
    ------------
    --- Comments
    --

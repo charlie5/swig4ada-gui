@@ -15,6 +15,7 @@ is
         ada.Strings.unbounded;
 
    LF : constant Character := ada.Characters.latin_1.LF;
+   HT : constant Character := ada.Characters.latin_1.HT;
 
 
 
@@ -179,6 +180,28 @@ is
 
 
 
+   procedure Indentation_Test
+   is
+      procedure check_Indentation (Line : in String;   Expected : in String)
+      is
+         Found : constant String := Indentation (Line);
+      begin
+         assert (Found = Expected,   "'" & Line & "' is indented by '" & Found & "' ... failed !");
+      end check_Indentation;
+
+   begin
+      check_Indentation ("   %ignore x;",       "   ");
+      check_Indentation (HT & " x",             HT & " ");             -- Tabs too,
+      check_Indentation (" " & HT & HT & "x",   " " & HT & HT);
+      check_Indentation ("x  y",                "");                   -- but only those it begins with.
+      check_Indentation ("   ",                 "   ");                -- A line of nothing else.
+      check_Indentation ("",                    "");
+      check_Indentation ("  " & LF & "  x",     "  ");                 -- Nor a line end.
+      check_Indentation (String'("abc   ") (4 .. 6), "   ");          -- Of a slice.
+   end Indentation_Test;
+
+
+
    procedure Slice_Test
    --
    -- The spans are of the indices of the Text, not of its characters.
@@ -250,6 +273,7 @@ is
       Framework.add_test_Routine (T, Code_Test        'Access, "Code Test");
       Framework.add_test_Routine (T, Slice_Test       'Access, "Slice Test");
       Framework.add_test_Routine (T, Ada_Test         'Access, "Ada Test");
+      Framework.add_test_Routine (T, Indentation_Test 'Access, "Indentation Test");
       Framework.add_test_Routine (T, Toggled_Test     'Access, "Toggled Test");
    end initialize;
 

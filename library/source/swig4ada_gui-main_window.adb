@@ -7221,6 +7221,34 @@ is
 
 
 
+   procedure break_Line
+   --
+   -- Of Return in the editor: puts a line end in place of the selection, or at the cursor, as
+   -- Gtk would, and begins the new line with the blanks and tabs which that of the cursor
+   -- begins with, up to the cursor (Syntax.Indentation), as one edit.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Cursor     : Gtk_Text_Iter;
+      line_Start : Gtk_Text_Iter;
+      Ignored    : Boolean;
+   begin
+      the_Text.Begin_User_Action;
+      Ignored := the_Text.Delete_Selection (Interactive => True, Default_Editable => True);
+
+      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+      line_Start := Cursor;
+      Set_Line_Offset (line_Start, 0);
+
+      the_Text.Insert_At_Cursor (ada.Characters.latin_1.LF & Syntax.Indentation (the_Text.Get_Text (line_Start, Cursor, Include_Hidden_Chars => True)));
+      the_Text.End_User_Action;
+
+      text_View.Scroll_Mark_Onscreen (the_Text.Get_Insert);
+   end break_Line;
+
+
+
    function on_Key_pressed (Self  : access Gtk_Widget_Record'Class;
                             Event : in     gdk.Event.Gdk_Event_Key) return Boolean
    --
@@ -7230,8 +7258,9 @@ is
    -- bar, else the source, where that has the focus. Alt+Left goes back from the declaration
    -- which the source was taken to. Ctrl+/ puts lines of the editor in a comment, or out of
    -- one, rather than select all, as Gtk would. Ctrl+L goes to a line. Ctrl++ (or Ctrl+=)
-   -- and Ctrl+- zoom in and out, and Ctrl+0 back to the size of the theme. True is returned
-   -- when the key is dealt with.
+   -- and Ctrl+- zoom in and out, and Ctrl+0 back to the size of the theme. Return in the editor
+   -- keeps the indentation of the line, once the input method has had the key, as it may be
+   -- composing. True is returned when the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -7275,6 +7304,17 @@ is
         and then (Event.State and Control_Mask) /= 0
       then
          zoom_to (100);
+         return True;
+
+      elsif    Event.Keyval in GDK_Return | GDK_KP_Enter
+        and then (Event.State and (Control_Mask or Mod1_Mask)) = 0
+        and then text_View.Has_Focus
+      then
+         if not text_View.Im_Context_Filter_Keypress (Event)
+         then
+            break_Line;
+         end if;
+
          return True;
 
       elsif    Event.Keyval in GDK_slash | GDK_KP_Divide

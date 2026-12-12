@@ -38,6 +38,12 @@ is
    -- name begins one, or a qualified expression, rather than a character (Item'Class).
 
 
+   function Indentation (Line : in String) return String;
+   --
+   -- The blanks and tabs which the Line begins with, as the line which Return begins after it
+   -- is given, where the Line is that of the cursor, up to the cursor.
+
+
    function are_Commented (Lines : in String) return Boolean;
    function Toggled       (Lines : in String) return String;
    --
