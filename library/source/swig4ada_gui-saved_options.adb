@@ -39,35 +39,27 @@ is
 
 
 
-   function Filename return String
+   function Filename (of_List : in String) return String
    is
    begin
-      return Folder & "/options";
+      return Folder & "/" & of_List;
    end Filename;
 
 
 
-   function support_Filename return String
-   is
-   begin
-      return Folder & "/support";
-   end support_Filename;
-
-
-
-   function load return option_Map
+   function load (the_List : in String) return option_Map
    is
       use ada.Strings.fixed;
 
       Result : option_Map;
    begin
-      if not exists (Filename)
+      if not exists (Filename (the_List))
       then
          return Result;
       end if;
 
       declare
-         Text  : constant String   := text_File.load (Filename);
+         Text  : constant String   := text_File.load (Filename (the_List));
          First :          Positive := Text'First;
          Last  :          Natural;
          Tab   :          Natural;
@@ -98,7 +90,7 @@ is
 
 
 
-   procedure save (the_Options : in option_Map)
+   procedure save (the_Options : in option_Map;   the_List : in String)
    is
       use ada.Strings.unbounded;
 
@@ -110,25 +102,25 @@ is
       end loop;
 
       create_Path    (Folder);
-      text_File.save (Filename, to_String (Text));
+      text_File.save (Filename (the_List), to_String (Text));
    end save;
 
 
 
-   function Options (of_File : in String) return String
+   function Value (of_File : in String;   in_List : in String) return String
    is
-      the_Options : constant option_Map := load;
+      the_Options : constant option_Map := load (in_List);
       Name        : constant String     := full_Name (of_File);
    begin
       if the_Options.contains (Name)
       then   return the_Options (Name);
       else   return "";
       end if;
-   end Options;
+   end Value;
 
 
 
-   procedure Options_are (Now : in String;   for_File : in String)
+   procedure Value_is (Now : in String;   for_File : in String;   in_List : in String)
    is
       use
            ada.Strings,
@@ -145,12 +137,12 @@ is
       end Blank;
 
 
-      the_Options : option_Map      := load;     -- Afresh, since another GUI may have changed them.
+      the_Options : option_Map      := load (in_List);     -- Afresh, since another GUI may have changed them.
       Name        : constant String := full_Name (for_File);
       new_Options : constant String := trim (translate (Now, Blank'unrestricted_Access), Both);
    begin
       if        Index (Name, Separators) /= 0
-        or else new_Options = Options (for_File)
+        or else new_Options = Value (for_File, in_List)
       then
          return;
       end if;
@@ -160,8 +152,40 @@ is
       else   the_Options.include (Name, new_Options);
       end if;
 
-      save (the_Options);
+      save (the_Options, in_List);
+   end Value_is;
+
+
+
+   function Options (of_File : in String) return String
+   is
+   begin
+      return Value (of_File, in_List => "options");
+   end Options;
+
+
+
+   procedure Options_are (Now : in String;   for_File : in String)
+   is
+   begin
+      Value_is (Now, for_File, in_List => "options");
    end Options_are;
+
+
+
+   function Libraries (of_File : in String) return String
+   is
+   begin
+      return Value (of_File, in_List => "libraries");
+   end Libraries;
+
+
+
+   procedure Libraries_are (Now : in String;   for_File : in String)
+   is
+   begin
+      Value_is (Now, for_File, in_List => "libraries");
+   end Libraries_are;
 
 
 
@@ -169,12 +193,12 @@ is
    is
       use ada.Strings.fixed;
    begin
-      if not exists (support_Filename)
+      if not exists (Filename ("support"))
       then
          return "";
       end if;
 
-      return trim (text_File.load (support_Filename), Separators, Separators);
+      return trim (text_File.load (Filename ("support")), Separators, Separators);
    end support_Folder;
 
 
@@ -183,7 +207,7 @@ is
    is
    begin
       create_Path    (Folder);
-      text_File.save (support_Filename, Now & LF);
+      text_File.save (Filename ("support"), Now & LF);
    end support_Folder_is;
 
 

@@ -85,6 +85,7 @@ is
    generate_Button : Gtk_Button;
    compile_Button  : Gtk_Button;
    options_Entry   : Gtk_Entry;
+   libraries_Entry : Gtk_Entry;
 
    the_Text        : Gtk_Text_Buffer;     -- The interface file, as edited.
    text_View       : Gtk_Text_View;
@@ -114,15 +115,17 @@ is
    run_Folder      : unbounded_String;    -- Where swig4ada was last run,
    run_Filename    : unbounded_String;    -- and on what,
    run_Options     : unbounded_String;    -- and how,
+   run_Libraries   : unbounded_String;    -- and with which libraries to link what it writes,
    run_Start       : ada.Calendar.Time;   -- and when,
    run_Output      : unbounded_String;    -- and all that it put out.
    part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
 
-   compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated.
-   the_Commands    : Compiler.Command_Vector;     -- Those of compiling it which are yet to be run.
-   compile_Output  : unbounded_String;    -- What they have put out.
+   compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated,
+   the_Plan        : Compiler.Plan;       -- by this plan.
+   the_Step        : Compiler.Step;       -- That which is running.
+   compile_Output  : unbounded_String;    -- What the steps have put out.
    compile_Failed  : Boolean := False;    -- Whether any has failed.
-   spec_Count      : Natural := 0;        -- How many specs are compiled.
+   wrapper_Failed  : Boolean := False;    -- Whether the wrapper did not compile, so is not linked.
 
    the_Context     : Fix.Context;         -- For dealing with the messages of that run,
    has_Context     : Boolean := False;    -- once a menu has been asked for on one of them.
@@ -791,15 +794,15 @@ is
 
    procedure remember_Options
    --
-   -- Keeps the options for the next time that the interface file is opened. A failure is
-   -- but told of among the messages, as it ought not to stop what the user is doing.
+   -- Keeps the options, and the libraries, for the next time that the interface file is opened.
+   -- A failure is but told of among the messages, as it ought not to stop what the user is doing.
    --
    is
    begin
       if the_Filename /= ""
       then
-         saved_Options.Options_are (options_Entry.Get_Text,
-                                    for_File => to_String (the_Filename));
+         saved_Options.Options_are   (options_Entry  .Get_Text, for_File => to_String (the_Filename));
+         saved_Options.Libraries_are (libraries_Entry.Get_Text, for_File => to_String (the_Filename));
       end if;
 
    exception
@@ -812,11 +815,13 @@ is
    procedure recall_Options
    is
    begin
-      options_Entry.Set_Text ("");
+      options_Entry  .Set_Text ("");
+      libraries_Entry.Set_Text ("");
 
       if the_Filename /= ""
       then
-         options_Entry.Set_Text (saved_Options.Options (of_File => to_String (the_Filename)));
+         options_Entry  .Set_Text (saved_Options.Options   (of_File => to_String (the_Filename)));
+         libraries_Entry.Set_Text (saved_Options.Libraries (of_File => to_String (the_Filename)));
       end if;
 
    exception
@@ -1483,7 +1488,7 @@ is
    procedure select_first_Error (From : in glib.Gint)
    --
    -- Of the messages from the line, so that they show it, rather than the end of all that the
-   -- compilers told of it.
+   -- compilers and the linker told of it.
    --
    is
       use gtk.Text_Iter;
@@ -1498,7 +1503,7 @@ is
       loop
          the_Messages.Get_Iter_At_Line (Start, Line);
 
-         if Compiler.error_Count (message_At (Start)) > 0
+         if Compiler.is_Error (message_At (Start))
          then
             the_End := Start;
 
@@ -1522,10 +1527,17 @@ is
    is
       use type glib.Gint;
 
-      Errors : constant String    := Compiler.Errors_in (to_String (compile_Output), to_String (run_Folder));
-      Count  : constant Natural   := Compiler.error_Count (Errors);
-      Specs  : constant String    := "its wrapper" & (if spec_Count = 0 then "" else " and its" & spec_Count'Image & " specs");
-      First  : constant glib.Gint := the_Messages.Get_Line_Count - 1;     -- The line which the errors begin on.
+      Errors     : constant String    := Compiler.Errors_in (to_String (compile_Output), to_String (run_Folder));
+      Count      : constant Natural   := Compiler.error_Count   (Errors);
+      Missing    : constant Natural   := Compiler.missing_Count (Errors);
+      spec_Count : constant Natural   := Natural (the_Plan.Specs.Length);
+      is_Linked  : constant Boolean   := not the_Plan.Libraries.is_Empty;
+      First      : constant glib.Gint := the_Messages.Get_Line_Count - 1;     -- The line which the errors begin on.
+
+      Specs      : constant String    := "its wrapper" & (if spec_Count = 0 then "" else " and its" & spec_Count'Image & " specs");
+      Errors_are : constant String    := Count'Image & " error" & (if Count = 1 then "" else "s") & ", in the files which swig4ada wrote";
+      Missing_is : constant String    := Missing'Image & (if Missing = 1 then " function or variable which it binds is" else " functions or variables which it binds are")
+                                         & " not in the libraries given";
    begin
       add_Message (Errors);
       rid_check_Folder;
@@ -1535,15 +1547,24 @@ is
          select_first_Error (From => First);
       end if;
 
-      if compile_Failed
+      if not compile_Failed
       then
-         show_Status (  "The binding does not compile"
-                      & (if Count = 0 then ". See the messages."
-                                      else ":" & Count'Image & " error" & (if Count = 1 then "" else "s")
-                                         & ", in the files which swig4ada wrote."));
+         add_Message ("The binding compiles" & (if is_Linked then " and links." else ".") & ada.Characters.latin_1.LF,
+                      Progress => True);
+         show_Status (  (if is_Linked then "The binding compiles and links: " else "The binding compiles: ") & Specs & "."
+                      & (if is_Linked then "" else " Give its libraries to check that it links too."));
+
+      elsif Count = 0 and Missing = 0
+      then
+         show_Status ("The binding does not build. See the messages.");
+
+      elsif Count = 0
+      then
+         show_Status ("The binding does not link:" & Missing_is & ". Give the library which has them, or ignore them by the messages' menu.");
+
       else
-         add_Message ("The binding compiles." & ada.Characters.latin_1.LF, Progress => True);
-         show_Status ("The binding compiles: " & Specs & ".");
+         show_Status (  "The binding does not compile:" & Errors_are
+                      & (if Missing = 0 then "." else "; and" & Missing_is & "."));
       end if;
 
       set_Running (False);
@@ -1551,12 +1572,44 @@ is
 
 
 
-   function on_compile_Tick return Boolean
+   function started (From : in Compiler.Step) return Boolean
    --
-   -- Gathers what the compilers put out, and runs each in turn. The ticks go on while True is
-   -- returned.
+   -- Starts the first step of compiling the binding, from that one, which has something to do,
+   -- and tells whether there is one.
    --
    is
+      use Compiler;
+
+      Project : constant String := check_Folder & "/check.gpr";
+   begin
+      for Each in From .. Step'Last
+      loop
+         declare
+            the_Command : constant String := Command (the_Plan, Each, Project);
+         begin
+            if         the_Command /= ""
+              and then not (Each = link_Wrapper and wrapper_Failed)
+            then
+               the_Step := Each;
+               the_Generator.run (the_Command, in_Folder => check_Folder);
+               return True;
+            end if;
+         end;
+      end loop;
+
+      return False;
+   end started;
+
+
+
+   function on_compile_Tick return Boolean
+   --
+   -- Gathers what the compilers and the linker put out, and runs each step in turn. The ticks
+   -- go on while True is returned.
+   --
+   is
+      use type Compiler.Step;
+
       Output : unbounded_String;
    begin
       the_Generator.gather (Output);
@@ -1567,12 +1620,15 @@ is
          return True;
       end if;
 
-      compile_Failed := compile_Failed or else the_Generator.exit_Status /= 0;
-
-      if not the_Commands.is_Empty
+      if the_Generator.exit_Status /= 0
       then
-         the_Generator.run (the_Commands.first_Element, in_Folder => Compiler.check_Folder);
-         the_Commands.delete_First;
+         compile_Failed := True;
+         wrapper_Failed := the_Step = Compiler.compile_Wrapper;
+      end if;
+
+      if         the_Step /= Compiler.Step'Last
+        and then started (From => Compiler.Step'Succ (the_Step))
+      then
          return True;
       end if;
 
@@ -1597,35 +1653,48 @@ is
       Folder  : constant String := Compiler.check_Folder;
       Project : constant String := Folder & "/check.gpr";
 
-      the_Plan : Compiler.Plan;
-      Ticker   : glib.Main.G_Source_Id;
+      Ticker : glib.Main.G_Source_Id;
       pragma Unreferenced (Ticker);
    begin
-      the_Plan := Compiler.to_Plan (Filename => to_String (run_Filename),
-                                    Options  => to_String (run_Options),
-                                    Messages => to_String (run_Output),
-                                    Since    => run_Start,
-                                    Support  => saved_Options.support_Folder);
+      the_Plan := Compiler.to_Plan (Filename  => to_String (run_Filename),
+                                    Options   => to_String (run_Options),
+                                    Messages  => to_String (run_Output),
+                                    Since     => run_Start,
+                                    Support   => saved_Options.support_Folder,
+                                    Libraries => to_String (run_Libraries));
       rid_check_Folder;
       ada.Directories.create_Path (Folder);
       text_File.save (Project, Compiler.project_Text (the_Plan));
 
-      the_Commands   := Compiler.Commands (the_Plan, Project);
+      if not the_Plan.Imports.is_Empty
+      then
+         text_File.save (Folder & "/imports.c", Compiler.imports_Text (the_Plan));
+      end if;
+
       compile_Output := null_unbounded_String;
       compile_Failed := False;
-      spec_Count     := Natural (the_Plan.Specs.Length);
+      wrapper_Failed := False;
 
-      add_Message (  "Compiling the wrapper"
-                   & (if spec_Count = 0 then "" else " and" & spec_Count'Image & " specs")
-                   & "." & ada.Characters.latin_1.LF,
-                   Progress => True);
+      declare
+         spec_Count : constant Natural := Natural (the_Plan.Specs.Length);
+         is_Linked  : constant Boolean := not the_Plan.Libraries.is_Empty;
+         Specs      : constant String  := spec_Count'Image & " specs";
+      begin
+         add_Message (  (if    is_Linked and spec_Count > 0 then "Compiling and linking the wrapper, and compiling" & Specs
+                         elsif is_Linked                    then "Compiling and linking the wrapper"
+                         elsif spec_Count > 0               then "Compiling the wrapper and" & Specs
+                         else                                    "Compiling the wrapper")
+                      & "." & ada.Characters.latin_1.LF,
+                      Progress => True);
+      end;
+
       show_Status ("Compiling the binding of '" & short_Name & "' ...");
 
-      the_Generator.run (the_Commands.first_Element, in_Folder => Folder);
-      the_Commands.delete_First;
-
-      Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
-                                       Func     => on_compile_Tick'Access);
+      if started (From => Compiler.Step'First)     -- As the wrapper is always compiled.
+      then
+         Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
+                                          Func     => on_compile_Tick'Access);
+      end if;
    exception
       when E : others =>
          rid_check_Folder;
@@ -1709,13 +1778,14 @@ is
          return;
       end if;
 
-      part_Line    := null_unbounded_String;
-      run_Folder   := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));
-      run_Filename := the_Filename;
-      run_Options  := to_unbounded_String (options_Entry.Get_Text);
-      run_Start    := ada.Calendar.Clock;
-      run_Output   := null_unbounded_String;
-      has_Context  := False;
+      part_Line     := null_unbounded_String;
+      run_Folder    := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));
+      run_Filename  := the_Filename;
+      run_Options   := to_unbounded_String (options_Entry  .Get_Text);
+      run_Libraries := to_unbounded_String (libraries_Entry.Get_Text);
+      run_Start     := ada.Calendar.Clock;
+      run_Output    := null_unbounded_String;
+      has_Context   := False;
 
       the_Messages.Set_Text ("");
       remember_Options;
@@ -2318,6 +2388,7 @@ is
 
       Column       : Gtk_Box;
       tool_Bar     : Gtk_Box;
+      entry_Bar    : Gtk_Box;     -- Under the tool bar, for the options and the libraries.
       Panes        : Gtk_Paned;
       Footer       : Gtk_Box;
 
@@ -2369,13 +2440,15 @@ is
       Gtk_New (Accelerators);
       the_Window.Add_Accel_Group (Accelerators);
 
-      Gtk_New (Column,   Orientation_Vertical,   Spacing =>  0);
-      Gtk_New (tool_Bar, Orientation_Horizontal, Spacing =>  4);
-      Gtk_New (Panes,    Orientation_Vertical);
-      Gtk_New (Footer,   Orientation_Horizontal, Spacing => 12);
+      Gtk_New (Column,    Orientation_Vertical,   Spacing =>  0);
+      Gtk_New (tool_Bar,  Orientation_Horizontal, Spacing =>  4);
+      Gtk_New (entry_Bar, Orientation_Horizontal, Spacing =>  4);
+      Gtk_New (Panes,     Orientation_Vertical);
+      Gtk_New (Footer,    Orientation_Horizontal, Spacing => 12);
 
-      tool_Bar.Set_Border_Width (4);
-      Footer  .Set_Border_Width (4);
+      tool_Bar .Set_Border_Width (4);
+      entry_Bar.Set_Border_Width (4);
+      Footer   .Set_Border_Width (4);
 
 
       -- The tool bar.
@@ -2386,7 +2459,6 @@ is
          open_Button    : Gtk_Button;
          save_Button    : Gtk_Button;
          save_as_Button : Gtk_Button;
-         options_Label  : Gtk_Label;
       begin
          add_Button (new_Button,      "New",              on_New     'Access, "Start an interface file (Ctrl+N)");
          add_Button (draft_Button,    "New from headers", on_Draft   'Access, "Draft an interface file from the headers of a library (Shift+Ctrl+N)");
@@ -2408,7 +2480,7 @@ is
          end;
 
          add_Button (generate_Button, "Generate",         on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
-         add_Button (compile_Button,  "Compile",          on_Compile 'Access, "Generate the binding, and compile its wrapper and its specs, to check that they build (F6)");
+         add_Button (compile_Button,  "Compile",          on_Compile 'Access, "Generate the binding, compile its wrapper and its specs, and link the wrapper with the libraries, to check that they build (F6)");
 
          add_Key (new_Button,      GDK_LC_n, Control_Mask);
          add_Key (draft_Button,    GDK_LC_n, Control_Mask or Shift_Mask);
@@ -2420,14 +2492,33 @@ is
          add_Key (redo_Button,     GDK_LC_y, Control_Mask);
          add_Key (generate_Button, GDK_F5,   0);
          add_Key (compile_Button,  GDK_F6,   0);
+      end;
 
-         Gtk_New (options_Label, "Options");
+
+      -- The options, and the libraries.
+      --
+      declare
+         options_Label   : Gtk_Label;
+         libraries_Label : Gtk_Label;
+      begin
+         Gtk_New (options_Label,   "Options");
+         Gtk_New (libraries_Label, "Libraries");
+
          Gtk_New (options_Entry);
          options_Entry.Set_Placeholder_Text ("-c++ -I../include");
          options_Entry.Set_Tooltip_Text     ("Options for swig4ada, beside -ada. A relative path is taken from the folder of the interface file.");
 
-         tool_Bar.Pack_Start (options_Label, Expand => False, Padding => 4);
-         tool_Bar.Pack_Start (options_Entry, Expand => True);
+         Gtk_New (libraries_Entry);
+         libraries_Entry.Set_Placeholder_Text ("-lxml2");
+         libraries_Entry.Set_Tooltip_Text     (  "The libraries which Compile links the wrapper with, to check that they have all that it binds:"
+                                               & " as the linker is given them (-lxml2 -L/opt/lib), or by name alone (xml2)."
+                                               & " A relative path is taken from the folder of the interface file."
+                                               & " The wrapper is not linked while there are none.");
+
+         entry_Bar.Pack_Start (options_Label,   Expand => False, Padding => 4);
+         entry_Bar.Pack_Start (options_Entry,   Expand => True);
+         entry_Bar.Pack_Start (libraries_Label, Expand => False, Padding => 4);
+         entry_Bar.Pack_Start (libraries_Entry, Expand => True);
       end;
 
 
@@ -2515,9 +2606,10 @@ is
       Footer.Pack_End   (cursor_Label, Expand => False);
 
 
-      Column.Pack_Start (tool_Bar, Expand => False);
-      Column.Pack_Start (Panes,    Expand => True);
-      Column.Pack_Start (Footer,   Expand => False);
+      Column.Pack_Start (tool_Bar,  Expand => False);
+      Column.Pack_Start (entry_Bar, Expand => False);
+      Column.Pack_Start (Panes,     Expand => True);
+      Column.Pack_Start (Footer,    Expand => False);
 
       the_Window.Add (Column);
 

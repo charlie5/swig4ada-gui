@@ -19,6 +19,13 @@ is
    -- Both raise an exception when the options can not be read or written.
 
 
+   function  Libraries     (of_File : in String) return String;
+   procedure Libraries_are (Now     : in String;   for_File : in String);
+   --
+   -- Those which the binding of each interface file is linked with to check it ('-lxml2'),
+   -- kept as its options are, in 'swig4ada_gui/libraries'.
+
+
    function  support_Folder    return String;
    --
    -- Where swig4ada's support packages are ('swig.ads' and the others), which the specs of a

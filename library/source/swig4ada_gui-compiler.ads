@@ -2,37 +2,49 @@ with
      swig4ada_GUI.Filenames,
 
      ada.Calendar,
-     ada.Containers.indefinite_Vectors,
      ada.Strings.unbounded;
 
 
 package swig4ada_GUI.Compiler
 --
--- Plans how to check that a binding which swig4ada has written compiles: its wrapper file,
--- by gcc or g++, and its specs, with '-gnatc', by gprbuild on a project which is made for them
--- in a folder of its own. The commands are for 'Generator.run'.
+-- Plans how to check that a binding which swig4ada has written builds: its wrapper file is
+-- compiled by gcc or g++, and linked with the libraries which it binds, if they are given;
+-- its specs are compiled with '-gnatc' by gprbuild, on a project which is made for them in a
+-- folder of its own. The commands are for 'Generator.run'.
+--
+-- The wrapper is linked as a shared library which may leave nothing undefined, so that the
+-- linker tells of each function which it calls but the libraries do not have. A header may
+-- declare such a function (one which is internal, or of another platform), and swig4ada binds
+-- what is declared. A file of C which refers to each symbol which the specs import is linked
+-- with it, as some are not of the wrapper but of the libraries (a variable, or the destructor
+-- of a class which has virtual functions).
 --
 is
    type Plan is
       record
-         Wrapper  : ada.Strings.unbounded.unbounded_String;     -- The full name of the wrapper file.
-         Switches : Filenames.Vector;                           -- Those which its compiler is given, of the options of swig4ada.
-         is_CPP   : Boolean := False;
+         Wrapper   : ada.Strings.unbounded.unbounded_String;     -- The full name of the wrapper file.
+         Switches  : Filenames.Vector;                           -- Those which its compiler is given, of the options of swig4ada.
+         is_CPP    : Boolean := False;
+         Libraries : Filenames.Vector;                           -- Those which it is linked with, as the linker is given them, or none.
+         Imports   : Filenames.Vector;                           -- The symbols which the specs import.
 
-         Specs    : Filenames.Vector;                           -- The simple names of the specs which the run wrote,
-         Folders  : Filenames.Vector;                           -- and where they, the specs of the imported modules and
-      end record;                                               -- the support packages are, in that order.
+         Specs     : Filenames.Vector;                           -- The simple names of the specs which the run wrote,
+         Folders   : Filenames.Vector;                           -- and where they, the specs of the imported modules and
+      end record;                                                -- the support packages are, in that order.
 
 
-   function to_Plan (Filename : in String;
-                     Options  : in String;
-                     Messages : in String;
-                     Since    : in ada.Calendar.Time;
-                     Support  : in String) return Plan;
+   function to_Plan (Filename  : in String;
+                     Options   : in String;
+                     Messages  : in String;
+                     Since     : in ada.Calendar.Time;
+                     Support   : in String;
+                     Libraries : in String) return Plan;
    --
    -- For the binding which swig4ada wrote of the interface file, given the Options, when run
    -- at the time Since, and whose Messages these are. The Support is the folder of the support
-   -- packages.
+   -- packages. The Libraries are written as for the linker ('-lxml2 -L/opt/lib'), but a bare
+   -- name ('xml2') is taken for that of a library, and a relative path is taken from the folder
+   -- of the interface file.
    --
    -- The specs are those of the packages which the Messages tell of creating, and of their
    -- children, which have been written since the run began, as others may be left in the
@@ -61,24 +73,47 @@ is
    -- That of the project which compiles the specs.
 
 
-   package Command_Vectors is new ada.Containers.indefinite_Vectors (Positive, String);
-   subtype Command_Vector  is     Command_Vectors.Vector;
-
-   function Commands (the_Plan : in Plan;   Project : in String) return Command_Vector;
+   function imports_Text (the_Plan : in Plan) return String;
    --
-   -- Those which compile the wrapper and then the specs, by the Project, whose folder they are
-   -- to be run in. Each is run with 'LC_ALL=C', as their messages are read.
+   -- That of 'imports.c', which refers to each of the Imports, to be written beside the project.
 
 
-   function Errors_in   (Output : in String;   Folder : in String) return String;
+   type Step is (compile_Wrapper,
+                 compile_Imports,
+                 link_Wrapper,        -- Which is to be left out when the wrapper did not compile.
+                 compile_Specs);
+
+   function Command (the_Plan : in Plan;   the_Step : in Step;
+                                           Project  : in String) return String;
    --
-   -- The messages of the compilers in the Output of the Commands, each once, though an error in
-   -- a spec is told again of every spec which uses it. The names of files in the Folder are
-   -- made relative to it, and the lines which only tell which files failed are left out.
+   -- That of the step, to be run in the folder of the Project, which compiles the specs. It is
+   -- "" when the step has nothing to do. Each is run with 'LC_ALL=C', as its messages are read.
 
-   function error_Count (Errors : in String) return Natural;
+
+   function Errors_in      (Output : in String;   Folder : in String) return String;
    --
-   -- Of the lines of Errors which tell of one.
+   -- The messages of the compilers and the linker in the Output of the commands, each once,
+   -- though an error in a spec is told again of every spec which uses it. The names of files
+   -- in the Folder are made relative to it, and the lines which only tell which files or which
+   -- program failed are left out.
+
+   function error_Count    (Errors : in String) return Natural;
+   --
+   -- Of the lines of Errors which tell of an error of the compilers.
+
+   function missing_Symbol (Line   : in String) return String;
+   --
+   -- That which the Line, of the linker, tells that the libraries do not have, as it names it
+   -- (C++ names are demangled), or "" when it tells of none.
+
+   function missing_Count  (Errors : in String) return Natural;
+   --
+   -- Of the symbols which the Errors tell are missing, each once.
+
+   function is_Error       (Line   : in String) return Boolean;
+   --
+   -- Whether the Line, one of the Errors, tells of an error, of a missing symbol, or of a
+   -- library which the linker can not find.
 
    function check_Folder return String;
    --

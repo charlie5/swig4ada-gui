@@ -24,6 +24,9 @@ is
 
    LF : constant Character := ada.Characters.latin_1.LF;
 
+   package String_Sets is new ada.Containers.indefinite_hashed_Sets (String,
+                                                                      ada.Strings.Hash,
+                                                                      "=");
 
 
    function Words_of (Options : in String) return Filenames.Vector
@@ -185,6 +188,86 @@ is
 
 
 
+   function Imports_in (Folder : in String;   Specs : in Filenames.Vector) return Filenames.Vector
+   --
+   -- The symbols which the Specs import, each once, in the order found. swig4ada writes each
+   -- import on a line of its own, with the symbol last ('pragma Import (C, f, "Ada_f");').
+   --
+   is
+      use
+           ada.Strings.maps,
+           ada.Strings.maps.constants;
+
+      Identifier : constant Character_Set := alphanumeric_Set or to_Set ('_');
+
+      Seen   : String_Sets.Set;
+      Result : Filenames.Vector;
+
+
+      procedure add (the_Line : in String)
+      is
+         Comment : constant Natural := Index (the_Line, "--");
+         Line    : constant String  := (if Comment = 0 then the_Line else the_Line (the_Line'First .. Comment - 1));
+         Lower   : constant String  := translate (Line, lower_case_Map);
+         Last    : constant Natural := Index (Line, """", Going => ada.Strings.Backward);
+         First   :          Natural;
+      begin
+         if        Last = 0
+           or else (    Index (Lower, "pragma import (")          = 0
+                    and Index (Lower, "pragma cpp_constructor (") = 0)
+         then
+            return;
+         end if;
+
+         First := Index (Line (Line'First .. Last - 1), """", Going => ada.Strings.Backward);
+
+         if First = 0
+         then
+            return;
+         end if;
+
+         declare
+            Symbol : constant String := Line (First + 1 .. Last - 1);
+         begin
+            if         Symbol'Length > 0
+              and then Symbol (Symbol'First) not in '0' .. '9'
+              and then Index (Symbol, Identifier, Test => ada.Strings.Outside) = 0     -- As it is to be named in C.
+              and then not Seen.contains (Symbol)
+            then
+               Seen  .insert (Symbol);
+               Result.append (Symbol);
+            end if;
+         end;
+      end add;
+
+   begin
+      for Each of Specs
+      loop
+         declare
+            Text  : constant String := text_File.load (Folder & "/" & Each);
+            First :          Positive := Text'First;
+            Last  :          Natural;
+         begin
+            while First <= Text'Last
+            loop
+               Last := Index (Text, [1 => LF], From => First);
+
+               if Last = 0
+               then
+                  Last := Text'Last + 1;
+               end if;
+
+               add (Text (First .. Last - 1));
+               First := Last + 1;
+            end loop;
+         end;
+      end loop;
+
+      return Result;
+   end Imports_in;
+
+
+
    function module_Folders (Filename : in String;   Options : in String) return Filenames.Vector
    --
    -- Where the specs of the modules which the interface file imports by their interface files
@@ -265,15 +348,50 @@ is
 
 
 
-   function to_Plan (Filename : in String;
-                     Options  : in String;
-                     Messages : in String;
-                     Since    : in ada.Calendar.Time;
-                     Support  : in String) return Plan
+   function to_Plan (Filename  : in String;
+                     Options   : in String;
+                     Messages  : in String;
+                     Since     : in ada.Calendar.Time;
+                     Support   : in String;
+                     Libraries : in String) return Plan
    is
       Folder : constant String := containing_Directory (Filename);
       Result :          Plan;
+      After  :          unbounded_String;     -- The switch before, when it is '-l' or '-L' alone, and its word is next.
    begin
+      -- The linker is run in a folder of its own, so a relative path is taken from that of the
+      -- interface file, as one of the options is.
+      --
+      for Each of Words_of (Libraries)
+      loop
+         if After = "-L"
+         then
+            Result.Libraries.append (Filenames.absolute (Each, Folder));
+
+         elsif After = "-l"
+         then
+            Result.Libraries.append (Each);
+
+         elsif Each'Length > 2 and then Each (Each'First .. Each'First + 1) = "-L"
+         then
+            Result.Libraries.append ("-L" & Filenames.absolute (Each (Each'First + 2 .. Each'Last), Folder));
+
+         elsif Each (Each'First) = '-'
+         then
+            Result.Libraries.append (Each);
+
+         elsif    Index (Each, "/") /= 0
+           or else Index (Each, ".") /= 0     -- A file, as 'libfoo.a'.
+         then
+            Result.Libraries.append (Filenames.absolute (Each, Folder));
+
+         else
+            Result.Libraries.append ("-l" & Each);     -- A bare name.
+         end if;
+
+         After := to_unbounded_String (if Each = "-L" or Each = "-l" then Each else "");
+      end loop;
+
       Result.Wrapper := to_unbounded_String (wrapper_Name (Filename, Options));
       Result.is_CPP  := is_CPP (Options);
 
@@ -303,9 +421,10 @@ is
 
       Filenames.add (Support, To => Result.Folders);
 
-      Result.Specs := Specs_in (specs_Folder (Filename, Options),
-                                Packages_in  (Messages),
-                                Since);
+      Result.Specs   := Specs_in   (specs_Folder (Filename, Options),
+                                  Packages_in  (Messages),
+                                  Since);
+      Result.Imports := Imports_in (specs_Folder (Filename, Options), Result.Specs);
       return Result;
    end to_Plan;
 
@@ -346,49 +465,98 @@ is
 
 
 
-   function Commands (the_Plan : in Plan;   Project : in String) return Command_Vector
+   function imports_Text (the_Plan : in Plan) return String
+   is
+      Declarations : unbounded_String;
+      References   : unbounded_String;
+   begin
+      if the_Plan.Imports.is_Empty
+      then
+         return "";
+      end if;
+
+      for Each of the_Plan.Imports
+      loop
+         append (Declarations, "extern char " & Each & ";" & LF);     -- The type is not known, nor does it matter to the linker.
+         append (References,   "   &" & Each & "," & LF);
+      end loop;
+
+      return   "/* Refers to each symbol which the specs of the binding import, so that the linker tells of any which is not there. */" & LF
+             &                                                                                                                         LF
+             & to_String (Declarations)
+             &                                                                                                                         LF
+             & "void *swig4ada_gui_imports[] ="                                                                                       & LF
+             & "{"                                                                                                                     & LF
+             & to_String (References)
+             & "};"                                                                                                                    & LF;
+   end imports_Text;
+
+
+
+   function Command (the_Plan : in Plan;   the_Step : in Step;
+                                           Project  : in String) return String
    is
       use Generator;
 
-      Folder : constant String := containing_Directory (Project);
+      Compiler : constant String := (if the_Plan.is_CPP then "g++" else "gcc");
+      Line     : unbounded_String;
 
-      Result : Command_Vector;
-      Line   : unbounded_String;
-   begin
-      Line := to_unbounded_String (  "env LC_ALL=C "
-                                   & (if the_Plan.is_CPP then "g++ -fno-access-control" else "gcc")     -- As the manual says, for members which are not public.
-                                   & " -c -w -fdiagnostics-plain-output");
 
-      for Each of the_Plan.Switches
-      loop
-         append (Line, " " & to_Option (Each));
-      end loop;
-
-      append (Line, " " & to_Option (to_String (the_Plan.Wrapper)) & " -o " & to_Option (Folder & "/wrapper.o"));
-      Result.append (to_String (Line));
-
-      if not the_Plan.Specs.is_Empty
-      then
-         Line := to_unbounded_String ("env LC_ALL=C gprbuild -q -c -u -k -j0 -P " & to_Option (Project));
-
-         for Each of the_Plan.Specs
+      procedure add (Words : in Filenames.Vector)
+      is
+      begin
+         for Each of Words
          loop
             append (Line, " " & to_Option (Each));
          end loop;
+      end add;
 
-         Result.append (to_String (Line));
-      end if;
+   begin
+      case the_Step
+      is
+         when compile_Wrapper =>
+            Line := to_unbounded_String (  "env LC_ALL=C " & Compiler
+                                         & (if the_Plan.is_CPP then " -fno-access-control" else "")     -- As the manual says, for members which are not public.
+                                         & " -c -w -fPIC -fdiagnostics-plain-output");                   -- Position independent, as it is linked as a shared library.
+            add    (the_Plan.Switches);
+            append (Line, " " & to_Option (to_String (the_Plan.Wrapper)) & " -o wrapper.o");
 
-      return Result;
-   end Commands;
+         when compile_Imports =>
+            if        the_Plan.Libraries.is_Empty
+              or else the_Plan.Imports  .is_Empty
+            then
+               return "";
+            end if;
+
+            Line := to_unbounded_String ("env LC_ALL=C gcc -c -w imports.c -o imports.o");
+
+         when link_Wrapper =>
+            if the_Plan.Libraries.is_Empty
+            then
+               return "";
+            end if;
+
+            Line := to_unbounded_String (  "env LC_ALL=C " & Compiler & " -shared -Wl,--no-undefined -o wrapper.so wrapper.o"
+                                         & (if the_Plan.Imports.is_Empty then "" else " imports.o"));
+            add (the_Plan.Libraries);
+
+         when compile_Specs =>
+            if the_Plan.Specs.is_Empty
+            then
+               return "";
+            end if;
+
+            Line := to_unbounded_String ("env LC_ALL=C gprbuild -q -c -u -k -j0 -P " & to_Option (Project));
+            add (the_Plan.Specs);
+      end case;
+
+      return to_String (Line);
+   end Command;
 
 
 
    function Errors_in (Output : in String;   Folder : in String) return String
    is
-      package String_Sets is new ada.Containers.indefinite_hashed_Sets (String,
-                                                                         ada.Strings.Hash,
-                                                                         "=");
       Seen   : String_Sets.Set;
       Result : unbounded_String;
       First  : Positive := Output'First;
@@ -408,6 +576,7 @@ is
       begin
          if        Bare = ""
            or else Bare = "gprbuild: *** compilation phase failed"
+           or else Bare = "collect2: error: ld returned 1 exit status"
            or else (         Bare'Length > 15
                     and then Bare (Bare'First .. Bare'First + 14) = "compilation of "
                     and then Bare (Bare'Last  - 6 .. Bare'Last)   = " failed")
@@ -444,6 +613,76 @@ is
    begin
       return count (Errors, ": error: ") + count (Errors, ": fatal error: ");
    end error_Count;
+
+
+
+   function missing_Symbol (Line : in String) return String
+   is
+      Phrase : constant String  := "undefined reference to ";
+      First  :          Natural := Index (Line, Phrase);
+      Last   :          Natural := Line'Last;
+   begin
+      if First = 0
+      then
+         return "";
+      end if;
+
+      First := First + Phrase'Length;
+
+      if First <= Last and then Line (First) in '`' | '''     -- Within quotes, as `foo' or 'foo'.
+      then
+         First := First + 1;
+      end if;
+
+      if First <= Last and then Line (Last) = '''
+      then
+         Last := Last - 1;
+      end if;
+
+      return Line (First .. Last);
+   end missing_Symbol;
+
+
+
+   function missing_Count (Errors : in String) return Natural
+   is
+      Symbols : Filenames.Vector;
+      First   : Positive := Errors'First;
+      Last    : Natural;
+   begin
+      while First <= Errors'Last
+      loop
+         Last := Index (Errors, [1 => LF], From => First);
+
+         if Last = 0
+         then
+            Last := Errors'Last + 1;
+         end if;
+
+         declare
+            Symbol : constant String := missing_Symbol (Errors (First .. Last - 1));
+         begin
+            if Symbol /= ""
+            then
+               Filenames.add (Symbol, To => Symbols);
+            end if;
+         end;
+
+         First := Last + 1;
+      end loop;
+
+      return Natural (Symbols.Length);
+   end missing_Count;
+
+
+
+   function is_Error (Line : in String) return Boolean
+   is
+   begin
+      return        error_Count (Line) > 0
+             or else missing_Symbol (Line) /= ""
+             or else Index (Line, ": cannot find ") /= 0;     -- A library, as 'ld: cannot find -lfoo: No such file or directory'.
+   end is_Error;
 
 
 

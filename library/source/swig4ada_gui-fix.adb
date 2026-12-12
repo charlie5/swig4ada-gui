@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Compiler,
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
      swig4ada_GUI.text_File,
@@ -1378,6 +1379,132 @@ is
    subtype Place_Map  is     Place_Maps.Map;
 
 
+   function linked_Name (Symbol : in String) return String
+   --
+   -- That by which an '%ignore' leaves out the declaration of the Symbol, which the linker
+   -- names, or "" when none does. A name of C++ is demangled, so may have its parameters, the
+   -- tags of its ABI ('[abi:cxx11]') and, of an instance of a template, the type which it returns.
+   --
+   is
+      Name : unbounded_String := to_unbounded_String (Symbol);
+
+
+      function stripped (Prefix : in String) return Boolean
+      is
+      begin
+         if begins_with (to_String (Name), Prefix)
+         then
+            Delete (Name, 1, Prefix'Length);
+            return True;
+         end if;
+
+         return False;
+      end stripped;
+
+
+      function Depth_changes (Each : in Character) return Integer
+      is (case Each is
+             when '(' | '<' =>  1,
+             when ')' | '>' => -1,
+             when others    =>  0);
+
+   begin
+      -- Not the symbol of a declaration, but one which the compiler makes for a class, or one of
+      -- the wrapper, which only a fault of swig4ada leaves out.
+      --
+      if begins_with (Symbol, "Ada_") or else begins_with (Symbol, "ada_")
+      then
+         return "";
+      end if;
+
+      for Each of Filenames.Vector' (["vtable for ", "construction vtable for ", "VTT for ", "typeinfo for ",
+                                      "typeinfo name for ", "guard variable for ", "reference temporary "])
+      loop
+         if begins_with (Symbol, Each)
+         then
+            return "";
+         end if;
+      end loop;
+
+      for Each of Filenames.Vector' (["non-virtual thunk to ", "virtual thunk to ", "covariant return thunk to "])
+      loop
+         exit when stripped (Each);
+      end loop;
+
+      -- The qualifiers of a function of a class, and then its parameters.
+      --
+      loop
+         declare
+            Found : Boolean := False;
+         begin
+            for Each of Filenames.Vector' ([" const", " volatile", " &&", " &", " noexcept"])
+            loop
+               if ends_with (to_String (Name), Each)
+               then
+                  Delete (Name, Length (Name) - Each'Length + 1, Length (Name));
+                  Found := True;
+               end if;
+            end loop;
+
+            exit when not Found;
+         end;
+      end loop;
+
+      if Length (Name) > 0 and then Element (Name, Length (Name)) = ')'
+      then
+         declare
+            Depth : Integer := 0;
+         begin
+            for Each in reverse 1 .. Length (Name)
+            loop
+               Depth := Depth - (case Element (Name, Each) is when ')' => -1, when '(' => 1, when others => 0);
+
+               if Depth = 0
+               then
+                  Delete (Name, Each, Length (Name));
+                  exit;
+               end if;
+            end loop;
+         end;
+      end if;
+
+      loop
+         declare
+            Tag : constant Natural := Index (Name, "[abi:");
+         begin
+            exit when Tag = 0;
+            Delete (Name, Tag, Index (Name, "]", From => Tag));
+         end;
+      end loop;
+
+      -- The type which an instance of a template returns, ahead of its name. The name of an
+      -- operator may itself have a space, and a '<' which is not of a template.
+      --
+      if Index (Name, "operator") = 0
+      then
+         declare
+            Depth : Integer := 0;
+            Space : Natural := 0;
+         begin
+            for Each in 1 .. Length (Name)
+            loop
+               Depth := Depth + Depth_changes (Element (Name, Each));
+
+               if Depth = 0 and then Element (Name, Each) = ' '
+               then
+                  Space := Each;
+               end if;
+            end loop;
+
+            Delete (Name, 1, Space);
+         end;
+      end if;
+
+      return to_String (Name);
+   end linked_Name;
+
+
+
    function Fixes_for (Message : in String;   Within : in Context;
                                               Text   : in String) return Vector
    is
@@ -1828,10 +1955,34 @@ is
       end add_all_Instances;
 
 
+      procedure add_Missing (Symbol : in String)
+      is
+         -- What a library does not have must be left out, so it is ignored, even when it is a
+         -- function of a class: to turn its message off would leave the binding unable to link.
+         --
+         Name : constant String := linked_Name (Symbol);
+         Line : constant String := "%ignore " & Name & ';';
+      begin
+         if         Name /= ""
+           and then not is_There (Line, Text)
+         then
+            add (Label   => "Add " & Line,
+                 Ignores => Line & LF);
+         end if;
+      end add_Missing;
+
+
       Operator  : constant String  := Quoted (Message, "Can't wrap", After => " unless renamed");
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
+      Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have.
 
    begin
+      if Missing /= ""
+      then
+         add_Missing (Missing);
+         return Result;
+      end if;
+
       if         Index (Message, "not known") /= 0
         and then not of_Values
       then

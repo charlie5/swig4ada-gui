@@ -22,8 +22,7 @@ is
         ada.Strings.unbounded;
 
    use type
-        swig4ada_GUI.Filenames.Vector,
-        Command_Vector;
+        swig4ada_GUI.Filenames.Vector;
 
    LF : constant Character := ada.Characters.latin_1.LF;
 
@@ -101,19 +100,44 @@ is
          save (Folder & "/out/" & Each, "");
       end loop;
 
+      -- Imports, of the wrapper and of the libraries, each once, and none of a spec which is
+      -- not of the run.
+      --
+      save (Folder & "/out/shop_c-binding.ads",   "package shop_c.Binding is"                                      & LF
+                                                & "   pragma Import (C, count, ""Ada_count"");"                    & LF
+                                                & "   pragma import (CPP, counter, ""_ZN4shop7counterE"");"        & LF
+                                                & "   pragma Import (CPP, Entity => Item);"                         & LF     -- Of no symbol.
+                                                & "   pragma Import (C, bad, ""not a name"");"                     & LF
+                                                & "   --  pragma Import (C, said, ""Ada_said"") is in a comment."   & LF
+                                                & "end shop_c.Binding;"                                             & LF);
+      save (Folder & "/out/shop_c-till.ads",      "package shop_c.Till is"                                         & LF
+                                                & "   pragma cpp_Constructor (construct, ""ada_new_Till_Till"");"   & LF
+                                                & "   pragma Import (CPP, destruct_0, ""_ZN4shop4TillD1Ev"");"      & LF
+                                                & "   pragma Import (CPP, destruct,   ""_ZN4shop4TillD1Ev"");"      & LF
+                                                & "end shop_c.Till;"                                                & LF);
+      save (Folder & "/out/other.ads",            "   pragma Import (C, other, ""Ada_other"");"                    & LF);
+
       set_File_Last_Modify_Time_Stamp (Folder & "/out/shop_c-old.ads", GM_Time_Of (2001, 1, 1, 0, 0, 0));
 
-      the_Plan := to_Plan (Filename => Folder & "/shop.i",
-                           Options  => "-c++ -I../geo -DX=1 -outdir out",
-                           Messages => Messages,
-                           Since    => Since,
-                           Support  => Support);
+      the_Plan := to_Plan (Filename  => Folder & "/shop.i",
+                           Options   => "-c++ -I../geo -DX=1 -outdir out",
+                           Messages  => Messages,
+                           Since     => Since,
+                           Support   => Support,
+                           Libraries => "xml2 -L/opt/lib -lz libfoo.a /a/libbar.so -L../lib -L inc -l m -Wl,--as-needed");
 
       check  (to_String (the_Plan.Wrapper), Folder & "/shop_wrap.cxx");
       assert (the_Plan.is_CPP,   "the wrapper is of C++ ... failed !");
 
       assert (the_Plan.Switches = ["-I" & scratch_Folder & "/geo", "-DX=1", "-I" & Folder],
               "the switches of the wrapper ... failed !");
+
+      assert (the_Plan.Libraries = ["-lxml2", "-L/opt/lib", "-lz", Folder & "/libfoo.a", "/a/libbar.so",     -- A bare name is of a library.
+                                    "-L" & scratch_Folder & "/lib", "-L", Folder & "/inc", "-l", "m", "-Wl,--as-needed"],
+              "the libraries ... failed !");
+
+      assert (the_Plan.Imports = ["Ada_count", "_ZN4shop7counterE", "ada_new_Till_Till", "_ZN4shop4TillD1Ev"],
+              "the imports ... failed !");
 
       assert (the_Plan.Specs = ["shop_c-binding.ads", "shop_c-till-guards.ads", "shop_c-till.ads", "shop_c.ads"],
               "the specs ... failed !");
@@ -152,17 +176,45 @@ is
       the_Plan.Wrapper  := to_unbounded_String ("/a/my lib/foo_wrap.c");
       the_Plan.Switches := ["-I/a/inc", "-DX=1", "-I/a/my lib"];
 
-      assert (Commands (the_Plan, Project => "/t/check.gpr")
-              = ["env LC_ALL=C gcc -c -w -fdiagnostics-plain-output -I/a/inc -DX=1 ""-I/a/my lib"" ""/a/my lib/foo_wrap.c"" -o /t/wrapper.o"],
-              "the commands of a binding with no specs ... failed !");
+      check (Command (the_Plan, compile_Wrapper, Project => "/t/check.gpr"),
+             "env LC_ALL=C gcc -c -w -fPIC -fdiagnostics-plain-output -I/a/inc -DX=1 ""-I/a/my lib"" ""/a/my lib/foo_wrap.c"" -o wrapper.o");
+      check (Command (the_Plan, link_Wrapper,    Project => "/t/check.gpr"), "");     -- No libraries are given.
+      check (Command (the_Plan, compile_Specs,   Project => "/t/check.gpr"), "");     -- Nor specs.
 
-      the_Plan.is_CPP := True;
-      the_Plan.Specs  := ["foo_c.ads", "foo_c-binding.ads"];
+      the_Plan.is_CPP    := True;
+      the_Plan.Specs     := ["foo_c.ads", "foo_c-binding.ads"];
+      the_Plan.Libraries := ["-L/a/my lib", "-lfoo"];
 
-      assert (Commands (the_Plan, Project => "/t/check.gpr")
-              = ["env LC_ALL=C g++ -fno-access-control -c -w -fdiagnostics-plain-output -I/a/inc -DX=1 ""-I/a/my lib"" ""/a/my lib/foo_wrap.c"" -o /t/wrapper.o",
-                 "env LC_ALL=C gprbuild -q -c -u -k -j0 -P /t/check.gpr foo_c.ads foo_c-binding.ads"],
-              "the commands of a binding of C++ ... failed !");
+      check (Command (the_Plan, compile_Wrapper, Project => "/t/check.gpr"),
+             "env LC_ALL=C g++ -fno-access-control -c -w -fPIC -fdiagnostics-plain-output -I/a/inc -DX=1 ""-I/a/my lib"" ""/a/my lib/foo_wrap.c"" -o wrapper.o");
+      check (Command (the_Plan, link_Wrapper,    Project => "/t/check.gpr"),
+             "env LC_ALL=C g++ -shared -Wl,--no-undefined -o wrapper.so wrapper.o ""-L/a/my lib"" -lfoo");
+      check (Command (the_Plan, compile_Specs,   Project => "/t/check.gpr"),
+             "env LC_ALL=C gprbuild -q -c -u -k -j0 -P /t/check.gpr foo_c.ads foo_c-binding.ads");
+      check (Command (the_Plan, compile_Imports, Project => "/t/check.gpr"), "");     -- The specs import nothing.
+
+      the_Plan.Imports := ["Ada_f", "_ZN3foo1xE"];
+
+      check (Command (the_Plan, compile_Imports, Project => "/t/check.gpr"),
+             "env LC_ALL=C gcc -c -w imports.c -o imports.o");
+      check (Command (the_Plan, link_Wrapper,    Project => "/t/check.gpr"),
+             "env LC_ALL=C g++ -shared -Wl,--no-undefined -o wrapper.so wrapper.o imports.o ""-L/a/my lib"" -lfoo");
+
+      check (imports_Text (the_Plan),
+               "/* Refers to each symbol which the specs of the binding import, so that the linker tells of any which is not there. */" & LF
+             &                                                                                                                         LF
+             & "extern char Ada_f;"                                                                                                    & LF
+             & "extern char _ZN3foo1xE;"                                                                                               & LF
+             &                                                                                                                         LF
+             & "void *swig4ada_gui_imports[] ="                                                                                       & LF
+             & "{"                                                                                                                     & LF
+             & "   &Ada_f,"                                                                                                            & LF
+             & "   &_ZN3foo1xE,"                                                                                                       & LF
+             & "};"                                                                                                                    & LF);
+
+      the_Plan.Libraries.clear;     -- So it is not linked.
+
+      check (Command (the_Plan, compile_Imports, Project => "/t/check.gpr"), "");
    end Commands_Test;
 
 
@@ -189,6 +241,40 @@ is
       assert (error_Count (Errors) = 4,   "the errors are counted as" & error_Count (Errors)'Image & " ... failed !");
       assert (error_Count ("")     = 0,   "no errors should be counted ... failed !");
    end Errors_Test;
+
+
+
+   procedure Missing_Test
+   --
+   -- Of the symbols which the linker tells are not in the libraries.
+   --
+   is
+      Output : constant String :=   "/usr/bin/ld: wrapper.o: in function `Ada_f':"                            & LF
+                                  & "/a/lib/foo_wrap.c:(.text+0xc3): undefined reference to `f'"             & LF
+                                  & "/usr/bin/ld: wrapper.o: in function `Ada_g':"                            & LF
+                                  & "/a/lib/foo_wrap.c:(.text+0xee): undefined reference to `ns::g(int) const'" & LF
+                                  & "/a/lib/foo_wrap.c:(.text+0xf4): undefined reference to `f'"             & LF     -- Again, from elsewhere.
+                                  & "collect2: error: ld returned 1 exit status"                              & LF;
+      Errors : constant String := Errors_in (Output, Folder => "/a/lib");
+   begin
+      check (Errors,   "/usr/bin/ld: wrapper.o: in function `Ada_f':"                       & LF
+                     & "foo_wrap.c:(.text+0xc3): undefined reference to `f'"                & LF
+                     & "/usr/bin/ld: wrapper.o: in function `Ada_g':"                       & LF
+                     & "foo_wrap.c:(.text+0xee): undefined reference to `ns::g(int) const'" & LF
+                     & "foo_wrap.c:(.text+0xf4): undefined reference to `f'"                & LF);
+
+      check (missing_Symbol ("foo_wrap.c:(.text+0xc3): undefined reference to `f'"),             "f");
+      check (missing_Symbol ("foo_wrap.c:(.text+0xc3): undefined reference to 'ns::g() const'"), "ns::g() const");     -- As newer linkers quote.
+      check (missing_Symbol ("/usr/bin/ld: wrapper.o: in function `Ada_f':"),                    "");
+
+      assert (missing_Count (Errors) = 2,   "the missing symbols are counted as" & missing_Count (Errors)'Image & " ... failed !");
+      assert (error_Count   (Errors) = 0,   "a missing symbol is not an error of a compiler ... failed !");
+
+      assert (    is_Error ("foo_wrap.c:(.text+0xc3): undefined reference to `f'"),   "a missing symbol is an error ... failed !");
+      assert (    is_Error ("foo.ads:2:22: error: found a string type"),              "an error of a compiler is one ... failed !");
+      assert (not is_Error ("/usr/bin/ld: wrapper.o: in function `Ada_f':"),          "the function which uses it is not ... failed !");
+      assert (    is_Error ("/usr/bin/ld: cannot find -lfoo: No such file or directory"), "a library which is not found is an error ... failed !");
+   end Missing_Test;
 
 
 
@@ -229,17 +315,22 @@ is
       Since   : constant Time   := Clock;
 
 
-      procedure compile (Errors : out unbounded_String;   Failed : out Boolean)
+      procedure compile (Errors : out unbounded_String;   Failed : out Boolean;   Libraries : in String := "-lm")
+      --
+      -- As the window does, it leaves out the link when the wrapper does not compile.
+      --
       is
-         the_Plan      : constant Plan := to_Plan (Filename => Folder & "/foo.i",
-                                                   Options  => "-I" & Folder & "/include",
-                                                   Messages => "Creating package 'foo_c'"         & LF
-                                                             & "Creating package 'foo_c.Binding'" & LF
-                                                             & "Creating package 'foo_c.User'"    & LF,
-                                                   Since    => Since,
-                                                   Support  => Support);
-         the_Generator : swig4ada_GUI.Generator.Item;
-         Output        : unbounded_String;
+         the_Plan      : constant Plan := to_Plan (Filename  => Folder & "/foo.i",
+                                                   Options   => "-I" & Folder & "/include",
+                                                   Messages  => "Creating package 'foo_c'"         & LF
+                                                              & "Creating package 'foo_c.Binding'" & LF
+                                                              & "Creating package 'foo_c.User'"    & LF,
+                                                   Since     => Since,
+                                                   Support   => Support,
+                                                   Libraries => Libraries);
+         the_Generator  : swig4ada_GUI.Generator.Item;
+         Output         : unbounded_String;
+         wrapper_Failed : Boolean := False;
       begin
          Failed := False;
 
@@ -249,12 +340,23 @@ is
          end if;
 
          save (Check & "/check.gpr", project_Text (the_Plan));
+         save (Check & "/imports.c", imports_Text (the_Plan));
 
-         for Each of Commands (the_Plan, Project => Check & "/check.gpr")
+         for Each in Step
          loop
-            the_Generator.run (Each, in_Folder => Check);
-            finish (the_Generator, Output);
-            Failed := Failed or the_Generator.exit_Status /= 0;
+            declare
+               the_Command : constant String := Command (the_Plan, Each, Project => Check & "/check.gpr");
+            begin
+               if         the_Command /= ""
+                 and then not (Each = link_Wrapper and wrapper_Failed)
+               then
+                  the_Generator.run (the_Command, in_Folder => Check);
+                  finish (the_Generator, Output);
+
+                  Failed         := Failed or the_Generator.exit_Status /= 0;
+                  wrapper_Failed := Each = compile_Wrapper and the_Generator.exit_Status /= 0;
+               end if;
+            end;
          end loop;
 
          Errors := to_unbounded_String (Errors_in (to_String (Output), Folder));
@@ -265,7 +367,7 @@ is
       Failed : Boolean;
    begin
       save (Folder  & "/foo.i",            "%module foo_c");
-      save (Folder  & "/include/foo.h",    "int total (int a, int b);" & LF);
+      save (Folder  & "/include/foo.h",    "int total (int a, int b);" & LF & "int twice (int a);" & LF);
       save (Folder  & "/foo_wrap.c",       "#include ""foo.h""" & LF & "int broken = ;" & LF);
       save (Support & "/swig.ads",         "package swig is"                  & LF & "end swig;"            & LF);
       save (Folder  & "/foo_c.ads",        "with swig;"                       & LF & "package foo_c is"     & LF & "end foo_c;" & LF);
@@ -279,13 +381,44 @@ is
       assert (count (Errors, "foo_c-binding.ads:2:") = 2,
               "the two lines of the error of the spec should be told once in '" & to_String (Errors) & "' ... failed !");
       assert (error_Count (to_String (Errors)) = 3,   "there should be three errors in '" & to_String (Errors) & "' ... failed !");
+      assert (Index (Errors, "wrapper.o") = 0,        "the wrapper which did not compile should not be linked ... failed !");
 
-      save (Folder & "/foo_wrap.c",         "#include ""foo.h""" & LF & "int fine = 1;" & LF);
-      save (Folder & "/foo_c-binding.ads",  "package foo_c.Binding is" & LF & "   X : Integer := 1;" & LF & "end foo_c.Binding;" & LF);
+      -- The library which is given, that of mathematics, has neither function which the
+      -- wrapper calls, nor the variable which a spec imports.
+      --
+      save (Folder & "/foo_wrap.c",         "#include ""foo.h""" & LF
+                                          & "int Ada_total (int a, int b) { return total (a, b); }" & LF
+                                          & "int Ada_twice (int a)        { return twice (a); }"    & LF);
+      save (Folder & "/foo_c-binding.ads",  "package foo_c.Binding is"                                         & LF
+                                          & "   function total (a, b : Integer) return Integer;"               & LF
+                                          & "   pragma Import (C, total, ""Ada_total"");"                      & LF     -- Of the wrapper.
+                                          & "   lost_count : Integer;"                                         & LF
+                                          & "   pragma Import (C, lost_count, ""lost_count"");"                & LF     -- Of the library.
+                                          & "end foo_c.Binding;"                                               & LF);
 
       compile (Errors, Failed);
 
+      assert (Failed,                                    "the binding should not link ... failed !");
+      assert (missing_Count (to_String (Errors)) = 3,    "three symbols should be missing in '" & to_String (Errors) & "' ... failed !");
+      assert (count (Errors, "reference to `lost_count'") = 1,  "the variable should be missing in '" & to_String (Errors) & "' ... failed !");
+      assert (count (Errors, "reference to `Ada_total'") = 0,   "the function of the wrapper should be found ... failed !");
+      assert (error_Count   (to_String (Errors)) = 0,    "there should be no other errors in '" & to_String (Errors) & "' ... failed !");
+
+      compile (Errors, Failed, Libraries => "");     -- So it is not linked.
+
       assert (not Failed,    "the binding should compile, with '" & to_String (Errors) & "' ... failed !");
+      assert (Errors = "",   "there should be no errors, not '" & to_String (Errors) & "' ... failed !");
+
+      save (Folder & "/include/foo.h",  "double cos (double x);" & LF);
+      save (Folder & "/foo_wrap.c",     "#include ""foo.h""" & LF & "double Ada_cos (double x) { return cos (x); }" & LF);
+      save (Folder & "/foo_c-binding.ads",  "package foo_c.Binding is"                                         & LF
+                                          & "   function cos (x : Long_Float) return Long_Float;"              & LF
+                                          & "   pragma Import (C, cos, ""Ada_cos"");"                          & LF
+                                          & "end foo_c.Binding;"                                               & LF);
+
+      compile (Errors, Failed, Libraries => "m");     -- A bare name.
+
+      assert (not Failed,    "the binding should link, with '" & to_String (Errors) & "' ... failed !");
       assert (Errors = "",   "there should be no errors, not '" & to_String (Errors) & "' ... failed !");
    end compile_Test;
 
@@ -332,6 +465,7 @@ is
       Framework.add_test_Routine (T, project_Test 'Access, "project Test");
       Framework.add_test_Routine (T, Commands_Test'Access, "Commands Test");
       Framework.add_test_Routine (T, Errors_Test  'Access, "Errors Test");
+      Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
       Framework.add_test_Routine (T, compile_Test 'Access, "compile Test");
    end initialize;
 

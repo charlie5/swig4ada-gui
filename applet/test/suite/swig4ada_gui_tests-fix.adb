@@ -629,6 +629,68 @@ is
 
 
 
+   procedure Links_Test
+   --
+   -- A function which the linker tells that the libraries do not have is ignored, by the name
+   -- which a declaration of it has.
+   --
+   is
+      function Missing (Symbol : in String) return String
+      is ("foo_wrap.cxx:(.text+0x800): undefined reference to `" & Symbol & "'");
+
+      function Labels_of (Symbol : in String;   Text : in String := Plain) return String
+      is (Labels (Fixes (Missing (Symbol), Options => "-c++", Text => Text)));
+
+   begin
+      make ("foo.h", "int f (int i);" & LF);
+
+      check (Labels (Fixes ("foo_wrap.c:(.text+0xc3): undefined reference to `f'")),   "Add %ignore f;|");
+      check (Labels (Fixes ("foo_wrap.c:(.text+0xc3): undefined reference to 'f'")),   "Add %ignore f;|");
+
+      check (Labels (Fixes ("imports.o:(.data.rel+0x8): undefined reference to `lost_count'")),   "Add %ignore lost_count;|");     -- A variable, which a spec imports.
+
+      -- A function of the wrapper, which only a fault of swig4ada leaves out.
+      --
+      check (Labels_of ("Ada_Shop_less"),                                                       "");
+      check (Labels_of ("ada_new_Shop_Shop"),                                                   "");
+
+      -- A function of a class is ignored, not turned off as when it is not bound: else the
+      -- binding still does not link.
+      --
+      check (Labels_of ("shop::Shop::items_under(int) const"),                                  "Add %ignore shop::Shop::items_under;|");
+      check (Labels_of ("shop::Shop::add(std::vector<int, std::allocator<int> > const&)"),      "Add %ignore shop::Shop::add;|");
+      check (Labels_of ("shop::Shop::stock[abi:cxx11]() const"),                                "Add %ignore shop::Shop::stock;|");
+      check (Labels_of ("shop::Shop::Shop()"),                                                  "Add %ignore shop::Shop::Shop;|");
+      check (Labels_of ("shop::Shop::~Shop()"),                                                 "Add %ignore shop::Shop::~Shop;|");
+      check (Labels_of ("shop::Shop::take() &&"),                                               "Add %ignore shop::Shop::take;|");
+      check (Labels_of ("shop::count"),                                                         "Add %ignore shop::count;|");     -- A variable.
+      check (Labels_of ("non-virtual thunk to shop::Till::open()"),                             "Add %ignore shop::Till::open;|");
+
+      -- An operator keeps its name whole.
+      --
+      check (Labels_of ("shop::Money::operator<(shop::Money const&) const"),                    "Add %ignore shop::Money::operator<;|");
+      check (Labels_of ("shop::Money::operator()(int)"),                                        "Add %ignore shop::Money::operator();|");
+      check (Labels_of ("shop::Money::operator double() const"),                                "Add %ignore shop::Money::operator double;|");
+
+      -- An instance of a template has the type which it returns ahead of its name.
+      --
+      check (Labels_of ("int shop::largest<int>(int, int)"),                                    "Add %ignore shop::largest<int>;|");
+      check (Labels_of ("std::vector<int, std::allocator<int> > shop::all<int>()"),             "Add %ignore shop::all<int>;|");
+      check (Labels_of ("shop::List<unsigned int>::sort()"),                                    "Add %ignore shop::List<unsigned int>::sort;|");
+
+      -- Symbols which the compiler makes for a class, of which no declaration tells.
+      --
+      check (Labels_of ("vtable for shop::Till"),                                               "");
+      check (Labels_of ("typeinfo for shop::Till"),                                             "");
+      check (Labels_of ("VTT for shop::Till"),                                                  "");
+      check (Labels_of ("guard variable for shop::count"),                                      "");
+
+      check (Labels_of ("shop::count", Text => Head & "%ignore shop::count;" & LF & "%include ""foo.h"""),   "");     -- It is there.
+      check (Labels (Fixes ("/usr/bin/ld: wrapper.o: in function `Ada_f':")),                               "");
+   end Links_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -742,6 +804,7 @@ is
       Framework.add_test_Routine (T, Strings_Test         'Access, "Strings Test");
       Framework.add_test_Routine (T, Modules_Test         'Access, "Modules Test");
       Framework.add_test_Routine (T, Ignores_Test         'Access, "Ignores Test");
+      Framework.add_test_Routine (T, Links_Test           'Access, "Links Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

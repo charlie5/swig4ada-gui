@@ -12,7 +12,8 @@ with
 package swig4ada_GUI.Fix
 --
 -- Finds what may be added to an interface file to deal with a message of swig4ada, when the
--- message is that something could not be bound.
+-- message is that something could not be bound, or with one of the linker which checks the
+-- binding, when the message is that a library does not have what the binding calls.
 --
 -- A type which is not known is often declared in a header after it is used, or in one which
 -- the interface does not include. To declare it ahead of the headers lets what uses it be bound.

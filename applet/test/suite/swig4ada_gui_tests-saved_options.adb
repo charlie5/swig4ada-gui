@@ -111,6 +111,26 @@ is
 
 
 
+   procedure Libraries_Test
+   is
+   begin
+      assert (Libraries (of_File => "/a/foo.i") = "",   "no libraries should be known at first ... failed !");
+
+      Options_are   ("-DX",            for_File => "/a/foo.i");
+      Libraries_are ("-lfoo -L/a/lib", for_File => "/a/foo.i");
+      Libraries_are ("-lbar",          for_File => "/a/bar.i");
+
+      check  ("/a/foo.i", "-DX");     -- Kept apart from the options.
+      assert (Libraries (of_File => "/a/foo.i") = "-lfoo -L/a/lib",   "the libraries of foo.i ... failed !");
+      assert (Libraries (of_File => "/a/bar.i") = "-lbar",            "the libraries of bar.i ... failed !");
+
+      Libraries_are ("", for_File => "/a/foo.i");
+      assert (Libraries (of_File => "/a/foo.i") = "",   "the libraries of foo.i should be forgotten ... failed !");
+      check  ("/a/foo.i", "-DX");
+   end Libraries_Test;
+
+
+
    overriding
    procedure set_Up (T : in out Test)
    is
@@ -143,6 +163,7 @@ is
       Framework.add_test_Routine (T, Separators_Test  'Access, "Separators Test");
       Framework.add_test_Routine (T, damaged_File_Test'Access, "damaged File Test");
       Framework.add_test_Routine (T, support_Test     'Access, "support Test");
+      Framework.add_test_Routine (T, Libraries_Test   'Access, "Libraries Test");
    end initialize;
 
 
