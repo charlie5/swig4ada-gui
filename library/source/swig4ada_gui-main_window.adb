@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Bound,
      swig4ada_GUI.Compiler,
      swig4ada_GUI.Declaration,
      swig4ada_GUI.Directive,
@@ -69,6 +70,7 @@ with
      ada.Containers.Vectors,
      ada.Directories,
      ada.Exceptions,
+     ada.IO_Exceptions,
      ada.Unchecked_Deallocation;
 
 
@@ -145,7 +147,8 @@ is
    messages_End    : gtk.Text_Mark.Gtk_Text_Mark;
    place_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the place in a source file which a message is about.
    progress_Tag    : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the lines which only tell how far swig4ada has got.
-   fresh_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the warnings which the run before did not give.
+   fresh_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the warnings which the run before did not give,
+   lost_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- and the lines which list the subprograms that it bound but the latest run does not.
 
    status_Label    : Gtk_Label;
    cursor_Label    : Gtk_Label;
@@ -171,6 +174,11 @@ is
                                                                      "=" => Message."=");
    run_Tallies     : Tally_Maps.Map;      -- Of the latest run on each interface file which succeeded, to compare the next with,
    run_Note        : unbounded_String;    -- and what the latest run gave, as against it, empty when the run failed.
+
+   package Bound_Maps is new ada.Containers.indefinite_ordered_Maps (String, Bound.Set,
+                                                                     "=" => Bound."=");
+   run_Bound       : Bound_Maps.Map;      -- The subprograms of the specs of the latest such run on each interface file,
+   bound_Note      : unbounded_String;    -- and how the latest run changed them, empty when it failed or its specs are not found.
 
    compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated,
    the_Plan        : Compiler.Plan;       -- by this plan.
@@ -562,7 +570,8 @@ is
    --
    -- Selects the next warning of the messages after that which is selected, or the one before
    -- it, going round at their ends. A warning here is any line but those of progress, so the
-   -- errors are among them.
+   -- errors are among them, and those which list the subprograms which are lost, as nothing
+   -- is offered for them.
    --
    is
       use gtk.Text_Iter;
@@ -582,7 +591,9 @@ is
          Start : Gtk_Text_Iter;
       begin
          the_Messages.Get_Iter_At_Line (Start, Line);
-         return not Is_End (Start) and then not Has_Tag (Start, progress_Tag);
+         return         not Is_End  (Start)
+                and then not Has_Tag (Start, progress_Tag)
+                and then not Has_Tag (Start, lost_Tag);
       end is_Warning;
 
    begin
@@ -3860,6 +3871,14 @@ is
 
 
 
+   function bound_Status return String
+   --
+   -- What the latest run bound, as against the run before, for the status, or "" when it is not known.
+   --
+   is (if bound_Note = "" then "" else " Its specs have " & to_String (bound_Note) & ".");
+
+
+
    procedure finish_Compiling
    --
    -- Shows the errors, each once.
@@ -3878,7 +3897,7 @@ is
       Errors_are : constant String    := Count'Image & " error" & (if Count = 1 then "" else "s") & ", in the files which swig4ada wrote";
       Missing_is : constant String    := Missing'Image & (if Missing = 1 then " function or variable which it binds is" else " functions or variables which it binds are")
                                          & " not in the libraries given";
-      Generated  : constant String    := (if run_Note = "" then "" else " swig4ada gave " & to_String (run_Note) & ".");
+      Generated  : constant String    := (if run_Note = "" then "" else " swig4ada gave " & to_String (run_Note) & "." & bound_Status);
    begin
       add_Message (Errors);
       rid_check_Folder;
@@ -4087,6 +4106,69 @@ is
 
 
 
+   procedure compare_Binding
+   --
+   -- The subprograms of the specs which the run that has just ended and succeeded wrote, with
+   -- those of the latest run before it on the interface file which succeeded too: lists those
+   -- which are lost, after the messages of the run, and keeps what to tell of them. Fewer
+   -- warnings need not mean more is bound, as an '%ignore' silences a warning by leaving its
+   -- function out.
+   --
+   is
+      Filename : constant String           := to_String (run_Filename);
+      Specs    : constant Filenames.Vector := Compiler.written_Specs (Filename,
+                                                                      Options  => to_String (run_Options),
+                                                                      Messages => whole_Text (the_Messages),
+                                                                      Since    => run_Start);
+   begin
+      bound_Note := null_unbounded_String;
+
+      if Specs.is_Empty     -- As where the options do not tell where they are written.
+      then
+         return;
+      end if;
+
+      declare
+         Now        : constant Bound.Set    := Bound.Subprograms_of (Specs);
+         the_Change : constant Bound.Change := Bound.compared (Now,
+                                                               Before => (if run_Bound.contains (Filename) then run_Bound (Filename)
+                                                                                                           else Bound.no_Set));
+         Lost       : constant String       := Bound.lost_Messages (the_Change);
+         the_End    :          gtk.Text_Iter.Gtk_Text_Iter;
+      begin
+         if Lost /= ""
+         then
+            the_Messages.Get_End_Iter (the_End);
+
+            if not gtk.Text_Iter.Starts_Line (the_End)     -- The last of a run may have no line end.
+            then
+               add_Message ([1 => ada.Characters.latin_1.LF]);
+            end if;
+
+            declare
+               First : constant glib.Gint := the_Messages.Get_Char_Count;
+               Start :          gtk.Text_Iter.Gtk_Text_Iter;
+            begin
+               add_Message (Lost);
+
+               the_Messages.Get_Iter_At_Offset (Start, First);
+               the_Messages.Get_End_Iter       (the_End);
+               the_Messages.Apply_Tag          (lost_Tag, Start, the_End);
+            end;
+         end if;
+
+         run_Bound.include (Filename, Now);
+         bound_Note := to_unbounded_String (Bound.Note (the_Change));
+      end;
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error =>     -- A spec has gone since.
+         bound_Note := null_unbounded_String;
+   end compare_Binding;
+
+
+
    function on_Tick return Boolean
    --
    -- Shows what swig4ada has put out since the last tick, a whole line at a time so as
@@ -4125,7 +4207,8 @@ is
 
       if the_Generator.exit_Status = 0
       then
-         compare_Run;     -- Ahead of the check, whose messages are not of the run.
+         compare_Run;         -- Ahead of the check, whose messages are not of the run,
+         compare_Binding;     -- and of the subprograms which are lost.
       end if;
 
       if the_Generator.exit_Status = 0     -- As swig4ada says nothing of a directive whose name matches nothing.
@@ -4144,7 +4227,7 @@ is
       compile_After := False;
 
       if the_Generator.exit_Status = 0
-      then   show_Status (  "The binding has been generated, with " & to_String (run_Note) & "."
+      then   show_Status (  "The binding has been generated, with " & to_String (run_Note) & "." & bound_Status
                           & (if    Missing = 1 then " 1 name of its directives is declared in no header."
                              elsif Missing > 1 then Missing'Image & " names of its directives are declared in no header."
                              else                   "")
@@ -4186,6 +4269,7 @@ is
       run_Start     := ada.Calendar.Clock;
       run_Output    := null_unbounded_String;
       run_Note      := null_unbounded_String;
+      bound_Note    := null_unbounded_String;
       has_Context   := False;
 
       the_Messages.Set_Text ("");
@@ -6089,6 +6173,7 @@ is
 
       progress_Tag := the_Messages.Create_Tag;
 
+      lost_Tag  := the_Messages.Create_Tag;
       fresh_Tag := the_Messages.Create_Tag;
       pango.Enums.Set_Property (fresh_Tag,
                                 gtk.Text_Tag.Weight_Property,

@@ -67,6 +67,13 @@ is
    -- Where swig4ada writes the specs, as the Options give it ('-outdir'), else the folder of
    -- the interface file.
 
+   function written_Specs (Filename : in String;   Options  : in String;
+                                                   Messages : in String;
+                                                   Since    : in ada.Calendar.Time) return Filenames.Vector;
+   --
+   -- The full names of the specs which swig4ada wrote of the interface file, given the
+   -- Options, when run at the time Since, and whose Messages these are: those of a plan.
+
 
    function project_Text (the_Plan : in Plan) return String;
    --

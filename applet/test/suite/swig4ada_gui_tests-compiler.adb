@@ -144,6 +144,10 @@ is
 
       assert (the_Plan.Folders = [Folder & "/out", scratch_Folder & "/geo/geo_out", Folder, Support],
               "the folders of the specs ... failed !");
+
+      assert (written_Specs (Folder & "/shop.i", "-c++ -outdir out", Messages, Since)
+              = [Folder & "/out/shop_c-binding.ads", Folder & "/out/shop_c-till-guards.ads", Folder & "/out/shop_c-till.ads", Folder & "/out/shop_c.ads"],
+              "the specs written ... failed !");
    end Plan_Test;
 
 
