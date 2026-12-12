@@ -227,6 +227,21 @@ is
 
 
 
+   procedure library_Folder_Test
+   is
+   begin
+      Script_is ("if [ ""$1"" = -swiglib ]; then echo /a/lib; fi");
+      assert (library_Folder = "/a/lib",   "the library is '" & library_Folder & "' ... failed !");
+
+      Script_is ("echo /a/lib; exit 1");
+      assert (library_Folder = "",         "a run which fails tells of no library ... failed !");
+
+      ada.environment_Variables.set ("PATH", scratch_Folder & "/none");
+      assert (library_Folder = "",         "where there is no swig4ada, there is no library ... failed !");
+   end library_Folder_Test;
+
+
+
    prior_Path : unbounded_String;
 
 
@@ -266,6 +281,7 @@ is
       Framework.add_test_Routine (T, failed_run_Test       'Access, "failed run Test");
       Framework.add_test_Routine (T, stop_Test             'Access, "stop Test");
       Framework.add_test_Routine (T, not_found_Test        'Access, "not found Test");
+      Framework.add_test_Routine (T, library_Folder_Test   'Access, "library Folder Test");
    end initialize;
 
 

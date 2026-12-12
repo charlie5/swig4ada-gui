@@ -17,7 +17,8 @@ is
 
    function Place_of (Text : in String) return Place;
    --
-   -- The Text is one line of the messages.
+   -- The Text is one line of the messages. A column may follow the line, as gcc and GNAT give
+   -- it ('foo.ads:12:5: error: ...'), and is passed over.
 
    function is_Progress (Text : in String) return Boolean;
    --

@@ -41,4 +41,15 @@ is
    -- the Line is not of the Directive. The name may be within "", within <> or bare.
 
 
+   function included_File (Name : in String;   Folder  : in String;
+                                                Options : in String;
+                                                Library : in String) return String;
+   --
+   -- The absolute name of the file which an interface file in the Folder, generated with the
+   -- Options, includes by the Name. It is looked for as swig4ada looks: beside the interface
+   -- file, else in each folder which a '-I' option names, else in swig4ada's Library, in its
+   -- folder for Ada first. Else it is looked for in the folders of the system, which swig4ada
+   -- looks in only when an option names them. "" when it is in none of those.
+
+
 end swig4ada_GUI.Module;

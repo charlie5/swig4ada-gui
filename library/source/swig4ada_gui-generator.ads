@@ -60,6 +60,12 @@ is
    -- Kills the run, if there is one.
 
 
+   function library_Folder return String;
+   --
+   -- Where swig4ada has its library, as it tells it ('swig4ada -swiglib', which heeds SWIG_LIB),
+   -- or "" when it can not be run. This run is waited for, as it takes but a moment.
+
+
    function to_Arguments (Options : in String) return GNAT.OS_Lib.Argument_List;
    --
    -- Divides the Options at their spaces, as a shell does: a space which is within quotes,

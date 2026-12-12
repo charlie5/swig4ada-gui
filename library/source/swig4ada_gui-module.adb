@@ -121,6 +121,44 @@ is
 
 
 
+   function included_File (Name : in String;   Folder  : in String;
+                                                Options : in String;
+                                                Library : in String) return String
+   is
+      the_Module : Item;     -- For the folders which its options name.
+      Folders    : Filenames.Vector;
+   begin
+      if Name = ""
+      then
+         return "";
+      end if;
+
+      read_Options (Options, Folder, the_Module);
+
+      Folders.append (Folder);
+      Folders.append (the_Module.Folders);
+
+      if Library /= ""
+      then
+         Folders.append (Library & "/ada");
+         Folders.append (Library);
+      end if;
+
+      Folders.append (system_Folders);
+
+      for Each of Folders
+      loop
+         if is_Readable (absolute (Name, Each))
+         then
+            return absolute (Name, Each);
+         end if;
+      end loop;
+
+      return "";
+   end included_File;
+
+
+
    function to_Module (Filename : in String;   Options : in String) return Item
    is
       Result   : Item;

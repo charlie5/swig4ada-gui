@@ -5,7 +5,7 @@ with
 
 package body swig4ada_GUI.Message
 is
-   place_Pattern : constant GNAT.Regpat.Pattern_Matcher := GNAT.Regpat.compile ("^((.+?):([0-9]{1,9}|EOF)): ");
+   place_Pattern : constant GNAT.Regpat.Pattern_Matcher := GNAT.Regpat.compile ("^((.+?):([0-9]{1,9}|EOF)(:[0-9]{1,9})?): ");     -- The column is that of a compiler.
 
 
    function Place_of (Text : in String) return Place

@@ -108,6 +108,15 @@ is
    found_First     : Natural := 0;        -- Where the search goes on from: the match last selected, or what the user selected,
    found_Last      : Natural := 0;        -- by the offsets of its start and of its end.
 
+   source_Panes    : gtk.Paned.Gtk_Paned;           -- The editor, and beside it,
+   source_Box      : Gtk_Box;                       -- while a source file is shown,
+   source_Label    : Gtk_Label;                     -- its name,
+   source_View     : Gtk_Text_View;                 -- and its text.
+   the_Source      : Gtk_Text_Buffer;               -- A header, or another file which a message is about, as read. It shares the tags of the text.
+   line_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the line of the source which is gone to.
+   swig_Library    : unbounded_String;    -- Where swig4ada has its library, empty when it can not tell,
+   library_Asked   : Boolean := False;    -- once it has been asked.
+
    the_Messages    : Gtk_Text_Buffer;     -- What swig4ada put out in its latest run.
    messages_View   : Gtk_Text_View;
    messages_End    : gtk.Text_Mark.Gtk_Text_Mark;
@@ -144,6 +153,7 @@ is
    the_Context     : Fix.Context;         -- For dealing with the messages of that run,
    has_Context     : Boolean := False;    -- once a menu has been asked for on one of them.
    menu_Offset     : Integer := -1;       -- Where in the messages the menu is asked for, or -1 when that is at their cursor.
+   press_Offset    : Integer := -1;       -- Where in them the left button was last pressed, or -1 when that was beside their text.
    text_Offset     : Integer := -1;       -- Where in the text the menu is asked for, or -1 when that is at its cursor.
 
 
@@ -162,6 +172,14 @@ is
       end record;
 
    type directive_Item is access all directive_Item_Record'Class;
+
+
+   type source_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         Filename : unbounded_String;     -- The absolute name of the file to show.
+      end record;
+
+   type source_Item is access all source_Item_Record'Class;
 
 
 
@@ -802,6 +820,325 @@ is
 
 
 
+   -------------
+   --- Colouring
+   --
+
+   procedure set_Colours
+   --
+   -- Those of the syntax. They are quiet, and lighter where the theme's text is light, as it is
+   -- on a dark background. The code of a block is shaded faintly by the colour of the text.
+   --
+   is
+      use gdk.RGBA;
+
+      use type glib.Gdouble;
+
+      Ink  : Gdk_RGBA;
+      Dark : Boolean;
+
+
+      procedure set_Ink (Kind : in Syntax.Kind;   on_Light : in String;   on_Dark : in String)
+      is
+         the_Colour : Gdk_RGBA;
+         Parsed     : Boolean;
+      begin
+         Parse (the_Colour, (if Dark then on_Dark else on_Light), Parsed);
+
+         if Parsed
+         then
+            Set_Property (syntax_Tags (Kind), gtk.Text_Tag.Foreground_Rgba_Property, the_Colour);
+         end if;
+      end set_Ink;
+
+   begin
+      gtk.Style_Context.Get_Style_Context (text_View).Get_Color (gtk.Enums.Gtk_State_Flag_Normal, Ink);
+      Dark := 0.299 * Ink.Red + 0.587 * Ink.Green + 0.114 * Ink.Blue > 0.5;     -- How bright the text is, to the eye.
+
+      set_Ink (Syntax.Comment,      on_Light => "#6a737d",   on_Dark => "#9aa4ae");
+      set_Ink (Syntax.Directive,    on_Light => "#0550ae",   on_Dark => "#79b8ff");
+      set_Ink (Syntax.Preprocessor, on_Light => "#8250df",   on_Dark => "#d2a8ff");
+      set_Ink (Syntax.Literal,      on_Light => "#116329",   on_Dark => "#7ee787");
+
+      Set_Property (syntax_Tags (Syntax.Code),
+                    gtk.Text_Tag.Paragraph_Background_Rgba_Property,
+                    (Ink.Red, Ink.Green, Ink.Blue, Alpha => 0.06));
+   end set_Colours;
+
+
+
+   procedure apply_Syntax (Buffer : in Gtk_Text_Buffer)
+   --
+   -- Colours the whole of the Buffer's text, the editor's or the source's, by its syntax.
+   --
+   is
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      Buffer.Get_Bounds (Start, the_End);
+
+      for Each of syntax_Tags
+      loop
+         Buffer.Remove_Tag (Each, Start, the_End);
+      end loop;
+
+      declare
+         use type glib.Gint;
+
+         type Offsets      is array (Positive range <>) of glib.Gint;
+         type Offsets_view is access Offsets;
+
+         procedure free is new ada.Unchecked_Deallocation (Offsets, Offsets_view);
+
+         Text      : constant String       := Buffer.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         Offset_of :          Offsets_view := new Offsets (Text'First .. Text'Last + 1);     -- Of the character which each byte begins, and of the end,
+         Count     :          glib.Gint    := 0;                                             -- as Gtk counts by character.
+         First     :          gtk.Text_Iter.Gtk_Text_Iter;
+         Last      :          gtk.Text_Iter.Gtk_Text_Iter;
+      begin
+         for Each in Text'Range
+         loop
+            Offset_of (Each) := Count;
+
+            if Character'Pos (Text (Each)) not in 16#80# .. 16#BF#     -- Not a byte which goes on with a character.
+            then
+               Count := Count + 1;
+            end if;
+         end loop;
+
+         Offset_of (Offset_of'Last) := Count;
+
+         for Each of Syntax.Spans_of (Text)
+         loop
+            Buffer.Get_Iter_At_Offset (First, Offset_of (Each.First));
+            Buffer.Get_Iter_At_Offset (Last,  Offset_of (Each.Last + 1));
+            Buffer.Apply_Tag          (syntax_Tags (Each.Kind), First, Last);
+         end loop;
+
+         free (Offset_of);
+      end;
+   end apply_Syntax;
+
+
+
+   -----------
+   --- Sources
+   --
+
+   function is_Edited (Filename : in String) return Boolean
+   --
+   -- Whether the file, by its absolute name, is the interface file being edited.
+   --
+   is
+      use ada.Directories;
+   begin
+      return          the_Filename /= ""
+             and then full_Name (Filename) = full_Name (to_String (the_Filename));
+   end is_Edited;
+
+
+
+   function place_File (the_Place : in Message.Place) return String
+   --
+   -- The absolute name of the file which the place is in.
+   --
+   is
+   begin
+      return Filenames.absolute (to_String (the_Place.Filename), to_String (run_Folder));
+   end place_File;
+
+
+
+   function swig_Library_Folder return String
+   --
+   -- Where swig4ada has its library. It is asked but once.
+   --
+   is
+   begin
+      if not library_Asked
+      then
+         swig_Library  := to_unbounded_String (Generator.library_Folder);
+         library_Asked := True;
+      end if;
+
+      return to_String (swig_Library);
+   end swig_Library_Folder;
+
+
+
+   function scroll_Source return Boolean
+   --
+   -- To its cursor, with the lines before it, which tell of it. False is returned, so as to be
+   -- called but once.
+   --
+   is
+   begin
+      source_View.Scroll_To_Mark (the_Source.Get_Insert, Within_Margin => 0.0,
+                                                         Use_Align     => True,
+                                                         Xalign        => 0.0,
+                                                         Yalign        => 0.3);
+      return False;
+   end scroll_Source;
+
+
+
+   procedure show_Source (Filename : in String;   Line : in Natural := 0)
+   --
+   -- Shows the file beside the editor, at the Line, which is marked. The Line is zero for none,
+   -- so for the start of the file, and beyond the last line for its end. The file is read again
+   -- each time, as it may have been written since. An Ada file is not coloured, as Syntax would
+   -- take its comments and its attributes for C.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Ignored : Boolean;
+      Scroll  : glib.Main.G_Source_Id;
+      pragma Unreferenced (Scroll);
+   begin
+      the_Source.Set_Text (to_UTF_8 (text_File.load (Filename)));
+
+      if ada.Directories.Extension (Filename) not in "ads" | "adb" | "ada" | "gpr"
+      then
+         apply_Syntax (the_Source);
+      end if;
+
+      declare
+         Marked : constant Boolean := Line in 1 .. Natural (the_Source.Get_Line_Count);
+      begin
+         if Line = 0
+         then
+            the_Source.Get_Start_Iter (Start);
+
+         elsif not Marked
+         then
+            the_Source.Get_End_Iter (Start);
+
+         else
+            the_Source.Get_Iter_At_Line (Start, glib.Gint (Line) - 1);
+            the_End := Start;
+            Forward_Line (the_End, Ignored);
+
+            the_Source.Apply_Tag (line_Tag, Start, the_End);
+         end if;
+
+         the_Source.Place_Cursor (Start);
+
+         source_Label.Set_Text         (Filename & (if Marked then ", line" & Line'Image else ""));
+         source_Label.Set_Tooltip_Text (Filename & ", which may be read but not edited here");
+      end;
+
+      if not source_Box.Get_Visible
+      then
+         source_Box.Show;
+         source_Panes.Set_Position (source_Panes.Get_Allocated_Width / 2);     -- Half to each.
+      end if;
+
+      Scroll := glib.Main.Idle_Add (scroll_Source'Access);     -- Left until idle, as Gtk has yet to lay the text out.
+
+   exception
+      when E : others =>
+         show_Status ("Unable to show '" & Filename & "': " & ada.Exceptions.exception_Message (E));
+   end show_Source;
+
+
+
+   procedure show_Source (the_Place : in Message.Place)
+   --
+   -- Of the file which the place is in, at its line, or at its end where the place is that.
+   --
+   is
+   begin
+      show_Source (place_File (the_Place), Line => (if the_Place.Line = 0 then Natural'Last
+                                                                           else the_Place.Line));
+   end show_Source;
+
+
+
+   procedure show_warned_Source
+   --
+   -- Shows the place which the warning selected in the messages is about, while the source is
+   -- shown, so that it follows the warnings as they are gone to. A place in the interface file
+   -- is not gone to, as the editor is the user's.
+   --
+   is
+      Cursor : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      if        not source_Box.Get_Visible
+        or else not the_Messages.Get_Has_Selection
+      then
+         return;
+      end if;
+
+      the_Messages.Get_Iter_At_Mark (Cursor, the_Messages.Get_Insert);
+
+      declare
+         the_Place : constant Message.Place := Message.Place_of (message_At (Cursor));
+      begin
+         if         the_Place.Length > 0
+           and then not is_Edited (place_File (the_Place))
+           and then Filenames.is_Readable (place_File (the_Place))
+         then
+            show_Source (the_Place);
+         end if;
+      end;
+   end show_warned_Source;
+
+
+
+   procedure close_Source
+   --
+   -- Lets go of its text, too, which may be large.
+   --
+   is
+   begin
+      source_Box.Hide;
+      the_Source.Set_Text ("");
+      text_View.Grab_Focus;
+   end close_Source;
+
+
+
+   function included_At (Offset : in Integer) return String
+   --
+   -- The name of the file which the line of the text at the Offset, or at the cursor where it
+   -- is -1, includes or imports, by a directive or by the preprocessor. "" when it names none.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      if Offset < 0
+      then   the_Text.Get_Iter_At_Mark   (Start, the_Text.Get_Insert);
+      else   the_Text.Get_Iter_At_Offset (Start, glib.Gint (Offset));
+      end if;
+
+      Set_Line_Offset (Start, 0);
+      the_End := Start;
+
+      if not Ends_Line (the_End)
+      then
+         Forward_To_Line_End (the_End, Ignored);
+      end if;
+
+      declare
+         Line : constant String := the_Text.Get_Text (Start, the_End);
+      begin
+         return   Module.Name_in (Line, "%include")     -- Of which one at most is not empty.
+                & Module.Name_in (Line, "%import")
+                & Module.Name_in (Line, "#include");
+      end;
+   end included_At;
+
+
+
    ----------------------
    --- The Interface File
    --
@@ -980,22 +1317,27 @@ is
 
    procedure go_to (the_Place : in Message.Place)
    --
-   -- Moves the cursor to the place, when it is in the interface file.
+   -- Moves the cursor to the place, when it is in the interface file. Else the file which it is
+   -- in is shown beside the editor, at the place.
    --
    is
-      use
-           gtk.Text_Iter,
-           ada.Directories;
+      use gtk.Text_Iter;
 
       use type glib.Gint;
 
-      Filename : constant String := to_String (the_Place.Filename);
+      Filename : constant String := place_File (the_Place);
       Site     : Gtk_Text_Iter;
    begin
-      if        the_Filename = ""
-        or else full_Name (Filenames.absolute (Filename, to_String (run_Folder))) /= full_Name (to_String (the_Filename))
+      if not is_Edited (Filename)
       then
-         show_Status ("That message is about '" & Filename & "', not the file being edited.");
+         if Filenames.is_Readable (Filename)
+         then
+            show_Status ("");     -- As it may tell of an earlier place which was not gone to.
+            show_Source (the_Place);
+         else
+            show_Status ("That message is about '" & to_String (the_Place.Filename) & "', which can not be read.");
+         end if;
+
          return;
       end if;
 
@@ -1091,53 +1433,6 @@ is
       reveal_Cursor;
       show_Status ("Added to the interface file. Generate again to see what it does.");
    end apply;
-
-
-
-   -------------
-   --- Colouring
-   --
-
-   procedure set_Colours
-   --
-   -- Those of the syntax. They are quiet, and lighter where the theme's text is light, as it is
-   -- on a dark background. The code of a block is shaded faintly by the colour of the text.
-   --
-   is
-      use gdk.RGBA;
-
-      use type glib.Gdouble;
-
-      Ink  : Gdk_RGBA;
-      Dark : Boolean;
-
-
-      procedure set_Ink (Kind : in Syntax.Kind;   on_Light : in String;   on_Dark : in String)
-      is
-         the_Colour : Gdk_RGBA;
-         Parsed     : Boolean;
-      begin
-         Parse (the_Colour, (if Dark then on_Dark else on_Light), Parsed);
-
-         if Parsed
-         then
-            Set_Property (syntax_Tags (Kind), gtk.Text_Tag.Foreground_Rgba_Property, the_Colour);
-         end if;
-      end set_Ink;
-
-   begin
-      gtk.Style_Context.Get_Style_Context (text_View).Get_Color (gtk.Enums.Gtk_State_Flag_Normal, Ink);
-      Dark := 0.299 * Ink.Red + 0.587 * Ink.Green + 0.114 * Ink.Blue > 0.5;     -- How bright the text is, to the eye.
-
-      set_Ink (Syntax.Comment,      on_Light => "#6a737d",   on_Dark => "#9aa4ae");
-      set_Ink (Syntax.Directive,    on_Light => "#0550ae",   on_Dark => "#79b8ff");
-      set_Ink (Syntax.Preprocessor, on_Light => "#8250df",   on_Dark => "#d2a8ff");
-      set_Ink (Syntax.Literal,      on_Light => "#116329",   on_Dark => "#7ee787");
-
-      Set_Property (syntax_Tags (Syntax.Code),
-                    gtk.Text_Tag.Paragraph_Background_Rgba_Property,
-                    (Ink.Red, Ink.Green, Ink.Blue, Alpha => 0.06));
-   end set_Colours;
 
 
 
@@ -1519,52 +1814,9 @@ is
    -- False is returned, so as to be called but once.
    --
    is
-      Start   : gtk.Text_Iter.Gtk_Text_Iter;
-      the_End : gtk.Text_Iter.Gtk_Text_Iter;
    begin
       colour_Pending := False;
-      the_Text.Get_Bounds (Start, the_End);
-
-      for Each of syntax_Tags
-      loop
-         the_Text.Remove_Tag (Each, Start, the_End);
-      end loop;
-
-      declare
-         use type glib.Gint;
-
-         type Offsets      is array (Positive range <>) of glib.Gint;
-         type Offsets_view is access Offsets;
-
-         procedure free is new ada.Unchecked_Deallocation (Offsets, Offsets_view);
-
-         Text      : constant String       := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
-         Offset_of :          Offsets_view := new Offsets (Text'First .. Text'Last + 1);     -- Of the character which each byte begins, and of the end,
-         Count     :          glib.Gint    := 0;                                             -- as Gtk counts by character.
-         First     :          gtk.Text_Iter.Gtk_Text_Iter;
-         Last      :          gtk.Text_Iter.Gtk_Text_Iter;
-      begin
-         for Each in Text'Range
-         loop
-            Offset_of (Each) := Count;
-
-            if Character'Pos (Text (Each)) not in 16#80# .. 16#BF#     -- Not a byte which goes on with a character.
-            then
-               Count := Count + 1;
-            end if;
-         end loop;
-
-         Offset_of (Offset_of'Last) := Count;
-
-         for Each of Syntax.Spans_of (Text)
-         loop
-            the_Text.Get_Iter_At_Offset (First, Offset_of (Each.First));
-            the_Text.Get_Iter_At_Offset (Last,  Offset_of (Each.Last + 1));
-            the_Text.Apply_Tag          (syntax_Tags (Each.Kind), First, Last);
-         end loop;
-
-         free (Offset_of);
-      end;
+      apply_Syntax (the_Text);
 
       if find_Bar.Get_Visible
       then
@@ -2494,45 +2746,75 @@ is
 
 
 
+   function message_Offset (Event : in gdk.Event.Gdk_Event_Button) return Integer
+   --
+   -- That of the character of the messages which is under the pointer, or -1 where the pointer
+   -- is beside their text.
+   --
+   is
+      use gtk.Enums;
+
+      X, Y : glib.Gint;
+      Site : aliased gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      messages_View.Window_To_Buffer_Coords (Text_Window_Text, glib.Gint (Event.X),
+                                                               glib.Gint (Event.Y), X, Y);
+
+      if messages_View.Get_Iter_At_Location (Site'Access, X, Y)
+      then   return Integer (gtk.Text_Iter.Get_Offset (Site));
+      else   return -1;
+      end if;
+   end message_Offset;
+
+
+
    function on_message_Click (Self  : access Gtk_Widget_Record'Class;
                               Event : in     gdk.Event.Gdk_Event_Button) return Boolean
    --
    -- Goes to the place which the message under the pointer is about, if it is about one.
    --
+   -- It is a click when the button comes up on the character which it went down on. Else the
+   -- user is selecting text. A selection can not tell which, as a click on one is seen here
+   -- before Gtk takes it away, as after Compile, or F8, has selected a message.
+   --
    is
       pragma Unreferenced (Self);
 
-      use gtk.Enums;
-
       use type glib.Guint;
 
-      X, Y    :         glib.Gint;
-      Site    : aliased gtk.Text_Iter.Gtk_Text_Iter;
-      on_Text :         Boolean;
+      Offset : Integer;
+      Site   : gtk.Text_Iter.Gtk_Text_Iter;
    begin
-      if        Event.Button /= 1
-        or else the_Messages.Get_Has_Selection     -- The user is selecting text, not clicking.
+      if Event.Button /= 1
       then
          return False;
       end if;
 
-      messages_View.Window_To_Buffer_Coords (Text_Window_Text, glib.Gint (Event.X),
-                                                               glib.Gint (Event.Y), X, Y);
-      on_Text := messages_View.Get_Iter_At_Location (Site'Access, X, Y);
+      Offset := message_Offset (Event);
 
-      if on_Text
+      if        Offset < 0
+        or else Offset /= press_Offset
       then
-         declare
-            the_Place : constant Message.Place := Message.Place_of (message_At (Site));
-         begin
-            if the_Place.Length > 0
-            then
-               go_to (the_Place);
-            end if;
-         end;
+         return False;
       end if;
 
+      the_Messages.Get_Iter_At_Offset (Site, glib.Gint (Offset));
+
+      declare
+         the_Place : constant Message.Place := Message.Place_of (message_At (Site));
+      begin
+         if the_Place.Length > 0
+         then
+            go_to (the_Place);
+         end if;
+      end;
+
       return False;     -- So that Gtk handles the click too.
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+         return False;
    end on_message_Click;
 
 
@@ -2540,7 +2822,8 @@ is
    function on_message_Press (Self  : access Gtk_Widget_Record'Class;
                               Event : in     gdk.Event.Gdk_Event_Button) return Boolean
    --
-   -- Notes which message a menu is asked for on, as Gtk does not tell 'on_message_Menu'.
+   -- Notes which message a menu is asked for on, as Gtk does not tell 'on_message_Menu', and
+   -- where the left button goes down, for 'on_message_Click'.
    --
    is
       pragma Unreferenced (Self);
@@ -2554,6 +2837,11 @@ is
       Ignored :         Boolean;
    begin
       menu_Offset := -1;
+
+      if Event.Button = 1
+      then
+         press_Offset := message_Offset (Event);
+      end if;
 
       if Event.Button = 3
       then
@@ -2601,10 +2889,54 @@ is
 
 
 
+   procedure on_show_Source (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+   begin
+      show_Source (to_String (source_Item_Record (Self.all).Filename));
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_show_Source;
+
+
+
+   function source_Item_for (Name : in String) return gtk.Menu_Item.Gtk_Menu_Item
+   --
+   -- An item of the editor's menu, which shows the file that the interface file includes by
+   -- the Name. It is found as swig4ada would find it, by the options as they are now.
+   --
+   is
+      use ada.Directories;
+
+      Folder   : constant String      := (if the_Filename = "" then current_Directory
+                                                               else containing_Directory (to_String (the_Filename)));
+      Found    : constant String      := Module.included_File (Name, Folder  => Folder,
+                                                                     Options => options_Entry.Get_Text,
+                                                                     Library => swig_Library_Folder);
+      the_Item : constant source_Item := new source_Item_Record;
+   begin
+      if Found = ""
+      then
+         gtk.Menu_Item.Initialize_With_Label (the_Item, Name & " is not found");
+         the_Item.Set_Sensitive (False);
+      else
+         gtk.Menu_Item.Initialize_With_Label (the_Item, "Show " & Name);
+         the_Item.Filename := to_unbounded_String (Found);
+         the_Item.Set_Tooltip_Text ("Show " & Found & " beside the editor, to be read");
+         the_Item.On_Activate      (on_show_Source'Access);
+      end if;
+
+      return gtk.Menu_Item.Gtk_Menu_Item (the_Item);
+   end source_Item_for;
+
+
+
    procedure on_text_Menu (Self  : access Gtk_Text_View_Record'Class;
                            Popup : not null access Gtk_Widget_Record'Class)
    --
-   -- Puts the directives ahead of what Gtk has in the menu.
+   -- Puts the directives ahead of what Gtk has in the menu, and the file which the line names
+   -- in an include, where it names one.
    --
    is
       pragma Unreferenced (Self);
@@ -2616,11 +2948,18 @@ is
 
       Menu      : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
       the_Item  : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Insert");
+      Included  : constant String        := included_At (text_Offset);
    begin
       the_Item.Set_Submenu (insert_Menu (text_Offset));
       text_Offset := -1;
 
       Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+      if Included /= ""
+      then
+         Menu.Prepend (source_Item_for (Included));
+      end if;
+
       Menu.Prepend (the_Item);
       Menu.Show_All;
 
@@ -2725,6 +3064,7 @@ is
       pragma Unreferenced (Self);
    begin
       go_to_Warning (Forward => True);
+      show_warned_Source;
 
    exception
       when E : others =>
@@ -2738,6 +3078,7 @@ is
       pragma Unreferenced (Self);
    begin
       go_to_Warning (Forward => False);
+      show_warned_Source;
 
    exception
       when E : others =>
@@ -2888,6 +3229,19 @@ is
 
 
 
+   procedure on_close_Source (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      close_Source;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_close_Source;
+
+
+
    procedure on_close_Find (Self : access Gtk_Button_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -2905,8 +3259,8 @@ is
                             Event : in     gdk.Event.Gdk_Event_Key) return Boolean
    --
    -- Of the window, before the widget which has the focus is given the key. F3 and Shift+F3 go
-   -- to the next match and to the one before, wherever the focus is, and Escape closes the find
-   -- bar. True is returned when the key is dealt with.
+   -- to the next match and to the one before, wherever the focus is. Escape closes the source,
+   -- where that has the focus, else the find bar. True is returned when the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -2920,6 +3274,12 @@ is
       if Event.Keyval = GDK_F3
       then
          find_Next (Forward => not Shifted);
+         return True;
+
+      elsif    Event.Keyval = GDK_Escape
+        and then source_View.Has_Focus
+      then
+         close_Source;
          return True;
 
       elsif    Event.Keyval = GDK_Escape
@@ -2988,7 +3348,7 @@ is
       Column       : Gtk_Box;
       tool_Bar     : Gtk_Box;
       entry_Bar    : Gtk_Box;     -- Under the tool bar, for the options and the libraries.
-      editor_Box   : Gtk_Box;     -- The find bar, over the editor.
+      editor_Box   : Gtk_Box;     -- The find bar, over the editor and the source beside it.
       Panes        : Gtk_Paned;
       Footer       : Gtk_Box;
 
@@ -3152,6 +3512,11 @@ is
                              gtk.Text_Tag.Background_Rgba_Property,
                              (Red => 1.0, Green => 0.5, Blue => 0.0, Alpha => 0.6));      -- A stronger orange.
 
+      line_Tag := the_Text.Create_Tag;     -- For the source, which shares the tags of the text.
+      gdk.RGBA.Set_Property (line_Tag,
+                             gtk.Text_Tag.Paragraph_Background_Rgba_Property,
+                             (Red => 1.0, Green => 0.8, Blue => 0.0, Alpha => 0.3));      -- The amber of the matches.
+
       text_View.On_Style_Updated (on_Style_updated'Access);
 
       Gtk_New (messages_View);
@@ -3178,7 +3543,44 @@ is
                                                    Left_Gravity => False);     -- So it stays at the end as text is added.
       end;
 
-      -- The find bar, over the editor, which is shown only while the text is searched.
+      -- The source, beside the editor, which is shown only once a file is to be shown.
+      --
+      declare
+         source_Bar   : Gtk_Box;
+         close_Button : Gtk_Button;
+      begin
+         Gtk_New (source_Panes, Orientation_Horizontal);
+         Gtk_New (source_Box,   Orientation_Vertical,   Spacing => 0);
+         Gtk_New (source_Bar,   Orientation_Horizontal, Spacing => 4);
+         source_Bar.Set_Border_Width (2);
+
+         Gtk_New (source_Label);
+         source_Label.Set_Xalign    (0.0);
+         source_Label.Set_Ellipsize (pango.Layout.Ellipsize_Start);     -- The end of its name tells the most.
+         source_Bar.Pack_Start (source_Label, Expand => True, Padding => 4);
+
+         Gtk_New (close_Button, "Close");
+         close_Button.Set_Tooltip_Text ("Close the file (Escape, where it has the focus)");
+         close_Button.On_Clicked       (on_close_Source'Access);
+         source_Bar.Pack_End (close_Button, Expand => False);
+
+         gtk.Text_Buffer.Gtk_New (the_Source, Table => the_Text.Get_Tag_Table);     -- So that its syntax is coloured as the text's is.
+         Gtk_New (source_View, the_Source);
+         source_View.Set_Editable (False);
+
+         source_Box.Pack_Start (source_Bar,             Expand => False);
+         source_Box.Pack_Start (scrolled (source_View), Expand => True);
+
+         source_Panes.Pack1 (scrolled (text_View), Resize => True, Shrink => False);
+         source_Panes.Pack2 (source_Box,           Resize => True, Shrink => False);
+
+         source_Box.Show_All;                   -- Its parts,
+         source_Box.Set_No_Show_All (True);     -- but not the source when the window is shown.
+         source_Box.Hide;
+      end;
+
+      -- The find bar, over the editor and the source, which is shown only while the text is
+      -- searched. It is not over the editor alone, as it is too wide for the half of the window.
       --
       declare
          previous_Button : Gtk_Button;
@@ -3228,8 +3630,8 @@ is
          close_Button.On_Clicked       (on_close_Find'Access);
          find_Bar.Pack_End (close_Button, Expand => False);
 
-         editor_Box.Pack_Start (find_Bar,            Expand => False);
-         editor_Box.Pack_Start (scrolled (text_View), Expand => True);
+         editor_Box.Pack_Start (find_Bar,     Expand => False);
+         editor_Box.Pack_Start (source_Panes, Expand => True);
 
          find_Bar.Show_All;                     -- Its parts,
          find_Bar.Set_No_Show_All (True);       -- but not the bar when the window is shown.

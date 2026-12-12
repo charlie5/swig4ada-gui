@@ -179,6 +179,91 @@ is
 
 
 
+   procedure included_File_Test
+   --
+   -- Each file is looked for as swig4ada looks for it.
+   --
+   is
+      function found (Name    : in String;
+                      Options : in String := "-I../inc";
+                      Library : in String := full ("lib")) return String
+      --
+      -- The scratch folder is given as '~'.
+      --
+      is
+         Result : constant String := included_File (Name, Folder  => full ("i"),
+                                                          Options => Options,
+                                                          Library => Library);
+      begin
+         if swig4ada_GUI.Filenames.is_Within (Result, scratch_Folder)
+         then   return '~' & Result (Result'First + scratch_Folder'Length .. Result'Last);
+         else   return Result;
+         end if;
+      end found;
+
+
+      procedure check (Actual : in String;   Expected : in String)
+      is
+      begin
+         assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      make ("i/beside.h");
+      make ("i/both.h");
+      make ("inc/both.h");
+      make ("inc/inc.h");
+      make ("inc/sub/deep.h");
+      make ("inc/first.i");
+      make ("lib/first.i");
+      make ("lib/ada/ada.i");
+      make ("lib/ada/twice.i");
+      make ("lib/twice.i");
+      make ("lib/plain.swg");
+
+      check (found ("beside.h"),         "~/i/beside.h");
+      check (found ("both.h"),           "~/i/both.h");          -- Beside the interface file, rather than in a '-I' folder.
+      check (found ("inc.h"),            "~/inc/inc.h");         -- The folder is taken from that of the interface file.
+      check (found ("sub/deep.h"),       "~/inc/sub/deep.h");
+      check (found ("first.i"),          "~/inc/first.i");       -- In a '-I' folder, rather than in the library.
+      check (found ("ada.i"),            "~/lib/ada/ada.i");
+      check (found ("twice.i"),          "~/lib/ada/twice.i");   -- The folder for Ada first.
+      check (found ("plain.swg"),        "~/lib/plain.swg");
+      check (found (full ("inc/inc.h"),
+                    Options => ""),      "~/inc/inc.h");         -- An absolute name.
+
+      check (found ("nosuch.h"),         "");
+      check (found ("inc.h",
+                    Options => ""),      "");
+
+      declare
+         use ada.Directories;
+
+         prior_Folder : constant String := current_Directory;
+      begin
+         set_Directory (full ("lib"));     -- Where 'twice.i' would be found, were it looked for there.
+         check (found ("twice.i",
+                       Library => ""),   "");                    -- As when swig4ada can not be run.
+         set_Directory (prior_Folder);
+
+      exception
+         when others =>
+            set_Directory (prior_Folder);
+            raise;
+      end;
+
+      check (found ("",
+                    Options => "-I."),   "");
+      check (found ("sub"),              "");                    -- A folder.
+
+      if ada.Directories.exists ("/usr/include/stdio.h")
+      then
+         check (found ("stdio.h"),       "/usr/include/stdio.h");
+      end if;
+   end included_File_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -190,6 +275,7 @@ is
       Framework.add_test_Routine (T, Options_Test         'Access, "Options Test");
       Framework.add_test_Routine (T, CPP_Test             'Access, "C++ Test");
       Framework.add_test_Routine (T, missing_Module_Test  'Access, "missing Module Test");
+      Framework.add_test_Routine (T, included_File_Test   'Access, "included File Test");
    end initialize;
 
 

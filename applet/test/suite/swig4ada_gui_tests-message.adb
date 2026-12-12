@@ -48,6 +48,20 @@ is
 
 
 
+   procedure column_Place_Test
+   --
+   -- The messages are as gcc and GNAT give them, which Compile shows.
+   --
+   is
+   begin
+      check ("w_wrap.cxx:1234:45: error: 'x' was not declared",   "w_wrap.cxx",         Line => 1234,   Length => 18);
+      check ("foo-bar.ads:12:05: error: ""Bar"" not declared",      "foo-bar.ads",        Line => 12,     Length => 17);
+      check ("/usr/include/h.h:9:6: note: declared here",          "/usr/include/h.h",   Line => 9,      Length => 20);
+      check ("a:b.i:3:7: A colon in the name.",                     "a:b.i",              Line => 3,      Length => 9);
+   end column_Place_Test;
+
+
+
    procedure no_Place_Test
    is
       procedure check_None (Text : in String)
@@ -112,10 +126,11 @@ is
    begin
       T.set_Name ("Message Tests");
 
-      Framework.add_test_Routine (T, Place_Test      'Access, "Place Test");
-      Framework.add_test_Routine (T, first_Place_Test'Access, "first Place Test");
-      Framework.add_test_Routine (T, no_Place_Test   'Access, "no Place Test");
-      Framework.add_test_Routine (T, Progress_Test   'Access, "Progress Test");
+      Framework.add_test_Routine (T, Place_Test       'Access, "Place Test");
+      Framework.add_test_Routine (T, first_Place_Test 'Access, "first Place Test");
+      Framework.add_test_Routine (T, column_Place_Test'Access, "column Place Test");
+      Framework.add_test_Routine (T, no_Place_Test    'Access, "no Place Test");
+      Framework.add_test_Routine (T, Progress_Test    'Access, "Progress Test");
    end initialize;
 
 

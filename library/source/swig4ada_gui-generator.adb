@@ -1,6 +1,7 @@
 with
      GNAT.Regpat,
-     ada.Directories;
+     ada.Directories,
+     ada.Strings.maps;
 
 
 package body swig4ada_GUI.Generator
@@ -229,6 +230,38 @@ is
       end_Argument;
       return Result (1 .. Count);
    end to_Arguments;
+
+
+
+   function library_Folder return String
+   is
+      use GNAT.OS_Lib;
+
+      Blanks    : constant ada.Strings.maps.Character_set := ada.Strings.maps.to_Set (' ' & ASCII.CR & ASCII.LF);
+
+      Program   :          GNAT.OS_Lib.String_Access      := Locate_Exec_On_Path ("swig4ada");
+      Arguments :          Argument_List                  := [1 => new String'("-swiglib")];
+      Status    : aliased  Integer                        := 1;
+      Output    :          unbounded_String;
+   begin
+      if Program /= null
+      then
+         begin
+            Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
+                                                                           Input  => "",
+                                                                           Status => Status'Access));
+         exception
+            when GNAT.Expect.Invalid_Process =>
+               Status := 1;
+         end;
+      end if;
+
+      free (Program);
+      free (Arguments (1));
+
+      return (if Status = 0 then to_String (trim (Output, Blanks, Blanks))     -- Get_Command_Output drops the last line feed, but does not say that it will.
+                            else "");
+   end library_Folder;
 
 
 
