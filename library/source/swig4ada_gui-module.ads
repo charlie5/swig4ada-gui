@@ -47,7 +47,8 @@ is
    function Name_in   (Line : in String;   Directive : in String) return String;
    --
    -- The name of the file which the Line of an interface file includes, or the like, or "" when
-   -- the Line is not of the Directive. The name may be within "", within <> or bare.
+   -- the Line is not of the Directive, as of a word which but begins with it. The name may be
+   -- within "", within <> or bare.
 
 
    function included_File (Name : in String;   Folder  : in String;
@@ -59,6 +60,21 @@ is
    -- file, else in each folder which a '-I' option names, else in swig4ada's Library, in its
    -- folder for Ada first. Else it is looked for in the folders of the system, which swig4ada
    -- looks in only when an option names them. "" when it is in none of those.
+
+
+   type Inclusion is
+      record
+         Directive : ada.Strings.unbounded.unbounded_String;     -- '%include' or '%import'.
+         Name      : ada.Strings.unbounded.unbounded_String;     -- Of the file, as the line has it, less its "" or <>.
+         Line      : Positive;
+      end record;
+
+   package inclusion_Vectors is new ada.Containers.Vectors (Positive, Inclusion);
+
+   function Inclusions_in (Text : in String) return inclusion_Vectors.Vector;
+   --
+   -- Each '%include' and '%import' of the Text of an interface file, in their order, but those
+   -- in a comment or in a block of code.
 
 
    function include_Name (Header : in String;   Folder  : in String;

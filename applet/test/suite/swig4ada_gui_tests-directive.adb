@@ -547,6 +547,20 @@ is
       assert (not is_of_Check ("foo.i:8: The directive of a b is removed."),         "one with a name of two words is of a check ... failed !");
       assert (not is_of_Check ("foo.i:8: The directive of geo::spin is removed"),    "one with no full stop is of a check ... failed !");
       assert (not is_of_Check ("The directive of a is removed."),                    "one with no place is of a check ... failed !");
+
+      check  (not_Found ("foo.i", 3, "%include", "geo.h"),   "foo.i:3: geo.h, which %include names, is in no folder which swig4ada looks in.");
+      check  (not_Found ("foo.i", 4, "%import",  "a b.h"),   "foo.i:4: a b.h, which %import names, is in no folder which swig4ada looks in.");
+      assert (is_of_Check (not_Found ("foo.i", 3, "%include", "geo.h")),                  "that of not_Found is not of a check ... failed !");
+      assert (not is_of_Check ("foo.i:3: geo.h is in no folder which swig4ada looks in."), "one which names no directive is of a check ... failed !");
+      assert (not is_of_Check (", which %include names, is in no folder which swig4ada looks in"),  "one with no full stop is of a check ... failed !");
+
+      check (Summary (7, 2, 0, 0, Unfound => 1), "Checked 7 names of directives, in 2 headers: each is declared."
+                                               & " 1 file which this file includes is not found, so what it declares is not looked in.");
+      check (Summary (7, 2, 6, 0, Unfound => 2), "Checked 7 names of directives, in 2 headers: 6 are not, so their directives do nothing, unless a macro makes the name."
+                                               & " 2 files which this file includes are not found, so what they declare is not looked in.");
+      check (Summary (7, 0, 0, 0, Unfound => 1), "Checked no name of directives, in no header, as 1 file which this file includes is not found.");     -- None is checked,
+      check (Summary (7, 0, 0, 0, Unfound => 3), "Checked no name of directives, in no header, as 3 files which this file includes are not found.");  -- with none found.
+      assert (is_of_Check (Summary (7, 0, 0, 0, Unfound => 3)),                             "a summary of none checked is not of a check ... failed !");
    end Messages_Test;
 
 

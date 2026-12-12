@@ -205,11 +205,22 @@ is
    -- there are none, it acts on nothing, unless the interface file declares the name itself
    -- (is_Own), as by '%inline'.
 
+   function not_Found (Filename : in String;   Line : in Positive;
+                                               Kind : in String;
+                                               Name : in String) return String;
+   --
+   -- That the file of the Name, which a directive of the Kind ('%include' or '%import') on the
+   -- Line of an interface file names, is in none of the folders which swig4ada looks in, as
+   -- 'foo.i:3: geo.h, which %include names, is in no folder which swig4ada looks in.'.
+
    function Summary (Names   : in Natural;   Headers : in Natural;
-                     Missing : in Natural;   Sure    : in Natural) return String;
+                     Missing : in Natural;   Sure    : in Natural;
+                     Unfound : in Natural := 0) return String;
    --
    -- Of a check of the Names of the directives of an interface file, in its Headers, of which
-   -- Missing are declared in none, and Sure of those have but one near name.
+   -- Missing are declared in none, and Sure of those have but one near name. Unfound files
+   -- which the interface file includes are not found, so what they declare is not looked in.
+   -- Where no header is found, none is checked.
 
    function is_of_Check (Message : in String) return Boolean;
    --

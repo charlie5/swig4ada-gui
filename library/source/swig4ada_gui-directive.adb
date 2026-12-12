@@ -1072,12 +1072,34 @@ is
 
 
 
+   not_Looked : constant String := " is in no folder which swig4ada looks in.";
+
+
+   function not_Found (Filename : in String;   Line : in Positive;
+                                               Kind : in String;
+                                               Name : in String) return String
+   is
+   begin
+      return  Filename & ":" & ada.Strings.fixed.Trim (Line'Image, ada.Strings.Left)
+            & ": " & Name & ", which " & Kind & " names," & not_Looked;
+   end not_Found;
+
+
+
    function Summary (Names   : in Natural;   Headers : in Natural;
-                     Missing : in Natural;   Sure    : in Natural) return String
+                     Missing : in Natural;   Sure    : in Natural;
+                     Unfound : in Natural := 0) return String
    is
       function Count_of (Number : in Natural;   Noun : in String) return String
       is (ada.Strings.fixed.Trim (Number'Image, ada.Strings.Left) & " " & Noun & (if Number = 1 then "" else "s"));
+
+      Unfound_Files : constant String := Count_of (Unfound, "file") & " which this file includes " & (if Unfound = 1 then "is" else "are") & " not found";
    begin
+      if Headers = 0
+      then
+         return checked & "no name of directives, in no header, as " & Unfound_Files & ".";
+      end if;
+
       return  checked & Count_of (Names, "name") & " of directives, in " & Count_of (Headers, "header")
             & (if    Missing = 0 then ": each is declared."
                elsif Missing = 1 then ": 1 is not, so its directive does nothing, unless a macro makes the name."
@@ -1085,7 +1107,9 @@ is
             & (if    Sure    = 0 then ""
                elsif Missing = 1 then " It has but one near name, and the menu of its message changes it to that."
                elsif Sure    = 1 then " 1 of them has but one near name, and the menu of its message changes it to that."
-               else                   Sure'Image & " of them have but one near name, and the menu of a message changes each to it.");
+               else                   Sure'Image & " of them have but one near name, and the menu of a message changes each to it.")
+            & (if Unfound = 0 then ""
+               else " " & Unfound_Files & ", so what " & (if Unfound = 1 then "it declares" else "they declare") & " is not looked in.");
    end Summary;
 
 
@@ -1110,6 +1134,9 @@ is
       end if;
 
       if        undeclared_Name (Message) /= ""
+        or else (         Message'Length > not_Looked'Length                                     -- Of not_Found.
+                 and then Message (Message'Last - not_Looked'Length + 1 .. Message'Last) = not_Looked
+                 and then Index (Message, ", which %") /= 0)
         or else (         Message'Length > checked'Length
                  and then Message (Message'First .. Message'First + checked'Length - 1) = checked
                  and then Index (Message, " of directives, in ") /= 0)

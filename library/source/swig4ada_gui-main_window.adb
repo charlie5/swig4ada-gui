@@ -3845,8 +3845,10 @@ is
    -- Lists the names which the directives of the interface file act on, as it is edited, but
    -- which neither the headers which it binds nor the interface file itself declare, as where a
    -- name is misspelt or the library has changed it, so that the directive does nothing; and
-   -- tells how many are Missing. The messages of an earlier check are replaced, but those of a
-   -- run of swig4ada, or of a compiler, on the interface file are kept, ahead.
+   -- tells how many are Missing. The files which it includes but which swig4ada would not find
+   -- are listed ahead, as what they declare is not looked in; meanwhile no directive is offered
+   -- to be removed for want of a near name. The messages of an earlier check are replaced, but
+   -- those of a run of swig4ada, or of a compiler, on the interface file are kept, ahead.
    --
    -- Unless Quiet, as after such a run, what is found is told of in the status, as is why none
    -- can be checked, and the first name listed is selected. What is Before is told of ahead of
@@ -3864,7 +3866,10 @@ is
       Names   : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
       Own     : constant String                         := Directive.own_Text (Text);
       Headers : constant Filenames.Vector               := bound_Headers;
+      Checked : constant Directive.named_Vectors.Vector := (if Headers.is_Empty then Directive.named_Vectors.Empty_Vector     -- None where no header
+                                                                                else Names);                                 -- is found.
       First   :          glib.Gint;                                                     -- The line of the messages which those of the check begin at.
+      Unfound :          Module.inclusion_Vectors.Vector;                               -- The files which it includes, but which are not found.
 
 
       procedure tell (Status : in String)
@@ -3883,8 +3888,20 @@ is
       then
          tell ("Save the interface file first, so that the messages can name it.");
          return;
+      end if;
 
-      elsif Headers.is_Empty
+      for Each of Module.Inclusions_in (Text)
+      loop
+         if Module.included_File (to_String (Each.Name), Folder  => ada.Directories.containing_Directory (to_String (the_Filename)),
+                                                         Options => options_Entry.Get_Text,
+                                                         Library => swig_Library_Folder) = ""
+         then
+            Unfound.append (Each);
+         end if;
+      end loop;
+
+      if         Headers.is_Empty
+        and then Unfound.is_Empty
       then
          tell ("This file binds no header to look the names of its directives up in.");
          return;
@@ -3915,13 +3932,21 @@ is
       sure_Changes.clear;
       gone_Changes.clear;
 
-      if Names.is_Empty     -- As when the last of them has been removed.
+      for Each of Unfound
+      loop
+         add_Message (Directive.not_Found (ada.Directories.simple_Name (to_String (the_Filename)), Line => Each.Line,
+                                                                                                  Kind => to_String (Each.Directive),
+                                                                                                  Name => to_String (Each.Name)) & LF);
+      end loop;
+
+      if         Names.is_Empty     -- As when the last of them has been removed.
+        and then Unfound.is_Empty
       then
          tell ("No directive of this file names a declaration, as %ignore, %rename, %warnfilter, %feature and %newobject do.");
          return;
       end if;
 
-      for Each of Names
+      for Each of Checked
       loop
          declare
             Name : constant String := to_String (Each.Name);
@@ -3941,7 +3966,8 @@ is
                                                              Line => Each.Line,
                                                              To   => Near.first_Element.Name));
 
-                  elsif Near.is_Empty
+                  elsif      Near.is_Empty
+                    and then Unfound.is_Empty     -- Else what it names may be declared in a file which is not found.
                   then
                      gone_Changes.append (Directive.Change' (Name => Each.Name,
                                                              Line => Each.Line,
@@ -3956,13 +3982,15 @@ is
          Summary : constant String := Directive.Summary (Names   => Natural (Names  .Length),
                                                          Headers => Natural (Headers.Length),
                                                          Missing => Missing,
-                                                         Sure    => Natural (sure_Changes.Length));
+                                                         Sure    => Natural (sure_Changes.Length),
+                                                         Unfound => Natural (Unfound.Length));
          Start   : Gtk_Text_Iter;
          the_End : Gtk_Text_Iter;
          Ignored : Boolean;
       begin
          if        not Quiet
            or else Missing > 0
+           or else not Unfound.is_Empty
          then
             add_Message (Summary & LF);
          end if;
@@ -3970,7 +3998,7 @@ is
          tell (Summary);
 
          if         not Quiet
-           and then Missing > 0     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
+           and then (Missing > 0 or not Unfound.is_Empty)     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
          then
             the_Messages.Get_Iter_At_Line (Start, First);
             the_End := Start;

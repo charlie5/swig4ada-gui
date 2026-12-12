@@ -86,6 +86,7 @@ is
    begin
       if        Trimmed'Length <= Directive'Length
         or else Head (Trimmed, Directive'Length) /= Directive
+        or else Trimmed (Trimmed'First + Directive'Length) in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'     -- Of another word, as '%includes'.
       then
          return "";
       end if;
@@ -157,6 +158,54 @@ is
 
       return "";
    end included_File;
+
+
+
+   function Inclusions_in (Text : in String) return inclusion_Vectors.Vector
+   is
+      use type Syntax.Kind;
+
+      Spans  : constant Syntax.Span_Vector := Syntax.Spans_of (Text);
+      Result :          inclusion_Vectors.Vector;
+      First  :          Positive           := Text'First;
+      Number :          Positive           := 1;     -- That of the line.
+   begin
+      while First <= Text'Last
+      loop
+         declare
+            Last    : constant Natural  := Index (Text, [1 => LF], From => First);
+            Next    : constant Positive := (if Last = 0 then Text'Last + 1 else Last + 1);
+            Line    : constant String   := Text (First .. Next - 1);
+            Leading : constant Natural  := Index_Non_Blank (Line);
+
+
+            procedure take (Kind : in String)
+            is
+            begin
+               if Name_in (Line, Kind) /= ""
+               then
+                  Result.append (Inclusion' (Directive => to_unbounded_String (Kind),
+                                             Name      => to_unbounded_String (Name_in (Line, Kind)),
+                                             Line      => Number));
+               end if;
+            end take;
+
+         begin
+            if         Leading /= 0
+              and then not (for some Each of Spans => Each.Kind in Syntax.Comment | Syntax.Code
+                                                      and then Leading in Each.First .. Each.Last)
+            then
+               take ("%include");
+               take ("%import");
+            end if;
+
+            First  := Next;
+            Number := Number + 1;
+         end;
+      end loop;
+
+      return Result;
+   end Inclusions_in;
 
 
 

@@ -344,6 +344,69 @@ is
 
 
 
+   procedure Name_in_Test
+   is
+      procedure check (Line : in String;   Directive : in String;   Expected : in String)
+      is
+         Found : constant String := Name_in (Line, Directive);
+      begin
+         assert (Found = Expected,   "'" & Line & "' names '" & Found & "', not '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      check ("%include ""a.h""",                    "%include",  "a.h");
+      check ("%include <a.h>",                      "%include",  "a.h");
+      check ("%include a.h",                        "%include",  "a.h");       -- Bare.
+      check ("   %include ""a b.h""   ",            "%include",  "a b.h");     -- With blanks around it.
+      check ("%include<a.h>",                       "%include",  "a.h");       -- With none after the directive.
+      check ("%import(module=""geo"") ""geo.h""",   "%import",   "geo.h");     -- Past the options.
+      check ("#include ""a.h""",                    "#include",  "a.h");
+      check ("%includes a.h",                       "%include",  "");          -- Not of another word,
+      check ("%include_x a.h",                      "%include",  "");
+      check ("%include2 a.h",                       "%include",  "");
+      check ("%import ""a.h""",                     "%include",  "");          -- nor of another directive,
+      check ("%include",                            "%include",  "");          -- nor with no name.
+      check ("// %include ""a.h""",                 "%include",  "");
+   end Name_in_Test;
+
+
+
+   procedure Inclusions_Test
+   is
+      function Image (Text : in String) return String
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Inclusions_in (Text)
+         loop
+            append (Result, Each.Directive & " " & Each.Name & Each.Line'Image & "|");
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+
+      procedure check (Text : in String;   Expected : in String)
+      is
+         Found : constant String := Image (Text);
+      begin
+         assert (Found = Expected,   "the inclusions are '" & Found & "', not '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      check ("%module m" & LF & "%include ""a.h""" & LF & "%import <b.i>" & LF & "  %include c.h",
+             "%include a.h 2|%import b.i 3|%include c.h 4|");                                           -- Each kind, in each form.
+      check ("// %include ""a.h""" & LF & "/*" & LF & "%include ""b.h""" & LF & "*/" & LF & "%include ""c.h""",
+             "%include c.h 5|");                                                                         -- Not in a comment,
+      check ("%{" & LF & "%include ""a.h""" & LF & "%}" & LF & "%import ""b.h""",
+             "%import b.h 4|");                                                                          -- nor in a block of code.
+      check ("%includes x" & LF & "%ignore a;",  "");                                                    -- Not another word.
+      check ("",                                  "");
+      check (LF & LF & "%include ""a.h""",        "%include a.h 3|");                                     -- Its line, past blank lines.
+   end Inclusions_Test;
+
+
+
    procedure with_Headers_Test
    --
    -- Where each header goes in, written with a '|' for each line end.
@@ -453,6 +516,8 @@ is
       Framework.add_test_Routine (T, included_File_Test   'Access, "included File Test");
       Framework.add_test_Routine (T, include_Name_Test    'Access, "include Name Test");
       Framework.add_test_Routine (T, with_Headers_Test    'Access, "with Headers Test");
+      Framework.add_test_Routine (T, Inclusions_Test      'Access, "Inclusions Test");
+      Framework.add_test_Routine (T, Name_in_Test         'Access, "Name_in Test");
    end initialize;
 
 
