@@ -149,6 +149,121 @@ is
 
 
 
+   function Explanation_at (Line : in String;   Index : in Positive) return String
+   is
+      function is_of_Word (Each : in Character) return Boolean
+      is (Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_');
+
+
+      function quoted (Label : in String) return String
+      --
+      -- The first text of the Label within quotes, as the feature of a '%feature', else "".
+      --
+      is
+         First : constant Natural := ada.Strings.fixed.Index (Label, """");
+         Last  : constant Natural := (if First = 0 then 0 else ada.Strings.fixed.Index (Label, """", From => First + 1));
+      begin
+         return (if Last = 0 then "" else Label (First + 1 .. Last - 1));
+      end quoted;
+
+
+      Start : Natural := Index;     -- That of the '%' of the directive.
+      Stop  : Positive;             -- One past the last of its word.
+   begin
+      if Index not in Line'Range
+      then
+         return "";
+      end if;
+
+      declare     -- A library file which an '%include' names.
+         Open  : constant Natural := ada.Strings.fixed.Index (Line (Line'First .. Index), "<", Going => ada.Strings.Backward);
+         Close : constant Natural := ada.Strings.fixed.Index (Line (Index .. Line'Last),  ">");
+      begin
+         if         Open  /= 0
+           and then Close /= 0     -- A '>' between them leaves no name of a file.
+         then
+            for Each of library_Files
+            loop
+               if to_String (Each.Label) = "%include " & Line (Open .. Close)
+               then
+                  return to_String (Each.Explanation);
+               end if;
+            end loop;
+         end if;
+      end;
+
+      if         Line (Index) in '{' | '}'
+        and then Index > Line'First
+      then
+         Start := Index - 1;
+
+      elsif is_of_Word (Line (Index))
+      then
+         while Start > Line'First and then is_of_Word (Line (Start - 1))
+         loop
+            Start := Start - 1;
+         end loop;
+
+         Start := Start - 1;
+      end if;
+
+      if        Start < Line'First
+        or else Line (Start) /= '%'
+      then
+         return "";
+      end if;
+
+      Stop := Start + 1;
+
+      if Stop <= Line'Last and then Line (Stop) in '{' | '}'
+      then
+         Stop := Stop + 1;
+      else
+         while Stop <= Line'Last and then is_of_Word (Line (Stop))
+         loop
+            Stop := Stop + 1;
+         end loop;
+      end if;
+
+      declare
+         Word  : constant String := (if         Start < Line'Last
+                                       and then Line (Start + 1) = '}' then "%{"                     -- A '%}' ends a '%{'.
+                                                                       else Line (Start .. Stop - 1));
+         Found : unbounded_String;     -- The explanation of the one directive of the Word,
+         Count : Natural := 0;         -- of how many.
+      begin
+         if Word'Length < 2
+         then
+            return "";
+         end if;
+
+         for Each of Directives
+         loop
+            declare
+               Label : constant String := to_String (Each.Label);
+            begin
+               if         Label'Length > Word'Length
+                 and then Label (Label'First .. Label'First + Word'Length - 1) = Word
+                 and then not is_of_Word (Label (Label'First + Word'Length))
+               then
+                  if         quoted (Label) /= ""
+                    and then ada.Strings.fixed.Index (Line, """" & quoted (Label) & """") /= 0     -- The feature which the Line names.
+                  then
+                     return to_String (Each.Explanation);
+                  end if;
+
+                  Count := Count + 1;
+                  Found := Each.Explanation;
+               end if;
+            end;
+         end loop;
+
+         return (if Count = 1 then to_String (Found) else "");     -- Of several, as of '%feature', none is told of where none fits the Line.
+      end;
+   end Explanation_at;
+
+
+
    function Name_at (Line : in String;   Index : in Positive) return String
    is
       use ada.Strings.fixed;

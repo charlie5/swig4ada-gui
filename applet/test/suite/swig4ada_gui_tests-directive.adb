@@ -455,6 +455,53 @@ is
 
 
 
+   procedure Explanation_Test
+   --
+   -- What the tooltip of a directive tells, by the character under the pointer.
+   --
+   is
+      function of_Item (Label : in String) return String
+      is (to_String (the_Item (Label).Explanation));
+
+      Ignore   : constant String := of_Item ("%ignore name;");
+      Include  : constant String := of_Item ("%include ""header.h""");
+      Block    : constant String := of_Item ("%{ #include ""header.h"" %}");
+      Director : constant String := of_Item ("%feature(""director"") Class;");
+      String_I : constant String := of_Item ("%include <std_string.i>");
+   begin
+      check (Explanation_at ("%ignore foo;",     1),    Ignore);          -- At its '%',
+      check (Explanation_at ("%ignore foo;",     4),    Ignore);          -- within its word,
+      check (Explanation_at ("%ignore foo;",     7),    Ignore);          -- and at its end,
+      check (Explanation_at ("%ignore foo;",     8),    "");              -- but not after it,
+      check (Explanation_at ("%ignore foo;",     10),   "");              -- nor at its name.
+      check (Explanation_at ("  %ignore foo;",   3),    Ignore);
+      check (Explanation_at ("%ignore",          7),    Ignore);
+      check (Explanation_at ("%ignored x;",      3),    "");              -- Another word.
+      check (Explanation_at ("%inc x;",          3),    "");              -- One which only begins that of a directive.
+      check (Explanation_at ("%module foo",      2),    "");              -- Not of the menu.
+      check (Explanation_at ("%",                1),    "");
+      check (Explanation_at ("%ignore foo;",     20),   "");
+
+      check (Explanation_at ("%{",               1),    Block);
+      check (Explanation_at ("%{",               2),    Block);
+      check (Explanation_at ("%}",               2),    Block);           -- As it ends one.
+      check (Explanation_at ("{",                1),    "");
+
+      check (Explanation_at ("%feature(""director"") Foo;",      3),   Director);     -- By the feature,
+      check (Explanation_at ("%feature(""notabstract"") Foo;",   3),   of_Item ("%feature(""notabstract"") Class;"));
+      check (Explanation_at ("%feature(""nodefault"") Foo;",     3),   "");           -- or none, of one not of the menu.
+
+      check (Explanation_at ("%include <std_string.i>",    12),   String_I);     -- By the library file,
+      check (Explanation_at ("%include <std_string.i>",    10),   String_I);     -- from its '<'
+      check (Explanation_at ("%include <std_string.i>",    23),   String_I);     -- to its '>',
+      check (Explanation_at ("%include <std_string.i>",     3),   Include);      -- else by the directive.
+      check (Explanation_at ("%include <unknown.i>",       12),   "");
+      check (Explanation_at ("%include ""std_string.i""",  12),   "");
+      check (Explanation_at ("%include <a.i> > x",         17),   "");           -- Not after it.
+   end Explanation_Test;
+
+
+
    procedure Messages_Test
    is
       the_Named : constant Named   := (Kind  => Ignore,
@@ -521,6 +568,7 @@ is
       Framework.add_test_Routine (T, Note_Test    'Access, "Note Test");
       Framework.add_test_Routine (T, Edits_Test   'Access, "Edits Test");
       Framework.add_test_Routine (T, Messages_Test'Access, "Messages Test");
+      Framework.add_test_Routine (T, Explanation_Test'Access, "Explanation Test");
    end initialize;
 
 

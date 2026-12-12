@@ -39,6 +39,15 @@ is
    -- '%include' or an '%import', which names a file.
 
 
+   function Explanation_at (Line : in String;   Index : in Positive) return String;
+   --
+   -- That of what the Line has at the character of the Index, of those of the insert menu: of
+   -- the library file which an '%include' names, where the Index is in its name, else of the
+   -- directive whose word is there ('%ignore', or '%{' and '%}'). A '%feature' is told of by
+   -- the feature which the Line names. "" where there is none, as of a feature which the menu
+   -- does not have.
+
+
    type Insertion is
       record
          Text  : ada.Strings.unbounded.unbounded_String;     -- Whole lines, each with its end.

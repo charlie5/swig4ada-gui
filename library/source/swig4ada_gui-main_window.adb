@@ -45,6 +45,7 @@ with
      gtk.Text_Tag,
      gtk.Text_View,
      gtk.Toggle_Button,
+     gtk.Tooltip,
      gtk.Widget,
      gtk.Window,
 
@@ -54,6 +55,7 @@ with
      gdk.Types.Keysyms,
 
      glib.Main,
+     glib.Object,
      glib.Properties,
      glib.Unicode,
 
@@ -5680,6 +5682,74 @@ is
 
 
 
+   function on_text_Tooltip (Self          : access Gtk_Widget_Record'Class;
+                             X             : in     glib.Gint;
+                             Y             : in     glib.Gint;
+                             Keyboard_Mode : in     Boolean;
+                             Tooltip       : not null access glib.Object.GObject_Record'Class) return Boolean
+   --
+   -- Explains the directive under the pointer, or the library file which an '%include' there
+   -- names, as the insert menu does (Directive.Explanation_at). True is returned where there
+   -- is one, so that the tooltip shows.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Buffer_X : glib.Gint;
+      Buffer_Y : glib.Gint;
+      Site     : aliased Gtk_Text_Iter;
+      Start    : Gtk_Text_Iter;
+      the_End  : Gtk_Text_Iter;
+      Ignored  : Boolean;
+   begin
+      if Keyboard_Mode     -- As by Ctrl+F1, where the pointer is not.
+      then
+         return False;
+      end if;
+
+      text_View.Window_To_Buffer_Coords (gtk.Enums.Text_Window_Widget, X, Y, Buffer_X, Buffer_Y);
+
+      if        Buffer_X < 0     -- Over the numbers of the lines.
+        or else not text_View.Get_Iter_At_Location (Site'Access, Buffer_X, Buffer_Y)
+      then
+         return False;
+      end if;
+
+      Start := Site;
+      Set_Line_Offset (Start, 0);
+      the_End := Start;
+
+      if not Ends_Line (the_End)
+      then
+         Forward_To_Line_End (the_End, Ignored);
+      end if;
+
+      declare
+         Line        : constant String  := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         Index       : constant Integer := Line'First + Integer (Get_Line_Index (Site));     -- In bytes, as Directive reads the Line.
+         Explanation : constant String  := (if Index > Line'Last then "" else Directive.Explanation_at (Line, Index));
+      begin
+         if Explanation = ""
+         then
+            return False;
+         end if;
+
+         gtk.Tooltip.Gtk_Tooltip (Tooltip).Set_Text (Explanation);
+         return True;
+      end;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to explain the directive: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end on_text_Tooltip;
+
+
+
    procedure on_toggle_Comments (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -7192,6 +7262,8 @@ is
       text_View.On_Button_Press_Event (on_text_Press'Access);
       text_View.On_Focus_In_Event     (on_view_Focus'Access);
       text_View.On_Populate_Popup     (on_text_Menu 'Access);
+      text_View.On_Query_Tooltip      (on_text_Tooltip'Access);
+      text_View.Set_Has_Tooltip       (True);
       the_Text := text_View.Get_Buffer;
       fit_Numbers (text_View);
 
