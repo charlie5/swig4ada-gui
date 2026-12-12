@@ -65,9 +65,12 @@ is
          Last  : Natural;      -- and of its last.
       end record;
 
+   type named_Kind is (Ignore, Rename, Warnfilter, Feature, Newobject);     -- Of the directives which act on a name.
+
    type Named is
       record
-         Name  : ada.Strings.unbounded.unbounded_String;     -- As 'geo::Circle::scale', less any parameters,
+         Kind  : named_Kind;                                 -- That of the directive,
+         Name  : ada.Strings.unbounded.unbounded_String;     -- the name which it acts on, as 'geo::Circle::scale', less any parameters,
          Line  : Positive;                                   -- the line which the directive begins on,
          Place : Extent;                                     -- where in the text the Name is,
          Whole : Extent;                                     -- and the directive, from its '%' to its ';', or to the end of its value or its code.
@@ -97,6 +100,16 @@ is
    -- The index among the Names of that which is of the Name and whose directive begins on the
    -- Line, else of that of the Name which is nearest to it, the earlier of two as near. So a
    -- directive is found again after lines are added or taken out above it. Zero for none.
+
+   function names_Member (Names : in named_Vectors.Vector;   Member : in String;
+                                                              Kind   : in named_Kind) return Boolean;
+   --
+   -- Whether one of the Names, of a directive which SWIG keeps where it keeps one of the Kind,
+   -- names the Member of a class itself, as 'Circle::area' or 'geo::Circle::area' do
+   -- 'geo::Circle::area', so that SWIG does not give the Member that of the Kind which a
+   -- directive gives the same member of a class which the Member's class is derived from.
+   -- '%ignore' and '%rename' are kept alike. A '%feature' is never taken to, as the feature
+   -- which it names is not read, and only one of the same feature is kept.
 
    type Change is
       record

@@ -1086,6 +1086,30 @@ is
       in_Bases    : Boolean  := False;      -- Those of a class, after its name and the ':', which it does not declare.
       in_Value    : Boolean  := False;      -- The token is within a value, from an '=' up to the ',' or ';' which ends it.
       value_Level : Natural  := 0;          -- That of the braces which the '=' is within.
+
+
+      function is_class_Name (Name : in Positive) return Boolean
+      --
+      -- Whether the token, which a ':' or 'final' follows, is the name in the head of a class,
+      -- after its key and any macros, as 'Bar' in 'class FOO_API Bar : public Base'.
+      --
+      is
+      begin
+         for Each in reverse the_Statement.First .. Name - 1
+         loop
+            if Image (Self, Each) in "class" | "struct" | "union"
+            then
+               return True;
+
+            elsif not is_Identifier (Self, Each)
+            then
+               return False;
+            end if;
+         end loop;
+
+         return False;
+      end is_class_Name;
+
    begin
       while Each < the_Statement.Last
       loop
@@ -1157,9 +1181,8 @@ is
                then
                   Result.Names.include (Image (Self, Each));
 
-               elsif         Each > the_Statement.First                         -- The head of a class which has bases.
-                     and then Image (Self, Each - 1) in "class" | "struct" | "union"
-                     and then Image (Self, Each + 1) in ":" | "final"
+               elsif         Image (Self, Each + 1) in ":" | "final"            -- The head of a class which has bases.
+                     and then is_class_Name (Each)
                then
                   Result.Names.include (Image (Self, Each));
                   in_Bases := True;
@@ -1375,6 +1398,137 @@ is
    begin
       return (if Best = 0 then 0 else the_Uses (Best).Line);
    end declared_At;
+
+
+
+   function declaring_Lines (Name : in String;   the_Uses : in Use_Vector) return line_Vectors.Vector
+   is
+      use ada.Strings.fixed;
+
+      Colons    : constant Natural := Index (Name, "::", Going => ada.Strings.Backward);
+      Last_Part : constant String  := (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
+
+      Whole     : line_Vectors.Vector;
+      Parts     : line_Vectors.Vector;
+
+
+      function ends_with (Text : in String;   Suffix : in String) return Boolean
+      is (Text'Length >= Suffix'Length and then Text (Text'Last - Suffix'Length + 1 .. Text'Last) = Suffix);
+
+   begin
+      for Each of the_Uses
+      loop
+         if Each.Names.contains (Last_Part)
+         then
+            declare
+               Full : constant String := to_String (Each.Scope) & Last_Part;
+            begin
+               if        Full = Name
+                 or else ends_with (Full, "::" & Name)     -- The Name leaves out scopes which the declaration is in.
+               then
+                  Whole.append (Each.Line);
+
+               elsif     ends_with (Name, "::" & Full)     -- The declaration leaves out scopes which the Name has, as chosen takes it.
+                 and then (   Index (Full, "::") /= 0
+                           or Index (Name (Name'First .. Name'Last - Full'Length - 2), "::") = 0)
+               then
+                  Parts.append (Each.Line);
+               end if;
+            end;
+         end if;
+      end loop;
+
+      return (if Whole.is_Empty then Parts else Whole);
+   end declaring_Lines;
+
+
+
+   function derived_From (Class : in String;   the_Uses : in Use_Vector) return Filenames.Vector
+   is
+      Result : Filenames.Vector;
+
+
+      function starts_with (Text : in String;   Prefix : in String) return Boolean
+      is (Text'Length >= Prefix'Length and then Text (Text'First .. Text'First + Prefix'Length - 1) = Prefix);
+
+
+      function ends_with (Text : in String;   Suffix : in String) return Boolean
+      is (Text'Length >= Suffix'Length and then Text (Text'Last - Suffix'Length + 1 .. Text'Last) = Suffix);
+
+
+      function plain (Base : in String) return String
+      --
+      -- Less its arguments, as 'B' of 'B<int>', and less a leading '::'.
+      --
+      is
+         Last : constant Natural := (if ada.Strings.fixed.Index (Base, "<") = 0 then Base'Last
+                                                                                 else ada.Strings.fixed.Index (Base, "<") - 1);
+      begin
+         return (if starts_with (Base (Base'First .. Last), "::") then Base (Base'First + 2 .. Last)
+                                                                  else Base (Base'First .. Last));
+      end plain;
+
+
+      function is_Class (Base : in String;   Scope : in String) return Boolean
+      --
+      -- Whether the Base, as a class within the Scope names it, is the Class.
+      --
+      is
+      begin
+         return         Base = Class
+                or else ends_with (Base, "::" & Class)                                                      -- The Class leaves out outer scopes,
+                or else (         ends_with (Class, "::" & Base)                                            -- or the Base does, which the class is within.
+                         and then starts_with (Scope, Class (Class'First .. Class'Last - Base'Length)));
+      end is_Class;
+
+   begin
+      for Each of the_Uses
+      loop
+         if         Each.is_Definition     -- Which the body of a class template is not, as it is read as one declaration.
+           and then Natural (Each.Names.Length) = 1
+         then
+            declare
+               Name   : constant String  := Each.Names.first_Element;
+               Kind   :          Natural := 0;     -- Where the Types have 'class' or 'struct',
+               Named  :          Natural := 0;     -- and the Name after that.
+               is_Of  :          Boolean := False;
+            begin
+               for Index in Each.Types.first_Index .. Each.Types.last_Index
+               loop
+                  declare
+                     Word : constant String := Each.Types (Index);
+                  begin
+                     if    Kind = 0
+                     then
+                        if Word = "class" or Word = "struct"
+                        then
+                           Kind := Index;
+                        end if;
+
+                     elsif Named = 0
+                     then
+                        if Word = Name
+                        then
+                           Named := Index;
+                        end if;
+
+                     elsif is_Class (plain (Word), to_String (Each.Scope))     -- Of its bases, or a keyword, as 'public', which names no class.
+                     then
+                        is_Of := True;
+                     end if;
+                  end;
+               end loop;
+
+               if is_Of
+               then
+                  Result.append (to_String (Each.Scope) & Name);
+               end if;
+            end;
+         end if;
+      end loop;
+
+      return Result;
+   end derived_From;
 
 
 

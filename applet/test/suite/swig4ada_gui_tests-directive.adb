@@ -210,6 +210,11 @@ is
             +"on_next_line",         +"second_on_line",     +"Esc",
             +"pq",                   +"last"];
       Lines    : constant array (Positive range <>) of Positive := [4, 5, 7, 9, 10, 11, 21, 22, 28, 29, 30];
+      Kinds    : constant array (Positive range <>) of named_Kind
+        := [Ignore,    Rename,    Warnfilter,
+            Feature,   Feature,   Newobject,
+            Ignore,    Ignore,    Feature,
+            Rename,    Ignore];
       Wholes   : constant array (Positive range <>) of unbounded_String
         := [+"%ignore geo::Circle::scale;",
             +"%rename (shape_area) geo::Shape::area;",
@@ -250,6 +255,7 @@ is
       loop
          check  (to_String (Names (Each).Name), to_String (Expected (Each)));
          assert (Names (Each).Line = Lines (Each),   to_String (Expected (Each)) & " is on line" & Names (Each).Line'Image & " ... failed !");
+         assert (Names (Each).Kind = Kinds (Each),   to_String (Expected (Each)) & " is of " & Names (Each).Kind'Image & " ... failed !");
          check  (Text (Names (Each).Place.First .. Names (Each).Place.Last),   to_String (Expected (Each)));
          check  (Text (Names (Each).Whole.First .. Names (Each).Whole.Last),   to_String (Wholes   (Each)));
       end loop;
@@ -348,6 +354,28 @@ is
 
 
 
+   procedure names_Member_Test
+   is
+      Text : constant String :=   "%rename(spin) Circle::scale;"        & LF
+                                & "%newobject geo::Circle::make;"       & LF
+                                & "%feature(""f"") geo::Circle::area;"  & LF
+                                & "%ignore draw;"                       & LF;
+
+      Names : constant named_Vectors.Vector := Names_in (Text);
+   begin
+      assert (    names_Member (Names, "geo::Circle::scale", Ignore),       "a rename does not name the member for an ignore ... failed !");
+      assert (    names_Member (Names, "geo::Circle::scale", Rename),       "it does not name the member for a rename ... failed !");
+      assert (not names_Member (Names, "geo::Circle::scale", Newobject),    "it names the member for a newobject ... failed !");
+      assert (not names_Member (Names, "geo::Ring::scale",   Rename),       "it names the member of another class ... failed !");
+      assert (not names_Member (Names, "geo::OvalCircle::scale", Rename),   "it names the member of a class whose name ends alike ... failed !");
+      assert (    names_Member (Names, "geo::Circle::make",  Newobject),    "a newobject does not name the member for a newobject ... failed !");
+      assert (not names_Member (Names, "geo::Circle::make",  Ignore),       "it names the member for an ignore ... failed !");
+      assert (not names_Member (Names, "geo::Circle::area",  Feature),      "a feature names the member, though its feature is not read ... failed !");
+      assert (not names_Member (Names, "geo::Circle::draw",  Ignore),       "a name of no class names the member ... failed !");
+   end names_Member_Test;
+
+
+
    procedure Edits_Test
    is
       Text : constant String :=   "%module m"                 & LF     -- 1
@@ -392,7 +420,8 @@ is
 
    procedure Messages_Test
    is
-      the_Named : constant Named   := (Name  => to_unbounded_String ("geo::Circle::spin"),
+      the_Named : constant Named   := (Kind  => Ignore,
+                                       Name  => to_unbounded_String ("geo::Circle::spin"),
                                        Line  => 12,
                                        Place => (1, 1),
                                        Whole => (1, 1));
@@ -451,6 +480,7 @@ is
       Framework.add_test_Routine (T, named_Test   'Access, "named Test");
       Framework.add_test_Routine (T, removal_Test 'Access, "removal Test");
       Framework.add_test_Routine (T, nearest_Test 'Access, "nearest Test");
+      Framework.add_test_Routine (T, names_Member_Test'Access, "names_Member Test");
       Framework.add_test_Routine (T, Edits_Test   'Access, "Edits Test");
       Framework.add_test_Routine (T, Messages_Test'Access, "Messages Test");
    end initialize;

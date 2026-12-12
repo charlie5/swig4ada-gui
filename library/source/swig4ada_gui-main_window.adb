@@ -132,6 +132,8 @@ is
    line_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the line of the source which is gone to,
    source_Line     : Natural := 0;                  -- which is this, or zero for none.
    line_Start      : gtk.Text_Mark.Gtk_Text_Mark;   -- Of the line of the source's cursor, which it is scrolled to.
+   ignored_Tag     : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks a name of the source which an '%ignore' of the interface file leaves out,
+   acted_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- and one which another of its directives acts on.
    swig_Library    : unbounded_String;    -- Where swig4ada has its library, empty when it can not tell,
    library_Asked   : Boolean := False;    -- once it has been asked.
 
@@ -224,6 +226,15 @@ is
    type line_Item is access all line_Item_Record'Class;
 
 
+   type acting_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         Name : unbounded_String;     -- That which a directive of the interface file acts on,
+         Line : Positive;             -- and the line which the directive began on, as the menu was made.
+      end record;
+
+   type acting_Item is access all acting_Item_Record'Class;
+
+
    type source_Place is
       record
          Cursor : Natural;     -- The offset of the source's cursor,
@@ -246,6 +257,31 @@ is
    package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Header);
 
    known_Headers : Header_Maps.Map;     -- By their absolute names, those which have been looked in for a name of the interface file.
+
+
+   type source_Mark is
+      record
+         First : Natural;                       -- Where in the source a marked name is, by offset,
+         Last  : Natural;                       -- and where it ends, after its last character.
+         Kind  : Directive.named_Kind;          -- Of the directive which acts on it,
+         Name  : unbounded_String;              -- the name which that has,
+         Line  : Positive;                      -- and the line of the interface file which it began on, when the source was marked.
+      end record;
+
+   package source_Mark_Vectors is new ada.Containers.Vectors (Positive, source_Mark);
+
+   package Line_Maps is new ada.Containers.indefinite_ordered_Maps (String, Declaration.line_Vectors.Vector,
+                                                                    "<", Declaration.line_Vectors."=");
+
+   package Class_Maps is new ada.Containers.indefinite_ordered_Maps (String, Filenames.Vector,
+                                                                     "<", Filenames.Vectors."=");
+
+   source_Marks    : source_Mark_Vectors.Vector;     -- Of the names of the source which the directives act on,
+   marked_Lines    : Line_Maps.Map;                  -- the lines of the source which have each of those names, as the lookup finds it,
+   derived_Classes : Class_Maps.Map;                 -- the classes which the headers derive from each class, for the names of its members,
+   marks_Headers   : unbounded_String;               -- the headers which the interface file bound, for those lines,
+   marks_Signature : unbounded_String;               -- and those with the names, as 'IGNORE foo|', so that the marks are made again only when they change.
+   marks_Pending   : Boolean := False;               -- They are to be made once idle.
 
 
    type declaration_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
@@ -1883,6 +1919,25 @@ is
 
 
 
+   procedure mark_Soon;     -- Ahead of its body, which needs what comes after show_Source.
+
+
+
+   procedure forget_Marks
+   --
+   -- Those of the source, which is about to show another file, or none.
+   --
+   is
+   begin
+      source_Marks   .clear;
+      marked_Lines   .clear;
+      derived_Classes.clear;
+      marks_Headers   := null_unbounded_String;
+      marks_Signature := null_unbounded_String;
+   end forget_Marks;
+
+
+
    procedure show_Source (Filename : in String;   Line : in Natural := 0)
    --
    -- Shows the file beside the editor, at the Line, which is marked. The Line is zero for none,
@@ -1905,6 +1960,7 @@ is
       uses_Read       := False;
       source_Uses .clear;
       source_Trail.clear;
+      forget_Marks;
 
       if not is_Ada_File (Filename)
       then
@@ -1932,6 +1988,7 @@ is
       end if;
 
       Scroll := glib.Main.Idle_Add (scroll_Source'Access);     -- Left until idle, as Gtk has yet to lay the text out.
+      mark_Soon;
 
       if in_Source     -- The find bar searches the new text, from the line.
       then
@@ -2001,6 +2058,7 @@ is
       the_Source.Set_Text ("");
       source_Uses .clear;
       source_Trail.clear;
+      forget_Marks;
       uses_Read := False;
       text_View.Grab_Focus;
    end close_Source;
@@ -2369,6 +2427,271 @@ is
          end if;
       end loop;
    end remove_Check_Messages;
+
+
+
+   function directive_Label (the_Named : in Directive.Named;   Text : in String) return String
+   --
+   -- The directive, as the Text of the interface file has it, on one line, as a menu shows it.
+   --
+   is
+      Whole : constant String  := Text (the_Named.Whole.First .. the_Named.Whole.Last);
+      Ends  : constant Natural := ada.Strings.fixed.Index (Whole, [1 => ada.Characters.latin_1.LF]);
+   begin
+      return (if Ends = 0 then Whole
+                          else ada.Strings.fixed.Trim (Whole (Whole'First .. Ends - 1), ada.Strings.Right) & " ...");
+   end directive_Label;
+
+
+
+   function source_Lines (Name : in String;   Headers : in Filenames.Vector;
+                                               Source  : in String) return Declaration.line_Vectors.Vector
+   --
+   -- Those of the Source, one of the Headers, which have the Name, as the lookup of a name finds
+   -- it: each declaration of it where a header declares it, as of each overload of a function,
+   -- else that of the '#define' of its macro, or of the first line which has it as a word, where
+   -- the Source is the header which has that.
+   --
+   is
+      the_Site : constant Site := declaration_Site (Name, Headers);
+   begin
+      if the_Site.Line = 0
+      then
+         return [];
+
+      elsif the_Site.Kind = Declared
+      then
+         declare
+            use type Declaration.Fit;
+
+            Here : constant Declaration.Fit := Declaration.declared_In (Name, known_Headers (Source)                       .the_Uses).Fit;
+            Best : constant Declaration.Fit := Declaration.declared_In (Name, known_Headers (to_String (the_Site.Filename)).the_Uses).Fit;
+         begin
+            if         Here = Declaration.Partly     -- It leaves out outer scopes of the Name, which another header has whole, so it is not of the Name.
+              and then Best > Declaration.Partly
+            then
+               return [];
+            end if;
+         end;
+
+         return Declaration.declaring_Lines (Name, known_Headers (Source).the_Uses);
+
+      elsif to_String (the_Site.Filename) = Source
+      then
+         return [the_Site.Line];
+
+      else
+         return [];
+      end if;
+   end source_Lines;
+
+
+
+   function derived_Names (Name : in String;   Headers : in Filenames.Vector) return Filenames.Vector
+   --
+   -- The Name of a member of a class, as it is in each class which the Headers derive from that
+   -- class, and from those, as a directive on a member acts on it in them too, as the SWIG manual
+   -- tells of '%ignore' and '%rename': 'geo::Circle::area' for 'geo::Shape::area'.
+   --
+   is
+      use ada.Strings.fixed;
+
+      Colons  : constant Natural := Index (Name, "::", Going => ada.Strings.Backward);
+      Classes :          Filenames.Vector;
+      Result  :          Filenames.Vector;
+      Next    :          Positive := 1;
+   begin
+      if Colons = 0
+      then
+         return Result;
+      end if;
+
+      Classes.append (Name (Name'First .. Colons - 1));
+
+      while Next <= Natural (Classes.Length)
+      loop
+         if not derived_Classes.contains (Classes (Next))     -- They are kept, as many names are of one class: 0.6 s for 300 of podofo, else.
+         then
+            declare
+               Derived : Filenames.Vector;
+            begin
+               for Each of Headers
+               loop
+                  know (Each);
+                  Derived.append (Declaration.derived_From (Classes (Next), known_Headers (Each).the_Uses));
+               end loop;
+
+               derived_Classes.insert (Classes (Next), Derived);
+            end;
+         end if;
+
+         for Derived of derived_Classes (Classes (Next))
+         loop
+            if not Classes.contains (Derived)
+            then
+               Classes.append (Derived);
+               Result .append (Derived & "::" & last_Part (Name));
+            end if;
+         end loop;
+
+         Next := Next + 1;
+      end loop;
+
+      return Result;
+   end derived_Names;
+
+
+
+   function mark_Names (Unused : in Boolean) return Boolean
+   --
+   -- Marks the names of the source which the directives of the interface file act on, as it is
+   -- edited: those which '%ignore' leaves out are struck through, and those which another acts
+   -- on are underlined. A directive on a member of a class marks it in the classes derived from
+   -- that too, as SWIG gives them its directives (Swig_name_object_inherit), but for those which
+   -- a directive of their own names. Only where the source is a header which the interface file
+   -- binds or imports, and anew only where those headers, or the names of the directives, have
+   -- changed. The lines of each name, and the classes derived from each class, are kept until
+   -- another file is shown, or the headers change.
+   -- False is returned, so as to be called but once.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type Directive.named_Kind;
+
+      Text      : constant String                         := whole_Text (the_Text);
+      Names     : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Headers   : constant Filenames.Vector               := bound_Headers;
+      Source    : constant String                         := to_String (source_Filename);
+      is_Bound  :          Boolean                        := False;
+      Bound     :          unbounded_String;
+      Signature :          unbounded_String;
+      Start     :          Gtk_Text_Iter;
+      the_End   :          Gtk_Text_Iter;
+      Ignored   :          Boolean;
+   begin
+      marks_Pending := False;
+
+      if        not source_Box.Get_Visible
+        or else is_Ada_File (Source)
+      then
+         return False;
+      end if;
+
+      for Each of Headers
+      loop
+         append (Bound, Each & "|");
+         is_Bound := is_Bound or else Each = Source;
+      end loop;
+
+      for Each of Names
+      loop
+         append (Signature, Each.Kind'Image & " " & Each.Name & "|");
+      end loop;
+
+      Signature := Bound & "#" & Signature;
+
+      if Signature = marks_Signature
+      then
+         return False;
+      end if;
+
+      if Bound /= marks_Headers     -- So the names may be declared elsewhere.
+      then
+         marked_Lines   .clear;
+         derived_Classes.clear;
+         marks_Headers := Bound;
+      end if;
+
+      marks_Signature := Signature;
+
+      the_Source.Get_Bounds (Start, the_End);
+      the_Source.Remove_Tag (ignored_Tag, Start, the_End);
+      the_Source.Remove_Tag (acted_Tag,   Start, the_End);
+      source_Marks.clear;
+
+      if not is_Bound
+      then
+         return False;
+      end if;
+
+      know (Source);
+
+      for Each of Names
+      loop
+         declare
+            Name : constant String := to_String (Each.Name);
+            Word : constant String := last_Part (Name);
+         begin
+            if not marked_Lines.contains (Name)
+            then
+               marked_Lines.insert (Name, source_Lines (Name, Headers, Source));
+            end if;
+
+            declare
+               Lines : Declaration.line_Vectors.Vector := marked_Lines (Name);
+            begin
+               for Derived of derived_Names (Name, Headers)     -- Anew each time, as another directive may now name it, and the classes are kept.
+               loop
+                  if not Directive.names_Member (Names, Derived, Each.Kind)
+                  then
+                     for Line of Declaration.declaring_Lines (Derived, known_Headers (Source).the_Uses)
+                     loop
+                        if not Lines.contains (Line)
+                        then
+                           Lines.append (Line);
+                        end if;
+                     end loop;
+                  end if;
+               end loop;
+
+               for Line of Lines
+               loop
+                  Start   := name_Site (Name, Line);
+                  the_End := Start;
+                  Forward_Chars (the_End, Word'Length, Ignored);     -- A name is of ASCII.
+
+                  if the_Source.Get_Text (Start, the_End, Include_Hidden_Chars => True) = Word     -- Else it was not found on the line, nor after it.
+                  then
+                     the_Source.Apply_Tag ((if Each.Kind = Directive.Ignore then ignored_Tag else acted_Tag), Start, the_End);
+                     source_Marks.append (source_Mark' (First => Natural (Get_Offset (Start)),
+                                                        Last  => Natural (Get_Offset (the_End)),
+                                                        Kind  => Each.Kind,
+                                                        Name  => Each.Name,
+                                                        Line  => Each.Line));
+                  end if;
+               end loop;
+            end;
+         end;
+      end loop;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to mark the names of the source: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end mark_Names;
+
+
+
+   procedure mark_Soon
+   --
+   -- Once idle, and once for all the changes made meanwhile.
+   --
+   is
+      Marking : glib.Main.G_Source_Id;
+      pragma Unreferenced (Marking);
+   begin
+      if         not marks_Pending
+        and then source_Box.Get_Visible
+      then
+         marks_Pending := True;
+         Marking       := Idle_Sources.Idle_Add (mark_Names'Access,
+                                                 Data     => True,
+                                                 Priority => glib.Main.Priority_Default_Idle);
+      end if;
+   end mark_Soon;
 
 
 
@@ -3503,6 +3826,7 @@ is
       show_History;
       place_at_Selection;
       colour_Soon;
+      mark_Soon;
    end on_Text_changed;
 
 
@@ -4274,13 +4598,7 @@ is
             end;
          end if;
 
-         declare
-            Whole : constant String  := Text (Names (Index).Whole.First .. Names (Index).Whole.Last);
-            Ends  : constant Natural := ada.Strings.fixed.Index (Whole, [1 => ada.Characters.latin_1.LF]);
-         begin
-            prepend_Item ("Remove the directive: " & (if Ends = 0 then Whole else ada.Strings.fixed.Trim (Whole (Whole'First .. Ends - 1), ada.Strings.Right) & " ..."),
-                          To => "");
-         end;
+         prepend_Item ("Remove the directive: " & directive_Label (Names (Index), Text),   To => "");
 
          if Natural (sure_Changes.Length) > 1     -- One alone is offered by its own message.
          then
@@ -4561,13 +4879,51 @@ is
 
 
 
+   procedure on_go_to_Directive (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Selects the name which the directive acts on, in the editor, so that its own menu goes back
+   -- to the declaration. The directive is found again, nearest to its line, as the menu is made
+   -- from the marks, which the text may have left behind.
+   --
+   is
+      use gtk.Text_Iter;
+
+      the_Item : acting_Item_Record renames acting_Item_Record (Self.all);
+      Name     : constant String                         := to_String (the_Item.Name);
+      Text     : constant String                         := whole_Text (the_Text);
+      Names    : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Index    : constant Natural                        := Directive.nearest (Names, Name, the_Item.Line);
+      Start    :          Gtk_Text_Iter;
+      the_End  :          Gtk_Text_Iter;
+   begin
+      if Index = 0
+      then
+         show_Status ("The interface file no longer has a directive which acts on " & Name & ".");
+         return;
+      end if;
+
+      the_Text.Get_Iter_At_Offset (Start,   Characters_in (Text (Text'First .. Names (Index).Place.First - 1)));
+      the_Text.Get_Iter_At_Offset (the_End, Characters_in (Text (Text'First .. Names (Index).Place.Last)));
+      the_Text.Select_Range       (Start, the_End);
+      reveal_Cursor;
+
+      show_Status ("Line" & Names (Index).Line'Image & " of the interface file acts on " & Name & ".");
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_go_to_Directive;
+
+
+
    procedure on_source_Menu (Self  : access Gtk_Text_View_Record'Class;
                              Popup : not null access Gtk_Widget_Record'Class)
    --
    -- Puts ahead of what Gtk has in the menu: an item which goes to the declaration of the name
-   -- which the menu is asked for on, one which goes back from the latest, and the directives
-   -- which take a name, to go into the interface file at its cursor with that name. An Ada file
-   -- is given none, as its names are not those of the headers.
+   -- which the menu is asked for on, one which goes back from the latest, the directives which
+   -- take a name, to go into the interface file at its cursor with that name, and an item which
+   -- goes to each directive of the interface file which acts on the name, where it is marked.
+   -- An Ada file is given none, as its names are not those of the headers.
    --
    is
       pragma Unreferenced (Self);
@@ -4580,7 +4936,7 @@ is
       Menu   : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
       Offset : constant Integer := source_Offset;
 
-      Items  : array (1 .. 3) of Gtk_Menu_Item;
+      Items  : array (1 .. 8) of Gtk_Menu_Item;     -- Of which five at most go to directives.
       Count  : Natural := 0;
 
 
@@ -4590,6 +4946,54 @@ is
          Count         := Count + 1;
          Items (Count) := the_Item;
       end add;
+
+
+      procedure add_Directives
+      --
+      -- An item for each directive which acts on the name marked at the Offset, or at the cursor
+      -- where that is -1, or just after it.
+      --
+      is
+         Site  : gtk.Text_Iter.Gtk_Text_Iter;
+         Here  : Natural;
+         Text  : constant String                         := whole_Text (the_Text);
+         Names : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      begin
+         if Offset >= 0
+         then   the_Source.Get_Iter_At_Offset (Site, glib.Gint (Offset));
+         else   the_Source.Get_Iter_At_Mark   (Site, the_Source.Get_Insert);
+         end if;
+
+         Here := Natural (gtk.Text_Iter.Get_Offset (Site));
+
+         for Each of source_Marks
+         loop
+            exit when Count = Items'Last;
+
+            if Here in Each.First .. Each.Last
+            then
+               declare
+                  Index : constant Natural := Directive.nearest (Names, to_String (Each.Name), Each.Line);
+               begin
+                  if Index /= 0
+                  then
+                     declare
+                        the_Item : constant acting_Item := new acting_Item_Record;
+                     begin
+                        Initialize_With_Label (the_Item, "Go to the directive: " & directive_Label (Names (Index), Text));
+
+                        the_Item.Name := Each.Name;
+                        the_Item.Line := Names (Index).Line;
+                        the_Item.Set_Tooltip_Text ("Show the line of the interface file which acts on " & to_String (Each.Name));
+                        the_Item.On_Activate      (on_go_to_Directive'Access);
+
+                        add (Gtk_Menu_Item (the_Item));
+                     end;
+                  end if;
+               end;
+            end if;
+         end loop;
+      end add_Directives;
 
    begin
       source_Offset := -1;
@@ -4653,6 +5057,8 @@ is
             end;
          end if;
       end;
+
+      add_Directives;
 
       if Count /= 0
       then
@@ -4973,6 +5379,14 @@ is
       gdk.RGBA.Set_Property (line_Tag,
                              gtk.Text_Tag.Paragraph_Background_Rgba_Property,
                              (Red => 1.0, Green => 0.8, Blue => 0.0, Alpha => 0.3));      -- The amber of the matches.
+
+      ignored_Tag := the_Text.Create_Tag;
+      glib.Properties.Set_Property (ignored_Tag, gtk.Text_Tag.Strikethrough_Property, True);
+
+      acted_Tag := the_Text.Create_Tag;
+      pango.Enums.Set_Property (acted_Tag,
+                                gtk.Text_Tag.Underline_Property,
+                                pango.Enums.Pango_Underline_Single);
 
       text_View.On_Style_Updated (on_Style_updated'Access);
 

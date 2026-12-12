@@ -533,7 +533,8 @@ is
               and then (Next > Plain'Last or else Plain (Next) /= '<')                            -- or of an instance of a template.
             then
                count_to (Start);
-               Names.append (Named' (Name  => to_unbounded_String (Plain (First .. Last)),
+               Names.append (Named' (Kind  => named_Kind'Value (Word),
+                                     Name  => to_unbounded_String (Plain (First .. Last)),
                                      Line  => Line,
                                      Place => (First, Last),
                                      Whole => (Start, directive_End (From => Cursor))));
@@ -610,6 +611,40 @@ is
       scan (Plain, Ignored);
       return Plain;
    end own_Text;
+
+
+
+   function names_Member (Names : in named_Vectors.Vector;   Member : in String;
+                                                              Kind   : in named_Kind) return Boolean
+   is
+      use ada.Strings.fixed;
+
+      subtype Renaming is named_Kind range Ignore .. Rename;     -- Those which SWIG keeps in one table, by the new name.
+
+
+      function is_Kept_alike (Other : in named_Kind) return Boolean
+      is (if Kind in Renaming then Other in Renaming
+                              else Other = Kind and then Kind /= Feature);
+
+   begin
+      for Each of Names
+      loop
+         declare
+            Name : constant String := to_String (Each.Name);
+         begin
+            if         is_Kept_alike (Each.Kind)
+              and then Index (Name, "::") /= 0     -- Of a class, as one with no scope is kept apart, and that of the base comes first.
+              and then (   Name = Member
+                        or (    Member'Length > Name'Length + 2
+                            and then Member (Member'Last - Name'Length - 1 .. Member'Last) = "::" & Name))
+            then
+               return True;
+            end if;
+         end;
+      end loop;
+
+      return False;
+   end names_Member;
 
 
 

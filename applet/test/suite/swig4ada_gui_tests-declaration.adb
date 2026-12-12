@@ -255,6 +255,19 @@ is
 
       assert (not the_Uses (2).is_Template,                                          "The function is of no template ... failed !");
       assert (    the_Uses (3).is_Template,                                          "The last is a template ... failed !");
+
+      declare
+         Exported : constant Use_Vector := Uses ("class FOO_API Bar final : public Base {" & LF & "};" & LF);
+      begin
+         assert (    Exported (1).Names.contains ("Bar"),                            "A class is declared after a macro ... failed !");
+         assert (not Exported (1).Names.contains ("Base"),                           "Its base is not declared ... failed !");
+      end;
+
+      declare
+         Bits : constant Use_Vector := Uses ("template <class T> struct Box { unsigned bits : 3; };" & LF);
+      begin
+         assert (not Bits (1).Names.contains ("bits"),                               "A bit field is taken for the name of a class ... failed !");
+      end;
    end Uses_Test;
 
 
@@ -621,6 +634,93 @@ is
 
 
 
+   procedure declaring_Lines_Test
+   is
+      Text : constant String :=   "namespace geo"                                 & LF     --  1
+                                & "{"                                             & LF     --  2
+                                & "   class Circle"                               & LF     --  3
+                                & "   {"                                          & LF     --  4
+                                & "   public:"                                    & LF     --  5
+                                & "      void scale (double);"                    & LF     --  6
+                                & "      void scale (double, int);"               & LF     --  7
+                                & "   };"                                         & LF     --  8
+                                & "   void f (void);"                             & LF     --  9
+                                & "}"                                             & LF     -- 10
+                                & "void scale (int);"                             & LF     -- 11
+                                & "void f (void);"                                & LF;    -- 12
+
+      the_Uses : constant Use_Vector := Uses (Text);
+
+
+      function Image (Name : in String) return String
+      is
+         Result : unbounded_String;
+      begin
+         for Each of declaring_Lines (Name, the_Uses)
+         loop
+            append (Result, Each'Image);
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+   begin
+      check (Image ("geo::Circle::scale"),       " 6 7");          -- Each overload,
+      check (Image ("Circle::scale"),            " 6 7");          -- as the name leaves out an outer scope,
+      check (Image ("scale"),                    " 6 7 11");       -- or every scope.
+      check (Image ("outer::geo::Circle::scale"), " 6 7");         -- Those which leave out an outer scope of the name,
+      check (Image ("geo::f"),                   " 9");            -- but only where none has them all,
+      check (Image ("other::f"),                 " 12");           -- and not a member for a name of two scopes.
+      check (Image ("a::b::f"),                  "");
+      check (Image ("nothing"),                  "");
+   end declaring_Lines_Test;
+
+
+
+   procedure derived_From_Test
+   is
+      Text : constant String :=   "namespace geo"                                          & LF     --  1
+                                & "{"                                                      & LF     --  2
+                                & "   struct Shape { virtual void f (); };"                & LF     --  3
+                                & "   class NAV_API Circle : public Shape { void f (); };" & LF     --  4
+                                & "   class Ring final : protected virtual geo::Circle"   & LF     --  5
+                                & "   {"                                                   & LF     --  6
+                                & "      void f ();"                                       & LF     --  7
+                                & "   };"                                                  & LF     --  8
+                                & "   template <class T> class Box : public Shape { };"    & LF     --  9
+                                & "   void draw (Shape s) { }"                             & LF     -- 10
+                                & "}"                                                      & LF     -- 11
+                                & "class Arc : public ::geo::Circle, Base<int> { };"       & LF     -- 12
+                                & "class Odd : Shape { };"                                 & LF     -- 13
+                                & "namespace other { class Even : public Shape { }; }"     & LF;    -- 14
+
+      the_Uses : constant Use_Vector := Uses (Text);
+
+
+      function Image (Class : in String) return String
+      is
+         Result : unbounded_String;
+      begin
+         for Each of derived_From (Class, the_Uses)
+         loop
+            append (Result, " " & Each);
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+   begin
+      check (Image ("geo::Shape"),  " geo::Circle");             -- Which names its base within their namespace, but not 'Odd' nor 'Even', which are outside it,
+      check (Image ("Shape"),       " geo::Circle Odd other::Even");     -- as a name which leaves out the namespace may be of any of them,
+      check (Image ("geo::Circle"), " geo::Ring Arc");           -- after keywords, and a base which has all its scopes, or more.
+      check (Image ("Circle"),      " geo::Ring Arc");
+      check (Image ("Base"),        " Arc");                     -- Less its arguments,
+      check (Image ("geo::Ring"),   "");                         -- which no class is derived from.
+      check (Image ("draw"),        "");
+   end derived_From_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -640,6 +740,8 @@ is
       Framework.add_test_Routine (T, declared_At_Test'Access, "declared_At Test");
       Framework.add_test_Routine (T, named_At_Test   'Access, "named_At Test");
       Framework.add_test_Routine (T, near_Test       'Access, "near Test");
+      Framework.add_test_Routine (T, declaring_Lines_Test'Access, "declaring_Lines Test");
+      Framework.add_test_Routine (T, derived_From_Test   'Access, "derived_From Test");
    end initialize;
 
 

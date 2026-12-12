@@ -115,6 +115,26 @@ is
    -- overload of a function to the next.
 
 
+   package line_Vectors is new ada.Containers.Vectors (Positive, Positive);
+
+   function declaring_Lines (Name : in String;   the_Uses : in Use_Vector) return line_Vectors.Vector;
+   --
+   -- Those which each declaration of the Name begins at, as an interface file names it, so that
+   -- of each which a directive acts on, as of each overload of a function, given the Uses of the
+   -- header: those which have the scopes of the Name, or more; else, where there are none, those
+   -- which leave out outer scopes of the Name, as declared_In takes them. In the order of the
+   -- header.
+
+
+   function derived_From (Class : in String;   the_Uses : in Use_Vector) return Filenames.Vector;
+   --
+   -- The names, with their scopes, of the classes which the Uses define as derived from the Class
+   -- itself, as a directive on a member of a class acts on it in those too. A base is taken for
+   -- the Class where it leaves out outer scopes of the Class which the derived class is in, as
+   -- 'Shape' in 'namespace geo', or where the Class leaves out outer scopes of it. A class
+   -- template is not read, as its body is but one declaration.
+
+
    type Fit is (Unfit,          -- How well a declaration fits a name: not at all;
                 Partly,         -- it leaves out outer scopes which the name has, as where a macro opens a namespace;
                 Inner,          -- the name leaves out scopes which it is in,
