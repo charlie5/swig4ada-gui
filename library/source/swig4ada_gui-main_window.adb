@@ -357,6 +357,9 @@ is
    acted_Sites : acted_Site_Vectors.Vector;                           -- those places,
    acted_Index : Natural := 0;                                        -- and the one which it went to last.
 
+   same_Tag    : gtk.Text_Tag.Gtk_Text_Tag;                           -- Marks each place of the name at the editor's cursor,
+   same_Timer  : glib.Main.G_Source_Id := glib.Main.No_Source_Id;     -- once the cursor rests.
+
 
    type declaration_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
       record
@@ -4155,6 +4158,81 @@ is
 
 
 
+   max_Same : constant := 1_000;     -- The most places of a name which are marked, so that a common one does not slow the editor.
+
+
+   function mark_Same (Unused : in Boolean) return Boolean
+   --
+   -- Marks each place of the name at the editor's cursor, or of that which is selected on a
+   -- line, as a whole word, where the text has more than one of them and no more than max_Same,
+   -- so that the directives which name it are seen at a glance. False is returned, so as to be
+   -- called but once.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+   begin
+      same_Timer := glib.Main.No_Source_Id;
+
+      the_Text.Get_Bounds (Start, the_End);
+      the_Text.Remove_Tag (same_Tag, Start, the_End);
+
+      declare
+         Name : constant String := Name_in (the_Text, Offset => -1);
+      begin
+         if Name = ""
+         then
+            return False;
+         end if;
+
+         declare
+            Matches : constant Search.Match_Vector := Search.Matches_in (whole_Text (the_Text), Name, match_Case  => True,
+                                                                                                      whole_Words => True);
+         begin
+            if Natural (Matches.Length) in 2 .. max_Same
+            then
+               for Each of Matches
+               loop
+                  the_Text.Get_Iter_At_Offset (Start,   glib.Gint (Each.Offset));
+                  the_Text.Get_Iter_At_Offset (the_End, glib.Gint (Each.Offset + Each.Length));
+                  the_Text.Apply_Tag          (same_Tag, Start, the_End);
+               end loop;
+            end if;
+         end;
+      end;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to mark the name at the cursor: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end mark_Same;
+
+
+
+   procedure same_Soon
+   --
+   -- Once the cursor rests, a third of a second after it last moved or the text last changed,
+   -- as the note does.
+   --
+   is
+      use type glib.Main.G_Source_Id;
+   begin
+      if same_Timer /= glib.Main.No_Source_Id
+      then
+         glib.Main.Remove (same_Timer);
+      end if;
+
+      same_Timer := Idle_Sources.Timeout_Add (Interval => 300,     -- Milliseconds.
+                                              Func     => mark_Same'Access,
+                                              Data     => True);
+   end same_Soon;
+
+
+
    function source_Name (Offset : in Integer) return String
    --
    -- What a directive is to name, for the name of the source at the Offset, or at its cursor
@@ -5156,6 +5234,7 @@ is
       colour_Soon;
       mark_Soon;
       note_Soon;
+      same_Soon;
       acted_Key := null_unbounded_String;     -- So that F12 finds the places anew.
    end on_Text_changed;
 
@@ -5259,6 +5338,11 @@ is
          if Name = "insert"
          then
             note_Soon;
+         end if;
+
+         if Name in "insert" | "selection_bound"
+         then
+            same_Soon;
          end if;
       end if;
 
@@ -7672,6 +7756,11 @@ is
       pango.Enums.Set_Property (syntax_Tags (Syntax.Comment),
                                 gtk.Text_Tag.Style_Property,
                                 pango.Enums.Pango_Style_Italic);
+
+      same_Tag := the_Text.Create_Tag;     -- After those of the syntax, so as to be drawn over them, and before those of the matches, to be drawn under.
+      gdk.RGBA.Set_Property (same_Tag,
+                             gtk.Text_Tag.Background_Rgba_Property,
+                             (Red => 0.3, Green => 0.55, Blue => 1.0, Alpha => 0.25));     -- A faint blue, which shows on a light theme and on a dark.
 
       text_Found := the_Text.Create_Tag;     -- After those of the syntax, so as to be drawn over them.
       gdk.RGBA.Set_Property (text_Found,
