@@ -200,10 +200,21 @@ is
              when Variable  => Quoted (Message, ", as its type",                   After => " is not known"),
              when a_Pointer => Quoted (Message, "Unable to bind the pointer type", After => ", as the type it points to is not known"),
              when an_Array  => Quoted (Message, "Unable to bind the array type",   After => ", as its element type is not known"));
+      Underlying : constant String  := "as its underlying type ('";     -- That of an enumeration.
+      Start      : constant Natural := Index (Message, Underlying);
    begin
       if Index (Message, " is not defined ") /= 0     -- The type is known, but not its size.
       then
          return "";
+
+      elsif Start /= 0
+      then
+         declare
+            First : constant Positive := Start + Underlying'Length;
+            Last  : constant Integer  := Index (Message, "')", From => First) - 1;
+         begin
+            return (if Last >= First then plain_Name (Message (First .. Last)) else "");
+         end;
       end if;
 
       for Each in Phrase
@@ -1516,9 +1527,10 @@ is
 
       procedure add_Ignore (Name : in String)
       is
-         -- Were a class to ignore a virtual function which its base class leaves to it, then Ada
-         -- could not make an object of it. Not every message tells that its function is virtual,
-         -- so for a function of a class it is the message alone which is turned off.
+         -- For a function of a class it is the message alone which is turned off, so that the
+         -- function is bound once what it lacks is made. And swig4ada before 2026-12-12 took a
+         -- class which ignores a virtual function that its base class leaves to it for abstract,
+         -- so that Ada could not make an object of it. Not every message tells that it is virtual.
          --
          is_of_Class : constant Boolean :=        Index (Message, "Unable to bind the virtual function '") /= 0
                                           or else (        Index (Message, "Unable to bind the function '") /= 0
@@ -1816,16 +1828,19 @@ is
       end add_all_Instances;
 
 
-      Operator : constant String := Quoted (Message, "Can't wrap", After => " unless renamed");
+      Operator  : constant String  := Quoted (Message, "Can't wrap", After => " unless renamed");
+      of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
 
    begin
-      if Index (Message, "not known") /= 0
+      if         Index (Message, "not known") /= 0
+        and then not of_Values
       then
          add_Type (unknown_Type (Message));
          add_all_Types;
       end if;
 
       if         Within.is_CPP
+        and then not of_Values
         and then (        Index (Message, "not known")        /= 0
                   or else Index (Message, "not defined")      /= 0
                   or else Index (Message, "base class")       /= 0

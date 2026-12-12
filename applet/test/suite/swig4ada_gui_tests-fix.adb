@@ -169,11 +169,12 @@ is
    is
       the_Fixes : Vector;
    begin
-      make ("foo.h",   "#include ""bar.h"""         & LF
-                     & "int f (BarPtr bar);"        & LF);
-      make ("bar.h",   "typedef Bar *BarPtr;"       & LF
-                     & "typedef struct _Bar Bar;"   & LF
-                     & "typedef void *Handle;"      & LF);
+      make ("foo.h",   "#include ""bar.h"""             & LF
+                     & "int f (BarPtr bar);"            & LF);
+      make ("bar.h",   "typedef Bar *BarPtr;"           & LF
+                     & "typedef struct _Bar Bar;"       & LF
+                     & "typedef void *Handle;"          & LF
+                     & "typedef unsigned char count_t;" & LF);
 
       the_Fixes := Fixes (  "foo.h:2: Warning 861: Unable to bind the function 'f', as the type 'BarPtr const *' of its parameter "
                           & "'bar' is not known.");
@@ -191,6 +192,12 @@ is
                                                                               "Add typedef struct _Bar Bar;|");
       check (Labels (Fixes (unknown ("Missing"))),                            "");
       check (Labels (Fixes (unknown ("std::vector<(Bar)>"))),                 "");
+
+      -- The underlying type of an enumeration.
+      --
+      check (Labels (Fixes (  "foo.h:2: Warning 862: The size of the enumeration 'Small' is not known, as its underlying type "
+                            & "('count_t') is not: it is taken to be of the size of an 'int'.")),
+             "Add typedef unsigned char count_t;|");
    end Types_Test;
 
 
@@ -204,6 +211,17 @@ is
       the_Fixes  :          Vector;
    begin
       make ("foo.h", "struct One;  struct Two;");
+
+      -- A value which is not known is not of a type.
+      --
+      declare
+         Value : constant String :=   "foo.h:1: Warning 863: Unable to evaluate the value 'n' of the enumeration literal 'm'. Its enumeration "
+                                    & "is bound as an integer type, and each literal as a constant of it, which has its value from the "
+                                    & "wrapper where it is not known.";
+      begin
+         check (Labels (Fixes (Value, Besides => the_Others)),                                                      "");
+         check (Labels (Fixes (Value, Besides => the_Others & unknown ("std::vector<(int)>"), Options => "-c++")),  "");
+      end;
 
       the_Fixes := Fixes (unknown ("One"), Besides => the_Others);
       check (Labels (the_Fixes), "Add struct One;|Declare 3 of the 4 types which are not known|");
@@ -604,7 +622,7 @@ is
       check (Labels (Fixes (unbound ("g"),                 Options => "-c++")),     "");
       check (Labels (Fixes (Operator,                      Options => "-c++")),     "Add %ignore operator ==;|");
 
-      -- Were a function of a class ignored, and it virtual, the class might be taken to be abstract.
+      -- A function of a class has its message turned off, and is not ignored.
       --
       check (Labels (Fixes (unbound ("f", 5, "Foo"),       Options => "-c++")),     "Add %warnfilter (861) Foo::f (int i);|");
    end Ignores_Test;
