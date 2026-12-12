@@ -1,6 +1,7 @@
 with
      GNAT.Regpat,
-     ada.Characters.latin_1;
+     ada.Characters.latin_1,
+     ada.Strings.fixed;
 
 
 package body swig4ada_GUI.Message
@@ -53,6 +54,159 @@ is
         or else begins_with ("Binding function: '")
         or else begins_with ("Creating package '");
    end is_Progress;
+
+
+
+   -------------
+   --- Comparing
+   --
+
+   function Key_of (Text : in String) return String
+   is
+      the_Place : constant Place := Place_of (Text);
+   begin
+      if the_Place.Length = 0
+      then
+         return Text;
+      end if;
+
+      return ada.Strings.unbounded.to_String (the_Place.Filename) & Text (Text'First + the_Place.Length .. Text'Last);
+   end Key_of;
+
+
+
+   procedure for_each_Line (Messages : in String;
+                            Process  : not null access procedure (Line   : in String;
+                                                                  Number : in Positive))
+   --
+   -- Of the Messages, from one, but those which tell of progress.
+   --
+   is
+      First  : Positive := Messages'First;
+      Last   : Natural;
+      Number : Positive := 1;
+   begin
+      while First <= Messages'Last
+      loop
+         Last := ada.Strings.fixed.Index (Messages, [1 => ada.Characters.latin_1.LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         if not is_Progress (Messages (First .. Last))
+         then
+            Process (Messages (First .. Last), Number);
+         end if;
+
+         First  := Last   + 2;
+         Number := Number + 1;
+      end loop;
+   end for_each_Line;
+
+
+
+   function Tally_of (Messages : in String) return Tally
+   is
+      Result : Tally := (is_Known => True,
+                         others   => <>);
+
+
+      procedure add (Line   : in String;
+                     Number : in Positive)
+      is
+         pragma Unreferenced (Number);
+
+         Key    : constant String            := Key_of (Line);
+         Cursor : constant count_Maps.Cursor := Result.Counts.find (Key);
+      begin
+         if count_Maps.has_Element (Cursor)
+         then
+            Result.Counts.replace_Element (Cursor, count_Maps.Element (Cursor) + 1);
+         else
+            Result.Counts.insert (Key, 1);
+         end if;
+      end add;
+
+   begin
+      for_each_Line (Messages, add'Access);
+      return Result;
+   end Tally_of;
+
+
+
+   function compared (Messages : in String;   Before : in Tally) return Comparison
+   is
+      Left   : count_Maps.Map := Before.Counts;     -- Those of the run before which are yet to be matched.
+      Result : Comparison     := (is_Compared => Before.is_Known,
+                                  others      => <>);
+
+
+      procedure add (Line   : in String;
+                     Number : in Positive)
+      is
+         Cursor : count_Maps.Cursor;
+      begin
+         Result.Count := Result.Count + 1;
+
+         if not Before.is_Known
+         then
+            return;
+         end if;
+
+         Cursor := Left.find (Key_of (Line));
+
+         if not count_Maps.has_Element (Cursor)
+         then
+            Result.Fresh.append (Number);
+
+         elsif count_Maps.Element (Cursor) = 1
+         then
+            Left.delete (Cursor);
+
+         else
+            Left.replace_Element (Cursor, count_Maps.Element (Cursor) - 1);
+         end if;
+      end add;
+
+   begin
+      for_each_Line (Messages, add'Access);
+
+      for Each of Left
+      loop
+         Result.Gone := Result.Gone + Each;
+      end loop;
+
+      return Result;
+   end compared;
+
+
+
+   function Note (the_Comparison : in Comparison) return String
+   is
+      function Image (Count : in Natural) return String
+      is (ada.Strings.fixed.trim (Count'Image, ada.Strings.Left));
+
+      Count    : constant Natural := the_Comparison.Count;
+      Gone     : constant Natural := the_Comparison.Gone;
+      Fresh    : constant Natural := Natural (the_Comparison.Fresh.Length);
+
+      Warnings : constant String  := (if    Count = 0 then "no warnings"
+                                      elsif Count = 1 then "1 warning"
+                                      else                 Image (Count) & " warnings");
+
+      are_Gone : constant String  := (if    Count = 0 and Gone = 1 then "the one of the run before is gone"
+                                      elsif Count = 0              then "the" & Gone'Image & " of the run before are gone"
+                                      elsif Gone  = 1              then "1 of the run before is gone"
+                                      else                              Image (Gone) & " of the run before are gone");
+
+      are_New  : constant String  := (if Fresh = 1 then "1 is new, in bold"
+                                                   else Image (Fresh) & " are new, in bold");
+   begin
+      if    not the_Comparison.is_Compared then   return Warnings;
+      elsif Gone = 0 and Fresh = 0         then   return Warnings & ", the same as the run before";
+      elsif Fresh = 0                      then   return Warnings & ": " & are_Gone;
+      elsif Gone  = 0                      then   return Warnings & ": " & are_New;
+      else                                        return Warnings & ": " & are_Gone & ", and " & are_New;
+      end if;
+   end Note;
 
 
 end swig4ada_GUI.Message;

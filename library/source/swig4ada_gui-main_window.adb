@@ -145,6 +145,7 @@ is
    messages_End    : gtk.Text_Mark.Gtk_Text_Mark;
    place_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the place in a source file which a message is about.
    progress_Tag    : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the lines which only tell how far swig4ada has got.
+   fresh_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the warnings which the run before did not give.
 
    status_Label    : Gtk_Label;
    cursor_Label    : Gtk_Label;
@@ -165,6 +166,11 @@ is
    run_Start       : ada.Calendar.Time;   -- and when,
    run_Output      : unbounded_String;    -- and all that it put out.
    part_Line       : unbounded_String;    -- A line of the messages whose end has not yet come.
+
+   package Tally_Maps is new ada.Containers.indefinite_ordered_Maps (String, Message.Tally,
+                                                                     "=" => Message."=");
+   run_Tallies     : Tally_Maps.Map;      -- Of the latest run on each interface file which succeeded, to compare the next with,
+   run_Note        : unbounded_String;    -- and what the latest run gave, as against it, empty when the run failed.
 
    compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated,
    the_Plan        : Compiler.Plan;       -- by this plan.
@@ -330,9 +336,13 @@ is
    --
 
    procedure show_Status (Message : in String)
+   --
+   -- Whole in its tooltip, as the status is cut short where it is wider than the window.
+   --
    is
    begin
-      status_Label.Set_Text (Message);
+      status_Label.Set_Text         (Message);
+      status_Label.Set_Tooltip_Text (Message);
    end show_Status;
 
 
@@ -1259,7 +1269,7 @@ is
       Start, the_End : gtk.Text_Iter.Gtk_Text_Iter;
    begin
       Buffer.Get_Bounds (Start, the_End);
-      return Buffer.Get_Text (Start, the_End);
+      return Buffer.Get_Text (Start, the_End, Include_Hidden_Chars => True);     -- With the messages which "Warnings only" hides, so that their lines are counted.
    end whole_Text;
 
 
@@ -3868,6 +3878,7 @@ is
       Errors_are : constant String    := Count'Image & " error" & (if Count = 1 then "" else "s") & ", in the files which swig4ada wrote";
       Missing_is : constant String    := Missing'Image & (if Missing = 1 then " function or variable which it binds is" else " functions or variables which it binds are")
                                          & " not in the libraries given";
+      Generated  : constant String    := (if run_Note = "" then "" else " swig4ada gave " & to_String (run_Note) & ".");
    begin
       add_Message (Errors);
       rid_check_Folder;
@@ -3882,19 +3893,21 @@ is
          add_Message ("The binding compiles" & (if is_Linked then " and links." else ".") & ada.Characters.latin_1.LF,
                       Progress => True);
          show_Status (  (if is_Linked then "The binding compiles and links: " else "The binding compiles: ") & Specs & "."
-                      & (if is_Linked then "" else " Give its libraries to check that it links too."));
+                      & (if is_Linked then "" else " Give its libraries to check that it links too.")
+                      & Generated);
 
       elsif Count = 0 and Missing = 0
       then
-         show_Status ("The binding does not build. See the messages.");
+         show_Status ("The binding does not build. See the messages." & Generated);
 
       elsif Count = 0
       then
-         show_Status ("The binding does not link:" & Missing_is & ". Give the library which has them, or ignore them by the messages' menu.");
+         show_Status ("The binding does not link:" & Missing_is & ". Give the library which has them, or ignore them by the messages' menu." & Generated);
 
       else
          show_Status (  "The binding does not compile:" & Errors_are
-                      & (if Missing = 0 then "." else "; and" & Missing_is & "."));
+                      & (if Missing = 0 then "." else "; and" & Missing_is & ".")
+                      & Generated);
       end if;
 
       set_Running (False);
@@ -4035,6 +4048,45 @@ is
 
 
 
+   procedure compare_Run
+   --
+   -- That which has just ended and succeeded, with the latest before it on the interface file
+   -- which succeeded too, ahead of any other message: marks the warnings which are new, and
+   -- keeps what to tell of them.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Messages       : constant String             := whole_Text (the_Messages);
+      Filename       : constant String             := to_String  (run_Filename);
+      the_Comparison : constant Message.Comparison := Message.compared (Messages,
+                                                                        Before => (if run_Tallies.contains (Filename) then run_Tallies (Filename)
+                                                                                                                      else Message.no_Tally));
+      Start          :          Gtk_Text_Iter;
+      the_End        :          Gtk_Text_Iter;
+      Ignored        :          Boolean;
+   begin
+      for Each of the_Comparison.Fresh
+      loop
+         the_Messages.Get_Iter_At_Line (Start, glib.Gint (Each) - 1);
+         the_End := Start;
+
+         if not Ends_Line (the_End)
+         then
+            Forward_To_Line_End (the_End, Ignored);
+         end if;
+
+         the_Messages.Apply_Tag (fresh_Tag, Start, the_End);
+      end loop;
+
+      run_Tallies.include (Filename, Message.Tally_of (Messages));
+      run_Note := to_unbounded_String (Message.Note (the_Comparison));
+   end compare_Run;
+
+
+
    function on_Tick return Boolean
    --
    -- Shows what swig4ada has put out since the last tick, a whole line at a time so as
@@ -4071,6 +4123,11 @@ is
 
       warn_Soon;
 
+      if the_Generator.exit_Status = 0
+      then
+         compare_Run;     -- Ahead of the check, whose messages are not of the run.
+      end if;
+
       if the_Generator.exit_Status = 0     -- As swig4ada says nothing of a directive whose name matches nothing.
       then
          check_Names (Before => "", Done => "", Quiet => True, Missing => Missing);
@@ -4087,7 +4144,7 @@ is
       compile_After := False;
 
       if the_Generator.exit_Status = 0
-      then   show_Status (  "The binding has been generated."
+      then   show_Status (  "The binding has been generated, with " & to_String (run_Note) & "."
                           & (if    Missing = 1 then " 1 name of its directives is declared in no header."
                              elsif Missing > 1 then Missing'Image & " names of its directives are declared in no header."
                              else                   "")
@@ -4128,6 +4185,7 @@ is
       run_Libraries := to_unbounded_String (libraries_Entry.Get_Text);
       run_Start     := ada.Calendar.Clock;
       run_Output    := null_unbounded_String;
+      run_Note      := null_unbounded_String;
       has_Context   := False;
 
       the_Messages.Set_Text ("");
@@ -6031,6 +6089,11 @@ is
 
       progress_Tag := the_Messages.Create_Tag;
 
+      fresh_Tag := the_Messages.Create_Tag;
+      pango.Enums.Set_Property (fresh_Tag,
+                                gtk.Text_Tag.Weight_Property,
+                                pango.Enums.Pango_Weight_Bold);
+
       declare
          the_End : gtk.Text_Iter.Gtk_Text_Iter;
       begin
@@ -6187,6 +6250,8 @@ is
       --
       Gtk_New (status_Label);
       Gtk_New (cursor_Label);
+
+      status_Label.Set_Ellipsize (pango.Layout.Ellipsize_End);     -- Else a long status widens the window.
 
       Footer.Pack_Start (status_Label, Expand => False);
       Footer.Pack_End   (cursor_Label, Expand => False);

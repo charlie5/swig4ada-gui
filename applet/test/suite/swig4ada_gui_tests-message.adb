@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Message,
+     ada.Characters.latin_1,
      ada.Strings.unbounded;
 
 
@@ -120,17 +121,133 @@ is
 
 
 
+   procedure Key_Test
+   is
+      procedure check (Text : in String;   Expected : in String)
+      is
+      begin
+         assert (Key_of (Text) = Expected,   "'" & Text & "' has key '" & Key_of (Text) & "' ... failed !");
+      end check;
+
+   begin
+      check ("m.i:3: Warning 861: Unable to bind the function 'f'.",   "m.i: Warning 861: Unable to bind the function 'f'.");
+      check ("../h.h:12: Warning 862: Its layout may not match.",      "../h.h: Warning 862: Its layout may not match.");
+      check ("m.i:EOF: Error: Missing '}'.",                           "m.i: Error: Missing '}'.");
+      check ("w_wrap.cxx:1234:45: error: 'x' was not declared",        "w_wrap.cxx: error: 'x' was not declared");     -- A compiler's column.
+      check ("Unable to find file 'missing.i'.",                       "Unable to find file 'missing.i'.");            -- No place.
+      check ("",                                                       "");
+   end Key_Test;
+
+
+
+   LF : constant String := [1 => ada.Characters.latin_1.LF];
+
+   Before : constant String :=   "Processing module: 'm'"                                                  & LF
+                               & "h.h:5: Warning 861: Unable to bind the type 'kind_t', which is not known." & LF
+                               & "h.h:5: Warning 861: Unable to bind the function 'use_kind'."               & LF
+                               & "m.i:3: Warning 864: Bound in part."                                       & LF
+                               & "m.i:4: Warning 864: Bound in part."                                       & LF
+                               & "h.h:9: Warning 861: Unable to bind the function 'f'."                      & LF
+                               & "Ada binding generated."                                                   & LF;
+
+   After  : constant String :=   "Processing module: 'm'"                                                  & LF     -- 1
+                               & "m.i:5: Warning 864: Bound in part."                                       & LF     -- 2, moved by an edit.
+                               & "h.h:5: Warning 861: Unable to bind the function 'use_kind'."               & LF     -- 3
+                               & "Binding function: 'g'"                                                   & LF     -- 4
+                               & ""                                                                        & LF     -- 5
+                               & "m.i:9: Warning 864: Bound in part."                                       & LF     -- 6
+                               & "m.i:12: Warning 864: Bound in part."                                      & LF     -- 7, one more than before.
+                               & "h.h:20: Warning 862: Its layout may not match."                            & LF     -- 8
+                               & "Ada binding generated.";                                                          -- No line end, as the last of a run may have none.
+
+
+   procedure compared_Test
+   is
+      use type line_Vectors.Vector;
+
+      the_Comparison : constant Comparison := compared (After, Tally_of (Before));
+   begin
+      assert (the_Comparison.is_Compared,               "Not compared ... failed !");
+      assert (the_Comparison.Count = 5,                 "Count is" & the_Comparison.Count'Image & " ... failed !");
+      assert (the_Comparison.Gone  = 2,                 "Gone is"  & the_Comparison.Gone 'Image & " ... failed !");
+      assert (the_Comparison.Fresh = [7, 8],            "Fresh is not [7, 8] ... failed !");
+
+      assert (Note (the_Comparison) = "5 warnings: 2 of the run before are gone, and 2 are new, in bold",
+              "Note is '" & Note (the_Comparison) & "' ... failed !");
+   end compared_Test;
+
+
+
+   procedure first_compared_Test
+   --
+   -- With no run before, none is new nor gone.
+   --
+   is
+      the_Comparison : constant Comparison := compared (After, no_Tally);
+      Last           : constant Comparison := compared ("m.i:3: Warning 864: Bound in part.", no_Tally);     -- A last line with no line end.
+   begin
+      assert (Last.Count = 1,                           "Last count is" & Last.Count'Image & " ... failed !");
+
+      assert (not the_Comparison.is_Compared,           "Compared ... failed !");
+      assert (the_Comparison.Count = 5,                 "Count is" & the_Comparison.Count'Image & " ... failed !");
+      assert (the_Comparison.Gone  = 0,                 "Gone is"  & the_Comparison.Gone 'Image & " ... failed !");
+      assert (the_Comparison.Fresh.is_Empty,            "Some are fresh ... failed !");
+      assert (Note (the_Comparison) = "5 warnings",     "Note is '" & Note (the_Comparison) & "' ... failed !");
+   end first_compared_Test;
+
+
+
+   procedure same_compared_Test
+   is
+      Same : constant Comparison := compared (Before, Tally_of (Before));
+      None : constant Comparison := compared ("Ada binding generated.", Tally_of (Before));
+   begin
+      assert (Note (Same) = "5 warnings, the same as the run before",         "Note is '" & Note (Same) & "' ... failed !");
+      assert (Note (None) = "no warnings: the 5 of the run before are gone",  "Note is '" & Note (None) & "' ... failed !");
+      assert (None.Count = 0 and None.Gone = 5 and None.Fresh.is_Empty,      "None has some ... failed !");
+   end same_compared_Test;
+
+
+
+   procedure Note_Test
+   --
+   -- Of one, and of none.
+   --
+   is
+      procedure check (the_Comparison : in Comparison;   Expected : in String)
+      is
+      begin
+         assert (Note (the_Comparison) = Expected,   "Note is '" & Note (the_Comparison) & "' ... failed !");
+      end check;
+
+   begin
+      check ((True,  1, 1, [3]),     "1 warning: 1 of the run before is gone, and 1 is new, in bold");
+      check ((True,  0, 1, []),      "no warnings: the one of the run before is gone");
+      check ((True,  2, 0, [2]),     "2 warnings: 1 is new, in bold");
+      check ((True,  2, 3, []),      "2 warnings: 3 of the run before are gone");
+      check ((True,  0, 0, []),      "no warnings, the same as the run before");
+      check ((False, 0, 0, []),      "no warnings");
+      check ((False, 1, 0, []),      "1 warning");
+   end Note_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
    begin
       T.set_Name ("Message Tests");
 
-      Framework.add_test_Routine (T, Place_Test       'Access, "Place Test");
-      Framework.add_test_Routine (T, first_Place_Test 'Access, "first Place Test");
-      Framework.add_test_Routine (T, column_Place_Test'Access, "column Place Test");
-      Framework.add_test_Routine (T, no_Place_Test    'Access, "no Place Test");
-      Framework.add_test_Routine (T, Progress_Test    'Access, "Progress Test");
+      Framework.add_test_Routine (T, Place_Test         'Access, "Place Test");
+      Framework.add_test_Routine (T, first_Place_Test   'Access, "first Place Test");
+      Framework.add_test_Routine (T, column_Place_Test  'Access, "column Place Test");
+      Framework.add_test_Routine (T, no_Place_Test      'Access, "no Place Test");
+      Framework.add_test_Routine (T, Progress_Test      'Access, "Progress Test");
+      Framework.add_test_Routine (T, Key_Test           'Access, "Key Test");
+      Framework.add_test_Routine (T, compared_Test      'Access, "compared Test");
+      Framework.add_test_Routine (T, first_compared_Test'Access, "first compared Test");
+      Framework.add_test_Routine (T, same_compared_Test 'Access, "same compared Test");
+      Framework.add_test_Routine (T, Note_Test          'Access, "Note Test");
    end initialize;
 
 
