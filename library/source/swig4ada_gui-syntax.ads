@@ -44,6 +44,14 @@ is
    -- is given, where the Line is that of the cursor, up to the cursor.
 
 
+   function Swapped (First : in String;   Second : in String) return String;
+   --
+   -- The lines of the Second, then those of the First, where the First, of whole lines, is just
+   -- ahead of the Second in a text, as when lines are moved up past the First or down past the
+   -- Second. Where the Second has no line end at its last, as the last line of a text, it is
+   -- given that of the First, so that the text still ends as it did.
+
+
    function are_Commented (Lines : in String) return Boolean;
    function Toggled       (Lines : in String) return String;
    --

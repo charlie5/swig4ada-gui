@@ -320,6 +320,22 @@ is
 
 
 
+   function Swapped (First : in String;   Second : in String) return String
+   is
+   begin
+      if        Second'Length = 0
+        or else Second (Second'Last) = LF
+        or else First'Length = 0
+        or else First (First'Last) /= LF
+      then
+         return Second & First;
+      end if;
+
+      return Second & LF & First (First'First .. First'Last - 1);
+   end Swapped;
+
+
+
    ------------
    --- Comments
    --

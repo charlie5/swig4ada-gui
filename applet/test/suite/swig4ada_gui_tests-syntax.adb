@@ -202,6 +202,39 @@ is
 
 
 
+   procedure Swapped_Test
+   is
+      procedure check_Swapped (First : in String;   Second : in String;   Expected : in String)
+      is
+         function lines (Text : in String) return String
+         is (ada.Strings.fixed.Translate (Text, ada.Strings.maps.to_Mapping ("|", [1 => LF])));
+
+         Found : constant String := ada.Strings.fixed.Translate (Swapped (lines (First), lines (Second)),
+                                                                 ada.Strings.maps.to_Mapping ([1 => LF], "|"));
+      begin
+         assert (Found = Expected,   "'" & First & "' and '" & Second & "' are '" & Found & "' swapped ... failed !");
+      end check_Swapped;
+
+   begin
+      check_Swapped ("a|",      "b|",      "b|a|");
+      check_Swapped ("a|b|",    "c|",      "c|a|b|");        -- Lines moved down,
+      check_Swapped ("a|",      "b|c|",    "b|c|a|");        -- or up.
+      check_Swapped ("a|",      "b",       "b|a");           -- The last of the text, with no line end, keeps none.
+      check_Swapped ("a|b|",    "c",       "c|a|b");
+      check_Swapped ("|",       "b",       "b|");            -- A blank line.
+      check_Swapped ("a|",      "",        "a|");            -- Nothing.
+      check_Swapped ("",        "b",       "b");
+      check_Swapped ("a",       "b",       "ba");            -- Not of whole lines, so but put together.
+
+      declare
+         Text : constant String := "xa" & LF;
+      begin
+         assert (Swapped (Text (2 .. 3), "b") = "b" & LF & "a",   "lines of a slice are swapped wrong ... failed !");
+      end;
+   end Swapped_Test;
+
+
+
    procedure Slice_Test
    --
    -- The spans are of the indices of the Text, not of its characters.
@@ -274,6 +307,7 @@ is
       Framework.add_test_Routine (T, Slice_Test       'Access, "Slice Test");
       Framework.add_test_Routine (T, Ada_Test         'Access, "Ada Test");
       Framework.add_test_Routine (T, Indentation_Test 'Access, "Indentation Test");
+      Framework.add_test_Routine (T, Swapped_Test     'Access, "Swapped Test");
       Framework.add_test_Routine (T, Toggled_Test     'Access, "Toggled Test");
    end initialize;
 

@@ -5985,6 +5985,86 @@ is
 
 
 
+   procedure move_Lines (Up : in Boolean)
+   --
+   -- Moves the lines of 'commented_Lines' up past the line ahead of them, or down past that
+   -- after them (Syntax.Swapped), as one edit of the span which differs, and moves the cursor
+   -- and the selection with them, a line, so that the lines may be moved on.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Ignored : Boolean;     -- Whether there is a selection, which is kept as it is.
+   begin
+      commented_Lines (Start, the_End, Selected => Ignored);
+
+      declare
+         first_Line : constant glib.Gint := Get_Line (Start);
+         last_Line  : constant glib.Gint := Get_Line (the_End);
+         Count      : constant glib.Gint := the_Text.Get_Line_Count;
+         Step       : constant glib.Gint := (if Up then -1 else 1);
+
+         Cursor     : Gtk_Text_Iter;
+         Bound      : Gtk_Text_Iter;
+         Middle     : Gtk_Text_Iter;     -- Where the First ends and the Second begins.
+      begin
+         if        (Up     and then first_Line = 0)
+           or else (not Up and then last_Line  = Count - 1)
+         then
+            show_Status ("The line" & (if first_Line = last_Line then " is" else "s are") & " already at the " & (if Up then "start." else "end."));
+            return;
+         end if;
+
+         the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+         the_Text.Get_Iter_At_Mark (Bound,  the_Text.Get_Selection_Bound);
+
+         declare
+            cursor_Line   : constant glib.Gint := Get_Line        (Cursor) + Step;
+            cursor_Offset : constant glib.Gint := Get_Line_Offset (Cursor);
+            bound_Line    : constant glib.Gint := Get_Line        (Bound)  + Step;
+            bound_Offset  : constant glib.Gint := Get_Line_Offset (Bound);
+         begin
+            the_Text.Get_Iter_At_Line (Start,  (if Up then first_Line - 1 else first_Line));
+            the_Text.Get_Iter_At_Line (Middle, (if Up then first_Line     else last_Line + 1));
+
+            declare
+               past_Last : constant glib.Gint := (if Up then last_Line + 1 else last_Line + 2);     -- The line just past what is swapped.
+            begin
+               if past_Last < Count
+               then   the_Text.Get_Iter_At_Line (the_End, past_Last);
+               else   the_Text.Get_End_Iter     (the_End);
+               end if;
+            end;
+
+            declare
+               Base   : constant glib.Gint           := Get_Offset (Start);
+               First  : constant String              := the_Text.Get_Text (Start,  Middle,  Include_Hidden_Chars => True);
+               Second : constant String              := the_Text.Get_Text (Middle, the_End, Include_Hidden_Chars => True);
+               Change : constant History.Replacement := History.Difference (First & Second, Syntax.Swapped (First, Second));
+            begin
+               the_Text.Get_Iter_At_Offset (Start,   Base + glib.Gint (Change.Offset));
+               the_Text.Get_Iter_At_Offset (the_End, Base + glib.Gint (Change.Offset + Change.Deleted));
+
+               the_Text.Begin_User_Action;
+               the_Text.Delete (Start, the_End);
+               the_Text.Insert (Start, to_String (Change.Text));
+               the_Text.End_User_Action;
+            end;
+
+            the_Text.Get_Iter_At_Line_Offset (Cursor, cursor_Line, cursor_Offset);
+            the_Text.Get_Iter_At_Line_Offset (Bound,  bound_Line,  bound_Offset);
+            the_Text.Select_Range (Ins => Cursor, Bound => Bound);
+            text_View.Scroll_Mark_Onscreen (the_Text.Get_Insert);
+         end;
+      end;
+   end move_Lines;
+
+
+
    function on_text_Tooltip (Self          : access Gtk_Widget_Record'Class;
                              X             : in     glib.Gint;
                              Y             : in     glib.Gint;
@@ -6096,12 +6176,70 @@ is
 
 
 
+   procedure on_move_Up (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      move_Lines (Up => True);
+
+   exception
+      when E : others =>
+         show_Error ("Unable to move the lines." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_move_Up;
+
+
+
+   procedure on_move_Down (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      move_Lines (Up => False);
+
+   exception
+      when E : others =>
+         show_Error ("Unable to move the lines." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_move_Down;
+
+
+
+   function move_Item (Up : in Boolean) return gtk.Menu_Item.Gtk_Menu_Item
+   --
+   -- To move the lines of 'commented_Lines' up, or down, a line. It is greyed out where they are
+   -- at the start, or the end.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      commented_Lines (Start, the_End, Selected => Ignored);
+
+      declare
+         Several  : constant Boolean                    := Get_Line (the_End) > Get_Line (Start);
+         the_Item : constant gtk.Menu_Item.Gtk_Menu_Item := gtk.Menu_Item.Gtk_Menu_Item_New_With_Label
+                                                            ("Move the line" & (if Several then "s" else "")
+                                                             & (if Up then " up (Alt+Up)" else " down (Alt+Down)"));
+      begin
+         the_Item.Set_Sensitive (if Up then Get_Line (Start)   > 0
+                                       else Get_Line (the_End) < the_Text.Get_Line_Count - 1);
+         the_Item.On_Activate   (if Up then on_move_Up  'Access
+                                       else on_move_Down'Access);
+         return the_Item;
+      end;
+   end move_Item;
+
+
+
    procedure on_text_Menu (Self  : access Gtk_Text_View_Record'Class;
                            Popup : not null access Gtk_Widget_Record'Class)
    --
    -- Puts the directives ahead of what Gtk has in the menu, and the file which the line names
-   -- in an include, where it names one, or else where the name there is declared, and the
-   -- toggle of comments.
+   -- in an include, where it names one, or else where the name there is declared, the toggle
+   -- of comments, and the moves of the lines.
    --
    is
       pragma Unreferenced (Self);
@@ -6145,6 +6283,8 @@ is
          end;
       end if;
 
+      Menu.Prepend (move_Item (Up => False));
+      Menu.Prepend (move_Item (Up => True));
       Menu.Prepend (comment_Item);
       Menu.Prepend (the_Item);
       Menu.Show_All;
@@ -7554,7 +7694,8 @@ is
    -- one, rather than select all, as Gtk would. Ctrl+L goes to a line. Ctrl++ (or Ctrl+=)
    -- and Ctrl+- zoom in and out, and Ctrl+0 back to the size of the theme. Return in the editor
    -- keeps the indentation of the line, once the input method has had the key, as it may be
-   -- composing. True is returned when the key is dealt with.
+   -- composing. Alt+Up and Alt+Down move the lines of the editor's selection, or that of its
+   -- cursor. True is returned when the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -7598,6 +7739,14 @@ is
         and then (Event.State and Control_Mask) /= 0
       then
          zoom_to (100);
+         return True;
+
+      elsif    Event.Keyval in GDK_Up | GDK_Down | GDK_KP_Up | GDK_KP_Down
+        and then Alt
+        and then (Event.State and Control_Mask) = 0
+        and then text_View.Has_Focus
+      then
+         move_Lines (Up => Event.Keyval in GDK_Up | GDK_KP_Up);
          return True;
 
       elsif    Event.Keyval in GDK_Return | GDK_KP_Enter
