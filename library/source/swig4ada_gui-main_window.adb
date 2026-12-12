@@ -57,8 +57,11 @@ with
      glib.Properties,
      glib.Unicode,
 
+     pango.Cairo,
      pango.Enums,
      pango.Layout,
+
+     cairo,
 
      ada.Strings.fixed,
      ada.Strings.unbounded,
@@ -432,6 +435,123 @@ is
                                                      Yalign        => 0.0);
       text_View.Grab_Focus;
    end reveal_Cursor;
+
+
+
+   ----------------
+   --- Line numbers
+   --
+   -- Each line of the editor and of the source is numbered in a margin on its left, as the
+   -- messages tell of lines by number. GTK 3 has no such margin but GtkSourceView's, so the
+   -- numbers are drawn in the left border window of the view, as Gtk draws that.
+   --
+
+   number_Gap : constant glib.Gint := 6;     -- Pixels on each side of a number.
+
+
+   procedure fit_Numbers (View : in Gtk_Text_View)
+   --
+   -- Makes the margin as wide as the numbers of the View's lines need, as how many digits they
+   -- have changes.
+   --
+   is
+      use type glib.Gint;
+
+      Count   : constant String                    := ada.Strings.fixed.trim (glib.Gint'Image (View.Get_Buffer.Get_Line_Count), ada.Strings.Left);
+      Layout  : constant pango.Layout.Pango_Layout := View.Create_Pango_Layout ([Count'Range => '0']);
+      Width   :          glib.Gint;
+      Ignored :          glib.Gint;
+   begin
+      Layout.Get_Pixel_Size (Width, Ignored);
+      Layout.Unref;
+
+      if View.Get_Border_Window_Size (gtk.Enums.Text_Window_Left) /= Width + 2 * number_Gap
+      then
+         View.Set_Border_Window_Size (gtk.Enums.Text_Window_Left, Width + 2 * number_Gap);
+      end if;
+   end fit_Numbers;
+
+
+
+   function on_numbers_Draw (Self : access Gtk_Widget_Record'Class;
+                             Cr   : cairo.Cairo_Context) return Boolean
+   --
+   -- Of the editor or the source, after Gtk has drawn it: numbers the lines in view, at the
+   -- right of the margin, in the colour of the text, but fainter. False is returned, so that
+   -- the drawing goes on.
+   --
+   is
+      use type glib.Gint,
+               gdk.Gdk_Window;
+
+      View   : constant Gtk_Text_View  := Gtk_Text_View (Self);
+      Margin : constant gdk.Gdk_Window := View.Get_Window (gtk.Enums.Text_Window_Left);
+   begin
+      if        Margin = null
+        or else not gtk.Widget.Should_Draw_Window (Cr, Margin)
+      then
+         return False;
+      end if;
+
+      declare
+         Width   : constant glib.Gint                 := View.Get_Border_Window_Size (gtk.Enums.Text_Window_Left);
+         Last    : constant glib.Gint                 := View.Get_Buffer.Get_Line_Count - 1;
+         Layout  : constant pango.Layout.Pango_Layout := View.Create_Pango_Layout;
+         Visible :          gdk.Rectangle.Gdk_Rectangle;
+         Ink     :          gdk.RGBA.Gdk_RGBA;
+         Iter    :          gtk.Text_Iter.Gtk_Text_Iter;
+         Top     :          glib.Gint;
+         Line    :          glib.Gint;
+      begin
+         cairo.Save (Cr);
+         gtk.Widget.Transform_To_Window (Cr, View, Margin);
+
+         gtk.Style_Context.Get_Style_Context (View).Get_Color (gtk.Enums.Gtk_State_Flag_Normal, Ink);
+         cairo.Set_Source_Rgba (Cr, Ink.Red, Ink.Green, Ink.Blue, 0.45);
+
+         View.Get_Visible_Rect (Visible);
+         View.Get_Line_At_Y    (Iter, Visible.Y, Top);
+         Line := gtk.Text_Iter.Get_Line (Iter);
+
+         while Line <= Last
+         loop
+            declare
+               Number   : constant String := ada.Strings.fixed.trim (glib.Gint'Image (Line + 1), ada.Strings.Left);
+               Y        :          glib.Gint;     -- Of the top of the line, in the buffer,
+               Height   :          glib.Gint;
+               Ignored  :          glib.Gint;
+               Window_Y :          glib.Gint;     -- and in the margin.
+               Wide     :          glib.Gint;     -- The number's width.
+            begin
+               View.Get_Buffer.Get_Iter_At_Line (Iter, Line);
+               View.Get_Line_Yrange (Iter, Y, Height);
+
+               exit when Y > Visible.Y + Visible.Height;
+
+               View.Buffer_To_Window_Coords (gtk.Enums.Text_Window_Left, 0, Y, Ignored, Window_Y);
+
+               Layout.Set_Text       (Number);
+               Layout.Get_Pixel_Size (Wide, Ignored);
+
+               cairo.Move_To (Cr, glib.Gdouble (Width - number_Gap - Wide),
+                                  glib.Gdouble (Window_Y));
+               pango.Cairo.Show_Layout (Cr, Layout);
+            end;
+
+            Line := Line + 1;
+         end loop;
+
+         Layout.Unref;
+         cairo.Restore (Cr);
+      end;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to number the lines: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end on_numbers_Draw;
 
 
 
@@ -2375,6 +2495,7 @@ is
       pragma Unreferenced (Scroll);
    begin
       the_Source.Set_Text (to_UTF_8 (text_File.load (Filename)));
+      fit_Numbers (source_View);
 
       source_Filename := to_unbounded_String (Filename);
       uses_Read       := False;
@@ -4921,6 +5042,7 @@ is
    begin
       show_Cursor;
       show_History;
+      fit_Numbers (text_View);
       place_at_Selection;
       colour_Soon;
       mark_Soon;
@@ -6947,10 +7069,12 @@ is
       -- The editor, over the messages.
       --
       Gtk_New (text_View);
+      text_View.On_Draw               (on_numbers_Draw'Access, After => True);
       text_View.On_Button_Press_Event (on_text_Press'Access);
       text_View.On_Focus_In_Event     (on_view_Focus'Access);
       text_View.On_Populate_Popup     (on_text_Menu 'Access);
       the_Text := text_View.Get_Buffer;
+      fit_Numbers (text_View);
 
       for Each of syntax_Tags
       loop
@@ -7062,6 +7186,8 @@ is
 
          Gtk_New (source_View, the_Source);
          source_View.Set_Editable (False);
+         source_View.On_Draw               (on_numbers_Draw'Access, After => True);
+         fit_Numbers (source_View);
          source_View.On_Focus_In_Event     (on_view_Focus  'Access);
          the_Source .On_Mark_Set           (on_Mark_set    'Access);
          source_View.On_Button_Press_Event (on_source_Press'Access);
