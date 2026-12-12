@@ -112,16 +112,27 @@ is
    replace_Entry   : Gtk_Entry;
    case_Check      : gtk.Check_Button.Gtk_Check_Button;
    found_Label     : Gtk_Label;           -- Which match is selected, of how many.
-   found_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks each match in view,
-   current_Tag     : gtk.Text_Tag.Gtk_Text_Tag;     -- and the one which the search is at,
+   text_Found      : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks each match in view,
+   text_Current    : gtk.Text_Tag.Gtk_Text_Tag;     -- and the one which the search is at, in the text and the source, which share them,
+   message_Found   : gtk.Text_Tag.Gtk_Text_Tag;     -- and so in the messages, which have tags of their own,
+   message_Current : gtk.Text_Tag.Gtk_Text_Tag;
    the_Matches     : Search.Match_Vector;           -- which are these, while the bar is shown.
+
+   found_Colour    : constant gdk.RGBA.Gdk_RGBA := (Red => 1.0, Green => 0.8, Blue => 0.0, Alpha => 0.35);     -- Amber, which shows on a light theme and on a dark,
+   current_Colour  : constant gdk.RGBA.Gdk_RGBA := (Red => 1.0, Green => 0.5, Blue => 0.0, Alpha => 0.6);      -- and a stronger orange.
+
    marked_First    : Natural := 0;        -- The span whose matches are marked, by offsets: those of the lines
    marked_Last     : Natural := 0;        -- which were in view when it was last scrolled, and of those around.
    wrap_Note       : unbounded_String;    -- Tells that the match selected was found by going round from the end, or from the start.
    found_First     : Natural := 0;        -- Where the search goes on from: the match last selected, or what the user selected,
    found_Last      : Natural := 0;        -- by the offsets of its start and of its end.
-   in_Source       : Boolean := False;    -- It searches the source, which had the focus last, rather than the text.
-   replace_Button  : Gtk_Button;          -- Which, as what is replaced, are of no use in the source.
+   find_Pending    : Boolean := False;    -- The messages are to be searched again, as they have changed,
+   found_Pending   : Boolean := False;    -- or their matches in view marked, once Gtk has laid them out.
+
+   type Searchable is (in_Text, in_Source, in_Messages);
+   Searched        : Searchable := in_Text;     -- Which of them the find bar searches: that which had the focus last.
+
+   replace_Button  : Gtk_Button;          -- Which, as what is replaced, are of no use but in the text.
    all_Button      : Gtk_Button;
 
    source_Panes    : gtk.Paned.Gtk_Paned;           -- The editor, and beside it,
@@ -1358,15 +1369,32 @@ is
    -------------
    --- Searching
    --
-   -- The find bar searches whichever of the text and the source had the focus last.
+   -- The find bar searches whichever of the text, the source and the messages had the focus
+   -- last.
    --
 
    function searched_Text return Gtk_Text_Buffer
-   is (if in_Source then the_Source else the_Text);
+   is (case Searched
+       is
+          when in_Text     => the_Text,
+          when in_Source   => the_Source,
+          when in_Messages => the_Messages);
 
 
    function searched_View return Gtk_Text_View
-   is (if in_Source then source_View else text_View);
+   is (case Searched
+       is
+          when in_Text     => text_View,
+          when in_Source   => source_View,
+          when in_Messages => messages_View);
+
+
+   function found_Tag return gtk.Text_Tag.Gtk_Text_Tag
+   is (if Searched = in_Messages then message_Found else text_Found);
+
+
+   function current_Tag return gtk.Text_Tag.Gtk_Text_Tag
+   is (if Searched = in_Messages then message_Current else text_Current);
 
 
 
@@ -1525,6 +1553,28 @@ is
       the_Matches := Search.Matches_in (searched_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True),
                                         find_Entry.Get_Text,
                                         match_Case => case_Check.Get_Active);
+
+      if         Searched = in_Messages
+        and then glib.Properties.Get_Property (progress_Tag, gtk.Text_Tag.Invisible_Property)     -- 'Warnings only' hides the lines of progress,
+      then
+         declare
+            Shown : Search.Match_Vector;
+            Site  : gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            for Each of the_Matches
+            loop
+               the_Messages.Get_Iter_At_Offset (Site, glib.Gint (Each.Offset));
+
+               if not gtk.Text_Iter.Has_Tag (Site, progress_Tag)     -- so their matches are passed over.
+               then
+                  Shown.append (Each);
+               end if;
+            end loop;
+
+            the_Matches := Shown;
+         end;
+      end if;
+
       mark_Visible;
       show_Found;
    end find_Matches;
@@ -1641,16 +1691,16 @@ is
 
 
 
-   procedure search_in (Source : in Boolean)
+   procedure search_in (What : in Searchable)
    --
-   -- Makes the find bar search the source, or the text, from its cursor or what is selected
-   -- there. The marks of the other are taken away.
+   -- Makes the find bar search the text, the source or the messages, from the cursor or what is
+   -- selected there. The marks of that which it searched are taken away.
    --
    is
       Start   : gtk.Text_Iter.Gtk_Text_Iter;
       the_End : gtk.Text_Iter.Gtk_Text_Iter;
    begin
-      if Source = in_Source
+      if What = Searched
       then
          return;
       end if;
@@ -1659,13 +1709,17 @@ is
       searched_Text.Remove_Tag (found_Tag,   Start, the_End);
       searched_Text.Remove_Tag (current_Tag, Start, the_End);
 
-      in_Source := Source;
+      Searched  := What;
       wrap_Note := null_unbounded_String;
 
-      replace_Entry .Set_Sensitive (not Source);
-      replace_Button.Set_Sensitive (not Source);
-      all_Button    .Set_Sensitive (not Source);
-      find_Entry.Set_Placeholder_Text (if Source then "Find in the source" else "Find");
+      replace_Entry .Set_Sensitive (What = in_Text);
+      replace_Button.Set_Sensitive (What = in_Text);
+      all_Button    .Set_Sensitive (What = in_Text);
+      find_Entry.Set_Placeholder_Text (case What
+                                       is
+                                          when in_Text     => "Find",
+                                          when in_Source   => "Find in the source",
+                                          when in_Messages => "Find in the messages");
 
       place_at_Selection;
       find_Matches;     -- Which marks them, while the bar is shown.
@@ -1761,7 +1815,7 @@ is
       Start   :          gtk.Text_Iter.Gtk_Text_Iter;
       the_End :          gtk.Text_Iter.Gtk_Text_Iter;
    begin
-      if in_Source
+      if Searched /= in_Text
       then
          return;
       end if;
@@ -1797,7 +1851,7 @@ is
       Start   :          gtk.Text_Iter.Gtk_Text_Iter;
       the_End :          gtk.Text_Iter.Gtk_Text_Iter;
    begin
-      if in_Source
+      if Searched /= in_Text
       then
          return;
       end if;
@@ -1839,7 +1893,7 @@ is
       colour_Pending := False;
       apply_Syntax (the_Text);
 
-      if find_Bar.Get_Visible and then not in_Source
+      if find_Bar.Get_Visible and then Searched = in_Text
       then
          find_Matches;     -- As they may have moved, or be gone.
       end if;
@@ -1875,6 +1929,101 @@ is
                                                   Priority => glib.Main.Priority_High_Idle);     -- Gtk draws at a lower priority.
       end if;
    end colour_Soon;
+
+
+
+   function find_Again (Unused : in Boolean) return Boolean
+   --
+   -- The matches in the messages, which have changed, where the find bar searches them, once
+   -- a run has ended. A run adds to them at each tick, and to search them afresh each time would
+   -- be slow, for the 8,767 lines of podofo; the matches already found stay where they are.
+   -- False is returned, so as to be called but once.
+   --
+   is
+   begin
+      find_Pending := False;
+
+      if         find_Bar.Get_Visible
+        and then Searched = in_Messages
+        and then not the_Generator.is_Running
+      then
+         find_Matches;
+      end if;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to search the messages: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end find_Again;
+
+
+
+   procedure find_Soon
+   --
+   -- Once idle, and once for all the messages which have come meanwhile.
+   --
+   is
+      Finding : glib.Main.G_Source_Id;
+      pragma Unreferenced (Finding);
+   begin
+      if         not find_Pending
+        and then find_Bar.Get_Visible
+        and then Searched = in_Messages
+      then
+         find_Pending := True;
+         Finding      := Idle_Sources.Idle_Add (find_Again'Access,
+                                                Data     => True,
+                                                Priority => glib.Main.Priority_Default_Idle);
+      end if;
+   end find_Soon;
+
+
+
+   function mark_Found (Unused : in Boolean) return Boolean
+   --
+   -- The matches in view of the messages, where the find bar searches them. Gtk is not to be
+   -- asked where their lines are while it lays them out, as after 'Warnings only' hides some,
+   -- or it fails ('Byte index off the end of the line'). False is returned, so as to be called
+   -- but once.
+   --
+   is
+   begin
+      found_Pending := False;
+
+      if         find_Bar.Get_Visible
+        and then Searched = in_Messages
+      then
+         mark_Visible;
+      end if;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to mark the matches: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end mark_Found;
+
+
+
+   procedure mark_found_Soon
+   --
+   -- Once Gtk is idle, so has laid out the messages, which it does at a higher priority.
+   --
+   is
+      Marking : glib.Main.G_Source_Id;
+      pragma Unreferenced (Marking);
+   begin
+      if not found_Pending
+      then
+         found_Pending := True;
+         Marking       := Idle_Sources.Idle_Add (mark_Found'Access,
+                                                 Data     => True,
+                                                 Priority => glib.Main.Priority_Default_Idle);
+      end if;
+   end mark_found_Soon;
 
 
 
@@ -2054,7 +2203,7 @@ is
       mark_Soon;
       warn_Soon;
 
-      if in_Source     -- The find bar searches the new text, from the line.
+      if Searched = in_Source     -- The find bar searches the new text, from the line.
       then
          wrap_Note := null_unbounded_String;
          place_at_Selection;
@@ -2117,7 +2266,11 @@ is
    --
    is
    begin
-      search_in (Source => False);
+      if Searched = in_Source
+      then
+         search_in (in_Text);
+      end if;
+
       source_Box.Hide;
       the_Source.Set_Text ("");
       source_Uses .clear;
@@ -4005,6 +4158,7 @@ is
 
       finish_Compiling;
       warn_Soon;
+      find_Soon;
       return False;
 
    exception
@@ -4273,6 +4427,7 @@ is
       end if;
 
       warn_Soon;
+      find_Soon;
 
       if the_Generator.exit_Status = 0
       then
@@ -4570,6 +4725,7 @@ is
       pragma Unreferenced (Self);
    begin
       warn_Soon;
+      find_Soon;
    end on_Messages_changed;
 
 
@@ -4648,7 +4804,7 @@ is
                           Location : in     gtk.Text_Iter.Gtk_Text_Iter;
                           Mark     : not null access gtk.Text_Mark.Gtk_Text_Mark_Record'Class)
    --
-   -- Of the text or of the source.
+   -- Of the text, the source or the messages.
    --
    is
       pragma Unreferenced (Location);
@@ -4755,7 +4911,8 @@ is
 
    procedure on_view_Scrolled (Self : access gtk.Adjustment.Gtk_Adjustment_Record'Class)
    --
-   -- Of the text or of the source, or its size changed, so that other matches may be in view.
+   -- Of the text, the source or the messages, or its size changed, so that other matches may
+   -- be in view.
    --
    is
       use type gtk.Adjustment.Gtk_Adjustment;
@@ -4763,7 +4920,10 @@ is
       if         find_Bar.Get_Visible
         and then gtk.Adjustment.Gtk_Adjustment (Self) = searched_View.Get_Vadjustment
       then
-         mark_Visible;
+         if Searched = in_Messages
+         then   mark_found_Soon;     -- As Gtk tells of this while it lays out the messages.
+         else   mark_Visible;
+         end if;
       end if;
 
    exception
@@ -4776,12 +4936,17 @@ is
    function on_view_Focus (Self  : access Gtk_Widget_Record'Class;
                            Event : in     gdk.Event.Gdk_Event_Focus) return Boolean
    --
-   -- Of the text or of the source, so that the find bar searches that which had the focus last.
+   -- Of the text, the source or the messages, so that the find bar searches that which had the
+   -- focus last.
    --
    is
       pragma Unreferenced (Event);
    begin
-      search_in (Source => Gtk_Widget (Self) = Gtk_Widget (source_View));
+      if    Gtk_Widget (Self) = Gtk_Widget (source_View)   then search_in (in_Source);
+      elsif Gtk_Widget (Self) = Gtk_Widget (messages_View) then search_in (in_Messages);
+      else                                                      search_in (in_Text);
+      end if;
+
       return False;
 
    exception
@@ -5708,6 +5873,8 @@ is
    begin
       glib.Properties.Set_Property (progress_Tag, gtk.Text_Tag.Invisible_Property, Self.Get_Active);
       Scroll := glib.Main.Idle_Add (scroll_Messages'Access);     -- Once Gtk has laid out what is left.
+
+      find_Soon;     -- Which passes over the matches of the lines hidden, once Gtk has laid out what is left.
    end on_Warnings_toggled;
 
 
@@ -6423,15 +6590,15 @@ is
                                 gtk.Text_Tag.Style_Property,
                                 pango.Enums.Pango_Style_Italic);
 
-      found_Tag := the_Text.Create_Tag;     -- After those of the syntax, so as to be drawn over them.
-      gdk.RGBA.Set_Property (found_Tag,
+      text_Found := the_Text.Create_Tag;     -- After those of the syntax, so as to be drawn over them.
+      gdk.RGBA.Set_Property (text_Found,
                              gtk.Text_Tag.Background_Rgba_Property,
-                             (Red => 1.0, Green => 0.8, Blue => 0.0, Alpha => 0.35));     -- Amber, which shows on a light theme and on a dark.
+                             found_Colour);
 
-      current_Tag := the_Text.Create_Tag;
-      gdk.RGBA.Set_Property (current_Tag,
+      text_Current := the_Text.Create_Tag;
+      gdk.RGBA.Set_Property (text_Current,
                              gtk.Text_Tag.Background_Rgba_Property,
-                             (Red => 1.0, Green => 0.5, Blue => 0.0, Alpha => 0.6));      -- A stronger orange.
+                             current_Colour);
 
       warned_Tag := the_Text.Create_Tag;     -- For the source, which shares the tags of the text, under the line which is gone to.
       gdk.RGBA.Set_Property (warned_Tag,
@@ -6460,8 +6627,10 @@ is
       messages_View.On_Button_Release_Event (on_message_Click'Access);
       messages_View.On_Button_Press_Event   (on_message_Press'Access);
       messages_View.On_Populate_Popup       (on_message_Menu'Access);
+      messages_View.On_Focus_In_Event       (on_view_Focus  'Access);
       the_Messages := messages_View.Get_Buffer;
-      the_Messages.On_Changed (on_Messages_changed'Access);
+      the_Messages.On_Changed  (on_Messages_changed'Access);
+      the_Messages.On_Mark_Set (on_Mark_set        'Access);
 
       place_Tag := the_Messages.Create_Tag;
       pango.Enums.Set_Property (place_Tag,
@@ -6475,6 +6644,12 @@ is
       pango.Enums.Set_Property (fresh_Tag,
                                 gtk.Text_Tag.Weight_Property,
                                 pango.Enums.Pango_Weight_Bold);
+
+      message_Found := the_Messages.Create_Tag;
+      gdk.RGBA.Set_Property (message_Found,   gtk.Text_Tag.Background_Rgba_Property, found_Colour);
+
+      message_Current := the_Messages.Create_Tag;
+      gdk.RGBA.Set_Property (message_Current, gtk.Text_Tag.Background_Rgba_Property, current_Colour);
 
       declare
          the_End : gtk.Text_Iter.Gtk_Text_Iter;
@@ -6621,6 +6796,9 @@ is
 
          messages_Box.Pack_Start (messages_Bar,            Expand => False);
          messages_Box.Pack_Start (scrolled (messages_View), Expand => True);
+
+         messages_View.Get_Vadjustment.On_Value_Changed (on_view_Scrolled'Access);     -- Once it is in its scroller.
+         messages_View.Get_Vadjustment.On_Changed       (on_view_Scrolled'Access);
 
          Panes.Pack1 (editor_Box,   Resize => True,  Shrink => False);
          Panes.Pack2 (messages_Box, Resize => True,  Shrink => False);
