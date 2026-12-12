@@ -146,6 +146,49 @@ is
 
 
 
+   procedure Toggled_Test
+   --
+   -- Putting lines in a comment, and out of one. A '|' stands for a line end.
+   --
+   is
+      function lines (Image : in String) return String
+      is (ada.Strings.fixed.Translate (Image, ada.Strings.maps.to_Mapping ("|", [1 => LF])));
+
+
+      procedure check_Toggled (Before : in String;   After : in String;   Reversible : in Boolean := True)
+      is
+         Found : constant String := ada.Strings.fixed.Translate (Toggled (lines (Before)),
+                                                                 ada.Strings.maps.to_Mapping ([1 => LF], "|"));
+      begin
+         assert (Found = After,                                 "'" & Before & "' is '" & Found & "', not '" & After & "' ... failed !");
+         assert (not Reversible
+                 or else Toggled (Toggled (lines (Before))) = lines (Before),   "'" & Before & "' is not as it was after two ... failed !");
+      end check_Toggled;
+
+   begin
+      check_Toggled ("%ignore foo;",                        "// %ignore foo;");
+      check_Toggled ("// %ignore foo;",                     "%ignore foo;");
+      check_Toggled ("//%ignore foo;",                      "%ignore foo;",                       Reversible => False);     -- With no blank after it.
+      check_Toggled ("%ignore a;|%ignore b;|",              "// %ignore a;|// %ignore b;|");     -- The end of the last line is kept,
+      check_Toggled ("%ignore a;||%ignore b;",              "// %ignore a;||// %ignore b;");     -- as are blank lines,
+      check_Toggled ("%ignore a;|   |%ignore b;",           "// %ignore a;|   |// %ignore b;");
+      check_Toggled ("  %ignore a;|    %ignore b;",         "  // %ignore a;|  //   %ignore b;");     -- at the least indentation.
+      check_Toggled ("  // %ignore a;|  //   %ignore b;",   "  %ignore a;|    %ignore b;");
+      check_Toggled ("   %ignore a;||   %ignore b;",       "   // %ignore a;||   // %ignore b;");     -- A blank line has none.
+      check_Toggled (ASCII.HT & "%ignore a;",               ASCII.HT & "// %ignore a;");
+      check_Toggled ("// %ignore a;|%ignore b;",            "// // %ignore a;|// %ignore b;");     -- Not each is in one, so each is put in one.
+      check_Toggled ("//",                                  "",                                   Reversible => False);
+      check_Toggled ("",                                    "");     -- Nothing is put in one.
+      check_Toggled ("   |",                                "   |");
+
+      assert (    are_Commented (lines ("// a||  //b|")),   "commented ... failed !");
+      assert (not are_Commented (lines ("// a|b")),         "one is not ... failed !");
+      assert (not are_Commented (lines ("  |")),            "only blank ... failed !");
+      assert (not are_Commented ("/ a"),                    "one slash ... failed !");
+   end Toggled_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -158,6 +201,7 @@ is
       Framework.add_test_Routine (T, Literals_Test    'Access, "Literals Test");
       Framework.add_test_Routine (T, Code_Test        'Access, "Code Test");
       Framework.add_test_Routine (T, Slice_Test       'Access, "Slice Test");
+      Framework.add_test_Routine (T, Toggled_Test     'Access, "Toggled Test");
    end initialize;
 
 

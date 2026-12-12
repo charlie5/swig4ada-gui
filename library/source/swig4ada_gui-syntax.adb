@@ -1,6 +1,7 @@
 with
      ada.Characters.latin_1,
-     ada.Strings.fixed;
+     ada.Strings.fixed,
+     ada.Strings.unbounded;
 
 
 package body swig4ada_GUI.Syntax
@@ -211,6 +212,164 @@ is
 
       return Result;
    end Spans_of;
+
+
+
+   ------------
+   --- Comments
+   --
+
+   function is_Blank (Char : in Character) return Boolean
+   is (Char = ' ' or Char = HT);
+
+
+   function Indent_of (Line : in String) return Natural
+   --
+   -- How many blanks it begins with.
+   --
+   is
+      Result : Natural := 0;
+   begin
+      while Result < Line'Length
+        and then is_Blank (Line (Line'First + Result))
+      loop
+         Result := Result + 1;
+      end loop;
+
+      return Result;
+   end Indent_of;
+
+
+   function is_Blank_Line (Line : in String) return Boolean
+   is (Indent_of (Line) = Line'Length);
+
+
+   function is_Commented (Line : in String) return Boolean
+   is
+      First : constant Positive := Line'First + Indent_of (Line);
+   begin
+      return First + 1 <= Line'Last
+             and then Line (First .. First + 1) = "//";
+   end is_Commented;
+
+
+
+   generic
+      with procedure take (Line : in String);
+   procedure for_each_Line (Lines : in String);
+   --
+   -- Takes each line of the Lines, without its line end. Lines which end with one have no line
+   -- after it.
+
+   procedure for_each_Line (Lines : in String)
+   is
+      First : Positive := Lines'First;
+   begin
+      for Index in Lines'Range
+      loop
+         if Lines (Index) = LF
+         then
+            take (Lines (First .. Index - 1));
+            First := Index + 1;
+         end if;
+      end loop;
+
+      if First <= Lines'Last
+      then
+         take (Lines (First .. Lines'Last));
+      end if;
+   end for_each_Line;
+
+
+
+   function are_Commented (Lines : in String) return Boolean
+   is
+      any_Line  : Boolean := False;     -- A line is not blank,
+      each_Line : Boolean := True;      -- and each such begins a comment.
+
+
+      procedure take (Line : in String)
+      is
+      begin
+         if not is_Blank_Line (Line)
+         then
+            any_Line  := True;
+            each_Line := each_Line and is_Commented (Line);
+         end if;
+      end take;
+
+      procedure take_all is new for_each_Line (take);
+
+   begin
+      take_all (Lines);
+      return any_Line and each_Line;
+   end are_Commented;
+
+
+
+   function Toggled (Lines : in String) return String
+   is
+      use ada.Strings.unbounded;
+
+      Commented : constant Boolean := are_Commented (Lines);
+      Least     :          Natural := Natural'Last;     -- The least indentation of the lines which are not blank.
+      Result    :          unbounded_String;
+      is_First  :          Boolean := True;
+
+
+      procedure measure (Line : in String)
+      is
+      begin
+         if not is_Blank_Line (Line)
+         then
+            Least := Natural'Min (Least, Indent_of (Line));
+         end if;
+      end measure;
+
+
+      procedure toggle (Line : in String)
+      is
+         First : constant Positive := Line'First + Indent_of (Line);
+      begin
+         if not is_First
+         then
+            append (Result, LF);
+         end if;
+
+         is_First := False;
+
+         if is_Blank_Line (Line)
+         then
+            append (Result, Line);
+
+         elsif Commented
+         then
+            declare
+               After : constant Positive := First + 2;     -- That which follows the '//'.
+            begin
+               append (Result, Line (Line'First .. First - 1));
+               append (Result, Line ((if After <= Line'Last and then Line (After) = ' ' then After + 1 else After) .. Line'Last));
+            end;
+
+         else
+            append (Result, Line (Line'First .. Line'First + Least - 1) & "// " & Line (Line'First + Least .. Line'Last));
+         end if;
+      end toggle;
+
+      procedure measure_all is new for_each_Line (measure);
+      procedure toggle_all  is new for_each_Line (toggle);
+
+   begin
+      measure_all (Lines);
+      toggle_all  (Lines);
+
+      if Lines'Length > 0 and then Lines (Lines'Last) = LF
+      then
+         append (Result, LF);
+      end if;
+
+      return to_String (Result);
+   end Toggled;
 
 
 end swig4ada_GUI.Syntax;

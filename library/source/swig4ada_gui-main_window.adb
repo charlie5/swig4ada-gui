@@ -5419,11 +5419,153 @@ is
 
 
 
+   procedure commented_Lines (Start    : out gtk.Text_Iter.Gtk_Text_Iter;
+                              the_End  : out gtk.Text_Iter.Gtk_Text_Iter;
+                              Selected : out Boolean)
+   --
+   -- The bounds of the lines of the editor which a toggle of comments acts on: those which the
+   -- selection is on, but for the one which it ends at the start of, else that of the cursor.
+   -- Each is whole, but for the end of the last.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Moved : Boolean;
+   begin
+      the_Text.Get_Selection_Bounds (Start, the_End, Selected);
+
+      if         Selected
+        and then Starts_Line (the_End)
+        and then Get_Line (the_End) > Get_Line (Start)
+      then
+         Backward_Char (the_End, Moved);
+      end if;
+
+      the_Text.Get_Iter_At_Line (Start,   Get_Line (Start));
+      the_Text.Get_Iter_At_Line (the_End, Get_Line (the_End));
+
+      if not Ends_Line (the_End)
+      then
+         Forward_To_Line_End (the_End, Moved);
+      end if;
+   end commented_Lines;
+
+
+
+   procedure toggle_Comments
+   --
+   -- Puts the lines of 'commented_Lines' in a comment, or out of one where each is in one
+   -- (Syntax.Toggled), as one edit of the span which differs, so that the cursor keeps its
+   -- place on the line. Lines which were selected are selected again, so that a second toggle
+   -- puts them back.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start    : Gtk_Text_Iter;
+      the_End  : Gtk_Text_Iter;
+      Selected : Boolean;
+      Moved    : Boolean;
+   begin
+      commented_Lines (Start, the_End, Selected);
+
+      declare
+         first_Line : constant glib.Gint           := Get_Line   (Start);
+         last_Line  : constant glib.Gint           := Get_Line   (the_End);
+         Base       : constant glib.Gint           := Get_Offset (Start);
+         Lines      : constant String              := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         Commented  : constant Boolean             := Syntax.are_Commented (Lines);
+         Change     : constant History.Replacement := History.Difference (Lines, Syntax.Toggled (Lines));
+         Count      : constant glib.Gint           := last_Line - first_Line + 1;
+      begin
+         if Change.Deleted = 0 and Length (Change.Text) = 0
+         then
+            show_Status ("There is nothing on the line to put in a comment.");
+            return;
+         end if;
+
+         the_Text.Get_Iter_At_Offset (Start,   Base + glib.Gint (Change.Offset));
+         the_Text.Get_Iter_At_Offset (the_End, Base + glib.Gint (Change.Offset + Change.Deleted));
+
+         the_Text.Begin_User_Action;
+         the_Text.Delete (Start, the_End);
+         the_Text.Insert (Start, to_String (Change.Text));
+         the_Text.End_User_Action;
+
+         if Selected
+         then
+            the_Text.Get_Iter_At_Line (Start,   first_Line);
+            the_Text.Get_Iter_At_Line (the_End, last_Line);
+
+            if not Ends_Line (the_End)
+            then
+               Forward_To_Line_End (the_End, Moved);
+            end if;
+
+            the_Text.Select_Range (Ins => the_End, Bound => Start);
+         end if;
+
+         show_Status (  (if Commented then "Took " else "Put ")
+                      & (if Count = 1 then "the line" else ada.Strings.fixed.trim (Count'Image, ada.Strings.Left) & " lines")
+                      & (if Commented then " out of a comment." else " in a comment."));
+      end;
+   end toggle_Comments;
+
+
+
+   procedure on_toggle_Comments (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      toggle_Comments;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to change the comments." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_toggle_Comments;
+
+
+
+   function comment_Item return gtk.Menu_Item.Gtk_Menu_Item
+   --
+   -- To put the lines of 'commented_Lines' in a comment, or out of one, as its label tells.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start    : Gtk_Text_Iter;
+      the_End  : Gtk_Text_Iter;
+      Selected : Boolean;
+   begin
+      commented_Lines (Start, the_End, Selected);
+
+      declare
+         Lines    : constant String                     := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         Several  : constant Boolean                    := Get_Line (the_End) > Get_Line (Start);
+         the_Item : constant gtk.Menu_Item.Gtk_Menu_Item := gtk.Menu_Item.Gtk_Menu_Item_New_With_Label
+                                                            (  (if Syntax.are_Commented (Lines) then "Take the line" & (if Several then "s" else "") & " out of a comment"
+                                                                                                else "Put the line"  & (if Several then "s" else "") & " in a comment")
+                                                             & " (Ctrl+/)");
+      begin
+         the_Item.On_Activate (on_toggle_Comments'Access);
+         return the_Item;
+      end;
+   end comment_Item;
+
+
+
    procedure on_text_Menu (Self  : access Gtk_Text_View_Record'Class;
                            Popup : not null access Gtk_Widget_Record'Class)
    --
    -- Puts the directives ahead of what Gtk has in the menu, and the file which the line names
-   -- in an include, where it names one, or else where the name there is declared.
+   -- in an include, where it names one, or else where the name there is declared, and the
+   -- toggle of comments.
    --
    is
       pragma Unreferenced (Self);
@@ -5467,6 +5609,7 @@ is
          end;
       end if;
 
+      Menu.Prepend (comment_Item);
       Menu.Prepend (the_Item);
       Menu.Show_All;
 
@@ -6549,7 +6692,8 @@ is
    -- to the next match and to the one before, wherever the focus is, as F12 and Shift+F12 go to
    -- what the directive at the editor's cursor acts on. Escape closes the find
    -- bar, else the source, where that has the focus. Alt+Left goes back from the declaration
-   -- which the source was taken to. True is returned when the key is dealt with.
+   -- which the source was taken to. Ctrl+/ puts lines of the editor in a comment, or out of
+   -- one, rather than select all, as Gtk would. True is returned when the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -6569,6 +6713,13 @@ is
       elsif Event.Keyval = GDK_F12
       then
          show_Acted (Forward => not Shifted);
+         return True;
+
+      elsif    Event.Keyval in GDK_slash | GDK_KP_Divide
+        and then (Event.State and Control_Mask) /= 0
+        and then text_View.Has_Focus
+      then
+         toggle_Comments;
          return True;
 
       elsif    Event.Keyval in GDK_Left | GDK_KP_Left

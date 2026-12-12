@@ -30,4 +30,14 @@ is
    -- and a comment or a string ends at the '%}' at the latest, as the block does.
 
 
+   function are_Commented (Lines : in String) return Boolean;
+   function Toggled       (Lines : in String) return String;
+   --
+   -- Whether each line of the Lines which is not blank begins with '//' after its indentation,
+   -- there being one at least; and the Lines with that '//' taken away of each, with a blank
+   -- after it, where they are, else with '// ' put ahead of each which is not blank, at the
+   -- least indentation of them, so that they stay aligned. Blank lines are left as they are, as
+   -- is the end of the last line, if it has one.
+
+
 end swig4ada_GUI.Syntax;
