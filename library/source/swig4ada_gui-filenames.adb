@@ -33,6 +33,22 @@ is
 
 
 
+   function from_Home (Filename : in String;   Home : in String) return String
+   is
+      Folder : constant String := (if Home'Length > 1 and then Home (Home'Last) = '/' then Home (Home'First .. Home'Last - 1)
+                                                                                      else Home);
+   begin
+      if        Folder = ""     -- As every name is within it, by 'is_Within'.
+        or else not is_Within (Filename, Folder)
+      then
+         return Filename;
+      end if;
+
+      return "~" & Filename (Filename'First + Folder'Length .. Filename'Last);
+   end from_Home;
+
+
+
    function is_Readable (Filename : in String) return Boolean
    is
    begin

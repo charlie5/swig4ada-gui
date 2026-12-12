@@ -1,3 +1,7 @@
+with
+     swig4ada_GUI.Filenames;
+
+
 package swig4ada_GUI.saved_Options
 --
 -- Remembers the options which each interface file is given to swig4ada with, from one
@@ -44,6 +48,21 @@ is
    -- of the range. It is kept in 'swig4ada_gui/zoom'.
 
    procedure Zoom_is (Now : in Zoom_Percent);
+
+
+   max_Recent : constant := 10;
+
+   function  recent_Files return Filenames.Vector;
+   --
+   -- The interface files which were opened or saved last, by their full names, the latest
+   -- first, and at most max_Recent of them. They are kept in 'swig4ada_gui/recent', a line
+   -- each.
+
+   procedure add_Recent (Name : in String);
+   --
+   -- Puts the file of the Name first among the recent files, taking it from where it was, and
+   -- the last out where there are more than max_Recent. A Name which is not a full one, or
+   -- which has a tab or a line end in it, is not kept.
 
 
 end swig4ada_GUI.saved_Options;

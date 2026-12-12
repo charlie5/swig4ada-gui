@@ -78,6 +78,7 @@ with
      ada.Containers.indefinite_ordered_Maps,
      ada.Containers.Vectors,
      ada.Directories,
+     ada.environment_Variables,
      ada.Exceptions,
      ada.IO_Exceptions,
      ada.Unchecked_Deallocation;
@@ -145,6 +146,7 @@ is
    the_Zoom        : saved_Options.Zoom_Percent := 100;
    zoom_Scrolled   : glib.Gdouble := 0.0;                    -- How far the wheel has turned with Ctrl held, less the steps zoomed by.
 
+   recent_Button   : gtk.Menu_Button.Gtk_Menu_Button;     -- Whose menu has the interface files opened or saved before.
    replace_Button  : Gtk_Button;          -- Which, as what is replaced, are of no use but in the text.
    all_Button      : Gtk_Button;
 
@@ -1501,6 +1503,100 @@ is
 
 
 
+   procedure load (Filename : in String);
+   --
+   -- Opens the interface file of the Filename in the editor.
+
+
+
+   procedure on_open_Recent (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Of an item of the recent files: opens its file, where the edits may be left.
+   --
+   is
+   begin
+      if may_discard_Edits
+      then
+         load (to_String (source_Item (Self).Filename));
+      end if;
+   end on_open_Recent;
+
+
+
+   procedure fill_Recent
+   --
+   -- Makes the menu of the recent files anew (saved_Options.recent_Files), but for that of the
+   -- editor, each by its full name, from '~' where it is within the home folder. That of a file
+   -- which is no longer there is greyed out.
+   --
+   is
+      use gtk.Menu;
+
+      Home     : constant String   := ada.environment_Variables.Value ("HOME", Default => "");
+      the_Menu : constant Gtk_Menu := Gtk_Menu_New;
+      Count    :          Natural  := 0;
+   begin
+      for Each of saved_Options.recent_Files
+      loop
+         if Each /= the_Filename
+         then
+            declare
+               the_Item : constant source_Item := new source_Item_Record;
+            begin
+               gtk.Menu_Item.Initialize_With_Label (the_Item, Filenames.from_Home (Each, Home));
+               the_Item.Filename := to_unbounded_String (Each);
+
+               if ada.Directories.exists (Each)
+               then
+                  the_Item.Set_Tooltip_Text ("Open " & Each);
+                  the_Item.On_Activate      (on_open_Recent'Access);
+               else
+                  the_Item.Set_Tooltip_Text (Each & " is no longer there");
+                  the_Item.Set_Sensitive    (False);
+               end if;
+
+               the_Menu.Append (the_Item);
+               Count := Count + 1;
+            end;
+         end if;
+      end loop;
+
+      if Count = 0
+      then
+         declare
+            the_Item : constant gtk.Menu_Item.Gtk_Menu_Item := gtk.Menu_Item.Gtk_Menu_Item_New_With_Label ("No other interface file has been opened here");
+         begin
+            the_Item.Set_Sensitive (False);
+            the_Menu.Append (the_Item);
+         end;
+      end if;
+
+      the_Menu.Show_All;
+      recent_Button.Set_Popup (the_Menu);
+
+   exception
+      when E : others =>
+         show_Status ("Unable to read the recent files: " & ada.Exceptions.exception_Message (E));
+   end fill_Recent;
+
+
+
+   procedure remember_Recent (Filename : in String)
+   --
+   -- Puts the file first among the recent files, for this session and the next.
+   --
+   is
+   begin
+      saved_Options.add_Recent (Filename);
+      fill_Recent;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to remember the recent files: " & ada.Exceptions.exception_Message (E));
+   end remember_Recent;
+
+
+
    procedure load (Filename : in String)
    is
    begin
@@ -1510,9 +1606,10 @@ is
       begin
          if is_UTF_8 (Text)
          then
-            Document_is (Name, Text);
-            disk_is     (Text);
-            show_Status ("Opened '" & Name & "'.");
+            Document_is     (Name, Text);
+            disk_is         (Text);
+            remember_Recent (Name);
+            show_Status     ("Opened '" & Name & "'.");
          else
             show_Error ("'" & Name & "' is not UTF-8 text, which is all that can be edited.");
          end if;
@@ -1592,6 +1689,7 @@ is
       the_History.mark_Saved;
       the_Text.Set_Modified (False);
       show_Title;
+      remember_Recent (Filename);
       show_Status ("Saved '" & Filename & "'.");
 
    exception
@@ -7484,6 +7582,12 @@ is
          add_Button (new_Button,      "New",              on_New     'Access, "Start an interface file (Ctrl+N)");
          add_Button (draft_Button,    "New from headers", on_Draft   'Access, "Draft an interface file from the headers of a library (Shift+Ctrl+N)");
          add_Button (open_Button,     "Open",             on_Open    'Access, "Open an interface file (Ctrl+O)");
+
+         gtk.Menu_Button.Gtk_New (recent_Button);
+         recent_Button.Set_Tooltip_Text ("Open an interface file which was opened or saved here before (Shift+Ctrl+O)");
+         recent_Button.Add_Accelerator  (Signal_Clicked, Accelerators, GDK_LC_o, Control_Mask or Shift_Mask, Accel_Visible);
+         tool_Bar.Pack_Start (recent_Button, Expand => False);
+         fill_Recent;
          add_Button (save_Button,     "Save",             on_Save    'Access, "Write the interface file (Ctrl+S)");
          add_Button (save_as_Button,  "Save as",          on_save_As 'Access, "Write the interface file under another name (Shift+Ctrl+S)");
          add_Button (undo_Button,     "Undo",             on_Undo    'Access, "Undo the latest edit (Ctrl+Z)");

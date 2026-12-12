@@ -25,6 +25,11 @@ is
    --
    -- Both are absolute names.
 
+   function from_Home   (Filename : in String;   Home : in String) return String;
+   --
+   -- The Filename, from '~' where it is within the Home folder ('~/geo/geo.i'), as a shell
+   -- would show it. Both are absolute names, and the Home may end with a '/'.
+
    function is_Readable (Filename : in String) return Boolean;
    --
    -- False for a folder.

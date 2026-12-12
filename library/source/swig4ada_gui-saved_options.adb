@@ -234,6 +234,85 @@ is
 
 
 
+   function recent_Files return Filenames.Vector
+   is
+      use ada.Strings.fixed;
+
+      Result : Filenames.Vector;
+   begin
+      if not exists (Filename ("recent"))
+      then
+         return Result;
+      end if;
+
+      declare
+         Text  : constant String := text_File.load (Filename ("recent"));
+         First :          Positive := Text'First;
+         Last  :          Natural;
+      begin
+         while First <= Text'Last
+           and then Natural (Result.Length) < max_Recent
+         loop
+            Last := Index (Text, [1 => LF], From => First);
+            Last := (if Last = 0 then Text'Last else Last - 1);
+
+            declare
+               Name : constant String := trim (Text (First .. Last), Separators, Separators);
+            begin
+               if         Name'Length > 0
+                 and then Name (Name'First) = '/'     -- A full name, not a blank line, nor another which a damaged file may have.
+               then
+                  Filenames.add (Name, To => Result);
+               end if;
+            end;
+
+            First := Last + 2;
+         end loop;
+      end;
+
+      return Result;
+   end recent_Files;
+
+
+
+   procedure add_Recent (Name : in String)
+   is
+      use ada.Strings.fixed,
+          ada.Strings.unbounded;
+
+      Files : Filenames.Vector := recent_Files;
+      Text  : unbounded_String;
+   begin
+      if        Name = ""
+        or else Name (Name'First) /= '/'
+        or else Index (Name, Separators) /= 0
+      then
+         return;
+      end if;
+
+      if Files.contains (Name)
+      then
+         Files.delete (Files.find_Index (Name));
+      end if;
+
+      Files.prepend (Name);
+
+      while Natural (Files.Length) > max_Recent
+      loop
+         Files.delete_Last;
+      end loop;
+
+      for Each of Files
+      loop
+         append (Text, Each & LF);
+      end loop;
+
+      create_Path    (Folder);
+      text_File.save (Filename ("recent"), to_String (Text));
+   end add_Recent;
+
+
+
    procedure Zoom_is (Now : in Zoom_Percent)
    is
    begin

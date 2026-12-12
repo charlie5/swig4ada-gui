@@ -1,10 +1,13 @@
 with
+     swig4ada_GUI.Filenames,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
 
      ada.Characters.latin_1,
      ada.Directories,
-     ada.environment_Variables;
+     ada.environment_Variables,
+     ada.Strings.fixed,
+     ada.Strings.unbounded;
 
 
 package body swig4ada_GUI_Tests.saved_Options
@@ -165,6 +168,103 @@ is
 
 
 
+   procedure recent_Test
+   is
+      use type swig4ada_GUI.Filenames.Vector;
+
+      recent_File : constant String := scratch_Folder & "/swig4ada_gui/recent";
+
+
+      function Image (Files : in swig4ada_GUI.Filenames.Vector) return String
+      is
+         Result : ada.Strings.unbounded.unbounded_String;
+      begin
+         for Each of Files
+         loop
+            ada.Strings.unbounded.append (Result, Each & "|");
+         end loop;
+
+         return ada.Strings.unbounded.to_String (Result);
+      end Image;
+
+
+      procedure check_Recent (Expected : in String)
+      is
+         Found : constant String := Image (recent_Files);
+      begin
+         assert (Found = Expected,   "the recent files are '" & Found & "', not '" & Expected & "' ... failed !");
+      end check_Recent;
+
+
+      procedure check_Written (Expected : in String)
+      --
+      -- Of the file, which the reading would not tell of, as it passes over what it does not
+      -- take.
+      --
+      is
+         Found : constant String := swig4ada_GUI.text_File.load (recent_File);
+      begin
+         assert (Found = Expected,   "the recent files were written as '" & Found & "' ... failed !");
+      end check_Written;
+
+   begin
+      check_Recent ("");
+      assert (not exists (recent_File),   "asking for the recent files should not make the file ... failed !");
+
+      add_Recent ("/a/one.i");
+      add_Recent ("/a/two.i");
+      check_Recent ("/a/two.i|/a/one.i|");     -- The latest first.
+
+      add_Recent ("/a/one.i");
+      check_Recent ("/a/one.i|/a/two.i|");     -- Once each.
+      check_Written ("/a/one.i" & LF & "/a/two.i" & LF);
+
+      add_Recent ("/a/one.i");
+      check_Recent ("/a/one.i|/a/two.i|");     -- As it was, when it is first.
+
+      add_Recent ("");                         -- No name,
+      add_Recent ("three.i");                  -- nor one which is not full,
+      add_Recent ("/a/tab" & HT & ".i");       -- nor one with a tab
+      add_Recent ("/a/line" & LF & ".i");      -- or a line end, is kept.
+      check_Recent ("/a/one.i|/a/two.i|");
+      check_Written ("/a/one.i" & LF & "/a/two.i" & LF);
+
+      Options_are ("-DX", for_File => "/a/one.i");
+      check ("/a/one.i", "-DX");               -- Kept apart from the options.
+
+      for Each in 1 .. max_Recent + 2
+      loop
+         add_Recent ("/b/" & ada.Strings.fixed.trim (Each'Image, ada.Strings.Left) & ".i");
+      end loop;
+
+      assert (Natural (recent_Files.Length) = max_Recent,   "there are" & recent_Files.Length'Image & " recent files ... failed !");
+      assert (recent_Files.first_Element = "/b/12.i",       "the latest is " & recent_Files.first_Element & " ... failed !");
+      assert (recent_Files.last_Element  = "/b/3.i",        "the earliest is " & recent_Files.last_Element & " ... failed !");
+      assert (ada.Strings.fixed.Count (swig4ada_GUI.text_File.load (recent_File), [1 => LF]) = max_Recent,
+              "more than" & max_Recent'Image & " recent files were written ... failed !");
+
+      swig4ada_GUI.text_File.save (recent_File, "/c/one.i" & CR & LF & LF & "  " & LF & "junk" & LF & "/c/two.i" & LF & "/c/one.i");     -- Damaged.
+      check_Recent ("/c/one.i|/c/two.i|");
+
+      add_Recent ("/c/three.i");
+      check_Recent ("/c/three.i|/c/one.i|/c/two.i|");
+      check_Written ("/c/three.i" & LF & "/c/one.i" & LF & "/c/two.i" & LF);
+
+      declare
+         Many : ada.Strings.unbounded.unbounded_String;
+      begin
+         for Each in 1 .. max_Recent + 5
+         loop
+            ada.Strings.unbounded.append (Many, "/d/" & ada.Strings.fixed.trim (Each'Image, ada.Strings.Left) & ".i" & LF);
+         end loop;
+
+         swig4ada_GUI.text_File.save (recent_File, ada.Strings.unbounded.to_String (Many));
+         assert (Natural (recent_Files.Length) = max_Recent,   "a file of more has" & recent_Files.Length'Image & " recent files ... failed !");
+      end;
+   end recent_Test;
+
+
+
    overriding
    procedure set_Up (T : in out Test)
    is
@@ -199,6 +299,7 @@ is
       Framework.add_test_Routine (T, support_Test     'Access, "support Test");
       Framework.add_test_Routine (T, Libraries_Test   'Access, "Libraries Test");
       Framework.add_test_Routine (T, zoom_Test        'Access, "zoom Test");
+      Framework.add_test_Routine (T, recent_Test      'Access, "recent Test");
    end initialize;
 
 
