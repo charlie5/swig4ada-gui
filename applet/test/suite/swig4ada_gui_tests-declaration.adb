@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Declaration,
+     swig4ada_GUI.Header,
 
      ada.Characters.latin_1,
      ada.Strings.unbounded;
@@ -500,7 +501,7 @@ is
 
       procedure check (Name : in String;   Expected : in Natural)
       is
-         Actual : constant Natural := named_At (Name, Text);
+         Actual : constant Natural := named_At (Name, swig4ada_GUI.Header.without_Comments (Text));
       begin
          assert (Actual = Expected,   "'" & Name & "' is named at" & Actual'Image & ", not" & Expected'Image & " ... failed !");
       end check;
@@ -514,6 +515,30 @@ is
       check ("foobar",      Expected => 0);     -- at its start or its end.
       check ("a::png_foo",  Expected => 0);     -- A name with a scope is not looked for.
       check ("",            Expected => 0);
+
+      declare
+         Pasted : constant String :=   "/* __MPN (in_comment) */"                     & LF     -- 1
+                                     & "#define __MPN(x) __gmpn_##x"                  & LF     -- 2
+                                     & "#  define SUFFIXED( x )  x ## _r " & CR        & LF     -- 3
+                                     & "#define TWICE(x) x ## x"                      & LF     -- 4
+                                     & "#define NOT_ALONE(x) pre_ ## x + 1"           & LF     -- 5
+                                     & "#define mpn_add __MPN (add)"                  & LF     -- 6
+                                     & "#define mpn_sub X__MPN(sub)"                  & LF     -- 7
+                                     & "int SUFFIXED( read );"                        & LF     -- 8
+                                     & "int NOT_ALONE (alone);"                       & LF     -- 9
+                                     & "int TWICE (aa);"                              & LF     -- 10
+                                     & "int __MPN(in_comment);"                       & LF     -- 11
+                                     & "int TWICE (a);";                                       -- 12
+         Plain : constant String := swig4ada_GUI.Header.without_Comments (Pasted);
+      begin
+         assert (named_At ("__gmpn_add",        Plain) = 6,     "a prefix is not pasted ... failed !");
+         assert (named_At ("read_r",            Plain) = 8,     "a suffix is not pasted ... failed !");
+         assert (named_At ("__gmpn_in_comment", Plain) = 11,    "the first which pastes it, outside a comment, is not found ... failed !");
+         assert (named_At ("__gmpn_sub",        Plain) = 0,     "a part of a word pastes it ... failed !");
+         assert (named_At ("pre_alone",         Plain) = 0,     "more than the paste pastes it ... failed !");
+         assert (named_At ("aaaa",              Plain) = 0,     "a parameter twice pastes it ... failed !");
+         assert (named_At ("xa",                Plain) = 0,     "the name of a parameter is taken for a prefix ... failed !");
+      end;
 
       assert (named_At ("png_foo", "")         = 0,   "an empty text names it ... failed !");
       assert (named_At ("png_foo", "png_foo")  = 1,   "the whole text does not name it ... failed !");

@@ -1,4 +1,6 @@
 with
+     swig4ada_GUI.Header,
+
      ada.Characters.latin_1,
      ada.Strings.fixed;
 
@@ -248,6 +250,282 @@ is
          return Before;
       end if;
    end Place_for;
+
+
+
+   procedure scan (Plain : in out String;   Names : in out named_Vectors.Vector)
+   --
+   -- Finds the names in the Plain text of an interface file, which is less its comments, and
+   -- blanks the directives which name them and the code of the blocks but for '%inline'.
+   --
+   is
+      use ada.Strings.fixed;
+
+      Line    : Positive := 1;                -- That of the text at Counted.
+      Counted : Positive := Plain'First;
+      Each    : Positive := Plain'First;
+
+
+      procedure count_to (Index : in Positive)
+      is
+      begin
+         for Within in Counted .. Index - 1
+         loop
+            if Plain (Within) = LF
+            then
+               Line := Line + 1;
+            end if;
+         end loop;
+
+         Counted := Integer'Max (Counted, Index);
+      end count_to;
+
+
+      procedure blank (First : in Positive;   Last : in Natural)
+      is
+      begin
+         for Within in First .. Last
+         loop
+            if Plain (Within) /= LF
+            then
+               Plain (Within) := ' ';
+            end if;
+         end loop;
+      end blank;
+
+
+      function found (Pattern : in String;   From : in Positive) return Natural
+      is (if From > Plain'Last then 0 else Index (Plain, Pattern, From => From));
+
+
+      function is_Blank (Index : in Positive) return Boolean
+      is (Plain (Index) in ' ' | ada.Characters.latin_1.HT | ada.Characters.latin_1.CR | LF);
+
+
+      function after_Blanks (From : in Positive) return Positive
+      is
+         Result : Positive := From;
+      begin
+         while Result <= Plain'Last and then is_Blank (Result)
+         loop
+            Result := Result + 1;
+         end loop;
+
+         return Result;
+      end after_Blanks;
+
+
+      function Word_at (From : in Positive) return String
+      --
+      -- The word of letters, digits and '_' which begins at From, or "".
+      --
+      is
+         Last : Natural := From - 1;
+      begin
+         while Last < Plain'Last and then Plain (Last + 1) in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'
+         loop
+            Last := Last + 1;
+         end loop;
+
+         return Plain (From .. Last);
+      end Word_at;
+
+
+      function after_String (First : in Positive) return Positive
+      --
+      -- After the string whose '"' is at First, or the end of its line where it has no end.
+      --
+      is
+         Result : Positive := First + 1;
+      begin
+         while Result <= Plain'Last
+         loop
+            case Plain (Result)
+            is
+               when '\'    =>   Result := Result + 2;
+               when '"'    =>   return Result + 1;
+               when LF     =>   return Result;
+               when others =>   Result := Result + 1;
+            end case;
+         end loop;
+
+         return Plain'Last + 1;
+      end after_String;
+
+
+      function after_Parentheses (First : in Positive) return Positive
+      --
+      -- After those whose '(' is at First, and those within them.
+      --
+      is
+         Depth  : Natural  := 0;
+         Result : Positive := First;
+      begin
+         while Result <= Plain'Last
+         loop
+            case Plain (Result)
+            is
+               when '"' =>
+                  Result := after_String (Result);
+
+               when '(' =>
+                  Depth  := Depth  + 1;
+                  Result := Result + 1;
+
+               when ')' =>
+                  Depth  := Depth  - 1;
+                  Result := Result + 1;
+
+                  if Depth = 0
+                  then
+                     return Result;
+                  end if;
+
+               when others =>
+                  Result := Result + 1;
+            end case;
+         end loop;
+
+         return Plain'Last + 1;
+      end after_Parentheses;
+
+
+      function is_Inline (Block : in Positive) return Boolean
+      --
+      -- Whether the block, whose '%{' is at Block, is of '%inline'.
+      --
+      is
+         Last : Natural := Block - 1;
+      begin
+         while Last >= Plain'First and then is_Blank (Last)
+         loop
+            Last := Last - 1;
+         end loop;
+
+         return         Last - 6 >= Plain'First
+                and then Plain (Last - 6 .. Last) = "%inline";
+      end is_Inline;
+
+
+      procedure read_Directive (Start : in Positive;   Word : in String)
+      --
+      -- That whose '%' is at Start, and its name, after which Each is put.
+      --
+      is
+         Cursor : Positive := after_Blanks (Start + 1 + Word'Length);
+         First  : Positive;
+      begin
+         if Cursor <= Plain'Last and then Plain (Cursor) = '('
+         then
+            Cursor := after_Blanks (after_Parentheses (Cursor));
+         end if;
+
+         while Cursor <= Plain'Last and then Plain (Cursor) = ':'     -- As '::foo', of the outermost scope.
+         loop
+            Cursor := Cursor + 1;
+         end loop;
+
+         First := Cursor;
+
+         while Cursor <= Plain'Last and then is_of_Name (Plain (Cursor))
+         loop
+            Cursor := Cursor + 1;
+         end loop;
+
+         declare
+            Last   : Natural           := Cursor - 1;
+            Next   : constant Positive := after_Blanks (Cursor);
+            Colons : Natural;
+         begin
+            while Last >= First and then Plain (Last) = ':'
+            loop
+               Last := Last - 1;
+            end loop;
+
+            Colons := Index (Plain (First .. Last), "::", Going => ada.Strings.Backward);
+
+            if         Last >= First
+              and then Plain (First) not in '0' .. '9'
+              and then Index (Plain (First .. Last), "~") = 0                                     -- Of a destructor,
+              and then Plain ((if Colons = 0 then First else Colons + 2) .. Last) /= "operator"     -- of an operator,
+              and then (Next > Plain'Last or else Plain (Next) /= '<')                            -- or of an instance of a template.
+            then
+               count_to (Start);
+               Names.append (Named' (Name => to_unbounded_String (Plain (First .. Last)),
+                                     Line => Line));
+            end if;
+         end;
+
+         blank (Start, Cursor - 1);
+         Each := Cursor;
+      end read_Directive;
+
+   begin
+      while Each <= Plain'Last
+      loop
+         if Plain (Each) = '"'
+         then
+            Each := after_String (Each);
+
+         elsif Plain (Each) = '%'
+         then
+            declare
+               Word : constant String := (if Each = Plain'Last then "" else Word_at (Each + 1));
+               Last : Natural;
+            begin
+               if Each < Plain'Last and then Plain (Each + 1) = '{'
+               then
+                  Last := found ("%}", From => Each + 2);
+                  Last := (if Last = 0 then Plain'Last else Last + 1);
+
+                  if not is_Inline (Each)
+                  then
+                     blank (Each, Last);
+                  end if;
+
+                  Each := Last + 1;
+
+               elsif Word = "define"
+               then
+                  Last := found ("%enddef", From => Each + 1);
+                  Each := (if Last = 0 then Plain'Last + 1 else Last + 7);
+
+               elsif Word in "ignore" | "rename" | "warnfilter" | "feature" | "newobject"
+               then
+                  read_Directive (Each, Word);
+
+               else
+                  Each := Each + 1 + Word'Length;
+               end if;
+            end;
+
+         else
+            Each := Each + 1;
+         end if;
+      end loop;
+   end scan;
+
+
+
+   function Names_in (Text : in String) return named_Vectors.Vector
+   is
+      Plain  : String := Header.without_Comments (Text);
+      Result : named_Vectors.Vector;
+   begin
+      scan (Plain, Result);
+      return Result;
+   end Names_in;
+
+
+
+   function own_Text (Text : in String) return String
+   is
+      Plain   : String := Header.without_Comments (Text);
+      Ignored : named_Vectors.Vector;
+   begin
+      scan (Plain, Ignored);
+      return Plain;
+   end own_Text;
 
 
 end swig4ada_GUI.Directive;

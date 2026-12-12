@@ -1405,7 +1405,7 @@ is
 
 
 
-   function named_At (Name : in String;   Text : in String) return Natural
+   function named_At (Name : in String;   Plain : in String) return Natural
    is
       use ada.Strings.fixed;
 
@@ -1435,19 +1435,173 @@ is
          return 0;
       end first_Word;
 
+      function line_of (Index : in Positive;   Within : in String) return Positive
+      is (1 + Count (Within (Within'First .. Index), [1 => LF]));
+
+
+      function pasted_At return Natural
+      --
+      -- The first line which pastes the Name together, by a macro which joins a prefix or a suffix
+      -- to its one parameter, or zero.
+      --
+      is
+         Joins : Natural := Index (Plain, "##");
+      begin
+         while Joins /= 0
+         loop
+            declare
+               First  : constant Natural  := Index (Plain (Plain'First .. Joins), [1 => LF], Going => ada.Strings.Backward) + 1;
+               Ends   : constant Natural  := Index (Plain, [1 => LF], From => Joins);
+               Line   :          String renames Plain ((if First = 1 then Plain'First else First) .. (if Ends = 0 then Plain'Last else Ends - 1));
+               Cursor :          Positive := Line'First;
+
+
+               procedure skip_Blanks
+               is
+               begin
+                  while Cursor <= Line'Last and then Line (Cursor) in ' ' | HT
+                  loop
+                     Cursor := Cursor + 1;
+                  end loop;
+               end skip_Blanks;
+
+
+               function takes (Word : in String) return Boolean
+               is
+               begin
+                  skip_Blanks;
+
+                  if         Line'Last - Cursor + 1 >= Word'Length
+                    and then Line (Cursor .. Cursor + Word'Length - 1) = Word
+                  then
+                     Cursor := Cursor + Word'Length;
+                     return True;
+                  end if;
+
+                  return False;
+               end takes;
+
+
+               function Word return String
+               is
+                  Start : Positive;
+               begin
+                  skip_Blanks;
+                  Start := Cursor;
+
+                  while Cursor <= Line'Last and then Header.is_Word (Line (Cursor))
+                  loop
+                     Cursor := Cursor + 1;
+                  end loop;
+
+                  return Line (Start .. Cursor - 1);
+               end Word;
+
+
+               function used_At (Macro : in String;   Part : in String) return Natural
+               --
+               -- The first line which gives the Macro the Part, as 'Macro (Part)'.
+               --
+               is
+                  From  : Positive := Plain'First;
+                  Found : Natural;
+                  After : Positive;
+               begin
+                  loop
+                     Found := (if From > Plain'Last then 0 else Index (Plain, Macro, From => From));
+                     exit when Found = 0;
+
+                     After := Found + Macro'Length;
+
+                     if Found = Plain'First or else not Header.is_Word (Plain (Found - 1))
+                     then
+                        while After <= Plain'Last and then Plain (After) in ' ' | HT loop   After := After + 1;   end loop;
+
+                        if After <= Plain'Last and then Plain (After) = '('
+                        then
+                           After := After + 1;
+                           while After <= Plain'Last and then Plain (After) in ' ' | HT loop   After := After + 1;   end loop;
+
+                           if         Plain'Last - After + 1 > Part'Length
+                             and then Plain (After .. After + Part'Length - 1) = Part
+                           then
+                              After := After + Part'Length;
+                              while After <= Plain'Last and then Plain (After) in ' ' | HT loop   After := After + 1;   end loop;
+
+                              if After <= Plain'Last and then Plain (After) = ')'
+                              then
+                                 return line_of (Found, Plain);
+                              end if;
+                           end if;
+                        end if;
+                     end if;
+
+                     From := Found + 1;
+                  end loop;
+
+                  return 0;
+               end used_At;
+
+            begin
+               if takes ("#") and then takes ("define")
+               then
+                  declare
+                     Macro     : constant String := Word;
+                     Parameter : constant String := (if takes ("(") then Word else "");
+                  begin
+                     if Macro /= "" and then Parameter /= "" and then takes (")")
+                     then
+                        declare
+                           Left  : constant String := Word;                              -- 'prefix ## x', or 'x ## suffix'.
+                           Right : constant String := (if takes ("##") then Word else "");
+                           Rest  : constant String := Line (Cursor .. Line'Last);
+                           Found : Natural         := 0;
+                        begin
+                           if         (for all Each of Rest => Each in ' ' | HT | CR)     -- Nothing more, as for a line of CR LF.
+                             and then Right /= ""
+                           then
+                              if         Right = Parameter
+                                and then Left /= Parameter
+                                and then Name'Length > Left'Length
+                                and then Name (Name'First .. Name'First + Left'Length - 1) = Left
+                              then
+                                 Found := used_At (Macro, Name (Name'First + Left'Length .. Name'Last));
+
+                              elsif      Left = Parameter
+                                and then Name'Length > Right'Length
+                                and then Name (Name'Last - Right'Length + 1 .. Name'Last) = Right
+                              then
+                                 Found := used_At (Macro, Name (Name'First .. Name'Last - Right'Length));
+                              end if;
+
+                              if Found /= 0
+                              then
+                                 return Found;
+                              end if;
+                           end if;
+                        end;
+                     end if;
+                  end;
+               end if;
+
+               Joins := (if Ends = 0 then 0 else Index (Plain, "##", From => Ends));
+            end;
+         end loop;
+
+         return 0;
+      end pasted_At;
+
    begin
       if        Name = ""
         or else Index (Name, "::") /= 0
-        or else first_Word (Text) = 0     -- So that a text which does not have it is not stripped of its comments: 0.3 s for simdjson.h.
       then
          return 0;
       end if;
 
       declare
-         Plain : constant String  := Header.without_Comments (Text);     -- Which keeps the line ends, so their count.
          Found : constant Natural := first_Word (Plain);
       begin
-         return (if Found = 0 then 0 else 1 + Count (Plain (Plain'First .. Found), [1 => LF]));
+         return (if Found = 0 then pasted_At else line_of (Found, Plain));
       end;
    end named_At;
 

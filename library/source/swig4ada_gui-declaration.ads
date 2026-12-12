@@ -149,11 +149,14 @@ is
    -- first after the Line, going round from the end. Zero where there is none, but on the Line.
 
 
-   function named_At (Name : in String;   Text : in String) return Natural;
+   function named_At (Name : in String;   Plain : in String) return Natural;
    --
-   -- The first line of the Text of a header which has the Name as a word, outside a comment, as
-   -- where a macro declares it, as 'PNG_EXPORT (..., png_set_longjmp_fn, ...)' does. Zero where
-   -- there is none, or the Name has a scope.
+   -- The first line of the Plain text of a header, which is less its comments, as the function
+   -- Header.without_Comments gives it, which has the Name as a word, as where a macro declares
+   -- it, as 'PNG_EXPORT (..., png_set_longjmp_fn, ...)' does. Else the first which pastes it
+   -- together, by a macro which joins a prefix or a suffix to its one parameter, as 'mpn_add
+   -- __MPN (add)' does '__gmpn_add', where '#define __MPN(x) __gmpn_##x'. Zero where there is
+   -- none, or the Name has a scope.
 
 
 end swig4ada_GUI.Declaration;

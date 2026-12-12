@@ -59,4 +59,29 @@ is
    -- at its end; and otherwise before it. The Index is as for 'Name_at'.
 
 
+   type Named is
+      record
+         Name : ada.Strings.unbounded.unbounded_String;     -- As 'geo::Circle::scale', less any parameters.
+         Line : Positive;                                   -- That which the directive begins on.
+      end record;
+
+   package named_Vectors is new ada.Containers.Vectors (Positive, Named);
+
+
+   function Names_in (Text : in String) return named_Vectors.Vector;
+   --
+   -- The names which the directives of the Text of an interface file act on, of the directives
+   -- which SWIG passes over without a word where nothing has the name: '%ignore', '%rename',
+   -- '%warnfilter', '%feature' and '%newobject'. Not those of a comment, of the code of a block
+   -- ('%{ ... %}'), nor of a '%define', whose names may be its parameters. A name which is quoted,
+   -- as a pattern is, or which is of an instance of a template, of an operator or of a destructor,
+   -- is passed over, as is a directive with no name, as '%feature("director");', which acts on all.
+
+   function own_Text (Text : in String) return String;
+   --
+   -- The Text of an interface file, less its comments, the directives which Names_in reads and
+   -- the code of its blocks, but for those of '%inline': what may declare a name in the interface
+   -- file itself, which SWIG binds. Each line keeps its end.
+
+
 end swig4ada_GUI.Directive;

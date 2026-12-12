@@ -2,6 +2,7 @@ with
      swig4ada_GUI.Directive,
 
      ada.Characters.latin_1,
+     ada.Strings.fixed,
      ada.Strings.unbounded;
 
 
@@ -168,6 +169,92 @@ is
 
 
 
+   procedure named_Test
+   is
+      Text : constant String :=   "%module foo"                                                          & LF     --  1
+                                & "// %ignore in_comment;"                                               & LF     --  2
+                                & "/* %ignore in_block_comment; */"                                      & LF     --  3
+                                & "%ignore geo::Circle::scale;"                                          & LF     --  4
+                                & "%rename (shape_area) geo::Shape::area;"                               & LF     --  5
+                                & "%rename(""new"") ""quoted"";"                                         & LF     --  6
+                                & "%warnfilter(861, 862) bar (int) const;"                               & LF     --  7
+                                & "%feature(""director"");"                                              & LF     --  8
+                                & "%feature(""notabstract"") Shape;"                                     & LF     --  9
+                                & "%feature(""docstring"") Shape::x ""Not %ignore in_string; (nor ')'"";" & LF     -- 10
+                                & "%newobject ::make;"                                                   & LF     -- 11
+                                & "%ignore Foo::operator==;"                                             & LF     -- 12
+                                & "%ignore Foo::~Foo;"                                                   & LF     -- 13
+                                & "%ignore std::vector<int>::size;"                                      & LF     -- 14
+                                & "%{"                                                                   & LF     -- 15
+                                & "%ignore in_code;"                                                     & LF     -- 16
+                                & "%}"                                                                   & LF     -- 17
+                                & "%define IGNORE(name)"                                                 & LF     -- 18
+                                & "%ignore name;"                                                        & LF     -- 19
+                                & "%enddef"                                                              & LF     -- 20
+                                & "%ignore"                                                              & LF     -- 21
+                                & "   on_next_line; %ignore second_on_line;"                             & LF     -- 22
+                                & "%inline %{"                                                           & LF     -- 23
+                                & "int inlined (void);"                                                  & LF     -- 24
+                                & "%}"                                                                   & LF     -- 25
+                                & "%ignore 1;"                                                           & LF     -- 26
+                                & "%ignorewarn(""Not this one"") foo;"                                   & LF     -- 27
+                                & "%feature(""docstring"") Esc ""A \""quoted %ignore inside;\"" one"";" & LF     -- 28
+                                & "%rename(""odd)name"") pq;"                                            & LF     -- 29
+                                & "%ignore last";                                                                 -- 30
+
+      function "+" (Text : in String) return unbounded_String renames to_unbounded_String;
+
+      Expected : constant array (Positive range <>) of unbounded_String
+        := [+"geo::Circle::scale",   +"geo::Shape::area",   +"bar",
+            +"Shape",                +"Shape::x",           +"make",
+            +"on_next_line",         +"second_on_line",     +"Esc",
+            +"pq",                   +"last"];
+      Lines    : constant array (Positive range <>) of Positive := [4, 5, 7, 9, 10, 11, 21, 22, 28, 29, 30];
+
+      Names    : constant named_Vectors.Vector := Names_in (Text);
+      Own      : constant String               := own_Text (Text);
+
+
+      function Line_of (the_Text : in String;   Number : in Positive) return String
+      is
+         use ada.Strings.fixed;
+
+         First : Positive := the_Text'First;
+         Last  : Natural;
+      begin
+         for Each in 2 .. Number
+         loop
+            First := Index (the_Text, [1 => LF], From => First) + 1;
+         end loop;
+
+         Last := Index (the_Text, [1 => LF], From => First);
+         return the_Text (First .. (if Last = 0 then the_Text'Last else Last - 1));
+      end Line_of;
+
+   begin
+      assert (Natural (Names.Length) = Expected'Length,   "there are" & Names.Length'Image & " names ... failed !");
+
+      for Each in Expected'Range
+      loop
+         check  (to_String (Names (Each).Name), to_String (Expected (Each)));
+         assert (Names (Each).Line = Lines (Each),   to_String (Expected (Each)) & " is on line" & Names (Each).Line'Image & " ... failed !");
+      end loop;
+
+      assert (ada.Strings.fixed.Count (Own, [1 => LF]) = 29,   "the lines are not kept ... failed !");
+
+      check (Line_of (Own,  1), "%module foo");                         -- What is not read is kept,
+      check (Line_of (Own, 24), "int inlined (void);");                 -- as is code which is bound.
+      check (Line_of (Own,  4), [1 .. 26 => ' '] & ";");                -- What is read is not,
+      check (Line_of (Own,  5), [1 .. 37 => ' '] & ";");
+      check (Line_of (Own,  6), [1 .. 15 => ' '] & """quoted"";");      -- up to where its name would be,
+      check (Line_of (Own,  8), [1 .. 20 => ' '] & ";");
+      check (Line_of (Own, 22), [1 .. 15 => ' '] & ";" & [1 .. 23 => ' '] & ";");
+      check (Line_of (Own, 16), [1 .. 16 => ' ']);                      -- nor code which is not bound,
+      check (Line_of (Own,  3), " ");                                   -- nor a comment.
+   end named_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -178,6 +265,7 @@ is
       Framework.add_test_Routine (T, filled_Test'Access, "filled Test");
       Framework.add_test_Routine (T, Place_Test 'Access, "Place Test");
       Framework.add_test_Routine (T, Lists_Test 'Access, "Lists Test");
+      Framework.add_test_Routine (T, named_Test 'Access, "named Test");
    end initialize;
 
 

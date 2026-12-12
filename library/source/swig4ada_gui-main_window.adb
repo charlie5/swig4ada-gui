@@ -92,6 +92,7 @@ is
    redo_Button     : Gtk_Button;
    generate_Button : Gtk_Button;
    compile_Button  : Gtk_Button;
+   check_Button    : Gtk_Button;
    options_Entry   : Gtk_Entry;
    libraries_Entry : Gtk_Entry;
 
@@ -225,6 +226,7 @@ is
       record
          Time     : ada.Calendar.Time;           -- When the file had last been written, as it was read,
          Text     : unbounded_String;            -- its text, as the source shows it,
+         Plain    : unbounded_String;            -- that less its comments,
          the_Uses : Declaration.Use_Vector;      -- and what it declares.
       end record;
 
@@ -2201,6 +2203,7 @@ is
          begin
             known_Headers.include (Filename, known_Header' (Time     => Time,
                                                             Text     => to_unbounded_String (Text),
+                                                            Plain    => to_unbounded_String (Header.without_Comments (Text)),     -- 0.3 s for simdjson.h.
                                                             the_Uses => Declaration.Uses (Text)));
          end;
       end if;
@@ -2220,23 +2223,33 @@ is
       end record;
 
 
-   function declaration_Site (Name : in String) return Site
+   function bound_Headers return Filenames.Vector
    --
-   -- Where the headers which the interface file binds, as it is edited, declare the Name, as
-   -- the interface file names it, else those which it imports; else where one of them defines
-   -- the macro of the Name; else the first line of one which has it as a word, as where a macro
-   -- declares it.
+   -- The headers which the interface file binds, as it is edited, then those which it imports:
+   -- those which declare what its directives name.
    --
    is
       use ada.Directories;
 
-      Filename  : constant String           := (if the_Filename = "" then compose (current_Directory, "untitled.i")     -- Where its files are looked for.
-                                                                     else to_String (the_Filename));
-      Headers   : constant Filenames.Vector := Module.Headers_of (Filename, Options => options_Entry.Get_Text,
-                                                                            Text    => whole_Text (the_Text));
-      Best      :          Declaration.Match;
-      best_File :          unbounded_String;
-      Line      :          Natural;
+      Filename : constant String := (if the_Filename = "" then compose (current_Directory, "untitled.i")     -- Where its files are looked for.
+                                                          else to_String (the_Filename));
+   begin
+      return Module.Headers_of (Filename, Options => options_Entry.Get_Text,
+                                          Text    => whole_Text (the_Text));
+   end bound_Headers;
+
+
+
+   function declaration_Site (Name : in String;   Headers : in Filenames.Vector) return Site
+   --
+   -- Where the Headers, as bound_Headers gives them, declare the Name, as the interface file
+   -- names it; else where one of them defines the macro of the Name; else the first line of one
+   -- which has it as a word, as where a macro declares it.
+   --
+   is
+      Best      : Declaration.Match;
+      best_File : unbounded_String;
+      Line      : Natural;
    begin
       for Each of Headers     -- The one which fits best, of those of every header, as the first which fits may leave out a scope which a later one has.
       loop
@@ -2276,7 +2289,7 @@ is
 
       for Each of Headers
       loop
-         Line := Declaration.named_At (Name, Text => to_String (known_Headers (Each).Text));
+         Line := Declaration.named_At (Name, Plain => to_String (known_Headers (Each).Plain));
 
          if Line /= 0
          then
@@ -2290,6 +2303,94 @@ is
               Found       => null_unbounded_String,
               has_Headers => not Headers.is_Empty);
    end declaration_Site;
+
+
+
+   procedure on_Check (Self : access Gtk_Button_Record'Class)
+   --
+   -- Lists the names which the directives of the interface file act on, as it is edited, but
+   -- which neither the headers which it binds nor the interface file itself declare, as where a
+   -- name is misspelt or the library has changed it, so that the directive does nothing.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gtk.Text_Iter;
+
+      LF : constant Character := ada.Characters.latin_1.LF;
+
+      Text    : constant String                         := whole_Text (the_Text);
+      Names   : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Own     : constant String                         := Directive.own_Text (Text);
+      Headers : constant Filenames.Vector               := bound_Headers;
+      Missing :          Natural                        := 0;
+
+
+      function Count_of (Number : in Natural;   Noun : in String) return String
+      is (ada.Strings.fixed.Trim (Number'Image, ada.Strings.Left) & " " & Noun & (if Number = 1 then "" else "s"));
+
+   begin
+      if the_Filename = ""
+      then
+         show_Status ("Save the interface file first, so that the messages can name it.");
+         return;
+
+      elsif Headers.is_Empty
+      then
+         show_Status ("This file binds no header to look the names of its directives up in.");
+         return;
+
+      elsif Names.is_Empty
+      then
+         show_Status ("No directive of this file names a declaration, as %ignore, %rename, %warnfilter, %feature and %newobject do.");
+         return;
+      end if;
+
+      the_Messages.Set_Text ("");
+      run_Folder  := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));     -- Which the messages name the file from.
+      has_Context := False;
+
+      for Each of Names
+      loop
+         declare
+            Name : constant String := to_String (Each.Name);
+         begin
+            if         Declaration.named_At (last_Part (Name), Own) = 0     -- As far as can be told, the interface file does not declare it itself, as by '%inline',
+              and then declaration_Site (Name, Headers).Line = 0            -- nor does a header.
+            then
+               Missing := Missing + 1;
+               add_Message (  ada.Directories.simple_Name (to_String (the_Filename)) & ":" & ada.Strings.fixed.Trim (Each.Line'Image, ada.Strings.Left)
+                            & ": " & Name & " is declared in no header which this file binds." & LF);
+            end if;
+         end;
+      end loop;
+
+      declare
+         Summary : constant String := "Checked " & Count_of (Natural (Names.Length), "name") & " of directives, in "
+                                    & Count_of (Natural (Headers.Length), "header")
+                                    & (if    Missing = 0 then ": each is declared."
+                                       elsif Missing = 1 then ": 1 is not, so its directive does nothing, unless a macro makes the name."
+                                       else                   ":" & Missing'Image & " are not, so their directives do nothing, unless a macro makes the name.");
+         Start   : Gtk_Text_Iter;
+         the_End : Gtk_Text_Iter;
+         Ignored : Boolean;
+      begin
+         add_Message (Summary & LF);
+         show_Status (Summary);
+
+         if Missing > 0     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
+         then
+            the_Messages.Get_Start_Iter (Start);
+            the_End := Start;
+            Forward_To_Line_End (the_End, Ignored);
+            the_Messages.Select_Range (Ins => Start, Bound => the_End);
+         end if;
+      end;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to check the names." & LF & ada.Exceptions.exception_Message (E));
+   end on_Check;
 
 
 
@@ -2703,6 +2804,7 @@ is
    begin
       generate_Button.Set_Sensitive (not Now);
       compile_Button .Set_Sensitive (not Now);
+      check_Button   .Set_Sensitive (not Now);     -- Which would clear their messages.
    end set_Running;
 
 
@@ -3605,7 +3707,7 @@ is
    -- no header to look in.
    --
    is
-      the_Site : constant Site := declaration_Site (Name);
+      the_Site : constant Site := declaration_Site (Name, bound_Headers);
    begin
       if not the_Site.has_Headers
       then
@@ -4379,6 +4481,7 @@ is
 
          add_Button (generate_Button, "Generate",         on_Generate'Access, "Save the interface file and run swig4ada on it (F5)");
          add_Button (compile_Button,  "Compile",          on_Compile 'Access, "Generate the binding, compile its wrapper and its specs, and link the wrapper with the libraries, to check that they build (F6)");
+         add_Button (check_Button,    "Check names",      on_Check   'Access, "List the names of %ignore, %rename, %warnfilter, %feature and %newobject which no header that the interface file binds declares, as a directive for them does nothing (F7)");
 
          add_Key (new_Button,      GDK_LC_n, Control_Mask);
          add_Key (draft_Button,    GDK_LC_n, Control_Mask or Shift_Mask);
@@ -4391,6 +4494,7 @@ is
          add_Key (find_Button,     GDK_LC_f, Control_Mask);
          add_Key (generate_Button, GDK_F5,   0);
          add_Key (compile_Button,  GDK_F6,   0);
+         add_Key (check_Button,    GDK_F7,   0);
       end;
 
 
