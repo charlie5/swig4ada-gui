@@ -85,4 +85,15 @@ is
    -- function or a parameter.
 
 
+   function qualified (Name : in String;   Line     : in Positive;
+                                            the_Uses : in Use_Vector) return String;
+   --
+   -- What a directive is to name, for the Name which a header has on the Line, given the Uses
+   -- of that header. Where the declaration which the Line is in declares the Name, it is given
+   -- the namespaces and classes which that is within, as 'foo::Bar::f' for 'f'. Else the Name is
+   -- of a parameter, or of what is declared elsewhere, and is as the header has it. A keyword of
+   -- C or C++ names nothing, so is "", but for those of the fundamental types, which a template
+   -- may be given.
+
+
 end swig4ada_GUI.Declaration;

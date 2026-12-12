@@ -246,13 +246,58 @@ is
       assert (the_Uses (1).Types.contains ("Base<Foo>"),                             "The base of a class is used ... failed !");
       assert (the_Uses (2).Types.contains ("std::vector<std::pair<int, Bar> >"),     "The result of a function is used ... failed !");
       assert (the_Uses (2).Types.contains ("Bar::Kind"),                             "The type of a parameter is used ... failed !");
+      assert (the_Uses (1).Names.contains ("Foo"),                                   "The class is declared ... failed !");
       assert (the_Uses (2).Names.contains ("items"),                                 "The function is declared ... failed !");
+      assert (not the_Uses (2).Names.contains ("kind"),                              "A parameter is not declared beyond it ... failed !");
       assert (the_Uses (2).Line = 3,                                                 "It is on line 3 ... failed !");
       check  (to_String (the_Uses (2).Scope),                                        "a::Foo::");
 
       assert (not the_Uses (2).is_Template,                                          "The function is of no template ... failed !");
       assert (    the_Uses (3).is_Template,                                          "The last is a template ... failed !");
    end Uses_Test;
+
+
+
+   procedure qualified_Test
+   is
+      Text     : constant String     :=   "// A comment, which names Foo."                                          & LF
+                                        & "namespace a {"                                                           & LF
+                                        & "class Foo : public Base<Foo> {"                                          & LF
+                                        & "   std::vector<std::pair<int, Bar> > items (const Bar::Kind& kind,"      & LF
+                                        & "                                            int count);"                 & LF
+                                        & "};"                                                                      & LF
+                                        & "template <class T> T* make ();"                                          & LF
+                                        & "int width = size (2), height;"                                           & LF
+                                        & "}"                                                                       & LF
+                                        & "int add (int x, int y);"                                                 & LF;
+      the_Uses : constant Use_Vector := Uses (Text);
+
+
+      procedure check (Name : in String;   Line : in Positive;   Expected : in String)
+      is
+         Actual : constant String := qualified (Name, Line, the_Uses);
+      begin
+         assert (Actual = Expected,   "'" & Name & "' on line" & Line'Image & " is '" & Actual & "', not '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      check ("Foo",       Line => 3,   Expected => "a::Foo");             -- A class.
+      check ("items",     Line => 4,   Expected => "a::Foo::items");      -- A function of it.
+      check ("make",      Line => 7,   Expected => "a::make");            -- A template.
+      check ("height",    Line => 8,   Expected => "a::height");          -- After the parentheses of another.
+      check ("add",       Line => 10,  Expected => "add");                -- In no namespace.
+
+      check ("kind",      Line => 4,   Expected => "kind");               -- A parameter.
+      check ("count",     Line => 5,   Expected => "count");              -- On a later line of the declaration.
+      check ("Bar",       Line => 4,   Expected => "Bar");                -- A type which is declared elsewhere.
+      check ("Bar::Kind", Line => 4,   Expected => "Bar::Kind");
+      check ("Base",      Line => 3,   Expected => "Base");
+      check ("Foo",       Line => 1,   Expected => "Foo");                -- Ahead of every declaration.
+
+      check ("const",     Line => 4,   Expected => "");                   -- A keyword,
+      check ("class",     Line => 3,   Expected => "");
+      check ("int",       Line => 10,  Expected => "int");                -- but for a fundamental type.
+   end qualified_Test;
 
 
 
@@ -271,6 +316,7 @@ is
       Framework.add_test_Routine (T, Overloads_Test 'Access, "Overloads Test");
       Framework.add_test_Routine (T, Names_Test     'Access, "Names Test");
       Framework.add_test_Routine (T, Uses_Test      'Access, "Uses Test");
+      Framework.add_test_Routine (T, qualified_Test 'Access, "qualified Test");
    end initialize;
 
 

@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Compiler,
+     swig4ada_GUI.Declaration,
      swig4ada_GUI.Directive,
      swig4ada_GUI.Draft,
      swig4ada_GUI.Filenames,
@@ -113,6 +114,10 @@ is
    source_Label    : Gtk_Label;                     -- its name,
    source_View     : Gtk_Text_View;                 -- and its text.
    the_Source      : Gtk_Text_Buffer;               -- A header, or another file which a message is about, as read. It shares the tags of the text.
+   source_Filename : unbounded_String;              -- Its absolute name.
+   source_Offset   : Integer := -1;                 -- Where in it the menu is asked for, or -1 when that is at its cursor.
+   source_Uses     : Declaration.Use_Vector;        -- What it declares, for the names which directives are put in for,
+   uses_Read       : Boolean := False;              -- once that has been read.
    line_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the line of the source which is gone to.
    swig_Library    : unbounded_String;    -- Where swig4ada has its library, empty when it can not tell,
    library_Asked   : Boolean := False;    -- once it has been asked.
@@ -168,7 +173,9 @@ is
    type directive_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
       record
          the_Directive : Directive.Item;
-         Offset        : Integer;     -- Where in the text it goes, or -1 for at the cursor.
+         Offset        : Integer;               -- Where in the text it goes, or -1 for at the cursor.
+         is_Named      : Boolean := False;      -- It is put in with this name, from the source, rather than with that of the text at the Offset.
+         Name          : unbounded_String;
       end record;
 
    type directive_Item is access all directive_Item_Record'Class;
@@ -982,6 +989,11 @@ is
 
 
 
+   function is_Ada_File (Filename : in String) return Boolean
+   is (ada.Directories.Extension (Filename) in "ads" | "adb" | "ada" | "gpr");
+
+
+
    procedure show_Source (Filename : in String;   Line : in Natural := 0)
    --
    -- Shows the file beside the editor, at the Line, which is marked. The Line is zero for none,
@@ -1002,7 +1014,11 @@ is
    begin
       the_Source.Set_Text (to_UTF_8 (text_File.load (Filename)));
 
-      if ada.Directories.Extension (Filename) not in "ads" | "adb" | "ada" | "gpr"
+      source_Filename := to_unbounded_String (Filename);
+      uses_Read       := False;
+      source_Uses.clear;
+
+      if not is_Ada_File (Filename)
       then
          apply_Syntax (the_Source);
       end if;
@@ -1098,6 +1114,8 @@ is
    begin
       source_Box.Hide;
       the_Source.Set_Text ("");
+      source_Uses.clear;
+      uses_Read := False;
       text_View.Grab_Focus;
    end close_Source;
 
@@ -1883,23 +1901,115 @@ is
 
 
 
-   procedure insert (the_Directive : in Directive.Item;   Offset : in Integer)
+   function Name_in (Buffer : in Gtk_Text_Buffer;   Offset : in Integer) return String
    --
-   -- Puts the directive on a line of its own at the Offset, or at the cursor where it is -1,
-   -- with the name which is there or which is selected, and selects what is to be typed over.
+   -- The name of the Buffer's text at the Offset, or at its cursor where that is -1, or that
+   -- which is selected there, on one line. "" when there is none.
    --
    is
       use gtk.Text_Iter;
 
       use type glib.Gint;
 
-      Site       :          Gtk_Text_Iter;
-      line_Start :          Gtk_Text_Iter;
-      line_End   :          Gtk_Text_Iter;
-      First      :          Gtk_Text_Iter;     -- Of what is selected: before it is put in, and after.
-      Last       :          Gtk_Text_Iter;
-      Ignored    :          Boolean;
-      has_Range  : constant Boolean := the_Text.Get_Has_Selection;
+      Site       : Gtk_Text_Iter;
+      line_Start : Gtk_Text_Iter;
+      line_End   : Gtk_Text_Iter;
+      First      : Gtk_Text_Iter;     -- Of what is selected.
+      Last       : Gtk_Text_Iter;
+      Ignored    : Boolean;
+   begin
+      if Offset >= 0
+      then   Buffer.Get_Iter_At_Offset (Site, glib.Gint (Offset));
+      else   Buffer.Get_Iter_At_Mark   (Site, Buffer.Get_Insert);
+      end if;
+
+      line_Start := Site;
+      line_End   := Site;
+      Set_Line_Offset (line_Start, 0);
+
+      if not Ends_Line (line_End)
+      then
+         Forward_To_Line_End (line_End, Ignored);
+      end if;
+
+      Buffer.Get_Selection_Bounds (First, Last, Ignored);
+
+      declare
+         Line     : constant String   := Buffer.Get_Text (line_Start, line_End);
+         Index    : constant Positive := Positive (Get_Line_Index (Site) + 1);
+         Selected : constant String   := (if         Buffer.Get_Has_Selection
+                                            and then Get_Line (First) = Get_Line (Last)
+                                            and then (Offset < 0 or else (Offset in Integer (Get_Offset (First)) .. Integer (Get_Offset (Last))))
+                                          then Buffer.Get_Text (First, Last)
+                                          else "");
+      begin
+         return (if Selected /= ""
+                 then Directive.Name_at (Selected, Index => Selected'Last + 1)
+                 else Directive.Name_at (Line,     Index));
+      end;
+   end Name_in;
+
+
+
+   function source_Name (Offset : in Integer) return String
+   --
+   -- What a directive is to name, for the name of the source at the Offset, or at its cursor
+   -- where that is -1, or which is selected there: that of a declaration is given its scopes.
+   -- "" when there is none.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Name : constant String := Name_in (the_Source, Offset);
+      Site :          Gtk_Text_Iter;
+   begin
+      if Name = ""
+      then
+         return "";
+      end if;
+
+      if not uses_Read
+      then
+         declare
+            Start   : Gtk_Text_Iter;
+            the_End : Gtk_Text_Iter;
+         begin
+            the_Source.Get_Bounds (Start, the_End);
+            source_Uses := Declaration.Uses (the_Source.Get_Text (Start, the_End, Include_Hidden_Chars => True));
+            uses_Read   := True;
+         end;
+      end if;
+
+      if Offset >= 0
+      then   the_Source.Get_Iter_At_Offset (Site, glib.Gint (Offset));
+      else   the_Source.Get_Iter_At_Mark   (Site, the_Source.Get_Insert);
+      end if;
+
+      return Declaration.qualified (Name, Line     => Positive (Get_Line (Site) + 1),
+                                          the_Uses => source_Uses);
+   end source_Name;
+
+
+
+   procedure insert (the_Directive : in Directive.Item;   Offset : in Integer;
+                                                         Name   : in String)
+   --
+   -- Puts the directive on a line of its own at the Offset, or at the cursor where it is -1,
+   -- with the Name, or with its example where that is "", and selects what is to be typed over.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Site       : Gtk_Text_Iter;
+      line_Start : Gtk_Text_Iter;
+      line_End   : Gtk_Text_Iter;
+      First      : Gtk_Text_Iter;     -- Of what is selected, once it is put in.
+      Last       : Gtk_Text_Iter;
+      Ignored    : Boolean;
    begin
       if Offset >= 0
       then   the_Text.Get_Iter_At_Offset (Site, glib.Gint (Offset));
@@ -1915,24 +2025,13 @@ is
          Forward_To_Line_End (line_End, Ignored);
       end if;
 
-      the_Text.Get_Selection_Bounds (First, Last, Ignored);
-
       declare
-         Line     : constant String   := the_Text.Get_Text (line_Start, line_End);
-         Index    : constant Positive := Positive (Get_Line_Index (Site) + 1);
-         Selected : constant String   := (if         has_Range
-                                            and then Get_Line (First) = Get_Line (Last)
-                                            and then (Offset < 0 or else (Offset in Integer (Get_Offset (First)) .. Integer (Get_Offset (Last))))
-                                          then the_Text.Get_Text (First, Last)
-                                          else "");
-         Name     : constant String   := (if Selected /= ""
-                                          then Directive.Name_at (Selected, Index => Selected'Last + 1)
-                                          else Directive.Name_at (Line,     Index));
-
+         Line          : constant String              := the_Text.Get_Text (line_Start, line_End);
+         Index         : constant Positive            := Positive (Get_Line_Index (Site) + 1);
          the_Insertion : constant Directive.Insertion := Directive.filled (the_Directive, Name);
          Text          : constant String              := to_UTF_8 (to_String (the_Insertion.Text));
-         Lines         : String renames Text (Text'First .. Text'Last - 1);     -- Less the end of the last.
-         Start         : glib.Gint;
+         Lines         :          String renames Text (Text'First .. Text'Last - 1);     -- Less the end of the last.
+         Start         :          glib.Gint;
       begin
          the_Text.begin_User_Action;     -- So that all of it is undone at once.
 
@@ -1975,7 +2074,17 @@ is
    is
       the_Item : directive_Item_Record renames directive_Item_Record (Self.all);
    begin
-      insert (the_Item.the_Directive, the_Item.Offset);
+      if the_Item.is_Named
+      then
+         insert (the_Item.the_Directive, the_Item.Offset, Name => to_String (the_Item.Name));
+
+         if the_Text.Get_Has_Selection     -- There is something to be typed over.
+         then
+            text_View.Grab_Focus;
+         end if;
+      else
+         insert (the_Item.the_Directive, the_Item.Offset, Name => Name_in (the_Text, the_Item.Offset));
+      end if;
 
    exception
       when E : others =>
@@ -1984,10 +2093,12 @@ is
 
 
 
-   function insert_Menu (Offset : in Integer) return gtk.Menu.Gtk_Menu
+   function insert_Menu (Offset : in Integer;   Named : in Boolean := False;
+                                                Name  : in String  := "") return gtk.Menu.Gtk_Menu
    --
    -- The directives, then a menu of the library files. Each goes in at the Offset, or at the
-   -- cursor where it is -1.
+   -- cursor where it is -1. Where they are Named, there are only the directives which take a
+   -- name, each with the Name.
    --
    is
       use
@@ -2002,38 +2113,49 @@ is
 
       procedure add (the_Items : in Directive.Vector;   To : in Gtk_Menu)
       is
-         last_Group : Positive := 1;
+         last_Group : Natural := 0;     -- That of the item before, or zero for none.
       begin
          for Each of the_Items
          loop
-            if Each.Group /= last_Group
+            if not Named or else Each.Example /= ""
             then
-               To.Append (Gtk_Separator_Menu_Item_New);
+               if         last_Group /= 0
+                 and then last_Group /= Each.Group
+               then
+                  To.Append (Gtk_Separator_Menu_Item_New);
+               end if;
+
                last_Group := Each.Group;
+
+               declare
+                  the_Item : constant directive_Item := new directive_Item_Record;
+               begin
+                  Initialize_With_Label (the_Item, to_String (Each.Label));
+
+                  the_Item.the_Directive := Each;
+                  the_Item.Offset        := Offset;
+                  the_Item.is_Named      := Named;
+                  the_Item.Name          := to_unbounded_String (Name);
+                  the_Item.Set_Tooltip_Text (to_String (Each.Explanation));
+                  the_Item.On_Activate      (on_Directive'Access);
+
+                  To.Append (the_Item);
+               end;
             end if;
-
-            declare
-               the_Item : constant directive_Item := new directive_Item_Record;
-            begin
-               Initialize_With_Label (the_Item, to_String (Each.Label));
-
-               the_Item.the_Directive := Each;
-               the_Item.Offset        := Offset;
-               the_Item.Set_Tooltip_Text (to_String (Each.Explanation));
-               the_Item.On_Activate      (on_Directive'Access);
-
-               To.Append (the_Item);
-            end;
          end loop;
       end add;
 
    begin
-      add (Directive.Directives,    To => the_Menu);
-      add (Directive.library_Files, To => files_Menu);
+      add (Directive.Directives, To => the_Menu);
 
-      files_Item.Set_Submenu (files_Menu);
-      the_Menu.Append (Gtk_Separator_Menu_Item_New);
-      the_Menu.Append (files_Item);
+      if not Named
+      then
+         add (Directive.library_Files, To => files_Menu);
+
+         files_Item.Set_Submenu (files_Menu);
+         the_Menu.Append (Gtk_Separator_Menu_Item_New);
+         the_Menu.Append (files_Item);
+      end if;
 
       the_Menu.Show_All;
       return the_Menu;
@@ -3229,6 +3351,88 @@ is
 
 
 
+   function on_source_Press (Self  : access Gtk_Widget_Record'Class;
+                             Event : in     gdk.Event.Gdk_Event_Button) return Boolean
+   --
+   -- Notes where the menu of the source is asked for, as Gtk does not move its cursor there.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gtk.Enums;
+
+      use type glib.Guint;
+
+      X, Y    :         glib.Gint;
+      Site    : aliased gtk.Text_Iter.Gtk_Text_Iter;
+      Ignored :         Boolean;
+   begin
+      source_Offset := -1;
+
+      if Event.Button = 3
+      then
+         source_View.Window_To_Buffer_Coords (Text_Window_Text, glib.Gint (Event.X),
+                                                                glib.Gint (Event.Y), X, Y);
+
+         Ignored       := source_View.Get_Iter_At_Location (Site'Access, X, Y);
+         source_Offset := Integer (gtk.Text_Iter.Get_Offset (Site));
+      end if;
+
+      return False;     -- So that Gtk shows the menu.
+   end on_source_Press;
+
+
+
+   procedure on_source_Menu (Self  : access Gtk_Text_View_Record'Class;
+                             Popup : not null access Gtk_Widget_Record'Class)
+   --
+   -- Puts the directives which take a name ahead of what Gtk has in the menu, with the name
+   -- which the menu is asked for on, to go into the interface file at its cursor. An Ada file
+   -- is given none, as its names are not those of the headers.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use
+           gtk.Menu,
+           gtk.Menu_Item,
+           gtk.Separator_Menu_Item;
+
+      Menu   : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
+      Offset : constant Integer := source_Offset;
+   begin
+      source_Offset := -1;
+
+      if is_Ada_File (to_String (source_Filename))
+      then
+         return;
+      end if;
+
+      declare
+         Name : constant String := source_Name (Offset);
+      begin
+         if Name /= ""
+         then
+            declare
+               the_Item : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Insert for " & Name);
+            begin
+               the_Item.Set_Submenu      (insert_Menu (Offset => -1, Named => True, Name => Name));
+               the_Item.Set_Tooltip_Text ("Put a directive for " & Name & " into the interface file, at its cursor");
+
+               Menu.Prepend (Gtk_Separator_Menu_Item_New);
+               Menu.Prepend (the_Item);
+               Menu.Show_All;
+            end;
+         end if;
+      end;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to offer the directives: " & ada.Exceptions.exception_Message (E));
+   end on_source_Menu;
+
+
+
    procedure on_close_Source (Self : access Gtk_Button_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -3567,6 +3771,8 @@ is
          gtk.Text_Buffer.Gtk_New (the_Source, Table => the_Text.Get_Tag_Table);     -- So that its syntax is coloured as the text's is.
          Gtk_New (source_View, the_Source);
          source_View.Set_Editable (False);
+         source_View.On_Button_Press_Event (on_source_Press'Access);
+         source_View.On_Populate_Popup     (on_source_Menu 'Access);
 
          source_Box.Pack_Start (source_Bar,             Expand => False);
          source_Box.Pack_Start (scrolled (source_View), Expand => True);

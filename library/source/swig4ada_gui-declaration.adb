@@ -1078,14 +1078,28 @@ is
                             others      => <>);
       Each   : Positive := the_Statement.First;
       Last   : Positive;
+      Depth  : Natural  := 0;     -- Of the parentheses which the token is within, as of the parameters of a function.
    begin
       while Each < the_Statement.Last
       loop
          Last := Each;
 
-         if is_Identifier (Self, Each)
+         if Image (Self, Each) = "("
          then
-            if Image (Self, Each + 1) in "(" | ";" | "=" | "[" | "," | "{"
+            Depth := Depth + 1;
+
+         elsif         Image (Self, Each) = ")"
+              and then Depth > 0
+         then
+            Depth := Depth - 1;
+
+         elsif is_Identifier (Self, Each)
+         then
+            if         Depth = 0     -- A parameter is not declared beyond the function.
+              and then (        Image (Self, Each + 1) in "(" | ";" | "=" | "[" | "," | "{"
+                        or else (         Each > the_Statement.First                         -- The head of a class which has bases.
+                                 and then Image (Self, Each - 1) in "class" | "struct" | "union"
+                                 and then Image (Self, Each + 1) in ":" | "final"))
             then
                Result.Names.include (Image (Self, Each));
             end if;
@@ -1126,6 +1140,47 @@ is
 
       return Result;
    end Uses;
+
+
+
+   function qualified (Name : in String;   Line     : in Positive;
+                                            the_Uses : in Use_Vector) return String
+   is
+      Nearest : Natural := 0;     -- The declaration which the Line is in, or the last before it.
+   begin
+      if Name in "alignas"      | "alignof"          | "asm"              | "auto"         | "break"
+               | "case"         | "catch"            | "class"            | "concept"      | "const"
+               | "consteval"    | "constexpr"        | "constinit"        | "const_cast"   | "continue"
+               | "co_await"     | "co_return"        | "co_yield"         | "decltype"     | "default"
+               | "delete"       | "do"               | "dynamic_cast"     | "else"         | "enum"
+               | "explicit"     | "export"           | "extern"           | "false"        | "final"
+               | "for"          | "friend"           | "goto"             | "if"           | "inline"
+               | "mutable"      | "namespace"        | "new"              | "noexcept"     | "nullptr"
+               | "operator"     | "override"         | "private"          | "protected"    | "public"
+               | "register"     | "reinterpret_cast" | "requires"         | "restrict"     | "return"
+               | "sizeof"       | "static"           | "static_assert"    | "static_cast"  | "struct"
+               | "switch"       | "template"         | "this"             | "thread_local" | "throw"
+               | "true"         | "try"              | "typedef"          | "typeid"       | "typename"
+               | "union"        | "using"            | "virtual"          | "void"         | "volatile"
+               | "while"
+      then
+         return "";
+      end if;
+
+      for Each in the_Uses.first_Index .. the_Uses.last_Index
+      loop
+         exit when the_Uses (Each).Line > Line;
+         Nearest := Each;
+      end loop;
+
+      if         Nearest /= 0
+        and then the_Uses (Nearest).Names.contains (Name)
+      then
+         return to_String (the_Uses (Nearest).Scope) & Name;
+      end if;
+
+      return Name;
+   end qualified;
 
 
 end swig4ada_GUI.Declaration;
