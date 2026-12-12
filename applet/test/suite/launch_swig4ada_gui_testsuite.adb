@@ -10,6 +10,7 @@ with
      swig4ada_GUI_Tests.Message,
      swig4ada_GUI_Tests.Module,
      swig4ada_GUI_Tests.saved_Options,
+     swig4ada_GUI_Tests.Search,
      swig4ada_GUI_Tests.Syntax,
      swig4ada_GUI_Tests.Template,
 
@@ -36,6 +37,7 @@ begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Message      .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Module       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.saved_Options.Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Search       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Syntax       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Template     .Test);
 

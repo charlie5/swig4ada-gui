@@ -9,6 +9,7 @@ with
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
      swig4ada_GUI.saved_Options,
+     swig4ada_GUI.Search,
      swig4ada_GUI.Syntax,
      swig4ada_GUI.text_File,
 
@@ -30,6 +31,7 @@ with
      gtk.Message_Dialog,
      gtk.Paned,
      gtk.Scrolled_Window,
+     gtk.Search_Entry,
      gtk.Separator_Menu_Item,
      gtk.Style_Context,
      gtk.Text_Buffer,
@@ -93,6 +95,18 @@ is
    Recording       : Boolean := True;     -- False while the text is changed other than by the user.
    syntax_Tags     : array (Syntax.Kind) of gtk.Text_Tag.Gtk_Text_Tag;     -- Colour the parts of the text which Syntax finds.
    colour_Pending  : Boolean := False;    -- The text is to be coloured again, before Gtk next draws it.
+
+   find_Bar        : Gtk_Box;             -- Over the editor, while the text is searched.
+   find_Entry      : gtk.Search_Entry.Gtk_Search_Entry;
+   replace_Entry   : Gtk_Entry;
+   case_Check      : gtk.Check_Button.Gtk_Check_Button;
+   found_Label     : Gtk_Label;           -- Which match is selected, of how many.
+   found_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks each match,
+   current_Tag     : gtk.Text_Tag.Gtk_Text_Tag;     -- and the one which the search is at,
+   the_Matches     : Search.Match_Vector;           -- which are these, while the bar is shown.
+   wrap_Note       : unbounded_String;    -- Tells that the match selected was found by going round from the end, or from the start.
+   found_First     : Natural := 0;        -- Where the search goes on from: the match last selected, or what the user selected,
+   found_Last      : Natural := 0;        -- by the offsets of its start and of its end.
 
    the_Messages    : Gtk_Text_Buffer;     -- What swig4ada put out in its latest run.
    messages_View   : Gtk_Text_View;
@@ -1127,9 +1141,382 @@ is
 
 
 
+   -------------
+   --- Searching
+   --
+
+   procedure selection_Bounds (First : out Natural;   Last : out Natural)
+   --
+   -- The offsets of the selection, both those of the cursor when there is none.
+   --
+   is
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      the_Text.Get_Selection_Bounds (Start, the_End, Ignored);
+
+      First := Natural (gtk.Text_Iter.Get_Offset (Start));
+      Last  := Natural (gtk.Text_Iter.Get_Offset (the_End));
+   end selection_Bounds;
+
+
+
+   procedure place_at_Selection
+   --
+   -- Takes the selection for where the search goes on from. The selection itself is not read
+   -- when a match is sought, as Gtk drops it to the cursor when another widget, such as the
+   -- find entry as it takes the focus, selects text.
+   --
+   is
+   begin
+      selection_Bounds (found_First, found_Last);
+   end place_at_Selection;
+
+
+
+   procedure show_Found
+   --
+   -- Which of the matches the search is at, by its mark and in the find bar, and how many
+   -- there are, or that there are none.
+   --
+   is
+      use
+           ada.Strings,
+           ada.Strings.fixed;
+
+      Style   : constant gtk.Style_Context.Gtk_Style_Context := gtk.Style_Context.Get_Style_Context (find_Entry);
+      Count   : constant Natural                             := Natural (the_Matches.Length);
+      Current : constant Natural                             := Search.index_of (the_Matches, Offset => found_First,
+                                                                                              Length => found_Last - found_First);
+      Start   :          gtk.Text_Iter.Gtk_Text_Iter;
+      the_End :          gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      the_Text.Get_Bounds (Start, the_End);
+      the_Text.Remove_Tag (current_Tag, Start, the_End);
+
+      if Current /= 0
+      then
+         the_Text.Get_Iter_At_Offset (Start,   glib.Gint (found_First));
+         the_Text.Get_Iter_At_Offset (the_End, glib.Gint (found_Last));
+         the_Text.Apply_Tag          (current_Tag, Start, the_End);
+      end if;
+
+      Style.Remove_Class ("error");
+
+      if find_Entry.Get_Text = ""
+      then
+         found_Label.Set_Text ("");
+
+      elsif Count = 0
+      then
+         found_Label.Set_Text ("Not found");
+         Style.Add_Class      ("error");     -- Which the theme shows in red.
+
+      elsif Current = 0
+      then
+         found_Label.Set_Text (trim (Count'Image, Left) & (if Count = 1 then " match" else " matches"));
+
+      else
+         found_Label.Set_Text (trim (Current'Image, Left) & " of " & trim (Count'Image, Left) & to_String (wrap_Note));
+      end if;
+   end show_Found;
+
+
+
+   procedure find_Matches
+   --
+   -- Of the text, each marked, while the find bar is shown. Else the marks are taken away.
+   --
+   is
+      use type glib.Gint;
+
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      the_Text.Get_Bounds (Start, the_End);
+      the_Text.Remove_Tag (found_Tag,   Start, the_End);
+      the_Text.Remove_Tag (current_Tag, Start, the_End);
+      the_Matches.clear;
+
+      if not find_Bar.Get_Visible
+      then
+         return;
+      end if;
+
+      the_Matches := Search.Matches_in (the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True),
+                                        find_Entry.Get_Text,
+                                        match_Case => case_Check.Get_Active);
+      for Each of the_Matches
+      loop
+         the_Text.Get_Iter_At_Offset (Start,   glib.Gint (Each.Offset));
+         the_Text.Get_Iter_At_Offset (the_End, glib.Gint (Each.Offset + Each.Length));
+         the_Text.Apply_Tag          (found_Tag, Start, the_End);
+      end loop;
+
+      show_Found;
+   end find_Matches;
+
+
+
+   procedure select_Match (Index : in Positive)
+   --
+   -- Puts the search at it, and the cursor, and scrolls the editor to it. The focus is left
+   -- where it is, as in the find bar.
+   --
+   -- The match is marked, not selected, while the bar is shown: to select it would take the
+   -- primary selection from the find entry, which would then drop its own, so that typing
+   -- there would add to what is sought rather than replace it. It is selected as the bar is
+   -- closed.
+   --
+   is
+      the_Match : constant Search.Match := the_Matches (Index);
+      First     :          gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      the_Text.Get_Iter_At_Offset (First, glib.Gint (the_Match.Offset));
+      the_Text.Place_Cursor       (First);
+
+      found_First := the_Match.Offset;
+      found_Last  := the_Match.Offset + the_Match.Length;
+
+      text_View.Scroll_To_Mark (the_Text.Get_Insert, Within_Margin => 0.1,
+                                                     Use_Align     => False,
+                                                     Xalign        => 0.0,
+                                                     Yalign        => 0.0);
+      show_Found;
+   end select_Match;
+
+
+
+   procedure find_Next (Forward : in Boolean)
+   --
+   -- Selects the match after the selection, or the one before it, going round from the end of
+   -- the text to its start, or the other way. The find bar is shown, if it was not.
+   --
+   is
+      First : Natural;
+      Last  : Natural;
+      Index : Natural;
+   begin
+      if not find_Bar.Get_Visible
+      then
+         find_Bar.Show;
+      end if;
+
+      if find_Entry.Get_Text = ""
+      then
+         find_Entry.Grab_Focus;
+         return;
+      end if;
+
+      find_Matches;     -- Afresh, as the search may not yet have caught up with what is typed.
+
+      First := found_First;
+      Last  := found_Last;
+
+      if Forward
+      then
+         Index := Search.following (the_Matches, From => Last);
+      else
+         Index := Search.preceding (the_Matches, Before => First);
+      end if;
+
+      if Index = 0
+      then
+         return;     -- 'Not found' is shown.
+      end if;
+
+      wrap_Note := null_unbounded_String;
+
+      if    Forward     and then the_Matches (Index).Offset < Last
+      then
+         wrap_Note := to_unbounded_String (" (wrapped)");
+
+      elsif not Forward and then the_Matches (Index).Offset >= First
+      then
+         wrap_Note := to_unbounded_String (" (wrapped)");
+      end if;
+
+      select_Match (Index);
+   end find_Next;
+
+
+
+   procedure find_as_Typed
+   --
+   -- Selects the first match from the start of the place, so that the match grows as more of
+   -- what is sought is typed.
+   --
+   is
+      First : constant Natural := found_First;
+      Index :          Natural;
+   begin
+      wrap_Note := null_unbounded_String;
+      find_Matches;
+
+      Index := Search.following (the_Matches, From => First);
+
+      if Index /= 0
+      then
+         if the_Matches (Index).Offset < First
+         then
+            wrap_Note := to_unbounded_String (" (wrapped)");
+         end if;
+
+         select_Match (Index);
+      end if;
+   end find_as_Typed;
+
+
+
+   procedure open_Find
+   --
+   -- Shows the find bar, and seeks what is selected, when that is but a part of a line. Where
+   -- the bar is shown already, and the user is not in the editor, the search stays where it is.
+   --
+   is
+      First : Natural;
+      Last  : Natural;
+   begin
+      if find_Bar.Get_Visible and then not text_View.Has_Focus
+      then
+         find_Entry.Grab_Focus;
+         return;
+      end if;
+
+      place_at_Selection;     -- Before the find entry takes the focus.
+
+      First := found_First;
+      Last  := found_Last;
+
+      if Last > First and then Last - First <= 200
+      then
+         declare
+            use type glib.Gint;
+
+            Start    : gtk.Text_Iter.Gtk_Text_Iter;
+            the_End  : gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            the_Text.Get_Iter_At_Offset (Start,   glib.Gint (First));
+            the_Text.Get_Iter_At_Offset (the_End, glib.Gint (Last));
+
+            declare
+               Selected : constant String := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+            begin
+               if ada.Strings.fixed.Index (Selected, [1 => ada.Characters.latin_1.LF]) = 0
+               then
+                  find_Entry.Set_Text (Selected);
+               end if;
+            end;
+         end;
+      end if;
+
+      find_Bar  .Show;
+      find_Entry.Grab_Focus;     -- Which selects what it has, so that typing replaces it.
+      find_Matches;
+   end open_Find;
+
+
+
+   procedure close_Find
+   --
+   -- Selects the match which the search is at, if it is at one.
+   --
+   is
+      use type glib.Gint;
+
+      Current : constant Natural := Search.index_of (the_Matches, Offset => found_First,
+                                                                  Length => found_Last - found_First);
+      First   :          gtk.Text_Iter.Gtk_Text_Iter;
+      Last    :          gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      find_Bar.Hide;
+      find_Matches;     -- Which takes the marks away.
+      text_View.Grab_Focus;
+
+      if Current /= 0
+      then
+         the_Text.Get_Iter_At_Offset (First, glib.Gint (found_First));
+         the_Text.Get_Iter_At_Offset (Last,  glib.Gint (found_Last));
+         the_Text.Select_Range       (Ins => First, Bound => Last);
+      end if;
+   end close_Find;
+
+
+
+   procedure replace_Selection
+   --
+   -- With what is to replace a match, when the place is one, and then selects the next.
+   --
+   is
+      use type glib.Gint;
+
+      First   : constant Natural := found_First;
+      Last    : constant Natural := found_Last;
+      Start   :          gtk.Text_Iter.Gtk_Text_Iter;
+      the_End :          gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      find_Matches;
+
+      if Search.index_of (the_Matches, Offset => First,
+                                       Length => Last - First) /= 0
+      then
+         the_Text.Get_Iter_At_Offset (Start,   glib.Gint (First));
+         the_Text.Get_Iter_At_Offset (the_End, glib.Gint (Last));
+
+         the_Text.Begin_User_Action;
+         the_Text.Delete (Start, the_End);
+         the_Text.Insert (Start, replace_Entry.Get_Text);     -- The cursor, and so the place, is left after it.
+         the_Text.End_User_Action;
+      end if;
+
+      find_Next (Forward => True);
+   end replace_Selection;
+
+
+
+   procedure replace_All
+   --
+   -- As one edit, so that one undo puts every match back.
+   --
+   is
+      use type glib.Gint;
+
+      By      : constant String := replace_Entry.Get_Text;
+      Count   :          Natural;
+      Start   :          gtk.Text_Iter.Gtk_Text_Iter;
+      the_End :          gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      find_Matches;
+      Count := Natural (the_Matches.Length);
+
+      if Count = 0
+      then
+         return;
+      end if;
+
+      the_Text.Begin_User_Action;
+
+      for Each of reverse the_Matches     -- From the last, so that the offsets of the others still hold.
+      loop
+         the_Text.Get_Iter_At_Offset (Start,   glib.Gint (Each.Offset));
+         the_Text.Get_Iter_At_Offset (the_End, glib.Gint (Each.Offset + Each.Length));
+         the_Text.Delete (Start, the_End);
+         the_Text.Insert (Start, By);
+      end loop;
+
+      the_Text.End_User_Action;
+
+      find_Matches;
+      show_Status ("Replaced" & Count'Image & (if Count = 1 then " match." else " matches."));
+   end replace_All;
+
+
+
    function colour_Text (Unused : in Boolean) return Boolean
    --
-   -- Colours the whole of the text by its syntax. False is returned, so as to be called but once.
+   -- Colours the whole of the text by its syntax, and marks the matches of the find bar again.
+   -- False is returned, so as to be called but once.
    --
    is
       Start   : gtk.Text_Iter.Gtk_Text_Iter;
@@ -1178,6 +1565,11 @@ is
 
          free (Offset_of);
       end;
+
+      if find_Bar.Get_Visible
+      then
+         find_Matches;     -- As they may have moved, or be gone.
+      end if;
 
       return False;
 
@@ -2002,6 +2394,7 @@ is
    begin
       show_Cursor;
       show_History;
+      place_at_Selection;
       colour_Soon;
    end on_Text_changed;
 
@@ -2081,9 +2474,22 @@ is
                           Location : in     gtk.Text_Iter.Gtk_Text_Iter;
                           Mark     : not null access gtk.Text_Mark.Gtk_Text_Mark_Record'Class)
    is
-      pragma Unreferenced (Self, Location, Mark);
+      pragma Unreferenced (Self, Location);
+
+      Name : constant String := gtk.Text_Mark.Get_Name (Mark);
    begin
       show_Cursor;
+
+      if         text_View.Has_Focus     -- As the user moves the cursor, or selects,
+        and then (Name = "insert" or Name = "selection_bound")     -- and not as Gtk sets a mark of its own, as for scrolling.
+      then
+         place_at_Selection;
+
+         if find_Bar.Get_Visible
+         then
+            show_Found;
+         end if;
+      end if;
    end on_Mark_set;
 
 
@@ -2340,6 +2746,199 @@ is
 
 
 
+   procedure on_Find (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      open_Find;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Find;
+
+
+
+   procedure on_find_Changed (Self : access gtk.Search_Entry.Gtk_Search_Entry_Record'Class)
+   --
+   -- A little after each key, as Gtk waits for more.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      find_as_Typed;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_find_Changed;
+
+
+
+   procedure on_Case_toggled (Self : access gtk.Toggle_Button.Gtk_Toggle_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      find_as_Typed;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Case_toggled;
+
+
+
+   procedure on_find_Activate (Self : access Gtk_Entry_Record'Class)
+   --
+   -- Return, in the find entry.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      find_Next (Forward => True);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_find_Activate;
+
+
+
+   procedure on_next_Match (Self : access gtk.Search_Entry.Gtk_Search_Entry_Record'Class)
+   --
+   -- Ctrl+G, in the find entry.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      find_Next (Forward => True);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_next_Match;
+
+
+
+   procedure on_previous_Match (Self : access gtk.Search_Entry.Gtk_Search_Entry_Record'Class)
+   --
+   -- Shift+Ctrl+G, in the find entry.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      find_Next (Forward => False);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_previous_Match;
+
+
+
+   procedure on_find_Next (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      find_Next (Forward => True);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_find_Next;
+
+
+
+   procedure on_find_Previous (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      find_Next (Forward => False);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_find_Previous;
+
+
+
+   procedure on_Replace (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      replace_Selection;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Replace;
+
+
+
+   procedure on_replace_All (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      replace_All;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_replace_All;
+
+
+
+   procedure on_close_Find (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      close_Find;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_close_Find;
+
+
+
+   function on_Key_pressed (Self  : access Gtk_Widget_Record'Class;
+                            Event : in     gdk.Event.Gdk_Event_Key) return Boolean
+   --
+   -- Of the window, before the widget which has the focus is given the key. F3 and Shift+F3 go
+   -- to the next match and to the one before, wherever the focus is, and Escape closes the find
+   -- bar. True is returned when the key is dealt with.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use
+           gdk.Types,
+           gdk.Types.Keysyms;
+
+      Shifted : constant Boolean := (Event.State and Shift_Mask) /= 0;
+   begin
+      if Event.Keyval = GDK_F3
+      then
+         find_Next (Forward => not Shifted);
+         return True;
+
+      elsif    Event.Keyval = GDK_Escape
+        and then find_Bar.Get_Visible
+      then
+         close_Find;
+         return True;
+      end if;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+         return True;
+   end on_Key_pressed;
+
+
+
    function on_Delete_event (Self  : access Gtk_Widget_Record'Class;
                              Event : in     gdk.Event.Gdk_Event) return Boolean
    is
@@ -2389,6 +2988,7 @@ is
       Column       : Gtk_Box;
       tool_Bar     : Gtk_Box;
       entry_Bar    : Gtk_Box;     -- Under the tool bar, for the options and the libraries.
+      editor_Box   : Gtk_Box;     -- The find bar, over the editor.
       Panes        : Gtk_Paned;
       Footer       : Gtk_Box;
 
@@ -2434,8 +3034,9 @@ is
       front_Window := the_Window;
 
       the_Window.Set_Default_Size (1200, 760);
-      the_Window.On_Delete_Event  (on_Delete_event'Access);
-      the_Window.On_Destroy       (on_Destroy     'Access);
+      the_Window.On_Delete_Event    (on_Delete_event'Access);
+      the_Window.On_Destroy         (on_Destroy     'Access);
+      the_Window.On_Key_Press_Event (on_Key_pressed 'Access);
 
       Gtk_New (Accelerators);
       the_Window.Add_Accel_Group (Accelerators);
@@ -2459,6 +3060,7 @@ is
          open_Button    : Gtk_Button;
          save_Button    : Gtk_Button;
          save_as_Button : Gtk_Button;
+         find_Button    : Gtk_Button;
       begin
          add_Button (new_Button,      "New",              on_New     'Access, "Start an interface file (Ctrl+N)");
          add_Button (draft_Button,    "New from headers", on_Draft   'Access, "Draft an interface file from the headers of a library (Shift+Ctrl+N)");
@@ -2467,6 +3069,7 @@ is
          add_Button (save_as_Button,  "Save as",          on_save_As 'Access, "Write the interface file under another name (Shift+Ctrl+S)");
          add_Button (undo_Button,     "Undo",             on_Undo    'Access, "Undo the latest edit (Ctrl+Z)");
          add_Button (redo_Button,     "Redo",             on_Redo    'Access, "Redo the edit undone (Shift+Ctrl+Z, or Ctrl+Y)");
+         add_Button (find_Button,     "Find",             on_Find    'Access, "Find, and replace, in the interface file (Ctrl+F)");
          declare
             insert_Button : gtk.Menu_Button.Gtk_Menu_Button;
          begin
@@ -2490,6 +3093,7 @@ is
          add_Key (undo_Button,     GDK_LC_z, Control_Mask);
          add_Key (redo_Button,     GDK_LC_z, Control_Mask or Shift_Mask);
          add_Key (redo_Button,     GDK_LC_y, Control_Mask);
+         add_Key (find_Button,     GDK_LC_f, Control_Mask);
          add_Key (generate_Button, GDK_F5,   0);
          add_Key (compile_Button,  GDK_F6,   0);
       end;
@@ -2538,6 +3142,16 @@ is
                                 gtk.Text_Tag.Style_Property,
                                 pango.Enums.Pango_Style_Italic);
 
+      found_Tag := the_Text.Create_Tag;     -- After those of the syntax, so as to be drawn over them.
+      gdk.RGBA.Set_Property (found_Tag,
+                             gtk.Text_Tag.Background_Rgba_Property,
+                             (Red => 1.0, Green => 0.8, Blue => 0.0, Alpha => 0.35));     -- Amber, which shows on a light theme and on a dark.
+
+      current_Tag := the_Text.Create_Tag;
+      gdk.RGBA.Set_Property (current_Tag,
+                             gtk.Text_Tag.Background_Rgba_Property,
+                             (Red => 1.0, Green => 0.5, Blue => 0.0, Alpha => 0.6));      -- A stronger orange.
+
       text_View.On_Style_Updated (on_Style_updated'Access);
 
       Gtk_New (messages_View);
@@ -2563,6 +3177,65 @@ is
          messages_End := the_Messages.Create_Mark (Where        => the_End,
                                                    Left_Gravity => False);     -- So it stays at the end as text is added.
       end;
+
+      -- The find bar, over the editor, which is shown only while the text is searched.
+      --
+      declare
+         previous_Button : Gtk_Button;
+         next_Button     : Gtk_Button;
+         replace_Button  : Gtk_Button;
+         all_Button      : Gtk_Button;
+         close_Button    : Gtk_Button;
+      begin
+         Gtk_New (find_Bar,   Orientation_Horizontal, Spacing => 4);
+         Gtk_New (editor_Box, Orientation_Vertical,   Spacing => 0);
+         find_Bar.Set_Border_Width (2);
+
+         gtk.Search_Entry.Gtk_New (find_Entry);
+         find_Entry.Set_Placeholder_Text ("Find");
+         find_Entry.Set_Tooltip_Text     ("Return, or F3, goes to the next match, and Shift+F3 to the one before. Escape closes the bar.");
+         find_Entry.Set_Width_Chars      (20);
+         find_Entry.On_Search_Changed    (on_find_Changed  'Access);
+         find_Entry.On_Activate          (on_find_Activate 'Access);
+         find_Entry.On_Next_Match        (on_next_Match    'Access);
+         find_Entry.On_Previous_Match    (on_previous_Match'Access);
+         find_Bar.Pack_Start (find_Entry, Expand => False);
+
+         add_Button (previous_Button, "Previous", on_find_Previous'Access, "Go to the match before (Shift+F3)", Into => find_Bar);
+         add_Button (next_Button,     "Next",     on_find_Next    'Access, "Go to the next match (F3)",         Into => find_Bar);
+
+         gtk.Check_Button.Gtk_New (case_Check, "Match case");
+         case_Check.Set_Tooltip_Text ("Find only what has the same capitals");
+         case_Check.On_Toggled       (on_Case_toggled'Access);
+         find_Bar.Pack_Start (case_Check, Expand => False, Padding => 4);
+
+         Gtk_New (found_Label);
+         found_Label.Set_Width_Chars (20);
+         found_Label.Set_Xalign      (0.0);
+         found_Label.Set_Ellipsize   (pango.Layout.Ellipsize_End);     -- Rather than widen the window.
+         find_Bar.Pack_Start (found_Label, Expand => False, Padding => 4);
+
+         Gtk_New (replace_Entry);
+         replace_Entry.Set_Placeholder_Text ("Replace with");
+         replace_Entry.Set_Width_Chars      (20);
+         find_Bar.Pack_Start (replace_Entry, Expand => False);
+
+         add_Button (replace_Button, "Replace",     on_Replace    'Access, "Replace the match which is selected, and go to the next", Into => find_Bar);
+         add_Button (all_Button,     "Replace all", on_replace_All'Access, "Replace every match, as one edit to undo",                 Into => find_Bar);
+
+         Gtk_New (close_Button, "Close");
+         close_Button.Set_Tooltip_Text ("Close the find bar (Escape)");
+         close_Button.On_Clicked       (on_close_Find'Access);
+         find_Bar.Pack_End (close_Button, Expand => False);
+
+         editor_Box.Pack_Start (find_Bar,            Expand => False);
+         editor_Box.Pack_Start (scrolled (text_View), Expand => True);
+
+         find_Bar.Show_All;                     -- Its parts,
+         find_Bar.Set_No_Show_All (True);       -- but not the bar when the window is shown.
+         find_Bar.Hide;
+      end;
+
 
       -- What is shown of the messages, over them.
       --
@@ -2591,8 +3264,8 @@ is
          messages_Box.Pack_Start (messages_Bar,            Expand => False);
          messages_Box.Pack_Start (scrolled (messages_View), Expand => True);
 
-         Panes.Pack1 (scrolled (text_View), Resize => True,  Shrink => False);
-         Panes.Pack2 (messages_Box,         Resize => True,  Shrink => False);
+         Panes.Pack1 (editor_Box,   Resize => True,  Shrink => False);
+         Panes.Pack2 (messages_Box, Resize => True,  Shrink => False);
          Panes.Set_Position (500);
       end;
 
