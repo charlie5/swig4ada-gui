@@ -84,7 +84,8 @@ is
 
    procedure compared_Test
    is
-      use type Loss_Vectors.Vector;
+      use type Loss_Vectors.Vector,
+               Gain_Vectors.Vector;
 
       the_Change : constant Change := compared (Subprograms_in (Other), Before => Subprograms_in (Spec));
    begin
@@ -102,6 +103,10 @@ is
                                            & "Lost since the run before: geo_c.Circle.reset"                         & LF
                                            & "Lost since the run before: geo_c.Circle.scale, 1 of its 2 overloads"   & LF,
               "the messages are '" & lost_Messages (the_Change) & "' ... failed !");
+      assert (the_Change.Gains = [(to_unbounded_String ("geo_c.Circle.grow"), Gained => 1, Has => 1)],
+              "the gains ... failed !");
+      assert (gained_Messages (the_Change) = "Gained since the run before: geo_c.Circle.grow" & LF,
+              "the messages are '" & gained_Messages (the_Change) & "' ... failed !");
 
       assert (Note (the_Change) = "7 subprograms: 1 gained since the run before, and 3 lost, which the messages list",
               "the note is '" & Note (the_Change) & "' ... failed !");
@@ -118,6 +123,11 @@ is
    begin
       assert (the_Change.Gained = 3,      "the gained are" & the_Change.Gained'Image & " ... failed !");     -- 'scale', 'delete' and 'reset'.
       assert (the_Change.Lost   = 1,      "the lost are"   & the_Change.Lost  'Image & " ... failed !");     -- 'grow'.
+
+      assert (gained_Messages (the_Change) =   "Gained since the run before: geo_c.Circle.delete"                        & LF
+                                             & "Gained since the run before: geo_c.Circle.reset"                         & LF
+                                             & "Gained since the run before: geo_c.Circle.scale, 1 of its 2 overloads"   & LF,
+              "the messages are '" & gained_Messages (the_Change) & "' ... failed !");
    end back_compared_Test;
 
 
@@ -132,7 +142,9 @@ is
       assert (not the_Change.is_Compared,                            "compared ... failed !");
       assert (the_Change.Gained = 0 and the_Change.Lost = 0,         "some are gained or lost ... failed !");
       assert (the_Change.Losses.is_Empty,                            "some are lost ... failed !");
-      assert (lost_Messages (the_Change) = "",                       "some messages ... failed !");
+      assert (the_Change.Gains .is_Empty,                            "some are gained ... failed !");
+      assert (lost_Messages   (the_Change) = "",                     "some messages ... failed !");
+      assert (gained_Messages (the_Change) = "",                     "some messages of gains ... failed !");
       assert (Note (the_Change) = "9 subprograms",                   "the note is '" & Note (the_Change) & "' ... failed !");
    end first_compared_Test;
 
@@ -187,12 +199,12 @@ is
       end check;
 
    begin
-      check ((True,  1204, 14, 0, []),     "1204 subprograms: 14 gained since the run before");
-      check ((True,  1,    0,  1, []),     "1 subprogram: 1 lost since the run before, which the messages list");
-      check ((True,  0,    0,  0, []),     "no subprograms, the same as the run before");
-      check ((True,  2,    0,  0, []),     "2 subprograms, the same as the run before");
-      check ((False, 1,    0,  0, []),     "1 subprogram");
-      check ((False, 0,    0,  0, []),     "no subprograms");
+      check ((True,  1204, 14, 0, [], []),     "1204 subprograms: 14 gained since the run before, which the messages list");
+      check ((True,  1,    0,  1, [], []),     "1 subprogram: 1 lost since the run before, which the messages list");
+      check ((True,  0,    0,  0, [], []),     "no subprograms, the same as the run before");
+      check ((True,  2,    0,  0, [], []),     "2 subprograms, the same as the run before");
+      check ((False, 1,    0,  0, [], []),     "1 subprogram");
+      check ((False, 0,    0,  0, [], []),     "no subprograms");
    end Note_Test;
 
 
@@ -208,7 +220,8 @@ is
                                        Lost        => 6,
                                        Losses      => [(to_unbounded_String ("a.f"), Lost => 3, Had => 3),
                                                        (to_unbounded_String ("a.g"), Lost => 1, Had => 1),
-                                                       (to_unbounded_String ("a.h"), Lost => 2, Had => 4)]);
+                                                       (to_unbounded_String ("a.h"), Lost => 2, Had => 4)],
+                                       Gains       => []);
    begin
       assert (lost_Messages (the_Change, Most => 1) =   "Lost since the run before: a.f, all 3 of its overloads"   & LF
                                                       & "Lost since the run before: 3 more, which are not listed." & LF,
@@ -219,6 +232,32 @@ is
                                                       & "Lost since the run before: a.h, 2 of its 4 overloads"     & LF,
               "the messages are '" & lost_Messages (the_Change, Most => 3) & "' ... failed !");
    end lost_Messages_Test;
+
+
+
+   procedure gained_Messages_Test
+   --
+   -- As of those lost.
+   --
+   is
+      the_Change : constant Change := (is_Compared => True,
+                                       Count       => 9,
+                                       Gained      => 6,
+                                       Lost        => 0,
+                                       Losses      => [],
+                                       Gains       => [(to_unbounded_String ("a.f"), Gained => 3, Has => 3),
+                                                       (to_unbounded_String ("a.g"), Gained => 1, Has => 1),
+                                                       (to_unbounded_String ("a.h"), Gained => 2, Has => 4)]);
+   begin
+      assert (gained_Messages (the_Change, Most => 1) =   "Gained since the run before: a.f, all 3 of its overloads"   & LF
+                                                        & "Gained since the run before: 3 more, which are not listed." & LF,
+              "the messages are '" & gained_Messages (the_Change, Most => 1) & "' ... failed !");
+      assert (gained_Messages (the_Change) =   "Gained since the run before: a.f, all 3 of its overloads"   & LF
+                                             & "Gained since the run before: a.g"                           & LF
+                                             & "Gained since the run before: a.h, 2 of its 4 overloads"     & LF,
+              "the messages are '" & gained_Messages (the_Change) & "' ... failed !");
+      assert (lost_Messages (the_Change) = "",   "some are lost ... failed !");
+   end gained_Messages_Test;
 
 
 
@@ -238,6 +277,11 @@ is
       check ("nav.hpp:23: Warning 861: Unable to bind the function 'circle_area'.",        "");
       check ("Creating package 'marks2b_c.Circle'",                                         "");     -- Of no blank where the name would be.
       check ("",                                                                           "");
+
+      assert (gained_Name ("Gained since the run before: geo_c.Circle.grow, all 2 of its overloads") = "geo_c.Circle.grow",   "gained ... failed !");
+      assert (gained_Name ("Gained since the run before: 3 more, which are not listed.")             = "",                    "more gained ... failed !");
+      assert (gained_Name ("Lost since the run before: geo_c.Circle.scale")                          = "",                    "gained of a loss ... failed !");
+      assert (lost_Name   ("Gained since the run before: geo_c.Circle.grow")                         = "",                    "lost of a gain ... failed !");
    end lost_Name_Test;
 
 
@@ -303,6 +347,7 @@ is
       Framework.add_test_Routine (T, Note_Test          'Access, "Note Test");
       Framework.add_test_Routine (T, lost_Messages_Test 'Access, "lost Messages Test");
       Framework.add_test_Routine (T, Image_Test         'Access, "Image Test");
+      Framework.add_test_Routine (T, gained_Messages_Test'Access, "gained Messages Test");
       Framework.add_test_Routine (T, lost_Name_Test     'Access, "lost Name Test");
       Framework.add_test_Routine (T, cpp_Names_Test     'Access, "cpp Names Test");
    end initialize;

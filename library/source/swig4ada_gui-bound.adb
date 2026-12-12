@@ -188,6 +188,9 @@ is
             if Has > Had
             then
                Result.Gained := Result.Gained + Has - Had;
+               Result.Gains.append (Gain' (Name   => to_unbounded_String (count_Maps.Key (Cursor)),
+                                           Gained => Has - Had,
+                                           Has    => Has));
             end if;
          end;
       end loop;
@@ -226,7 +229,7 @@ is
    begin
       if    not the_Change.is_Compared then   return Subprograms;
       elsif Gained = 0 and Lost = 0     then   return Subprograms & ", the same as the run before";
-      elsif Lost   = 0                  then   return Subprograms & ": " & Image (Gained) & " gained since the run before";
+      elsif Lost   = 0                  then   return Subprograms & ": " & Image (Gained) & " gained since the run before, which the messages list";
       elsif Gained = 0                  then   return Subprograms & ": " & Image (Lost)   & " lost since the run before, which the messages list";
       else                                     return Subprograms & ": " & Image (Gained) & " gained since the run before, and "
                                                                          & Image (Lost)   & " lost, which the messages list";
@@ -235,28 +238,40 @@ is
 
 
 
-   lost_Prefix : constant String := "Lost since the run before: ";
+   lost_Prefix   : constant String := "Lost since the run before: ";
+   gained_Prefix : constant String := "Gained since the run before: ";
 
 
-   function lost_Messages (the_Change : in Change;   Most : in Positive := 100) return String
+   type Listing is
+      record
+         Name    : unbounded_String;
+         Changed : Positive;     -- How many of its overloads were lost or gained,
+         Of_All  : Positive;     -- of those which it had, or has.
+      end record;
+
+   package Listing_Vectors is new ada.Containers.Vectors (Positive, Listing);
+
+
+
+   function Messages_of (the_Listing : in Listing_Vectors.Vector;   Prefix : in String;
+                                                                     Most   : in Positive) return String
    is
-      Prefix : String renames lost_Prefix;
       Result : unbounded_String;
       Listed : Natural := 0;
       Rest   : Natural := 0;     -- Those which are not listed.
    begin
-      for Each of the_Change.Losses
+      for Each of the_Listing
       loop
          if Listed < Most
          then
             append (Result,   Prefix & to_String (Each.Name)
-                            & (if    Each.Had = 1         then ""
-                               elsif Each.Lost = Each.Had then ", all " & Image (Each.Had) & " of its overloads"
-                               else                            ", " & Image (Each.Lost) & " of its " & Image (Each.Had) & " overloads")
+                            & (if    Each.Of_All  = 1           then ""
+                               elsif Each.Changed = Each.Of_All then ", all " & Image (Each.Of_All) & " of its overloads"
+                               else                                  ", " & Image (Each.Changed) & " of its " & Image (Each.Of_All) & " overloads")
                             & LF);
             Listed := Listed + 1;
          else
-            Rest := Rest + Each.Lost;
+            Rest := Rest + Each.Changed;
          end if;
       end loop;
 
@@ -266,26 +281,64 @@ is
       end if;
 
       return to_String (Result);
-   end lost_Messages;
+   end Messages_of;
 
 
 
-   function lost_Name (Message : in String) return String
+   function Name_of (Message : in String;   Prefix : in String) return String
    is
    begin
-      if not begins_with (Message, lost_Prefix)
+      if not begins_with (Message, Prefix)
       then
          return "";
       end if;
 
       declare
-         Rest  : constant String  := Message (Message'First + lost_Prefix'Length .. Message'Last);
+         Rest  : constant String  := Message (Message'First + Prefix'Length .. Message'Last);
          Comma : constant Natural := Index (Rest, ",");
          Name  : constant String  := (if Comma = 0 then Rest else Rest (Rest'First .. Comma - 1));
       begin
          return (if Index (Name, " ") /= 0 then "" else Name);     -- As how many more there are is of more words.
       end;
-   end lost_Name;
+   end Name_of;
+
+
+
+   function lost_Messages (the_Change : in Change;   Most : in Positive := 100) return String
+   is
+      the_Listing : Listing_Vectors.Vector;
+   begin
+      for Each of the_Change.Losses
+      loop
+         the_Listing.append (Listing' (Each.Name, Changed => Each.Lost, Of_All => Each.Had));
+      end loop;
+
+      return Messages_of (the_Listing, lost_Prefix, Most);
+   end lost_Messages;
+
+
+
+   function lost_Name (Message : in String) return String
+   is (Name_of (Message, lost_Prefix));
+
+
+
+   function gained_Messages (the_Change : in Change;   Most : in Positive := 100) return String
+   is
+      the_Listing : Listing_Vectors.Vector;
+   begin
+      for Each of the_Change.Gains
+      loop
+         the_Listing.append (Listing' (Each.Name, Changed => Each.Gained, Of_All => Each.Has));
+      end loop;
+
+      return Messages_of (the_Listing, gained_Prefix, Most);
+   end gained_Messages;
+
+
+
+   function gained_Name (Message : in String) return String
+   is (Name_of (Message, gained_Prefix));
 
 
 

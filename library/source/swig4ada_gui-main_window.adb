@@ -160,7 +160,7 @@ is
    place_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the place in a source file which a message is about.
    progress_Tag    : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the lines which only tell how far swig4ada has got.
    fresh_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the warnings which the run before did not give,
-   lost_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- and the lines which list the subprograms that it bound but the latest run does not.
+   listed_Tag      : gtk.Text_Tag.Gtk_Text_Tag;     -- and the lines which list the subprograms which the latest run lost or gained, as against the run before.
 
    status_Label    : Gtk_Label;
    cursor_Label    : Gtk_Label;
@@ -582,8 +582,8 @@ is
    --
    -- Selects the next warning of the messages after that which is selected, or the one before
    -- it, going round at their ends. A warning here is any line but those of progress, so the
-   -- errors are among them, and those which list the subprograms which are lost, as nothing
-   -- is offered for them.
+   -- errors are among them, and those which list the subprograms which are lost or gained, as
+   -- nothing is offered for them.
    --
    is
       use gtk.Text_Iter;
@@ -605,7 +605,7 @@ is
          the_Messages.Get_Iter_At_Line (Start, Line);
          return         not Is_End  (Start)
                 and then not Has_Tag (Start, progress_Tag)
-                and then not Has_Tag (Start, lost_Tag);
+                and then not Has_Tag (Start, listed_Tag);
       end is_Warning;
 
    begin
@@ -4347,10 +4347,10 @@ is
       declare
          Now        : constant Bound.Set    := Bound.Subprograms_of (Specs);
          the_Change : constant Bound.Change := Bound.compared (Now, Before => subprograms_Before (Filename));
-         Lost       : constant String       := Bound.lost_Messages (the_Change);
+         Listed     : constant String       := Bound.lost_Messages (the_Change) & Bound.gained_Messages (the_Change);
          the_End    :          gtk.Text_Iter.Gtk_Text_Iter;
       begin
-         if Lost /= ""
+         if Listed /= ""
          then
             the_Messages.Get_End_Iter (the_End);
 
@@ -4363,11 +4363,11 @@ is
                First : constant glib.Gint := the_Messages.Get_Char_Count;
                Start :          gtk.Text_Iter.Gtk_Text_Iter;
             begin
-               add_Message (Lost);
+               add_Message (Listed);
 
                the_Messages.Get_Iter_At_Offset (Start, First);
                the_Messages.Get_End_Iter       (the_End);
-               the_Messages.Apply_Tag          (lost_Tag, Start, the_End);
+               the_Messages.Apply_Tag          (listed_Tag, Start, the_End);
             end;
          end if;
 
@@ -5167,12 +5167,12 @@ is
 
 
 
-   procedure find_Lost (Names    : in     Filenames.Vector;
-                        Headers  : in     Filenames.Vector;
-                        the_Site :    out Site;
-                        Name     :    out unbounded_String)
+   procedure find_Subprogram (Names    : in     Filenames.Vector;
+                              Headers  : in     Filenames.Vector;
+                              the_Site :    out Site;
+                              Name     :    out unbounded_String)
    --
-   -- Where the Headers have a subprogram which the latest run no longer binds, by the Names
+   -- Where the Headers have a subprogram which the latest run lost or gained, by the Names
    -- which C++ may give it, best first, as Bound.cpp_Names gives them: the first which a header
    -- declares, else the first whose macro one defines, else the first which a line of one has,
    -- as where a macro declares it (png) or pastes it together (gmp). The Name is that of them.
@@ -5205,7 +5205,7 @@ is
             end if;
          end;
       end loop;
-   end find_Lost;
+   end find_Subprogram;
 
 
 
@@ -5680,19 +5680,19 @@ is
          Menu.Show_All;
       end add_name_Fixes;
 
-      procedure add_lost_Items (Lost : in String)
+      procedure add_listed_Items (Subprogram : in String;   is_Lost : in Boolean)
       --
-      -- For a subprogram which the latest run no longer binds, of the Ada name Lost: to show its
+      -- For a subprogram which the latest run lost, or gained, of the Ada name: to show its
       -- declaration, to go to each directive of the interface file which acts on it, as an
-      -- '%ignore' which leaves it out, or one which leaves out its class, and to go to each
-      -- message of the run about its declaration, as of a type which it uses that is not known,
-      -- with the fixes of each.
+      -- '%ignore' which leaves it out, or one which leaves out or renames its class, and to go to
+      -- each message of the run about its declaration, as of a type which it uses that is not
+      -- known, with the fixes of each.
       --
       is
          package Item_Vectors is new ada.Containers.Vectors (Positive, Gtk_Menu_Item);
 
          Headers  : constant Filenames.Vector := bound_Headers;
-         Names    : constant Filenames.Vector := Bound.cpp_Names (Lost);
+         Names    : constant Filenames.Vector := Bound.cpp_Names (Subprogram);
          Items    :          Item_Vectors.Vector;
          Warnings :          source_Warning_Vectors.Vector;
          the_Site :          main_Window.Site;     -- Not the place of the menu, which this name has here.
@@ -5797,6 +5797,7 @@ is
 
             if         Count = 0
               and then Warnings.is_Empty
+              and then is_Lost     -- Of one gained, that is no news.
             then
                add_greyed ("No directive of this file acts on " & Found,
                            "Nor is a message of the latest run about its declaration. One about its class, or about a type which it uses, "
@@ -5811,11 +5812,11 @@ is
             return;
          end if;
 
-         find_Lost (Names, Headers, the_Site, Name);
+         find_Subprogram (Names, Headers, the_Site, Name);
 
          if Names.is_Empty
          then
-            add_greyed (Lost & " is swig4ada's own, so no header declares it",
+            add_greyed (Subprogram & " is swig4ada's own, so no header declares it",
                         "It is a destructor, an operator or a function which must not be called, of those which swig4ada makes for a class");
 
          elsif the_Site.Line = 0
@@ -5837,7 +5838,7 @@ is
          end loop;
 
          Menu.Show_All;
-      end add_lost_Items;
+      end add_listed_Items;
 
    begin
       if menu_Offset >= 0
@@ -5853,7 +5854,11 @@ is
 
       elsif Bound.lost_Name (message_At (Site)) /= ""
       then
-         add_lost_Items (Bound.lost_Name (message_At (Site)));
+         add_listed_Items (Bound.lost_Name (message_At (Site)),     is_Lost => True);
+
+      elsif Bound.gained_Name (message_At (Site)) /= ""
+      then
+         add_listed_Items (Bound.gained_Name (message_At (Site)),   is_Lost => False);
 
       else
          add_Fixes (message_At (Site));
@@ -6639,7 +6644,7 @@ is
 
       progress_Tag := the_Messages.Create_Tag;
 
-      lost_Tag  := the_Messages.Create_Tag;
+      listed_Tag := the_Messages.Create_Tag;
       fresh_Tag := the_Messages.Create_Tag;
       pango.Enums.Set_Property (fresh_Tag,
                                 gtk.Text_Tag.Weight_Property,

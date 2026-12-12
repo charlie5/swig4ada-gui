@@ -50,13 +50,23 @@ is
 
    package Loss_Vectors is new ada.Containers.Vectors (Positive, Loss);
 
+   type Gain is
+      record
+         Name   : ada.Strings.unbounded.unbounded_String;
+         Gained : Positive;                                  -- How many of its overloads,
+         Has    : Positive;                                  -- of those which the run has.
+      end record;
+
+   package Gain_Vectors is new ada.Containers.Vectors (Positive, Gain);
+
    type Change is
       record
          is_Compared : Boolean := False;       -- There was a run before.
          Count       : Natural := 0;           -- The subprograms of a run,
          Gained      : Natural := 0;           -- how many more of a name it has than the run before,
          Lost        : Natural := 0;           -- how many fewer,
-         Losses      : Loss_Vectors.Vector;    -- and of which, in the order of their names.
+         Losses      : Loss_Vectors.Vector;    -- and of which, in the order of their names,
+         Gains       : Gain_Vectors.Vector;    -- as of those gained.
       end record;
 
    function compared (Now : in Set;   Before : in Set) return Change;
@@ -75,6 +85,11 @@ is
    --
    -- That of the subprogram which a line of 'lost_Messages' tells of, or "" where the Message
    -- is not one, or tells how many more there are.
+
+   function gained_Messages (the_Change : in Change;   Most : in Positive := 100) return String;
+   function gained_Name     (Message    : in String)                             return String;
+   --
+   -- As of those lost, as 'Gained since the run before: json_c.Value.asString'.
 
 
    function cpp_Names (Name : in String) return Filenames.Vector;
