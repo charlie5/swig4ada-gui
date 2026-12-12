@@ -38,6 +38,29 @@ is
    -- name begins one, or a qualified expression, rather than a character (Item'Class).
 
 
+   type Bracket is
+      record
+         First : Natural := 0;     -- The index of its first character in the text, or 0 where there is none,
+         Last  : Natural := 0;     -- and of its last, as the '{' of '%{'.
+      end record;
+
+   type Bracket_Pair is
+      record
+         Own   : Bracket;     -- That at a place,
+         Match : Bracket;     -- and that which it pairs with.
+      end record;
+
+   function Brackets_at (Text : in String;   Index : in Positive) return Bracket_Pair;
+   --
+   -- The bracket of the Text of an interface file which the character at the Index is of, else
+   -- that which the character before it is of, as where the cursor is just after it: a '(', ')',
+   -- '[', ']', '{' or '}', or the '%{' or '%}' of a block of code. And that which it pairs with,
+   -- of its kind, counting those between, in the text which it is in: the code of its block,
+   -- else that outside of each block, but for comments and strings. A bracket in a comment or a
+   -- string is none. The Match is none where it has no pair, as an unclosed '%{'. The Index may
+   -- be just past the Text, as the cursor may be at its end.
+
+
    function Indentation (Line : in String) return String;
    --
    -- The blanks and tabs which the Line begins with, as the line which Return begins after it

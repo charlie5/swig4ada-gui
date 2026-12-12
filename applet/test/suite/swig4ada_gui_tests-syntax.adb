@@ -202,6 +202,82 @@ is
 
 
 
+   procedure Brackets_Test
+   is
+      function Image (the_Pair : in Bracket_Pair) return String
+      is (the_Pair.Own  .First'Image & the_Pair.Own  .Last'Image & " >"
+        & the_Pair.Match.First'Image & the_Pair.Match.Last'Image);
+
+
+      procedure check_Brackets (Text : in String;   Index : in Positive;   Expected : in String)
+      is
+         Found : constant String := Image (Brackets_at (ada.Strings.fixed.Translate (Text, ada.Strings.maps.to_Mapping ("|", [1 => LF])),
+                                                        Index));
+      begin
+         assert (Found = Expected,   "the brackets of '" & Text & "' at" & Index'Image & " are '" & Found & "', not '" & Expected & "' ... failed !");
+      end check_Brackets;
+
+   begin
+      check_Brackets ("f (a, (b))",   3, " 3 3 > 10 10");     -- An opening one,
+      check_Brackets ("f (a, (b))",  10, " 10 10 > 3 3");     -- a closing one, rather than that before it,
+      check_Brackets ("f (a, (b))",   7, " 7 7 > 9 9");       -- one within,
+      check_Brackets ("f (a, (b))",   4, " 3 3 > 10 10");     -- that before, where that at the place is not one,
+      check_Brackets ("f (a, (b))",  11, " 10 10 > 3 3");     -- as at the end of the text,
+      check_Brackets ("f (a, (b))",   2, " 0 0 > 0 0");       -- and none where neither is.
+
+      check_Brackets ("{ [ ( ) ] }",  1, " 1 1 > 11 11");     -- Each kind,
+      check_Brackets ("{ [ ( ) ] }",  3, " 3 3 > 9 9");
+      check_Brackets ("{ [ ( ) ] }",  9, " 9 9 > 3 3");
+      check_Brackets ("( ] )",        1, " 1 1 > 5 5");       -- which pairs only with its kind.
+      check_Brackets ("[ ) ]",        5, " 5 5 > 1 1");
+
+      check_Brackets ("f ("")"") // )",   3, " 3 3 > 7 7");     -- Not those in a string or a comment,
+      check_Brackets ("( /* ) */ )",      1, " 1 1 > 11 11");
+      check_Brackets ("f ("")"") // )",  12, " 0 0 > 0 0");     -- which are none.
+      check_Brackets ("f ("")"") // )",   5, " 0 0 > 0 0");
+      check_Brackets ("( // )|)",         1, " 1 1 > 8 8");     -- One which ends a comment.
+
+      check_Brackets ("(a",   1, " 1 1 > 0 0");     -- With no pair.
+      check_Brackets (")",    1, " 1 1 > 0 0");
+
+      check_Brackets ("%{|x|%}",  1, " 1 2 > 6 7");     -- A block of code, at its '%',
+      check_Brackets ("%{|x|%}",  2, " 1 2 > 6 7");     -- at its '{',
+      check_Brackets ("%{|x|%}",  3, " 1 2 > 6 7");     -- and after it.
+      check_Brackets ("%{|x|%}",  6, " 6 7 > 1 2");
+      check_Brackets ("%{|x|%}",  8, " 6 7 > 1 2");
+      check_Brackets ("%{%}",     1, " 1 2 > 3 4");     -- One with no code,
+      check_Brackets ("%{%}",     4, " 3 4 > 1 2");
+      check_Brackets ("%{|(",     1, " 1 2 > 0 0");     -- one not closed,
+      check_Brackets ("%{ %}|%ignore a;|%{ %}",  4, " 4 5 > 1 2");      -- and one of several,
+      check_Brackets ("%{ %}|%ignore a;|%{ %}", 18, " 18 19 > 21 22");  -- with a directive between.
+      check_Brackets ("%{ %}|%ignore a;|%{ %}", 21, " 21 22 > 18 19");
+      check_Brackets ("%ignore a;",               2, " 0 0 > 0 0");     -- Not another directive,
+      check_Brackets ("%{%{%}",                   3, " 1 2 > 5 6");     -- nor code which is but '%{'.
+
+      check_Brackets ("%{ f(x) %}",             5, " 5 5 > 7 7");       -- In the code of a block,
+      check_Brackets ("%{ ( /* ) */ ) %}",      4, " 4 4 > 14 14");
+      check_Brackets ("%{ /* ( */ %}",          7, " 0 0 > 0 0");       -- Not one in a comment there,
+      check_Brackets ("%{ ( %} )",              4, " 4 4 > 0 0");       -- but not out of it,
+      check_Brackets ("%{ ( %} )",              9, " 9 9 > 0 0");       -- nor into it,
+      check_Brackets ("( %{ ) %}",              6, " 6 6 > 0 0");       -- from either side.
+      check_Brackets ("{ %{} %} }",             1, " 1 1 > 10 10");     -- Code which begins with one.
+      check_Brackets ("{ %{ } %} }",            1, " 1 1 > 11 11");
+      check_Brackets ("{ %{ } %} }",           11, " 11 11 > 1 1");
+      check_Brackets ("%typemap(in) int { f(); }",  9, " 9 9 > 12 12");     -- After a directive.
+
+      declare
+         Text : constant String := "xxa(b)";
+      begin
+         assert (Image (Brackets_at (Text (3 .. 6), 4)) = " 4 4 > 6 6",   "the brackets of a slice are wrong ... failed !");
+         assert (Image (Brackets_at (Text (3 .. 6), 3)) = " 0 0 > 0 0",   "a bracket is ahead of a slice ... failed !");     -- With nothing ahead of it.
+         assert (Image (Brackets_at (Text (3 .. 4), 5)) = " 4 4 > 0 0",   "the brackets at the end of a slice are wrong ... failed !");
+      end;
+
+      check_Brackets ("", 1, " 0 0 > 0 0");
+   end Brackets_Test;
+
+
+
    procedure Swapped_Test
    is
       procedure check_Swapped (First : in String;   Second : in String;   Expected : in String)
@@ -308,6 +384,7 @@ is
       Framework.add_test_Routine (T, Ada_Test         'Access, "Ada Test");
       Framework.add_test_Routine (T, Indentation_Test 'Access, "Indentation Test");
       Framework.add_test_Routine (T, Swapped_Test     'Access, "Swapped Test");
+      Framework.add_test_Routine (T, Brackets_Test    'Access, "Brackets Test");
       Framework.add_test_Routine (T, Toggled_Test     'Access, "Toggled Test");
    end initialize;
 

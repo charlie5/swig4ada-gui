@@ -360,6 +360,10 @@ is
    same_Tag    : gtk.Text_Tag.Gtk_Text_Tag;                           -- Marks each place of the name at the editor's cursor,
    same_Timer  : glib.Main.G_Source_Id := glib.Main.No_Source_Id;     -- once the cursor rests.
 
+   bracket_Tag      : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the bracket at the editor's cursor and that which it pairs with,
+   unpaired_Tag     : gtk.Text_Tag.Gtk_Text_Tag;     -- or it alone, where it has none.
+   brackets_Pending : Boolean := False;              -- They are to be marked again, before Gtk next draws the text.
+
 
    type declaration_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
       record
@@ -4261,6 +4265,147 @@ is
 
 
 
+   type Characters is
+      record
+         Found : Boolean   := False;     -- Whether there are any,
+         First : glib.Gint := 0;         -- the offset of the first, as Gtk counts by character,
+         Last  : glib.Gint := 0;         -- and that of the one after the last.
+      end record;
+
+   type bracket_Places is
+      record
+         Own   : Characters;     -- The bracket at the editor's cursor,
+         Match : Characters;     -- and that which it pairs with.
+      end record;
+
+
+   function cursor_Brackets return bracket_Places
+   --
+   -- Syntax.Brackets_at the editor's cursor.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Start  : Gtk_Text_Iter;
+      Cursor : Gtk_Text_Iter;
+   begin
+      the_Text.Get_Start_Iter   (Start);
+      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+
+      declare
+         Text     : constant String              := whole_Text (the_Text);
+         Ahead    : constant Natural             := String'(the_Text.Get_Text (Start, Cursor, Include_Hidden_Chars => True))'Length;     -- In bytes.
+         the_Pair : constant Syntax.Bracket_Pair := Syntax.Brackets_at (Text, Index => Text'First + Ahead);
+
+
+         function to_Characters (the_Bracket : in Syntax.Bracket) return Characters
+         is (if the_Bracket.First = 0 then (others => <>)
+                                      else (Found => True,
+                                            First => Characters_in (Text (Text'First .. the_Bracket.First - 1)),
+                                            Last  => Characters_in (Text (Text'First .. the_Bracket.Last))));
+
+      begin
+         return (Own   => to_Characters (the_Pair.Own),
+                 Match => to_Characters (the_Pair.Match));
+      end;
+   end cursor_Brackets;
+
+
+
+   function mark_Brackets (Unused : in Boolean) return Boolean
+   --
+   -- Marks the bracket at the editor's cursor, or the '%{' or '%}' of a block of code, and that
+   -- which it pairs with, else it alone, in red, where it has none, as an unclosed '%{', which
+   -- takes in the rest of the file. False is returned, so as to be called but once.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+
+
+      procedure mark (Place : in Characters;   Tag : in gtk.Text_Tag.Gtk_Text_Tag)
+      is
+      begin
+         if Place.Found
+         then
+            the_Text.Get_Iter_At_Offset (Start,   Place.First);
+            the_Text.Get_Iter_At_Offset (the_End, Place.Last);
+            the_Text.Apply_Tag          (Tag, Start, the_End);
+         end if;
+      end mark;
+
+   begin
+      brackets_Pending := False;
+
+      the_Text.Get_Bounds (Start, the_End);
+      the_Text.Remove_Tag (bracket_Tag,  Start, the_End);
+      the_Text.Remove_Tag (unpaired_Tag, Start, the_End);
+
+      declare
+         Places : constant bracket_Places := cursor_Brackets;
+      begin
+         mark (Places.Own,   (if Places.Match.Found then bracket_Tag else unpaired_Tag));
+         mark (Places.Match, bracket_Tag);
+      end;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to mark the brackets at the cursor: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end mark_Brackets;
+
+
+
+   procedure brackets_Soon
+   --
+   -- Before Gtk next draws the text, so that the marks keep up with the cursor, and once for all
+   -- that it moved meanwhile.
+   --
+   is
+      Marking : glib.Main.G_Source_Id;
+      pragma Unreferenced (Marking);
+   begin
+      if not brackets_Pending
+      then
+         brackets_Pending := True;
+         Marking          := Idle_Sources.Idle_Add (mark_Brackets'Access,
+                                                    Data     => True,
+                                                    Priority => glib.Main.Priority_High_Idle);     -- Gtk draws at a lower priority.
+      end if;
+   end brackets_Soon;
+
+
+
+   procedure go_to_Bracket
+   --
+   -- Of Ctrl+]: puts the editor's cursor ahead of the bracket which that at the cursor pairs
+   -- with, so that a second goes back.
+   --
+   is
+      Places : constant bracket_Places := cursor_Brackets;
+      Site   :          gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      if not Places.Own.Found
+      then
+         show_Status ("The cursor is at no bracket, nor at the '%{' or '%}' of a block of code.");
+
+      elsif not Places.Match.Found
+      then
+         show_Status ("The bracket at the cursor has no pair.");
+
+      else
+         the_Text.Get_Iter_At_Offset (Site, Places.Match.First);
+         the_Text.Place_Cursor (Site);
+         text_View.Scroll_Mark_Onscreen (the_Text.Get_Insert);
+      end if;
+   end go_to_Bracket;
+
+
+
    function source_Name (Offset : in Integer) return String
    --
    -- What a directive is to name, for the name of the source at the Offset, or at its cursor
@@ -5347,6 +5492,7 @@ is
       mark_Soon;
       note_Soon;
       same_Soon;
+      brackets_Soon;
       acted_Key := null_unbounded_String;     -- So that F12 finds the places anew.
    end on_Text_changed;
 
@@ -5450,6 +5596,7 @@ is
          if Name = "insert"
          then
             note_Soon;
+            brackets_Soon;
          end if;
 
          if Name in "insert" | "selection_bound"
@@ -7688,14 +7835,15 @@ is
    --
    -- Of the window, before the widget which has the focus is given the key. F3 and Shift+F3 go
    -- to the next match and to the one before, wherever the focus is, as F12 and Shift+F12 go to
-   -- what the directive at the editor's cursor acts on. Escape closes the find
-   -- bar, else the source, where that has the focus. Alt+Left goes back from the declaration
-   -- which the source was taken to. Ctrl+/ puts lines of the editor in a comment, or out of
-   -- one, rather than select all, as Gtk would. Ctrl+L goes to a line. Ctrl++ (or Ctrl+=)
-   -- and Ctrl+- zoom in and out, and Ctrl+0 back to the size of the theme. Return in the editor
-   -- keeps the indentation of the line, once the input method has had the key, as it may be
-   -- composing. Alt+Up and Alt+Down move the lines of the editor's selection, or that of its
-   -- cursor. True is returned when the key is dealt with.
+   -- what the directive at the editor's cursor acts on. Escape closes the find bar, else the
+   -- source, where that has the focus. Alt+Left goes back from the declaration which the source
+   -- was taken to. Ctrl+/ puts lines of the editor in a comment, or out of one, rather than
+   -- select all, as Gtk would. Ctrl+L goes to a line, and Ctrl+] to the bracket which that at
+   -- the editor's cursor pairs with. Ctrl++ (or Ctrl+=) and Ctrl+- zoom in and out, and Ctrl+0
+   -- back to the size of the theme. Return in the editor keeps the indentation of the line,
+   -- once the input method has had the key, as it may be composing. Alt+Up and Alt+Down move
+   -- the lines of the editor's selection, or that of its cursor. True is returned when the key
+   -- is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -7721,6 +7869,13 @@ is
         and then (Event.State and Control_Mask) /= 0
       then
          go_to_Line;
+         return True;
+
+      elsif    Event.Keyval = GDK_bracketright
+        and then (Event.State and Control_Mask) /= 0
+        and then text_View.Has_Focus
+      then
+         go_to_Bracket;
          return True;
 
       elsif    Event.Keyval in GDK_plus | GDK_equal | GDK_KP_Add
@@ -8022,6 +8177,22 @@ is
       gdk.RGBA.Set_Property (same_Tag,
                              gtk.Text_Tag.Background_Rgba_Property,
                              (Red => 0.3, Green => 0.55, Blue => 1.0, Alpha => 0.25));     -- A faint blue, which shows on a light theme and on a dark.
+
+      bracket_Tag := the_Text.Create_Tag;
+      gdk.RGBA.Set_Property (bracket_Tag,
+                             gtk.Text_Tag.Background_Rgba_Property,
+                             (Red => 0.25, Green => 0.75, Blue => 0.35, Alpha => 0.35));     -- A faint green.
+      pango.Enums.Set_Property (bracket_Tag,
+                                gtk.Text_Tag.Weight_Property,
+                                pango.Enums.Pango_Weight_Bold);
+
+      unpaired_Tag := the_Text.Create_Tag;
+      gdk.RGBA.Set_Property (unpaired_Tag,
+                             gtk.Text_Tag.Background_Rgba_Property,
+                             (Red => 1.0, Green => 0.25, Blue => 0.2, Alpha => 0.45));     -- A red.
+      pango.Enums.Set_Property (unpaired_Tag,
+                                gtk.Text_Tag.Weight_Property,
+                                pango.Enums.Pango_Weight_Bold);
 
       text_Found := the_Text.Create_Tag;     -- After those of the syntax, so as to be drawn over them.
       gdk.RGBA.Set_Property (text_Found,
