@@ -1,7 +1,7 @@
 with
+     swig4ada_GUI.Counts,
      swig4ada_GUI.Filenames,
 
-     ada.Containers.indefinite_ordered_Maps,
      ada.Containers.Vectors,
      ada.Strings.unbounded;
 
@@ -33,6 +33,12 @@ is
    -- Of the files, by their full names.
    --
    -- Raises the exceptions of ada.IO_Exceptions, when one can not be read.
+
+   function Image  (of_Set : in Set)    return String;
+   function to_Set (Image  : in String) return Set;
+   --
+   -- The text of a Set which is known, by which it is kept from one session of the GUI to the
+   -- next: a line for each name, of how many there are, a tab and the name.
 
 
    type Loss is
@@ -85,7 +91,7 @@ is
 
 private
 
-   package count_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+   package count_Maps renames Counts.Maps;
 
    type Set is
       record

@@ -209,6 +209,21 @@ is
 
 
 
+   procedure Image_Test
+   --
+   -- A Tally is the same once kept, and one of no warnings is known.
+   --
+   is
+      the_Tally : constant Tally := Tally_of (Before);
+      None      : constant Tally := Tally_of ("Ada binding generated.");
+   begin
+      assert (to_Tally (Image (the_Tally)) = the_Tally,   "the tally is not that of its image ... failed !");
+      assert (to_Tally (Image (None))      = None,        "no warnings are not those of their image ... failed !");
+      assert (to_Tally ("")               /= no_Tally,    "no warnings are taken for no run ... failed !");
+   end Image_Test;
+
+
+
    procedure Note_Test
    --
    -- Of one, and of none.
@@ -248,6 +263,7 @@ is
       Framework.add_test_Routine (T, first_compared_Test'Access, "first compared Test");
       Framework.add_test_Routine (T, same_compared_Test 'Access, "same compared Test");
       Framework.add_test_Routine (T, Note_Test          'Access, "Note Test");
+      Framework.add_test_Routine (T, Image_Test         'Access, "Image Test");
    end initialize;
 
 

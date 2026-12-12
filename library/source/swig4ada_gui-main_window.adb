@@ -12,6 +12,7 @@ with
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
      swig4ada_GUI.saved_Options,
+     swig4ada_GUI.saved_Runs,
      swig4ada_GUI.Search,
      swig4ada_GUI.Syntax,
      swig4ada_GUI.text_File,
@@ -172,7 +173,7 @@ is
 
    package Tally_Maps is new ada.Containers.indefinite_ordered_Maps (String, Message.Tally,
                                                                      "=" => Message."=");
-   run_Tallies     : Tally_Maps.Map;      -- Of the latest run on each interface file which succeeded, to compare the next with,
+   run_Tallies     : Tally_Maps.Map;      -- Of the latest run on each interface file which succeeded in the session, to compare the next with (saved_Runs keeps them for the next session),
    run_Note        : unbounded_String;    -- and what the latest run gave, as against it, empty when the run failed.
 
    package Bound_Maps is new ada.Containers.indefinite_ordered_Maps (String, Bound.Set,
@@ -4075,11 +4076,57 @@ is
 
 
 
+   function warnings_Before (Filename : in String) return Message.Tally
+   --
+   -- Those of the latest run on the interface file which succeeded: of this session, else of
+   -- one before, as they are remembered.
+   --
+   is
+   begin
+      if run_Tallies.contains (Filename)
+      then
+         return run_Tallies (Filename);
+      end if;
+
+      return saved_Runs.Warnings (Filename);
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error
+         | ada.IO_Exceptions.Device_Error =>     -- The cache can not be read, so the run is not compared.
+         return Message.no_Tally;
+   end warnings_Before;
+
+
+
+   function subprograms_Before (Filename : in String) return Bound.Set
+   --
+   -- Those of the specs of the latest run on the interface file which succeeded, as of
+   -- warnings_Before.
+   --
+   is
+   begin
+      if run_Bound.contains (Filename)
+      then
+         return run_Bound (Filename);
+      end if;
+
+      return saved_Runs.Subprograms (Filename);
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error
+         | ada.IO_Exceptions.Device_Error =>
+         return Bound.no_Set;
+   end subprograms_Before;
+
+
+
    procedure compare_Run
    --
    -- That which has just ended and succeeded, with the latest before it on the interface file
    -- which succeeded too, ahead of any other message: marks the warnings which are new, and
-   -- keeps what to tell of them.
+   -- keeps what to tell of them, and the warnings, for the next session too.
    --
    is
       use gtk.Text_Iter;
@@ -4088,9 +4135,7 @@ is
 
       Messages       : constant String             := whole_Text (the_Messages);
       Filename       : constant String             := to_String  (run_Filename);
-      the_Comparison : constant Message.Comparison := Message.compared (Messages,
-                                                                        Before => (if run_Tallies.contains (Filename) then run_Tallies (Filename)
-                                                                                                                      else Message.no_Tally));
+      the_Comparison : constant Message.Comparison := Message.compared (Messages, Before => warnings_Before (Filename));
       Start          :          Gtk_Text_Iter;
       the_End        :          Gtk_Text_Iter;
       Ignored        :          Boolean;
@@ -4110,6 +4155,15 @@ is
 
       run_Tallies.include (Filename, Message.Tally_of (Messages));
       run_Note := to_unbounded_String (Message.Note (the_Comparison));
+
+      begin
+         saved_Runs.Warnings_are (run_Tallies (Filename), for_File => Filename);
+      exception
+         when ada.IO_Exceptions.Name_Error
+            | ada.IO_Exceptions.Use_Error
+            | ada.IO_Exceptions.Device_Error =>     -- The cache can not be written, so the next session will not compare with this run, though this one still does.
+            null;
+      end;
    end compare_Run;
 
 
@@ -4118,9 +4172,9 @@ is
    --
    -- The subprograms of the specs which the run that has just ended and succeeded wrote, with
    -- those of the latest run before it on the interface file which succeeded too: lists those
-   -- which are lost, after the messages of the run, and keeps what to tell of them. Fewer
-   -- warnings need not mean more is bound, as an '%ignore' silences a warning by leaving its
-   -- function out.
+   -- which are lost, after the messages of the run, and keeps what to tell of them, and the
+   -- subprograms, for the next session too. Fewer warnings need not mean more is bound, as an
+   -- '%ignore' silences a warning by leaving its function out.
    --
    is
       Filename : constant String           := to_String (run_Filename);
@@ -4138,9 +4192,7 @@ is
 
       declare
          Now        : constant Bound.Set    := Bound.Subprograms_of (Specs);
-         the_Change : constant Bound.Change := Bound.compared (Now,
-                                                               Before => (if run_Bound.contains (Filename) then run_Bound (Filename)
-                                                                                                           else Bound.no_Set));
+         the_Change : constant Bound.Change := Bound.compared (Now, Before => subprograms_Before (Filename));
          Lost       : constant String       := Bound.lost_Messages (the_Change);
          the_End    :          gtk.Text_Iter.Gtk_Text_Iter;
       begin
@@ -4167,6 +4219,15 @@ is
 
          run_Bound.include (Filename, Now);
          bound_Note := to_unbounded_String (Bound.Note (the_Change));
+
+         begin
+            saved_Runs.Subprograms_are (Now, for_File => Filename);
+         exception
+            when ada.IO_Exceptions.Name_Error
+               | ada.IO_Exceptions.Use_Error
+               | ada.IO_Exceptions.Device_Error =>     -- As of the warnings.
+               null;
+         end;
       end;
 
    exception

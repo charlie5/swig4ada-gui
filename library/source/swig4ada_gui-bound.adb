@@ -27,15 +27,8 @@ is
 
    procedure add (Name : in String;   To : in out Set)
    is
-      Cursor : constant count_Maps.Cursor := To.Counts.find (Name);
    begin
-      if count_Maps.has_Element (Cursor)
-      then
-         To.Counts.replace_Element (Cursor, count_Maps.Element (Cursor) + 1);
-      else
-         To.Counts.insert (Name, 1);
-      end if;
-
+      Counts.add (Name, To => To.Counts);
       To.Total := To.Total + 1;
    end add;
 
@@ -150,6 +143,25 @@ is
 
       return Result;
    end Subprograms_of;
+
+
+
+   function Image (of_Set : in Set) return String
+   is
+   begin
+      return Counts.Image (of_Set.Counts);
+   end Image;
+
+
+
+   function to_Set (Image : in String) return Set
+   is
+      the_Counts : constant count_Maps.Map := Counts.Value (Image);
+   begin
+      return (is_Known => True,
+              Counts   => the_Counts,
+              Total    => Counts.Total (the_Counts));
+   end to_Set;
 
 
 

@@ -1,5 +1,6 @@
 with
-     ada.Containers.indefinite_ordered_Maps,
+     swig4ada_GUI.Counts,
+
      ada.Containers.Vectors,
      ada.Strings.unbounded;
 
@@ -56,6 +57,12 @@ is
    --
    -- The Messages are all the lines of a run, of which those which tell of progress are passed over.
 
+   function Image    (of_Tally : in Tally)  return String;
+   function to_Tally (Image    : in String) return Tally;
+   --
+   -- The text of a Tally which is known, by which it is kept from one session of the GUI to the
+   -- next: a line for each key, of how many there are, a tab and the key.
+
 
    package line_Vectors is new ada.Containers.Vectors (Positive, Positive);
 
@@ -80,7 +87,7 @@ is
 
 private
 
-   package count_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+   package count_Maps renames Counts.Maps;
 
    type Tally is
       record

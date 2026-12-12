@@ -113,22 +113,31 @@ is
                      Number : in Positive)
       is
          pragma Unreferenced (Number);
-
-         Key    : constant String            := Key_of (Line);
-         Cursor : constant count_Maps.Cursor := Result.Counts.find (Key);
       begin
-         if count_Maps.has_Element (Cursor)
-         then
-            Result.Counts.replace_Element (Cursor, count_Maps.Element (Cursor) + 1);
-         else
-            Result.Counts.insert (Key, 1);
-         end if;
+         Counts.add (Key_of (Line), To => Result.Counts);
       end add;
 
    begin
       for_each_Line (Messages, add'Access);
       return Result;
    end Tally_of;
+
+
+
+   function Image (of_Tally : in Tally) return String
+   is
+   begin
+      return Counts.Image (of_Tally.Counts);
+   end Image;
+
+
+
+   function to_Tally (Image : in String) return Tally
+   is
+   begin
+      return (is_Known => True,
+              Counts   => Counts.Value (Image));
+   end to_Tally;
 
 
 

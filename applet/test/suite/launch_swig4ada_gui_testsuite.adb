@@ -1,6 +1,7 @@
 with
      swig4ada_GUI_Tests.Bound,
      swig4ada_GUI_Tests.Compiler,
+     swig4ada_GUI_Tests.Counts,
      swig4ada_GUI_Tests.Declaration,
      swig4ada_GUI_Tests.Directive,
      swig4ada_GUI_Tests.Draft,
@@ -11,6 +12,7 @@ with
      swig4ada_GUI_Tests.Message,
      swig4ada_GUI_Tests.Module,
      swig4ada_GUI_Tests.saved_Options,
+     swig4ada_GUI_Tests.saved_Runs,
      swig4ada_GUI_Tests.Search,
      swig4ada_GUI_Tests.Syntax,
      swig4ada_GUI_Tests.Template,
@@ -29,6 +31,7 @@ is
 begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Bound        .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Compiler     .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Counts       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Declaration  .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Directive    .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Draft        .Test);
@@ -39,6 +42,7 @@ begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Message      .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Module       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.saved_Options.Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.saved_Runs   .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Search       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Syntax       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Template     .Test);

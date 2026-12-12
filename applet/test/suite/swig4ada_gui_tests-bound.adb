@@ -138,6 +138,21 @@ is
 
 
 
+   procedure Image_Test
+   --
+   -- A Set is the same once kept, its total too, and one of no subprograms is known.
+   --
+   is
+      the_Set : constant Set := Subprograms_in (Spec);
+   begin
+      assert (to_Set (Image (the_Set)) = the_Set,   "the set is not that of its image ... failed !");
+      assert (to_Set ("") /= no_Set,                "no subprograms are taken for no run ... failed !");
+      assert (Note (compared (to_Set (Image (the_Set)), Before => no_Set)) = "9 subprograms",
+              "the note is '" & Note (compared (to_Set (Image (the_Set)), Before => no_Set)) & "' ... failed !");
+   end Image_Test;
+
+
+
    procedure Subprograms_of_Test
    is
       Folder : constant String := scratch_Folder & "/out";
@@ -287,6 +302,7 @@ is
       Framework.add_test_Routine (T, Subprograms_of_Test'Access, "Subprograms of Test");
       Framework.add_test_Routine (T, Note_Test          'Access, "Note Test");
       Framework.add_test_Routine (T, lost_Messages_Test 'Access, "lost Messages Test");
+      Framework.add_test_Routine (T, Image_Test         'Access, "Image Test");
       Framework.add_test_Routine (T, lost_Name_Test     'Access, "lost Name Test");
       Framework.add_test_Routine (T, cpp_Names_Test     'Access, "cpp Names Test");
    end initialize;
