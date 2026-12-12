@@ -64,6 +64,7 @@ with
 
      ada.Calendar,
      ada.Characters.latin_1,
+     ada.Containers.indefinite_ordered_Maps,
      ada.Containers.Vectors,
      ada.Directories,
      ada.Exceptions,
@@ -218,6 +219,29 @@ is
    package source_Place_Vectors is new ada.Containers.Vectors (Positive, source_Place);
 
    source_Trail : source_Place_Vectors.Vector;     -- Where each declaration was gone to from, the latest last, for Alt+Left.
+
+
+   type known_Header is
+      record
+         Time     : ada.Calendar.Time;           -- When the file had last been written, as it was read,
+         Text     : unbounded_String;            -- its text, as the source shows it,
+         the_Uses : Declaration.Use_Vector;      -- and what it declares.
+      end record;
+
+   package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Header);
+
+   known_Headers : Header_Maps.Map;     -- By their absolute names, those which have been looked in for a name of the interface file.
+
+
+   type declaration_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         Filename : unbounded_String;     -- The absolute name of the header which has the name,
+         Line     : Positive;             -- the line which has it,
+         Name     : unbounded_String;     -- the name, as the header has it,
+         Note     : unbounded_String;     -- and what the status is to tell, once it is shown.
+      end record;
+
+   type declaration_Item is access all declaration_Item_Record'Class;
 
 
 
@@ -2033,6 +2057,20 @@ is
 
 
 
+   function last_Part (Name : in String) return String
+   --
+   -- The Name less its scopes, as 'f' of 'foo::Bar::f'.
+   --
+   is
+      use ada.Strings.fixed;
+
+      Colons : constant Natural := Index (Name, "::", Going => ada.Strings.Backward);
+   begin
+      return (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
+   end last_Part;
+
+
+
    function name_Site (Name : in String;   Line : in Positive) return gtk.Text_Iter.Gtk_Text_Iter
    --
    -- Where the last part of the Name is, as a word, on the Line of the source or on one of those
@@ -2046,8 +2084,7 @@ is
 
       use type glib.Gint;
 
-      Colons  : constant Natural := Index (Name, "::", Going => Backward);
-      Word    : constant String  := (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
+      Word    : constant String  := last_Part (Name);
       Start   :          gtk.Text_Iter.Gtk_Text_Iter;
       the_End :          gtk.Text_Iter.Gtk_Text_Iter;
       Ignored :          Boolean;
@@ -2143,6 +2180,116 @@ is
 
       Scroll := glib.Main.Idle_Add (scroll_Source'Access);
    end go_Back;
+
+
+
+   procedure know (Filename : in String)
+   --
+   -- Reads the header, unless it is known already and has not been written since. Of a module
+   -- with 128 headers (podofo), they are read in 0.12 s; simdjson.h alone in 1.6 s.
+   --
+   is
+      use type ada.Calendar.Time;
+
+      Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Filename);
+   begin
+      if        not known_Headers.contains (Filename)
+        or else known_Headers (Filename).Time /= Time
+      then
+         declare
+            Text : constant String := to_UTF_8 (text_File.load (Filename));     -- As the source shows it, so that its lines and names fit.
+         begin
+            known_Headers.include (Filename, known_Header' (Time     => Time,
+                                                            Text     => to_unbounded_String (Text),
+                                                            the_Uses => Declaration.Uses (Text)));
+         end;
+      end if;
+   end know;
+
+
+
+   type site_Kind is (Declared, Defined, Named);     -- How a header has a name: by a declaration, by the '#define' of a macro, or but as a word.
+
+   type Site is
+      record
+         Filename    : unbounded_String;          -- The absolute name of the header which has a name, empty for none,
+         Line        : Natural   := 0;            -- the line which has it,
+         Kind        : site_Kind := Declared;     -- how,
+         Found       : unbounded_String;          -- and the name as the header has it, with the scopes of its declaration.
+         has_Headers : Boolean   := False;        -- The interface file has headers to look in.
+      end record;
+
+
+   function declaration_Site (Name : in String) return Site
+   --
+   -- Where the headers which the interface file binds, as it is edited, declare the Name, as
+   -- the interface file names it, else those which it imports; else where one of them defines
+   -- the macro of the Name; else the first line of one which has it as a word, as where a macro
+   -- declares it.
+   --
+   is
+      use ada.Directories;
+
+      Filename  : constant String           := (if the_Filename = "" then compose (current_Directory, "untitled.i")     -- Where its files are looked for.
+                                                                     else to_String (the_Filename));
+      Headers   : constant Filenames.Vector := Module.Headers_of (Filename, Options => options_Entry.Get_Text,
+                                                                            Text    => whole_Text (the_Text));
+      Best      :          Declaration.Match;
+      best_File :          unbounded_String;
+      Line      :          Natural;
+   begin
+      for Each of Headers     -- The one which fits best, of those of every header, as the first which fits may leave out a scope which a later one has.
+      loop
+         know (Each);
+
+         declare
+            use type Declaration.Fit;
+
+            This : constant Declaration.Match := Declaration.declared_In (Name, known_Headers (Each).the_Uses);
+         begin
+            if This.Fit > Best.Fit
+            then
+               Best        := This;
+               best_File   := to_unbounded_String (Each);
+            end if;
+         end;
+      end loop;
+
+      if Best.Line /= 0
+      then
+         return (Filename    => best_File,
+                 Line        => Best.Line,
+                 Kind        => Declared,
+                 Found       => Best.Name,
+                 has_Headers => True);
+      end if;
+
+      for Each of Headers
+      loop
+         Line := Declaration.defined_At (Name, Line => Positive'Last,     -- From after the last line, so the first.
+                                               Text => to_String (known_Headers (Each).Text));
+         if Line /= 0
+         then
+            return (to_unbounded_String (Each), Line, Defined, Found => to_unbounded_String (Name), has_Headers => True);
+         end if;
+      end loop;
+
+      for Each of Headers
+      loop
+         Line := Declaration.named_At (Name, Text => to_String (known_Headers (Each).Text));
+
+         if Line /= 0
+         then
+            return (to_unbounded_String (Each), Line, Named, Found => to_unbounded_String (Name), has_Headers => True);
+         end if;
+      end loop;
+
+      return (Filename    => null_unbounded_String,
+              Line        => 0,
+              Kind        => Declared,
+              Found       => null_unbounded_String,
+              has_Headers => not Headers.is_Empty);
+   end declaration_Site;
 
 
 
@@ -3425,11 +3572,106 @@ is
 
 
 
+   procedure on_show_Declaration (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Shows the header which has the name, at the name. What the header declares is not read
+   -- again, for the menu of the source.
+   --
+   is
+      the_Item : declaration_Item_Record renames declaration_Item_Record (Self.all);
+      Filename : constant String := to_String (the_Item.Filename);
+   begin
+      show_Source (Filename, Line => the_Item.Line);
+      know        (Filename);     -- In case it has been written since the menu.
+
+      source_Uses := known_Headers (Filename).the_Uses;
+      uses_Read   := True;
+
+      the_Source.Place_Cursor (name_Site (to_String (the_Item.Name), the_Item.Line));
+      show_Status (to_String (the_Item.Note));
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_show_Declaration;
+
+
+
+   function declaration_Item_for (Name : in String) return gtk.Menu_Item.Gtk_Menu_Item
+   --
+   -- An item of the editor's menu, which shows where the headers which the interface file binds
+   -- declare the Name, or tells that they do not, as where the name is misspelt, or the library
+   -- has changed it, so that a directive for it does nothing. Null where the interface file has
+   -- no header to look in.
+   --
+   is
+      the_Site : constant Site := declaration_Site (Name);
+   begin
+      if not the_Site.has_Headers
+      then
+         return null;
+
+      elsif the_Site.Line = 0
+      then
+         declare
+            the_Item : constant gtk.Menu_Item.Gtk_Menu_Item := gtk.Menu_Item.Gtk_Menu_Item_New_With_Label (Name & " is declared in no header which this file binds");
+         begin
+            the_Item.Set_Tooltip_Text (  "Nor is it a macro of one, nor named in one. So a directive for it does nothing, unless "
+                                       & "the interface file declares it itself.");
+            the_Item.Set_Sensitive (False);
+            return the_Item;
+         end;
+      end if;
+
+      declare
+         Filename : constant String           := to_String (the_Site.Filename);
+         Header   : constant String           := ada.Directories.simple_Name (Filename);
+         Found    : constant String           := to_String (the_Site.Found);
+         Place    : constant String           := ", in " & Header & ", line" & the_Site.Line'Image;
+         Outer    : constant String           := (if Found'Length < Name'Length then Name (Name'First .. Name'Last - Found'Length - 2)     -- The scopes of the Name which the header leaves out.
+                                                                                else "");
+         Scopes   : constant String           := (if ada.Strings.fixed.Index (Outer, "::") = 0 then "the scope " else "the scopes ") & Outer;
+         the_Item : constant declaration_Item := new declaration_Item_Record;
+      begin
+         case the_Site.Kind
+         is
+            when Declared =>
+               gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the declaration of " & Found & Place);
+               the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the declaration of " & Found
+                                          & (if Outer = "" then ""
+                                                           else ". The header leaves out " & Scopes & ", as it may where a macro opens a namespace. "
+                                                              & "Else the name may be out of date"));
+               the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " declares " & Found
+                                                     & (if Outer = "" then "." else ", which leaves out " & Scopes & "."));
+            when Defined =>
+               gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the macro " & Name & Place);
+               the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the '#define' of " & Name);
+               the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " defines the macro " & Name & ".");
+
+            when Named =>
+               gtk.Menu_Item.Initialize_With_Label (the_Item, "Show where " & Name & " is named" & Place);
+               the_Item.Set_Tooltip_Text (  "No header which this file binds is seen to declare " & Name & ", but a macro may, as on "
+                                          & "this line, the first which names it. Show " & Filename & " beside the editor, at it");
+               the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " names " & Name
+                                                     & ", though no declaration of it is seen: a macro may declare it.");
+         end case;
+
+         the_Item.Filename := the_Site.Filename;
+         the_Item.Line     := the_Site.Line;
+         the_Item.Name     := the_Site.Found;
+         the_Item.On_Activate (on_show_Declaration'Access);
+
+         return gtk.Menu_Item.Gtk_Menu_Item (the_Item);
+      end;
+   end declaration_Item_for;
+
+
+
    procedure on_text_Menu (Self  : access Gtk_Text_View_Record'Class;
                            Popup : not null access Gtk_Widget_Record'Class)
    --
    -- Puts the directives ahead of what Gtk has in the menu, and the file which the line names
-   -- in an include, where it names one.
+   -- in an include, where it names one, or else where the name there is declared.
    --
    is
       pragma Unreferenced (Self);
@@ -3442,6 +3684,7 @@ is
       Menu      : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
       the_Item  : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Insert");
       Included  : constant String        := included_At (text_Offset);
+      Name      : constant String        := Name_in (the_Text, text_Offset);
    begin
       the_Item.Set_Submenu (insert_Menu (text_Offset));
       text_Offset := -1;
@@ -3451,6 +3694,25 @@ is
       if Included /= ""
       then
          Menu.Prepend (source_Item_for (Included));
+
+      elsif     Name /= ""
+        and then not Declaration.is_Keyword (last_Part (Name))           -- As 'operator' of 'Foo::operator=='.
+        and then ada.Strings.fixed.Index (Name, "~") = 0                -- A destructor, which no declaration is seen to declare by that name.
+      then
+         begin
+            declare
+               Declared : constant Gtk_Menu_Item := declaration_Item_for (Name);
+            begin
+               if Declared /= null
+               then
+                  Menu.Prepend (Declared);
+               end if;
+            end;
+
+         exception
+            when E : others =>
+               show_Status ("Unable to look for the declaration of " & Name & ": " & ada.Exceptions.exception_Message (E));
+         end;
       end if;
 
       Menu.Prepend (the_Item);

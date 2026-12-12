@@ -1277,8 +1277,14 @@ is
 
 
 
-   function declared_At (Name : in String;   Line     : in Positive;
-                                              the_Uses : in Use_Vector) return Natural
+   function chosen (Name : in String;   Line     : in Natural;
+                                         Here     : in Natural;
+                                         the_Uses : in Use_Vector) return Natural
+   --
+   -- The index of the best of the declarations of the Name, as seen from the Line, as declared_At
+   -- chooses. The Line is zero for the global scope, from outside the header. The declaration
+   -- Here, which the Line is in, is left out, unless it is zero.
+   --
    is
       use
            ada.Strings,
@@ -1286,13 +1292,13 @@ is
 
       Colons     : constant Natural := Index (Name, "::", Going => Backward);
       Last_Part  : constant String  := (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
-      Here       : constant Natural := nearest (Line, the_Uses);
       here_Scope : constant String  := (if Here = 0 then "" else to_String (the_Uses (Here).Scope));
 
 
       type Rank is
          record
-            is_Visible    : Boolean;     -- It is within the scopes which the Line is in, as C++ would see it from there,
+            is_Whole      : Boolean;     -- It has all the scopes which the Name has, rather than leaving out the outer of them,
+            is_Visible    : Boolean;     -- it is within the scopes which the Line is in, as C++ would see it from there,
             Depth         : Natural;     -- and the innermost of those, which hides the others, is the deepest.
             is_Definition : Boolean;
             is_After      : Boolean;     -- It comes after the Line.
@@ -1303,15 +1309,21 @@ is
       --
       -- Whether the Left is the worse.
       --
-      is (if    Left.is_Visible    /= Right.is_Visible    then Right.is_Visible
+      is (if    Left.is_Whole      /= Right.is_Whole      then Right.is_Whole
+          elsif Left.is_Visible    /= Right.is_Visible    then Right.is_Visible
           elsif Left.Depth         /= Right.Depth         then Left.Depth < Right.Depth
           elsif Left.is_Definition /= Right.is_Definition then Right.is_Definition
           else                                                 Right.is_After and not Left.is_After);
 
 
       Best      : Natural := 0;
-      best_Rank : Rank    := (is_Visible | is_Definition | is_After => False,     -- The worst, which is not read while Best is zero.
-                              Depth                                 => 0);
+      best_Rank : Rank    := (is_Whole | is_Visible | is_Definition | is_After => False,     -- The worst, which is not read while Best is zero.
+                              Depth                                            => 0);
+
+
+      function ends_with (Text : in String;   Suffix : in String) return Boolean
+      is (Text'Length >= Suffix'Length and then Text (Text'Last - Suffix'Length + 1 .. Text'Last) = Suffix);
+
    begin
       for Each in the_Uses.first_Index .. the_Uses.last_Index     -- In order, so that the first of those which rank alike is kept.
       loop
@@ -1319,17 +1331,23 @@ is
            and then the_Uses (Each).Names.contains (Last_Part)
          then
             declare
-               Full : constant String := to_String (the_Uses (Each).Scope) & Last_Part;
+               Full     : constant String  := to_String (the_Uses (Each).Scope) & Last_Part;
+               is_Whole : constant Boolean :=         Full = Name
+                                              or else ends_with (Full, "::" & Name);          -- The Name leaves out scopes which the declaration is in.
+               is_Part  : constant Boolean :=          ends_with (Name, "::" & Full)          -- The declaration leaves out scopes which the Name has,
+                                              and then (   Index (Full, "::") /= 0            -- but for a class at least.
+                                                        or Index (Name (Name'First .. Name'Last - Full'Length - 2), "::") = 0);
             begin
-               if        Full = Name
-                 or else (         Full'Length >= Name'Length + 2
-                          and then Full (Full'Last - Name'Length - 1 .. Full'Last) = "::" & Name)
+               if is_Whole or is_Part
                then
                   declare
-                     Outer    : constant String  := Full (Full'First .. Full'Last - Name'Length);     -- The scopes which the Name leaves out.
-                     Visible  : constant Boolean :=          here_Scope'Length >= Outer'Length
+                     Outer    : constant String  := (if is_Whole then Full (Full'First .. Full'Last - Name'Length)     -- The scopes which the Name leaves out.
+                                                                 else "");
+                     Visible  : constant Boolean :=          is_Whole
+                                                    and then here_Scope'Length >= Outer'Length
                                                     and then here_Scope (here_Scope'First .. here_Scope'First + Outer'Length - 1) = Outer;
-                     the_Rank : constant Rank    := (is_Visible    => Visible,
+                     the_Rank : constant Rank    := (is_Whole      => is_Whole,
+                                                     is_Visible    => Visible,
                                                      Depth         => (if Visible then Outer'Length else 0),
                                                      is_Definition => the_Uses (Each).is_Definition,
                                                      is_After      => the_Uses (Each).Line > Line);
@@ -1345,8 +1363,93 @@ is
          end if;
       end loop;
 
+      return Best;
+   end chosen;
+
+
+
+   function declared_At (Name : in String;   Line     : in Positive;
+                                              the_Uses : in Use_Vector) return Natural
+   is
+      Best : constant Natural := chosen (Name, Line, Here => nearest (Line, the_Uses), the_Uses => the_Uses);
+   begin
       return (if Best = 0 then 0 else the_Uses (Best).Line);
    end declared_At;
+
+
+
+   function declared_In (Name : in String;   the_Uses : in Use_Vector) return Match
+   is
+      use ada.Strings.fixed;
+
+      Best   : constant Natural := chosen (Name, Line => 0, Here => 0, the_Uses => the_Uses);
+      Colons : constant Natural := Index (Name, "::", Going => ada.Strings.Backward);
+   begin
+      if Best = 0
+      then
+         return (Line => 0,   Fit => Unfit,   Name => null_unbounded_String);
+      end if;
+
+      declare
+         Full       : constant String  := to_String (the_Uses (Best).Scope) & (if Colons = 0 then Name else Name (Colons + 2 .. Name'Last));
+         is_Body    : constant Boolean := the_Uses (Best).is_Definition;
+         the_Fit    : constant Fit     := (if    Full = Name                                                                    then (if is_Body then exact_Body else Exact)
+                                           elsif Full'Length > Name'Length and then Full (Full'Last - Name'Length - 1 .. Full'Last) = "::" & Name then (if is_Body then inner_Body else Inner)
+                                           else                                                                                         Partly);
+      begin
+         return (Line => the_Uses (Best).Line,
+                 Fit  => the_Fit,
+                 Name => to_unbounded_String (Full));
+      end;
+   end declared_In;
+
+
+
+   function named_At (Name : in String;   Text : in String) return Natural
+   is
+      use ada.Strings.fixed;
+
+
+      function first_Word (Within : in String) return Natural
+      --
+      -- Where the first of the Name as a word is Within, or zero.
+      --
+      is
+         Found : Natural;
+         From  : Positive := Within'First;
+      begin
+         while From <= Within'Last
+         loop
+            Found := Index (Within, Name, From => From);
+            exit when Found = 0;
+
+            if         (Found = Within'First                    or else not Header.is_Word (Within (Found - 1)))
+              and then (Found + Name'Length - 1 = Within'Last   or else not Header.is_Word (Within (Found + Name'Length)))
+            then
+               return Found;
+            end if;
+
+            From := Found + 1;
+         end loop;
+
+         return 0;
+      end first_Word;
+
+   begin
+      if        Name = ""
+        or else Index (Name, "::") /= 0
+        or else first_Word (Text) = 0     -- So that a text which does not have it is not stripped of its comments: 0.3 s for simdjson.h.
+      then
+         return 0;
+      end if;
+
+      declare
+         Plain : constant String  := Header.without_Comments (Text);     -- Which keeps the line ends, so their count.
+         Found : constant Natural := first_Word (Plain);
+      begin
+         return (if Found = 0 then 0 else 1 + Count (Plain (Plain'First .. Found), [1 => LF]));
+      end;
+   end named_At;
 
 
 

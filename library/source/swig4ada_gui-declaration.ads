@@ -115,11 +115,45 @@ is
    -- overload of a function to the next.
 
 
+   type Fit is (Unfit,          -- How well a declaration fits a name: not at all;
+                Partly,         -- it leaves out outer scopes which the name has, as where a macro opens a namespace;
+                Inner,          -- the name leaves out scopes which it is in,
+                inner_Body,     -- and it is a definition, as of a class;
+                Exact,          -- it has the scopes which the name has, no more,
+                exact_Body);    -- and it is a definition.
+
+   type Match is
+      record
+         Line : Natural := 0;                                -- That which the declaration begins at, zero for none,
+         Fit  : Declaration.Fit := Unfit;                    -- how well it fits,
+         Name : ada.Strings.unbounded.unbounded_String;      -- and its name, with the scopes which it is in.
+      end record;
+
+
+   function declared_In (Name : in String;   the_Uses : in Use_Vector) return Match;
+   --
+   -- A declaration of the Name, as an interface file names it: as seen from the global scope of
+   -- the header, given its Uses, and from no line, so that of several which rank alike the first
+   -- is chosen. So its Name is 'a::Foo' for 'Foo' in namespace 'a'.
+   --
+   -- As for declared_At, a declaration which leaves out outer scopes of the Name is chosen when
+   -- no other is, as where a macro opens a namespace, but for a class at least, so that that of
+   -- 'xercesc_3_3::QName::getPrefix' is of 'QName::getPrefix', but that of 'a::B::f' is not 'f'.
+   -- Of declarations in several headers, that which fits best is the one which C++ would choose.
+
+
    function defined_At (Name : in String;   Line : in Positive;
                                              Text : in String) return Natural;
    --
    -- The line of the '#define' of the macro of the Name, in the Text of a header, which is the
    -- first after the Line, going round from the end. Zero where there is none, but on the Line.
+
+
+   function named_At (Name : in String;   Text : in String) return Natural;
+   --
+   -- The first line of the Text of a header which has the Name as a word, outside a comment, as
+   -- where a macro declares it, as 'PNG_EXPORT (..., png_set_longjmp_fn, ...)' does. Zero where
+   -- there is none, or the Name has a scope.
 
 
 end swig4ada_GUI.Declaration;

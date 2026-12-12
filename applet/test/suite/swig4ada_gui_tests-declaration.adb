@@ -345,7 +345,9 @@ is
                                         & "void g (int);"                                   & LF     -- 36
                                         & "void g (long);"                                  & LF     -- 37
                                         & "void g (char);"                                  & LF     -- 38
-                                        & "#define LIMIT 30"                                & LF;    -- 39
+                                        & "#define LIMIT 30"                                & LF     -- 39
+                                        & "namespace z { namespace r { struct Pt; } }"      & LF     -- 40
+                                        & "struct Pt { int x; };"                           & LF;    -- 41
       the_Uses : constant Use_Vector := Uses (Text);
 
 
@@ -370,6 +372,14 @@ is
       begin
          assert (Actual = Expected,   "'" & Name & "' from line" & Line'Image & " is declared at" & Actual'Image & ", not" & Expected'Image & " ... failed !");
       end check;
+
+
+      procedure check_In (Name : in String;   Expected : in Natural)
+      is
+         Actual : constant Natural := declared_In (Name, the_Uses).Line;
+      begin
+         assert (Actual = Expected,   "'" & Name & "', as an interface file names it, is declared at" & Actual'Image & ", not" & Expected'Image & " ... failed !");
+      end check_In;
 
 
       procedure check_Macro (Name : in String;   Line : in Positive;   Expected : in Natural)
@@ -425,6 +435,47 @@ is
       check ("Thing",     Line => 18,  Expected => 34);     -- That which is seen from the line, though the other is defined.
       check ("g",         Line => 37,  Expected => 38);     -- The next overload, not the first.
 
+      check_In ("a::Foo",     Expected => 4);      -- The definition, as from within the header,
+      check_In ("Foo",        Expected => 4);      -- by a name which leaves out its namespace too.
+      check_In ("a::Foo::f",  Expected => 6);      -- The first, as there is no line to go on from.
+      check_In ("f",          Expected => 6);
+      check_In ("g",          Expected => 36);
+      check_In ("Thing",      Expected => 34);     -- That of the global scope, though the other is defined,
+      check_In ("b::Thing",   Expected => 35);     -- unless the name tells the other.
+      check_In ("Color",      Expected => 3);
+      check_In ("Nothing",    Expected => 0);
+
+      check_In ("x::a::Foo::f",  Expected => 6);      -- The header leaves out a scope, as where a macro opens a namespace,
+      check_In ("x::g",          Expected => 36);
+      check_In ("x::Foo::f",     Expected => 0);      -- but not one which it has otherwise,
+      check_In ("x::y::g",       Expected => 0);      -- nor a class,
+      check_In ("r::Pt",         Expected => 40);     -- nor where one has all the scopes of the name, though it is no definition.
+
+      declare
+         Sliced : constant String := "  g  a::Foo::f";
+
+
+         procedure check_Match (Name : in String;   Fit : in swig4ada_GUI.Declaration.Fit;   As : in String)
+         is
+            the_Match : constant Match := declared_In (Name, the_Uses);
+         begin
+            assert (the_Match.Fit  = Fit,   "the fit of '" & Name & "' is " & the_Match.Fit'Image & ", not " & Fit'Image & " ... failed !");
+            assert (the_Match.Name = As,    "'" & Name & "' is declared as '" & to_String (the_Match.Name) & "', not '" & As & "' ... failed !");
+         end check_Match;
+      begin
+         check_Match ("a::Foo",        exact_Body,   As => "a::Foo");
+         check_Match ("a::Foo::f",     Exact,        As => "a::Foo::f");
+         check_Match ("Foo",           inner_Body,   As => "a::Foo");          -- What the name leaves out is told,
+         check_Match ("Foo::f",        Inner,        As => "a::Foo::f");
+         check_Match ("x::a::Foo::f",  Partly,       As => "a::Foo::f");       -- as is what the header leaves out.
+         check_Match ("g",             Exact,        As => "g");
+         check_Match ("Nothing",       Unfit,        As => "");
+
+         check_Match (Sliced (3 .. 3),  Exact,       As => "g");               -- A name which does not begin at 1,
+         check_Match (Sliced (6 .. 14), Exact,       As => "a::Foo::f");
+         assert (named_At (Sliced (3 .. 3), "int g;") = 1,   "a sliced name is not named ... failed !");
+      end;
+
       check_Macro ("LIMIT",  Line => 1,   Expected => 19);
       check_Macro ("LIMIT",  Line => 19,  Expected => 22);     -- The next, not that of 'LIMIT2',
       check_Macro ("LIMIT",  Line => 22,  Expected => 39);     -- nor the first,
@@ -434,6 +485,39 @@ is
       check_Macro ("BIG",    Line => 1,   Expected => 0);      -- Which is only tested.
       check_Macro ("Foo",    Line => 1,   Expected => 0);
    end declared_At_Test;
+
+
+
+   procedure named_At_Test
+   is
+      Text : constant String :=   "/* png_foo, in a comment, does not count,"                   & LF     --  1
+                                & "   nor on its second line. */"                               & LF     --  2
+                                & "// png_foo"                                                  & LF     --  3
+                                & "#define PNG_EXPORT(name, type) type name"                    & LF     --  4
+                                & "int png_foobar; /* A comment */ int png_foo_ (void);"        & LF     --  5
+                                & "PNG_EXPORT (png_foo, int);"                                  & LF     --  6
+                                & "int png_foo; int a::png_foo;";                                        --  7
+
+      procedure check (Name : in String;   Expected : in Natural)
+      is
+         Actual : constant Natural := named_At (Name, Text);
+      begin
+         assert (Actual = Expected,   "'" & Name & "' is named at" & Actual'Image & ", not" & Expected'Image & " ... failed !");
+      end check;
+
+   begin
+      check ("png_foo",     Expected => 6);     -- The first, as a whole word, outside a comment.
+      check ("PNG_EXPORT",  Expected => 4);
+      check ("png_foobar",  Expected => 5);
+      check ("int",         Expected => 5);
+      check ("png",         Expected => 0);     -- Not a part of a word,
+      check ("foobar",      Expected => 0);     -- at its start or its end.
+      check ("a::png_foo",  Expected => 0);     -- A name with a scope is not looked for.
+      check ("",            Expected => 0);
+
+      assert (named_At ("png_foo", "")         = 0,   "an empty text names it ... failed !");
+      assert (named_At ("png_foo", "png_foo")  = 1,   "the whole text does not name it ... failed !");
+   end named_At_Test;
 
 
 
@@ -454,6 +538,7 @@ is
       Framework.add_test_Routine (T, Uses_Test       'Access, "Uses Test");
       Framework.add_test_Routine (T, qualified_Test  'Access, "qualified Test");
       Framework.add_test_Routine (T, declared_At_Test'Access, "declared_At Test");
+      Framework.add_test_Routine (T, named_At_Test   'Access, "named_At Test");
    end initialize;
 
 

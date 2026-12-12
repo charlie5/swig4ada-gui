@@ -35,6 +35,15 @@ is
    -- Raises the exceptions of ada.IO_Exceptions, when the interface file can not be read. Any
    -- file which that includes is passed over when it can not be found.
 
+   function Headers_of (Filename : in String;   Options : in String;
+                                                 Text    : in String) return Filenames.Vector;
+   --
+   -- The headers which the interface file binds, as it is edited, then those of which it has but
+   -- the types and macros: those which what its directives name is declared in. Its Text may
+   -- differ from the file, which need not be there: the Filename tells where the files which it
+   -- includes are looked for. The headers are not read, as to_Module reads them to tell whether
+   -- they are of C++: 1 s for simdjson.h, in the debug mode.
+
    function Name_in   (Line : in String;   Directive : in String) return String;
    --
    -- The name of the file which the Line of an interface file includes, or the like, or "" when

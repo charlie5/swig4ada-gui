@@ -91,6 +91,33 @@ is
 
 
 
+   procedure edited_Text_Test
+   --
+   -- The text of the interface file, as edited, is read rather than the file, which need not
+   -- be there. What it includes is found from its folder, and those which it imports follow
+   -- those which it binds.
+   --
+   is
+   begin
+      make ("e/saved.h");
+      make ("e/edited.h");
+      make ("e/known.h");
+      make ("e/part.i",  "%include ""saved.h""");
+      make ("e/foo.i",   "%include ""saved.h""");
+
+      check (Headers_of (full ("e/foo.i"), Options => "",
+                                           Text    =>   "%import ""known.h"""  & LF
+                                                      & "%include ""edited.h""" & LF
+                                                      & "%include ""part.i"""),
+             "~/e/edited.h|~/e/saved.h|~/e/known.h|");
+
+      check (Headers_of (full ("e/unsaved.i"), Options => "",
+                                               Text    => "%include ""edited.h"""),
+             "~/e/edited.h|");
+   end edited_Text_Test;
+
+
+
    procedure imported_Modules_Test
    --
    -- The headers of a module which the module itself imports are bound by that.
@@ -271,6 +298,7 @@ is
       T.set_Name ("Module Tests");
 
       Framework.add_test_Routine (T, Headers_Test         'Access, "Headers Test");
+      Framework.add_test_Routine (T, edited_Text_Test     'Access, "edited Text Test");
       Framework.add_test_Routine (T, imported_Modules_Test'Access, "imported Modules Test");
       Framework.add_test_Routine (T, Options_Test         'Access, "Options Test");
       Framework.add_test_Routine (T, CPP_Test             'Access, "C++ Test");

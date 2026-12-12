@@ -159,7 +159,14 @@ is
 
 
 
-   function to_Module (Filename : in String;   Options : in String) return Item
+   function module_of (Filename : in String;   Options   : in String;
+                                                the_Text  : in String;
+                                                has_Text  : in Boolean;
+                                                find_Kind : in Boolean) return Item
+   --
+   -- That of the interface file, whose text is the_Text where it has a text, else that of the
+   -- file. Whether it is of C++ is worked out only to find_Kind, as that reads each header.
+   --
    is
       Result   : Item;
       the_Name : constant String := absolute (Filename);
@@ -206,7 +213,9 @@ is
       -- The file is an interface file, be it that of the module or one which that includes.
       --
       is
-         Text   : constant String   := Header.without_Comments (text_File.load (Filename));
+         Text   : constant String   := Header.without_Comments (if   has_Text and then Filename = the_Name
+                                                                then the_Text
+                                                                else text_File.load (Filename));
          Folder : constant String   := ada.Directories.containing_Directory (Filename);
          First  :          Positive := Text'First;
          Last   :          Natural;
@@ -240,8 +249,8 @@ is
                   add (Found, To => Result.Imported);
                end if;
 
-               Result.is_CPP :=        Result.is_CPP
-                               or else Header.to_Header (text_File.load (Found)).is_CPP;
+               Result.is_CPP :=         Result.is_CPP
+                                or else (find_Kind and then Header.to_Header (text_File.load (Found)).is_CPP);
             end if;
          end read_Include;
 
@@ -281,7 +290,32 @@ is
       read (the_Name, is_Imported => False);
 
       return Result;
-   end to_Module;
+   end module_of;
+
+
+
+   function to_Module (Filename : in String;   Options : in String) return Item
+   is (module_of (Filename, Options, the_Text  => "",
+                                     has_Text  => False,
+                                     find_Kind => True));
+
+
+
+   function Headers_of (Filename : in String;   Options : in String;
+                                                 Text    : in String) return Filenames.Vector
+   is
+      the_Module : constant Item := module_of (Filename, Options, the_Text  => Text,
+                                                                  has_Text  => True,
+                                                                  find_Kind => False);
+      Result     :          Filenames.Vector := the_Module.Bound;
+   begin
+      for Each of the_Module.Known
+      loop
+         Result.append (Each);
+      end loop;
+
+      return Result;
+   end Headers_of;
 
 
 end swig4ada_GUI.Module;
