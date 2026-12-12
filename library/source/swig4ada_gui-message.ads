@@ -19,5 +19,11 @@ is
    --
    -- The Text is one line of the messages.
 
+   function is_Progress (Text : in String) return Boolean;
+   --
+   -- Whether the Text, one line of the messages, is blank or only tells how far swig4ada has
+   -- got, as 'Binding function: 'foo'' does. Those are the lines which its 'log' writes. A line
+   -- which is neither is a warning or an error, or of a kind not known here, so it is shown.
+
 
 end swig4ada_GUI.Message;

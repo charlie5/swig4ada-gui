@@ -12,6 +12,7 @@ with
      gtk.Accel_Group,
      gtk.Box,
      gtk.Button,
+     gtk.Check_Button,
      gtk.Dialog,
      gtk.Enums,
      gtk.File_Chooser,
@@ -31,6 +32,7 @@ with
      gtk.Text_Mark,
      gtk.Text_Tag,
      gtk.Text_View,
+     gtk.Toggle_Button,
      gtk.Widget,
      gtk.Window,
 
@@ -38,6 +40,7 @@ with
      gdk.Types.Keysyms,
 
      glib.Main,
+     glib.Properties,
      glib.Unicode,
 
      pango.Enums,
@@ -83,6 +86,7 @@ is
    messages_View   : Gtk_Text_View;
    messages_End    : gtk.Text_Mark.Gtk_Text_Mark;
    place_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the place in a source file which a message is about.
+   progress_Tag    : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the lines which only tell how far swig4ada has got.
 
    status_Label    : Gtk_Label;
    cursor_Label    : Gtk_Label;
@@ -214,14 +218,17 @@ is
 
    function scroll_Messages return Boolean
    --
-   -- Shows the end of the messages. False is returned, so as to be called but once.
+   -- Shows the end of the messages, or what is selected of them, such as the warning which was
+   -- gone to. False is returned, so as to be called but once.
    --
    is
    begin
-      messages_View.Scroll_To_Mark (messages_End, Within_Margin => 0.0,
-                                                  Use_Align     => False,
-                                                  Xalign        => 0.0,
-                                                  Yalign        => 0.0);
+      messages_View.Scroll_To_Mark ((if the_Messages.Get_Has_Selection then the_Messages.Get_Insert
+                                                                        else messages_End),
+                                    Within_Margin => 0.0,
+                                    Use_Align     => False,
+                                    Xalign        => 0.0,
+                                    Yalign        => 0.0);
       return False;
    end scroll_Messages;
 
@@ -233,6 +240,8 @@ is
    --
    is
       use gtk.Text_Iter;
+
+      use type glib.Gint;
 
       the_End : Gtk_Text_Iter;
       First   : Positive := Text'First;
@@ -252,10 +261,23 @@ is
          end if;
 
          declare
-            Rest : constant Positive := First + Message.Place_of (Text (First .. Last)).Length;
+            Line  : String renames Text (First .. (if Text (Last) = ada.Characters.latin_1.LF then Last - 1 else Last));
+            Rest  : constant Positive  := First + Message.Place_of (Line).Length;
+            Start : constant glib.Gint := Get_Offset (the_End);
          begin
             the_Messages.Insert_With_Tags (the_End, to_UTF_8 (Text (First .. Rest - 1)), place_Tag);
             the_Messages.Insert           (the_End, to_UTF_8 (Text (Rest  .. Last)));
+
+            if Message.is_Progress (Line)
+            then
+               declare
+                  line_Start : Gtk_Text_Iter;
+               begin
+                  the_Messages.Get_Iter_At_Offset (line_Start, Start);
+                  the_Messages.Apply_Tag          (progress_Tag, line_Start, the_End);     -- With its end of line, so that none is left when it is hidden.
+                  the_Messages.Get_End_Iter       (the_End);
+               end;
+            end if;
          end;
 
          First := Last + 1;
@@ -286,6 +308,102 @@ is
 
       return the_Messages.Get_Text (Start, the_End);
    end message_At;
+
+
+
+   procedure go_to_Warning (Forward : in Boolean)
+   --
+   -- Selects the next warning of the messages after that which is selected, or the one before
+   -- it, going round at their ends. A warning here is any line but those of progress, so the
+   -- errors are among them.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Lines   : constant glib.Gint := the_Messages.Get_Line_Count;
+      Cursor  :          Gtk_Text_Iter;
+      Current :          glib.Gint;
+      Found   :          glib.Gint := -1;
+      Order   :          Natural   := 0;
+      Total   :          Natural   := 0;
+
+
+      function is_Warning (Line : in glib.Gint) return Boolean
+      is
+         Start : Gtk_Text_Iter;
+      begin
+         the_Messages.Get_Iter_At_Line (Start, Line);
+         return not Is_End (Start) and then not Has_Tag (Start, progress_Tag);
+      end is_Warning;
+
+   begin
+      the_Messages.Get_Iter_At_Mark (Cursor, the_Messages.Get_Insert);
+      Current := Get_Line (Cursor);
+
+      if not the_Messages.Get_Has_Selection     -- No warning has been gone to, so the line of the cursor may be the one.
+      then
+         Current := (if Forward then Current - 1 else Current + 1);
+      end if;
+
+      for Step in 1 .. Lines
+      loop
+         declare
+            Line : constant glib.Gint := (if Forward then Current + Step else Current - Step) mod Lines;
+         begin
+            if is_Warning (Line)
+            then
+               Found := Line;
+               exit;
+            end if;
+         end;
+      end loop;
+
+      if Found < 0
+      then
+         show_Status ("There are no warnings.");
+         return;
+      end if;
+
+      for Line in 0 .. Lines - 1
+      loop
+         if is_Warning (Line)
+         then
+            Total := Total + 1;
+
+            if Line <= Found
+            then
+               Order := Order + 1;
+            end if;
+         end if;
+      end loop;
+
+      declare
+         Start   : Gtk_Text_Iter;
+         the_End : Gtk_Text_Iter;
+         Ignored : Boolean;
+      begin
+         the_Messages.Get_Iter_At_Line (Start, Found);
+         the_End := Start;
+
+         if not Ends_Line (the_End)
+         then
+            Forward_To_Line_End (the_End, Ignored);
+         end if;
+
+         the_Messages.Select_Range (Ins => Start, Bound => the_End);     -- The cursor at its start, for the menu.
+      end;
+
+      messages_View.Scroll_To_Mark (the_Messages.Get_Insert, Within_Margin => 0.1,
+                                                             Use_Align     => False,
+                                                             Xalign        => 0.0,
+                                                             Yalign        => 0.0);
+      messages_View.Grab_Focus;
+
+      show_Status (  "Warning" & Order'Image & " of" & Total'Image
+                   & ". Right click it, or press Shift+F10, for what may be done about it.");
+   end go_to_Warning;
 
 
 
@@ -993,7 +1111,7 @@ is
       then   show_Status (  "The binding has been generated."
                           & (if ada.Strings.fixed.Index (whole_Text (the_Messages), ": Warning ") = 0
                              then   ""
-                             else   " Right click a warning for what may be done about it."));
+                             else   " Right click a warning for what may be done about it. F8 goes to the next."));
       else   show_Status ("swig4ada failed, with exit status" & the_Generator.exit_Status'Image & ".");
       end if;
 
@@ -1393,6 +1511,43 @@ is
 
 
 
+   procedure on_Warnings_toggled (Self : access gtk.Toggle_Button.Gtk_Toggle_Button_Record'Class)
+   is
+      Scroll : glib.Main.G_Source_Id;
+      pragma Unreferenced (Scroll);
+   begin
+      glib.Properties.Set_Property (progress_Tag, gtk.Text_Tag.Invisible_Property, Self.Get_Active);
+      Scroll := glib.Main.Idle_Add (scroll_Messages'Access);     -- Once Gtk has laid out what is left.
+   end on_Warnings_toggled;
+
+
+
+   procedure on_next_Warning (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      go_to_Warning (Forward => True);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_next_Warning;
+
+
+
+   procedure on_previous_Warning (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      go_to_Warning (Forward => False);
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_previous_Warning;
+
+
+
    function on_Delete_event (Self  : access Gtk_Widget_Record'Class;
                              Event : in     gdk.Event.Gdk_Event) return Boolean
    is
@@ -1446,14 +1601,15 @@ is
 
       procedure add_Button (Button : out Gtk_Button;   Label : in String;
                                                        Call  : in Cb_Gtk_Button_Void;
-                                                       Tip   : in String)
+                                                       Tip   : in String;
+                                                       Into  : in Gtk_Box := tool_Bar)
       is
       begin
          Gtk_New (Button, Label);
          Button.Set_Tooltip_Text (Tip);
          Button.On_Clicked (Call);
 
-         tool_Bar.Pack_Start (Button, Expand => False);
+         Into.Pack_Start (Button, Expand => False);
       end add_Button;
 
 
@@ -1557,6 +1713,8 @@ is
                                 gtk.Text_Tag.Underline_Property,
                                 pango.Enums.Pango_Underline_Single);
 
+      progress_Tag := the_Messages.Create_Tag;
+
       declare
          the_End : gtk.Text_Iter.Gtk_Text_Iter;
       begin
@@ -1565,9 +1723,37 @@ is
                                                    Left_Gravity => False);     -- So it stays at the end as text is added.
       end;
 
-      Panes.Pack1 (scrolled (text_View),     Resize => True,  Shrink => False);
-      Panes.Pack2 (scrolled (messages_View), Resize => True,  Shrink => False);
-      Panes.Set_Position (500);
+      -- What is shown of the messages, over them.
+      --
+      declare
+         messages_Box    : Gtk_Box;
+         messages_Bar    : Gtk_Box;
+         warnings_Check  : gtk.Check_Button.Gtk_Check_Button;
+         previous_Button : Gtk_Button;
+         next_Button     : Gtk_Button;
+      begin
+         Gtk_New (messages_Box, Orientation_Vertical,   Spacing => 0);
+         Gtk_New (messages_Bar, Orientation_Horizontal, Spacing => 4);
+         messages_Bar.Set_Border_Width (2);
+
+         gtk.Check_Button.Gtk_New (warnings_Check, "Warnings only");
+         warnings_Check.Set_Tooltip_Text ("Hide the lines which only tell how far swig4ada has got");
+         warnings_Check.On_Toggled (on_Warnings_toggled'Access);
+         messages_Bar.Pack_Start (warnings_Check, Expand => False, Padding => 4);
+
+         add_Button (previous_Button, "Previous warning", on_previous_Warning'Access, "Go to the warning before (Shift+F8)", Into => messages_Bar);
+         add_Button (next_Button,     "Next warning",     on_next_Warning    'Access, "Go to the next warning (F8)",         Into => messages_Bar);
+
+         add_Key (previous_Button, GDK_F8, Shift_Mask);
+         add_Key (next_Button,     GDK_F8, 0);
+
+         messages_Box.Pack_Start (messages_Bar,            Expand => False);
+         messages_Box.Pack_Start (scrolled (messages_View), Expand => True);
+
+         Panes.Pack1 (scrolled (text_View), Resize => True,  Shrink => False);
+         Panes.Pack2 (messages_Box,         Resize => True,  Shrink => False);
+         Panes.Set_Position (500);
+      end;
 
 
       -- The footer.

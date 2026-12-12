@@ -68,6 +68,44 @@ is
 
 
 
+   procedure Progress_Test
+   --
+   -- The lines are as swig4ada gives them.
+   --
+   is
+      procedure check (Text : in String;   Expected : in Boolean)
+      is
+      begin
+         assert (is_Progress (Text) = Expected,   "'" & Text & "' is progress: " & Boolean'Image (not Expected) & " ... failed !");
+      end check;
+
+   begin
+      check ("",                                        True);
+      check ("   ",                                     True);
+      check ("Parsing C headers.",                      True);
+      check ("Processing module: 'json_c'",             True);
+      check ("Binding function: 'new_Value'",           True);
+      check ("Pruning out unknown C types.",            True);
+      check ("Pruning out C variables.",                True);
+      check ("Pruning out C functions.",                True);
+      check ("Transforming the main module.",           True);
+      check ("Creating source for the main module.",    True);
+      check ("Creating package 'json_c.Value'",         True);
+      check ("Ada binding generated.",                  True);
+
+      check ("json.i:27: Error: Unable to find 'json/version.h'",                   False);
+      check ("/usr/include/json/value.h:230: Warning 314: null is a ada keyword",   False);
+      check ("m.i:3: Warning 861: Binding function: 'f'",                           False);
+      check ("Unable to find file 'missing.i'.",                                    False);     -- Errors with no place.
+      check ("swig error : Unrecognized option -nosuchoption",                      False);
+      check ("Unable to write package file: 'a.ads'",                               False);
+      check ("      ""Meant for C++17"". Use the -cpperraswarn option to continue.",  False);     -- The second line of an error.
+      check ("Unable to remember the options: No such folder.",                     False);     -- Of the window itself.
+      check ("Ada binding generated. And more.",                                    False);
+   end Progress_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -77,6 +115,7 @@ is
       Framework.add_test_Routine (T, Place_Test      'Access, "Place Test");
       Framework.add_test_Routine (T, first_Place_Test'Access, "first Place Test");
       Framework.add_test_Routine (T, no_Place_Test   'Access, "no Place Test");
+      Framework.add_test_Routine (T, Progress_Test   'Access, "Progress Test");
    end initialize;
 
 

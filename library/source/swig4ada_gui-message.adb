@@ -1,5 +1,6 @@
 with
-     GNAT.Regpat;
+     GNAT.Regpat,
+     ada.Characters.latin_1;
 
 
 package body swig4ada_GUI.Message
@@ -30,6 +31,28 @@ is
                  Length   => Found (1).Last - Found (1).First + 1);
       end;
    end Place_of;
+
+
+
+   function is_Progress (Text : in String) return Boolean
+   is
+      function begins_with (Prefix : in String) return Boolean
+      is (        Text'Length >= Prefix'Length
+          and then Text (Text'First .. Text'First + Prefix'Length - 1) = Prefix);
+
+   begin
+      return    (for all Each of Text => Each in ' ' | ada.Characters.latin_1.HT | ada.Characters.latin_1.CR)
+        or else Text in "Parsing C headers."
+                      | "Pruning out unknown C types."
+                      | "Pruning out C variables."
+                      | "Pruning out C functions."
+                      | "Transforming the main module."
+                      | "Creating source for the main module."
+                      | "Ada binding generated."
+        or else begins_with ("Processing module: '")
+        or else begins_with ("Binding function: '")
+        or else begins_with ("Creating package '");
+   end is_Progress;
 
 
 end swig4ada_GUI.Message;
