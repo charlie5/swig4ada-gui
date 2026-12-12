@@ -376,6 +376,43 @@ is
 
 
 
+   procedure Note_Test
+   is
+      the_Named : constant Named := (Kind  => Rename,
+                                     Name  => to_unbounded_String ("geo::Shape::area"),
+                                     Line  => 7,
+                                     Place => (1, 1),
+                                     Whole => (1, 1));
+
+      function At_Line (Header : in String;   Line    : in Positive;
+                                              Derived : in Boolean := False) return Acted
+      is (to_unbounded_String (Header), Line, Derived);
+
+      Prefix : constant String := "%rename of geo::Shape::area: ";
+   begin
+      check (Note (the_Named, [], Declared, is_Own => False),
+             Prefix & "no header which this file binds declares it, so the directive does nothing.");
+      check (Note (the_Named, [], Declared, is_Own => True),
+             Prefix & "no header which this file binds declares it, but the file names it outside its directives, as %inline may declare it.");
+      check (Note (the_Named, [At_Line ("nav.hpp", 15)], Declared, is_Own => False),
+             Prefix & "1 declaration, nav.hpp line 15. F12 shows it.");
+      check (Note (the_Named, [At_Line ("nav.hpp", 23, Derived => True)], Declared, is_Own => False),
+             Prefix & "1 declaration, nav.hpp line 23, in a derived class. F12 shows it.");
+      check (Note (the_Named, [At_Line ("nav.hpp", 15), At_Line ("nav.hpp", 23, Derived => True), At_Line ("more.h", 3)], Declared, is_Own => False),
+             Prefix & "3 declarations, nav.hpp lines 15, 23; more.h line 3, 1 of them in a derived class. F12 shows each in turn.");
+      check (Note (the_Named, [At_Line ("a.h", 1, True), At_Line ("a.h", 2, True)], Declared, is_Own => False),
+             Prefix & "2 declarations, a.h lines 1, 2, all in derived classes. F12 shows each in turn.");
+      check (Note (the_Named, [At_Line ("a.h", 1), At_Line ("a.h", 2, True), At_Line ("b.h", 3, True), At_Line ("b.h", 4),
+                               At_Line ("b.h", 5), At_Line ("c.h", 6), At_Line ("c.h", 7), At_Line ("c.h", 8)], Declared, is_Own => False),
+             Prefix & "8 declarations, a.h lines 1, 2; b.h lines 3, 4, 5; c.h line 6 and 2 more, 2 of them in derived classes. F12 shows each in turn.");
+      check (Note (the_Named, [At_Line ("nav.hpp", 3)], Defined, is_Own => False),
+             Prefix & "the macro of nav.hpp line 3. F12 shows it.");
+      check (Note (the_Named, [At_Line ("png.h", 40)], Mentioned, is_Own => False),
+             Prefix & "no declaration of it is seen, but png.h line 40 names it, as where a macro declares it. F12 shows it.");
+   end Note_Test;
+
+
+
    procedure Edits_Test
    is
       Text : constant String :=   "%module m"                 & LF     -- 1
@@ -481,6 +518,7 @@ is
       Framework.add_test_Routine (T, removal_Test 'Access, "removal Test");
       Framework.add_test_Routine (T, nearest_Test 'Access, "nearest Test");
       Framework.add_test_Routine (T, names_Member_Test'Access, "names_Member Test");
+      Framework.add_test_Routine (T, Note_Test    'Access, "Note Test");
       Framework.add_test_Routine (T, Edits_Test   'Access, "Edits Test");
       Framework.add_test_Routine (T, Messages_Test'Access, "Messages Test");
    end initialize;

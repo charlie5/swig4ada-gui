@@ -63,6 +63,7 @@ with
      ada.Strings.UTF_Encoding.Strings,
 
      ada.Calendar,
+     ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Containers.indefinite_ordered_Maps,
      ada.Containers.Vectors,
@@ -282,6 +283,24 @@ is
    marks_Headers   : unbounded_String;               -- the headers which the interface file bound, for those lines,
    marks_Signature : unbounded_String;               -- and those with the names, as 'IGNORE foo|', so that the marks are made again only when they change.
    marks_Pending   : Boolean := False;               -- They are to be made once idle.
+
+
+   type acted_Site is
+      record
+         Filename : unbounded_String;     -- The absolute name of a header,
+         Line     : Positive;             -- a line of it which has what a directive acts on,
+         Derived  : Boolean;              -- as the same member of a class derived from that which the directive names.
+      end record;
+
+   package acted_Site_Vectors is new ada.Containers.Vectors (Positive, acted_Site);
+
+   note_Timer  : glib.Main.G_Source_Id := glib.Main.No_Source_Id;     -- Of the note of the directive whose name the cursor rests on, while it is to come,
+   noted_Key   : unbounded_String;                                    -- the name and the line of the directive which it is of, or empty for none,
+   note_Shown  : unbounded_String;                                    -- and what the status was given, which it is cleared of as the cursor leaves, unless it shows another.
+   note_Held   : Boolean := False;                                    -- The next note is not to be given, as the status tells of an edit which put the cursor on a name.
+   acted_Key   : unbounded_String;                                    -- Of the directive which F12 goes to the places of,
+   acted_Sites : acted_Site_Vectors.Vector;                           -- those places,
+   acted_Index : Natural := 0;                                        -- and the one which it went to last.
 
 
    type declaration_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
@@ -2444,16 +2463,16 @@ is
 
 
 
-   function source_Lines (Name : in String;   Headers : in Filenames.Vector;
-                                               Source  : in String) return Declaration.line_Vectors.Vector
+   function source_Lines (Name : in String;   the_Site : in Site;
+                                               Source   : in String) return Declaration.line_Vectors.Vector
    --
-   -- Those of the Source, one of the Headers, which have the Name, as the lookup of a name finds
-   -- it: each declaration of it where a header declares it, as of each overload of a function,
-   -- else that of the '#define' of its macro, or of the first line which has it as a word, where
-   -- the Source is the header which has that.
+   -- Those of the Source, a header which is known, which have the Name, as the lookup of a name
+   -- finds it, at the_Site of it which declaration_Site gives: each declaration of it where a
+   -- header declares it, as of each overload of a function, else that of the '#define' of its
+   -- macro, or of the first line which has it as a word, where the Source is the header which
+   -- has that.
    --
    is
-      the_Site : constant Site := declaration_Site (Name, Headers);
    begin
       if the_Site.Line = 0
       then
@@ -2542,6 +2561,30 @@ is
 
 
 
+   function derived_Lines (the_Named : in Directive.Named;   Names   : in Directive.named_Vectors.Vector;
+                                                              Headers : in Filenames.Vector;
+                                                              Header  : in String) return Declaration.line_Vectors.Vector
+   --
+   -- Those of the Header, one of the Headers, which declare the member that the directive, one of
+   -- the Names, names, in the classes which are derived from its class, as it acts on those too,
+   -- but for those where a directive of their own takes its place.
+   --
+   is
+      Result : Declaration.line_Vectors.Vector;
+   begin
+      for Derived of derived_Names (to_String (the_Named.Name), Headers)     -- Anew each time, as another directive may now name it, and the classes are kept.
+      loop
+         if not Directive.names_Member (Names, Derived, the_Named.Kind)
+         then
+            Result.append (Declaration.declaring_Lines (Derived, known_Headers (Header).the_Uses));
+         end if;
+      end loop;
+
+      return Result;
+   end derived_Lines;
+
+
+
    function mark_Names (Unused : in Boolean) return Boolean
    --
    -- Marks the names of the source which the directives of the interface file act on, as it is
@@ -2625,23 +2668,17 @@ is
          begin
             if not marked_Lines.contains (Name)
             then
-               marked_Lines.insert (Name, source_Lines (Name, Headers, Source));
+               marked_Lines.insert (Name, source_Lines (Name, declaration_Site (Name, Headers), Source));
             end if;
 
             declare
                Lines : Declaration.line_Vectors.Vector := marked_Lines (Name);
             begin
-               for Derived of derived_Names (Name, Headers)     -- Anew each time, as another directive may now name it, and the classes are kept.
+               for Line of derived_Lines (Each, Names, Headers, Source)
                loop
-                  if not Directive.names_Member (Names, Derived, Each.Kind)
+                  if not Lines.contains (Line)
                   then
-                     for Line of Declaration.declaring_Lines (Derived, known_Headers (Source).the_Uses)
-                     loop
-                        if not Lines.contains (Line)
-                        then
-                           Lines.append (Line);
-                        end if;
-                     end loop;
+                     Lines.append (Line);
                   end if;
                end loop;
 
@@ -2692,6 +2729,331 @@ is
                                                  Priority => glib.Main.Priority_Default_Idle);
       end if;
    end mark_Soon;
+
+
+
+   procedure find_Acted (the_Named : in     Directive.Named;
+                         Names     : in     Directive.named_Vectors.Vector;
+                         Headers   : in     Filenames.Vector;
+                         Sites     :    out acted_Site_Vectors.Vector;
+                         Kind      :    out Directive.acted_Kind)
+   --
+   -- The places of the Headers which have what the directive, one of the Names, acts on, as the
+   -- marks of the source have them, by header and then by line, and how they have it.
+   --
+   is
+      Name     : constant String := to_String (the_Named.Name);
+      the_Site : constant Site   := declaration_Site (Name, Headers);     -- Which reads each header.
+
+
+      function is_Before (Left, Right : in acted_Site) return Boolean
+      is (Left.Line < Right.Line);
+
+      package Sorting is new acted_Site_Vectors.Generic_Sorting ("<" => is_Before);
+
+   begin
+      Sites.clear;
+
+      Kind := (case the_Site.Kind
+               is
+                  when Declared => Directive.Declared,
+                  when Defined  => Directive.Defined,
+                  when Named    => Directive.Mentioned);
+
+      for Each of Headers
+      loop
+         declare
+            Filename : constant unbounded_String := to_unbounded_String (Each);
+            Own      : constant Declaration.line_Vectors.Vector := source_Lines (Name, the_Site, Each);
+            Found    :          acted_Site_Vectors.Vector;
+         begin
+            for Line of Own
+            loop
+               Found.append (acted_Site' (Filename, Line, Derived => False));
+            end loop;
+
+            for Line of derived_Lines (the_Named, Names, Headers, Each)
+            loop
+               if not Own.contains (Line)
+               then
+                  Found.append (acted_Site' (Filename, Line, Derived => True));
+               end if;
+            end loop;
+
+            Sorting.sort (Found);
+            Sites.append (Found);
+         end;
+      end loop;
+   end find_Acted;
+
+
+
+   function acted_Places (Sites : in acted_Site_Vectors.Vector) return Directive.acted_Vectors.Vector
+   --
+   -- As the note of a directive tells of them, by the simple names of their headers.
+   --
+   is
+      Result : Directive.acted_Vectors.Vector;
+   begin
+      for Each of Sites
+      loop
+         Result.append (Directive.Acted' (Header  => to_unbounded_String (ada.Directories.simple_Name (to_String (Each.Filename))),
+                                          Line    => Each.Line,
+                                          Derived => Each.Derived));
+      end loop;
+
+      return Result;
+   end acted_Places;
+
+
+
+   function directive_at_Cursor (Text : in String;   Names : in Directive.named_Vectors.Vector) return Natural
+   --
+   -- The index among the Names, of the Text, of the directive whose name the editor's cursor is
+   -- on, or just after, or zero for none.
+   --
+   is
+      Cursor : gtk.Text_Iter.Gtk_Text_Iter;
+      Offset : Natural;
+      Byte   : Positive := Text'Last + 1;     -- Which the character at the Offset begins at, as the text is of UTF-8.
+      Count  : Natural  := 0;
+   begin
+      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+      Offset := Natural (gtk.Text_Iter.Get_Offset (Cursor));
+
+      for Each in Text'Range
+      loop
+         if Character'Pos (Text (Each)) not in 16#80# .. 16#BF#     -- Not a byte which goes on with a character.
+         then
+            if Count = Offset
+            then
+               Byte := Each;
+               exit;
+            end if;
+
+            Count := Count + 1;
+         end if;
+      end loop;
+
+      for Index in Names.first_Index .. Names.last_Index
+      loop
+         if Byte in Names (Index).Place.First .. Names (Index).Place.Last + 1
+         then
+            return Index;
+         end if;
+      end loop;
+
+      return 0;
+   end directive_at_Cursor;
+
+
+
+   function Key_of (the_Named : in Directive.Named) return String
+   is (the_Named.Kind'Image & " " & to_String (the_Named.Name) & the_Named.Line'Image);
+
+
+
+   function is_Own (Name : in String;   Text : in String) return Boolean
+   --
+   -- Whether the interface file, of the Text, seems to declare the Name itself, as by '%inline',
+   -- as 'Check names' tells.
+   --
+   is (Declaration.named_At (last_Part (Name), Directive.own_Text (Text)) /= 0);
+
+
+
+   function the_Note (Unused : in Boolean) return Boolean
+   --
+   -- Tells in the status what the directive whose name the cursor rests on acts on, once for
+   -- each directive which it comes to, and clears the status of it as the cursor leaves, unless
+   -- the status shows something else by then.
+   -- False is returned, so as to be called but once.
+   --
+   is
+      Text  : constant String                         := whole_Text (the_Text);
+      Names : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Index : constant Natural                        := directive_at_Cursor (Text, Names);
+      Key   : constant String                         := (if Index = 0 then "" else Key_of (Names (Index)));
+   begin
+      note_Timer := glib.Main.No_Source_Id;
+
+      if Key = noted_Key
+      then
+         return False;
+      end if;
+
+      noted_Key := to_unbounded_String (Key);
+
+      if note_Held
+      then
+         note_Held := False;
+
+      elsif Index = 0
+      then
+         if         note_Shown /= ""
+           and then status_Label.Get_Text = to_String (note_Shown)
+         then
+            show_Status ("");
+         end if;
+
+         note_Shown := null_unbounded_String;
+
+      else
+         declare
+            Headers : constant Filenames.Vector := bound_Headers;
+            Sites   :          acted_Site_Vectors.Vector;
+            Kind    :          Directive.acted_Kind;
+         begin
+            if not Headers.is_Empty
+            then
+               find_Acted (Names (Index), Names, Headers, Sites, Kind);
+
+               note_Shown := to_unbounded_String (Directive.Note (Names (Index), Places => acted_Places (Sites),
+                                                                                 Kind   => Kind,
+                                                                                 is_Own => Sites.is_Empty and then is_Own (to_String (Names (Index).Name), Text)));
+               show_Status (to_String (note_Shown));
+            end if;
+         end;
+      end if;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to tell what the directive acts on: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end the_Note;
+
+
+
+   procedure note_Soon
+   --
+   -- Once the cursor rests, a third of a second after it last moved or the text last changed,
+   -- so that a name is not looked up at each key as it is typed.
+   --
+   is
+      use type glib.Main.G_Source_Id;
+   begin
+      if note_Timer /= glib.Main.No_Source_Id
+      then
+         glib.Main.Remove (note_Timer);
+      end if;
+
+      note_Timer := Idle_Sources.Timeout_Add (Interval => 300,     -- Milliseconds.
+                                              Func     => the_Note'Access,
+                                              Data     => True);
+   end note_Soon;
+
+
+
+   procedure hold_Note
+   --
+   -- So that the note which is to come is not given, as the status tells of an edit which put
+   -- the cursor on a name.
+   --
+   is
+      use type glib.Main.G_Source_Id;
+   begin
+      note_Held := note_Timer /= glib.Main.No_Source_Id;
+   end hold_Note;
+
+
+
+   procedure show_Declaration (Filename : in String;   Line : in Positive;
+                                                        Name : in String;
+                                                        Note : in String)
+   --
+   -- Shows the header beside the editor, with the source's cursor at the Name on the Line, so
+   -- that its menu goes on from there, and tells the Note. What the header declares is not read
+   -- again, for the menu of the source.
+   --
+   is
+   begin
+      show_Source (Filename, Line => Line);
+      know        (Filename);     -- In case it has been written since it was looked in.
+
+      source_Uses := known_Headers (Filename).the_Uses;
+      uses_Read   := True;
+
+      the_Source.Place_Cursor (name_Site (Name, Line));
+      show_Status (Note);
+   end show_Declaration;
+
+
+
+   procedure show_Acted (Forward : in Boolean)
+   --
+   -- Shows beside the editor the next of the places which have what the directive whose name
+   -- the cursor is on acts on, or the one before, going round, while the cursor is on it.
+   --
+   is
+      Text  : constant String                         := whole_Text (the_Text);
+      Names : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Index : constant Natural                        := directive_at_Cursor (Text, Names);
+   begin
+      if Index = 0
+      then
+         show_Status ("F12 shows what a directive acts on, as %ignore does: put the cursor on the name which it has.");
+         return;
+      end if;
+
+      declare
+         the_Named : Directive.Named renames Names (Index);
+
+         Name      : constant String := to_String (the_Named.Name);
+         Key       : constant String := Key_of (the_Named);
+         Kind      :          Directive.acted_Kind;
+      begin
+         if         Key = acted_Key
+           and then not acted_Sites.is_Empty
+         then
+            acted_Index := (if    Forward                                     then acted_Index mod Natural (acted_Sites.Length) + 1
+                            elsif acted_Index <= 1                            then Natural (acted_Sites.Length)
+                            else                                                   acted_Index - 1);
+         else
+            declare
+               Headers : constant Filenames.Vector := bound_Headers;
+            begin
+               if Headers.is_Empty
+               then
+                  show_Status ("This file binds no header to look " & Name & " up in.");
+                  return;
+               end if;
+
+               find_Acted (the_Named, Names, Headers, acted_Sites, Kind);
+            end;
+
+            if acted_Sites.is_Empty
+            then
+               acted_Key := null_unbounded_String;
+               show_Status (Directive.Note (the_Named, Places => [],
+                                                       Kind   => Kind,
+                                                       is_Own => is_Own (Name, Text)));
+               return;
+            end if;
+
+            acted_Key   := to_unbounded_String (Key);
+            acted_Index := (if Forward then 1 else Natural (acted_Sites.Length));
+         end if;
+
+         declare
+            use ada.Strings,
+                ada.Strings.fixed;
+
+            the_Site : constant acted_Site := acted_Sites (acted_Index);
+            Count    : constant Natural    := Natural (acted_Sites.Length);
+            Filename : constant String     := to_String (the_Site.Filename);
+         begin
+            show_Declaration (Filename, the_Site.Line,
+                              Name => Name,
+                              Note =>   ada.Directories.simple_Name (Filename) & " line" & the_Site.Line'Image
+                                      & (if Count = 1 then ", which " else ", " & trim (acted_Index'Image, Left) & " of the" & Count'Image & " which ")
+                                      & "the %" & ada.Characters.handling.to_Lower (the_Named.Kind'Image) & " of " & Name & " acts on"
+                                      & (if the_Site.Derived then ", in a derived class." else ".")
+                                      & (if Count = 1 then "" else " F12 goes on, Shift+F12 back."));
+         end;
+      end;
+   end show_Acted;
 
 
 
@@ -3827,6 +4189,8 @@ is
       place_at_Selection;
       colour_Soon;
       mark_Soon;
+      note_Soon;
+      acted_Key := null_unbounded_String;     -- So that F12 finds the places anew.
    end on_Text_changed;
 
 
@@ -3915,6 +4279,11 @@ is
       if Gtk_Text_Buffer (Self) = the_Text
       then
          show_Cursor;
+
+         if Name = "insert"
+         then
+            note_Soon;
+         end if;
       end if;
 
       if         Gtk_Text_Buffer (Self) = searched_Text
@@ -4164,16 +4533,10 @@ is
    --
    is
       the_Item : declaration_Item_Record renames declaration_Item_Record (Self.all);
-      Filename : constant String := to_String (the_Item.Filename);
    begin
-      show_Source (Filename, Line => the_Item.Line);
-      know        (Filename);     -- In case it has been written since the menu.
-
-      source_Uses := known_Headers (Filename).the_Uses;
-      uses_Read   := True;
-
-      the_Source.Place_Cursor (name_Site (to_String (the_Item.Name), the_Item.Line));
-      show_Status (to_String (the_Item.Note));
+      show_Declaration (to_String (the_Item.Filename), the_Item.Line,
+                        Name => to_String (the_Item.Name),
+                        Note => to_String (the_Item.Note));
 
    exception
       when E : others =>
@@ -4396,6 +4759,7 @@ is
          check_Names (Before => (if To = "" then "Removed the directive of " & Name
                                             else "Changed " & Name & " to " & To)
                                 & ", on line" & the_Named.Line'Image & ". ");
+         hold_Note;
       end;
 
    exception
@@ -4444,6 +4808,7 @@ is
       apply (Edits, Text);
       check_Names (Before => Verb & Edits.Length'Image & " " & Noun & (if Natural (Edits.Length) = 1 then "" else "s") & ", " & How & ". ",
                    Done   => to_String (Done));
+      hold_Note;
    end make_Every;
 
 
@@ -5109,7 +5474,8 @@ is
                             Event : in     gdk.Event.Gdk_Event_Key) return Boolean
    --
    -- Of the window, before the widget which has the focus is given the key. F3 and Shift+F3 go
-   -- to the next match and to the one before, wherever the focus is. Escape closes the find
+   -- to the next match and to the one before, wherever the focus is, as F12 and Shift+F12 go to
+   -- what the directive at the editor's cursor acts on. Escape closes the find
    -- bar, else the source, where that has the focus. Alt+Left goes back from the declaration
    -- which the source was taken to. True is returned when the key is dealt with.
    --
@@ -5126,6 +5492,11 @@ is
       if Event.Keyval = GDK_F3
       then
          find_Next (Forward => not Shifted);
+         return True;
+
+      elsif Event.Keyval = GDK_F12
+      then
+         show_Acted (Forward => not Shifted);
          return True;
 
       elsif    Event.Keyval in GDK_Left | GDK_KP_Left

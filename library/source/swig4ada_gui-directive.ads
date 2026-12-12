@@ -174,6 +174,28 @@ is
    -- That a directive is removed, as 'foo.i:8: The directive of geo::Circle::spin is removed.',
    -- where the Line is that which is now where it was.
 
+   type Acted is
+      record
+         Header  : ada.Strings.unbounded.unbounded_String;     -- The simple name of a header which has what a directive acts on,
+         Line    : Positive;                                   -- the line which has it,
+         Derived : Boolean := False;                           -- as the same member of a class derived from that which the directive names.
+      end record;
+
+   package acted_Vectors is new ada.Containers.Vectors (Positive, Acted);
+
+   type acted_Kind is (Declared,     -- How the headers have what a directive acts on: by its declarations,
+                       Defined,      -- by the '#define' of a macro,
+                       Mentioned);   -- or by a line which names it, as where a macro declares it.
+
+   function Note (the_Named : in Named;   Places : in acted_Vectors.Vector;
+                                          Kind   : in acted_Kind;
+                                          is_Own : in Boolean) return String;
+   --
+   -- What the status tells of a directive while the cursor is on its name: the Places which
+   -- have what it acts on, by header, as 'nav.hpp lines 24, 25', the first six of them. Where
+   -- there are none, it acts on nothing, unless the interface file declares the name itself
+   -- (is_Own), as by '%inline'.
+
    function Summary (Names   : in Natural;   Headers : in Natural;
                      Missing : in Natural;   Sure    : in Natural) return String;
    --

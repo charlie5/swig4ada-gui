@@ -1,6 +1,7 @@
 with
      swig4ada_GUI.Syntax,
 
+     ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Strings.fixed;
 
@@ -855,6 +856,105 @@ is
 
 
    checked : constant String := "Checked ";
+
+
+   function Note (the_Named : in Named;   Places : in acted_Vectors.Vector;
+                                          Kind   : in acted_Kind;
+                                          is_Own : in Boolean) return String
+   is
+      use
+           ada.Strings,
+           ada.Strings.fixed;
+
+      most_Shown : constant := 6;
+
+      Prefix     : constant String := "%" & ada.Characters.handling.to_Lower (the_Named.Kind'Image) & " of " & to_String (the_Named.Name) & ": ";
+
+
+      function Image (Number : in Natural) return String
+      is (trim (Number'Image, Left));
+
+
+      function Lines return String
+      --
+      -- Those of the Places, by header, as 'nav.hpp lines 24, 25; more.h line 3'.
+      --
+      is
+         Result : unbounded_String;
+         Shown  : Natural := 0;
+      begin
+         for Index in Places.first_Index .. Places.last_Index
+         loop
+            exit when Shown = most_Shown;
+
+            if        Index = Places.first_Index
+              or else Places (Index).Header /= Places (Index - 1).Header
+            then
+               declare
+                  Run : Natural := 0;     -- Of the Places of the header, which are together, as far as they are shown.
+               begin
+                  for Other in Index .. Places.last_Index
+                  loop
+                     exit when Places (Other).Header /= Places (Index).Header
+                       or else Run = most_Shown - Shown;
+                     Run := Run + 1;
+                  end loop;
+
+                  append (Result, (if Index = Places.first_Index then "" else "; ")
+                                & Places (Index).Header
+                                & (if Run = 1 then " line " else " lines "));
+               end;
+            else
+               append (Result, ", ");
+            end if;
+
+            append (Result, Image (Places (Index).Line));
+            Shown := Shown + 1;
+         end loop;
+
+         if Shown < Natural (Places.Length)
+         then
+            append (Result, " and" & Natural'Image (Natural (Places.Length) - Shown) & " more");
+         end if;
+
+         return to_String (Result);
+      end Lines;
+
+
+      Count   : constant Natural := Natural (Places.Length);
+      Derived :          Natural := 0;
+
+   begin
+      if Places.is_Empty
+      then
+         return Prefix & (if is_Own then "no header which this file binds declares it, but the file names it outside its directives, as %inline may declare it."
+                                    else "no header which this file binds declares it, so the directive does nothing.");
+      end if;
+
+      case Kind
+      is
+         when Defined =>
+            return Prefix & "the macro of " & Lines & ". F12 shows it.";
+
+         when Mentioned =>
+            return Prefix & "no declaration of it is seen, but " & Lines & " names it, as where a macro declares it. F12 shows it.";
+
+         when Declared =>
+            for Each of Places
+            loop
+               Derived := Derived + (if Each.Derived then 1 else 0);
+            end loop;
+
+            return Prefix & Image (Count) & (if Count = 1 then " declaration, " else " declarations, ") & Lines
+                   & (if    Derived = 0                    then ""
+                      elsif Derived = 1 and then Count = 1 then ", in a derived class"
+                      elsif Derived = Count                then ", all in derived classes"
+                      elsif Derived = 1                    then ", 1 of them in a derived class"
+                      else                                      ", " & Image (Derived) & " of them in derived classes")
+                   & (if Count = 1 then ". F12 shows it." else ". F12 shows each in turn.");
+      end case;
+   end Note;
+
 
 
    function Summary (Names   : in Natural;   Headers : in Natural;
