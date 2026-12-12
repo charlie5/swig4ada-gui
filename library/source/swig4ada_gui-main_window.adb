@@ -6996,6 +6996,107 @@ is
 
 
 
+   procedure go_to_Line
+   --
+   -- Asks for a line, or a line and its column, and puts the cursor there: in the source where
+   -- it had the focus last, as the find bar would search it, else in the editor. A line or a
+   -- column past the last is taken for the last.
+   --
+   is
+      use
+           gtk.Dialog,
+           gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      View     : constant Gtk_Text_View   := (if Searched = in_Source and then source_Box.Get_Visible then source_View
+                                                                                                   else text_View);
+      Buffer   : constant Gtk_Text_Buffer := View.Get_Buffer;
+      Count    : constant glib.Gint       := Buffer.Get_Line_Count;
+      Dialog   :          Gtk_Dialog;
+      Number   :          Gtk_Entry;
+      Response :          Gtk_Response_Type;
+      Ignored  :          Gtk_Widget;
+   begin
+      Gtk_New (Dialog, "Go to line", front_Window, Modal);
+      Ignored := Dialog.Add_Button ("Cancel", Gtk_Response_Cancel);
+      Ignored := Dialog.Add_Button ("Go",     Gtk_Response_Accept);
+      Dialog.Set_Default_Response (Gtk_Response_Accept);
+
+      Gtk_New (Number);
+      Number.Set_Activates_Default (True);
+      Number.Set_Placeholder_Text ("A line of 1 to " & ada.Strings.fixed.trim (Count'Image, ada.Strings.Left) & ", or line:column");
+      Number.Set_Width_Chars (30);
+      Dialog.Get_Content_Area.Pack_Start (Number, Expand => False, Padding => 6);
+      Dialog.Show_All;
+
+      Response := Dialog.Run;
+
+      declare
+         Text      : constant String          := Number.Get_Text;
+         Goal      : constant Search.Position := Search.Position_of (Text);
+         Line      : constant glib.Gint       := glib.Gint (Natural'Min (Goal.Line, Natural (Count)));
+         Site      :          Gtk_Text_Iter;
+         line_End  :          Gtk_Text_Iter;
+         Moved     :          Boolean;
+      begin
+         Dialog.Destroy;
+
+         if Response /= Gtk_Response_Accept
+         then
+            return;
+         end if;
+
+         if Goal.Line = 0
+         then
+            show_Status ("'" & Text & "' is neither a line nor a line and its column, as 120 or 120:5.");
+            return;
+         end if;
+
+         Buffer.Get_Iter_At_Line (Site, Line - 1);
+         line_End := Site;
+
+         if not Ends_Line (line_End)
+         then
+            Forward_To_Line_End (line_End, Moved);
+         end if;
+
+         if Goal.Column > 1
+         then
+            Set_Line_Offset (Site, glib.Gint (Natural'Min (Goal.Column - 1, Natural (Get_Line_Offset (line_End)))));
+         end if;
+
+         declare
+            use type gtk.Text_Mark.Gtk_Text_Mark;
+
+            line_Start : Gtk_Text_Iter                := Site;
+            Goal_Mark  : gtk.Text_Mark.Gtk_Text_Mark := Buffer.Get_Mark ("go to line");
+         begin
+            Set_Line_Offset (line_Start, 0);
+
+            if Goal_Mark = null
+            then
+               Goal_Mark := Buffer.Create_Mark ("go to line", line_Start);
+            else
+               Buffer.Move_Mark (Goal_Mark, line_Start);
+            end if;
+
+            Buffer.Place_Cursor (Site);
+            View.Scroll_To_Mark (Goal_Mark, Within_Margin => 0.0,     -- Once Gtk has laid the text out, as it may not have yet. The start of
+                                            Use_Align     => True,    -- the line, so that it is not scrolled across to the column.
+                                            Xalign        => 0.0,
+                                            Yalign        => 0.3);
+         end;
+
+         View.Grab_Focus;
+
+         show_Status (if Goal.Line > Natural (Count) then "There are only" & Count'Image & " lines, so the cursor is on the last."
+                                                     else "");
+      end;
+   end go_to_Line;
+
+
+
    function on_Key_pressed (Self  : access Gtk_Widget_Record'Class;
                             Event : in     gdk.Event.Gdk_Event_Key) return Boolean
    --
@@ -7004,7 +7105,8 @@ is
    -- what the directive at the editor's cursor acts on. Escape closes the find
    -- bar, else the source, where that has the focus. Alt+Left goes back from the declaration
    -- which the source was taken to. Ctrl+/ puts lines of the editor in a comment, or out of
-   -- one, rather than select all, as Gtk would. True is returned when the key is dealt with.
+   -- one, rather than select all, as Gtk would. Ctrl+L goes to a line. True is returned when
+   -- the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -7024,6 +7126,12 @@ is
       elsif Event.Keyval = GDK_F12
       then
          show_Acted (Forward => not Shifted);
+         return True;
+
+      elsif    Event.Keyval in GDK_LC_l | GDK_L
+        and then (Event.State and Control_Mask) /= 0
+      then
+         go_to_Line;
          return True;
 
       elsif    Event.Keyval in GDK_slash | GDK_KP_Divide

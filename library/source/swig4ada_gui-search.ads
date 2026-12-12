@@ -49,4 +49,17 @@ is
    -- That of the match which is just the span, as the selection may be, else zero.
 
 
+   type Position is
+      record
+         Line   : Natural := 0;     -- Counted from 1, or zero where the text gives none,
+         Column : Natural := 0;     -- and so is the column.
+      end record;
+
+   function Position_of (Text : in String) return Position;
+   --
+   -- That which the user typed to go to: a line ('120'), or a line and its column ('120:5'),
+   -- with blanks around them as may be. Anything else, as a line or a column of zero, gives
+   -- none.
+
+
 end swig4ada_GUI.Search;

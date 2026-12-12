@@ -129,6 +129,39 @@ is
 
 
 
+   procedure Position_Test
+   --
+   -- Of what the user types to go to a line.
+   --
+   is
+      procedure check_Position (Text : in String;   Line : in Natural;   Column : in Natural)
+      is
+         Found : constant Position := Position_of (Text);
+      begin
+         assert (Found = (Line, Column),   "'" & Text & "' is" & Found.Line'Image & Found.Column'Image & " ... failed !");
+      end check_Position;
+
+   begin
+      check_Position ("120",            120,   0);
+      check_Position ("120:5",          120,   5);
+      check_Position ("  120 ",         120,   0);     -- Blanks around it,
+      check_Position (" 12 : 5 ",        12,   5);     -- and around each.
+      check_Position ("1",                1,   0);
+      check_Position ("",                 0,   0);     -- Nothing,
+      check_Position ("0",                0,   0);     -- no line,
+      check_Position ("12:0",             0,   0);     -- no column,
+      check_Position ("12:",              0,   0);
+      check_Position (":5",               0,   0);
+      check_Position ("-3",               0,   0);
+      check_Position ("1x",               0,   0);
+      check_Position ("1 2",              0,   0);
+      check_Position ("1:2:3",            0,   0);
+      check_Position ("9999999999",       0,   0);     -- or too many digits.
+      check_Position ("999999999",  999_999_999,   0);
+   end Position_Test;
+
+
+
    procedure Large_Test
    --
    -- A text which is larger than the stack, as a header may be (simdjson.h is of 11 MB), is
@@ -201,6 +234,7 @@ is
       Framework.add_test_Routine (T, Case_Test      'Access, "Case Test");
       Framework.add_test_Routine (T, Words_Test     'Access, "Words Test");
       Framework.add_test_Routine (T, Large_Test     'Access, "Large Test");
+      Framework.add_test_Routine (T, Position_Test  'Access, "Position Test");
       Framework.add_test_Routine (T, Order_Test     'Access, "Order Test");
    end initialize;
 

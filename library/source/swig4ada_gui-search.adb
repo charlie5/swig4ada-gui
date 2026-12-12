@@ -1,4 +1,5 @@
 with
+     ada.Strings.fixed,
      ada.wide_wide_Characters.Handling;
 
 
@@ -226,6 +227,53 @@ is
 
       return Low;
    end first_at;
+
+
+
+   function Position_of (Text : in String) return Position
+   is
+      use ada.Strings.fixed;
+
+      Colon : constant Natural := Index (Text, ":");
+
+
+      function Number (Digits_Of : in String) return Natural
+      --
+      -- Of the Digits, with blanks around them as may be, or zero where they are not all digits,
+      -- or are too many.
+      --
+      is
+         Digits_Only : constant String := trim (Digits_Of, ada.Strings.Both);
+      begin
+         if        Digits_Only'Length not in 1 .. 9
+           or else (for some Each of Digits_Only => Each not in '0' .. '9')
+         then
+            return 0;
+         end if;
+
+         return Natural'Value (Digits_Only);
+      end Number;
+
+   begin
+      if Colon = 0
+      then
+         return (Line   => Number (Text),
+                 Column => 0);
+      end if;
+
+      declare
+         Line   : constant Natural := Number (Text (Text'First .. Colon - 1));
+         Column : constant Natural := Number (Text (Colon + 1 .. Text'Last));
+      begin
+         if        Line   = 0
+           or else Column = 0
+         then
+            return (others => <>);
+         end if;
+
+         return (Line, Column);
+      end;
+   end Position_of;
 
 
 
