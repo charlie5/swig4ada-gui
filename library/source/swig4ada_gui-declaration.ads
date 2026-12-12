@@ -159,4 +159,30 @@ is
    -- none, or the Name has a scope.
 
 
+   type Near is
+      record
+         Name     : ada.Strings.unbounded.unbounded_String;     -- With its scopes, as 'geo::Circle::scale'.
+         Distance : Positive;                                   -- How many letters must be added, taken out, changed or swapped to make the name which it is near of it.
+      end record;
+
+   package near_Vectors is new ada.Containers.Vectors (Positive, Near);
+
+   most_Near : constant := 5;
+
+
+   procedure add_near_Names (Name : in     String;   the_Uses : in Use_Vector;
+                                                      Plain    : in String;
+                                                      To       : in out near_Vectors.Vector);
+   --
+   -- Adds to To the names which a header declares, given its Uses, or defines as macros, given
+   -- its Plain text (as for named_At), which are near the Name, as where it is misspelt or the
+   -- library has renamed it: those with the scopes of the Name whose last part differs from its
+   -- by a letter in four (one at least, and three at most), and those with its last part whose
+   -- scopes differ so from its, as where a namespace has a new version. Scopes are compared by
+   -- as many of the innermost as both have, so a name is near where the Name leaves out outer
+   -- scopes, or has more, as for declared_In, and is given as the Name would have it: that of
+   -- 'Exiv2::AsciiValue::clone' is 'AsciiValue::clone' for 'AsciiValue::clnoe'. To is kept in
+   -- the order of their distance, then of their names, with each once, and no more than most_Near.
+
+
 end swig4ada_GUI.Declaration;

@@ -546,6 +546,81 @@ is
 
 
 
+   procedure near_Test
+   is
+      Text : constant String :=   "#define NAV_LIMIT 10"                       & LF
+                                & "#  define NAV_SPEED 3"                      & LF
+                                & "namespace geo"                              & LF
+                                & "{"                                          & LF
+                                & "   class Circle"                            & LF
+                                & "   {"                                       & LF
+                                & "   public:"                                 & LF
+                                & "      void   scale  (double);"              & LF
+                                & "      void   scales (int);"                 & LF
+                                & "      double radius () const;"              & LF
+                                & "   };"                                      & LF
+                                & "   enum Colour { Red, Green, Blue };"       & LF
+                                & "}"                                          & LF
+                                & "namespace geo2"                             & LF
+                                & "{"                                          & LF
+                                & "   class Circle { public: void spin (); };" & LF
+                                & "}"                                          & LF
+                                & "// void xmlFreeDca (void *);"               & LF
+                                & "void xmlFreeDoc (void *);"                  & LF
+                                & "int  ab1, ab2, ab3, ab4, ab5, ab6, ab7;"    & LF
+                                & "int  abcdefaa, abcdefbb, abcdefcc, abcdefdd, abcdefee, abcdefxz;" & LF;
+
+      the_Uses : constant Use_Vector := Uses (Text);
+      Plain    : constant String     := swig4ada_GUI.Header.without_Comments (Text);
+
+
+      function Image (Name : in String) return String
+      --
+      -- Those near the Name, each as 'name distance|'.
+      --
+      is
+         Found  : near_Vectors.Vector;
+         Result : unbounded_String;
+      begin
+         add_near_Names (Name, the_Uses, Plain, To => Found);
+         add_near_Names (Name, the_Uses, Plain, To => Found);     -- Which adds none twice.
+
+         for Each of Found
+         loop
+            append (Result, Each.Name & Each.Distance'Image & "|");
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+   begin
+      check (Image ("geo::Circle::scael"),  "geo::Circle::scale 1|");                            -- Two letters swapped are one change,
+      check (Image ("geo::Circle::scal"),   "geo::Circle::scale 1|");                            -- and a short name may differ by one letter,
+      check (Image ("geo::Circle::scalex"), "geo::Circle::scale 1|geo::Circle::scales 1|");      -- in the order of their names, when as near.
+      check (Image ("geo::Circle::rad"),    "");                                                 -- Three letters are too many for a short one,
+      check (Image ("geo::Circle::radiusly"), "geo::Circle::radius 2|");                         -- but not for a longer one.
+      check (Image ("geo::Circle::spin"),   "geo2::Circle::spin 1|");                            -- The last part in another scope,
+      check (Image ("geo::Squares::spin"),  "");                                                 -- but not one too far from it.
+      check (Image ("geo::Gren"),           "geo::Green 1|");                                    -- The literal of an enumeration,
+      check (Image ("NAV_LIMT"),            "NAV_LIMIT 1|");                                     -- a macro,
+      check (Image ("NAV_SPED"),            "NAV_SPEED 1|");
+      check (Image ("geo::NAV_LIMT"),       "");                                                 -- which has no scope,
+      check (Image ("Circle::scael"),       "Circle::scale 1|");                                 -- One which leaves out outer scopes, as the name does,
+      check (Image ("scael"),               "scale 1|");
+      check (Image ("Circel::spin"),        "Circle::spin 1|");
+      check (Image ("outer::geo::Circle::scael"), "outer::geo::Circle::scale 1|");               -- or which has more,
+      check (Image ("outer::Circle::scael"),      "");                                           -- but those which both have differ.
+      check (Image ("outer::geo::Circel::spin"),  "outer::geo2::Circle::spin 2|");
+      check (Image ("ns::xmlFreeDco"),            "ns::xmlFreeDoc 1|");                          -- That of no scope, for a name of one,
+      check (Image ("a::b::xmlFreeDco"),          "");                                           -- but not for a member.
+      check (Image ("xmlFreeDco"),          "xmlFreeDoc 1|");                                    -- but not a name of a comment,
+      check (Image ("ab0"),                 "ab1 1|ab2 1|ab3 1|ab4 1|ab5 1|");                   -- and no more than five,
+      check (Image ("abcdefxy"),            "abcdefxz 1|abcdefaa 2|abcdefbb 2|abcdefcc 2|abcdefdd 2|");     -- the nearest.
+      check (Image (""),                    "");
+   end near_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -564,6 +639,7 @@ is
       Framework.add_test_Routine (T, qualified_Test  'Access, "qualified Test");
       Framework.add_test_Routine (T, declared_At_Test'Access, "declared_At Test");
       Framework.add_test_Routine (T, named_At_Test   'Access, "named_At Test");
+      Framework.add_test_Routine (T, near_Test       'Access, "near Test");
    end initialize;
 
 

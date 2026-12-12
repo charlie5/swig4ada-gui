@@ -183,6 +183,16 @@ is
    type fix_Item is access all fix_Item_Record'Class;
 
 
+   type name_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         Name : unbounded_String;     -- That which a directive acts on, but which no header declares,
+         Line : Positive;             -- the line which the directive began on when the names were checked,
+         To   : unbounded_String;     -- and a name near it which a header declares, to change it to, or "" to remove the directive.
+      end record;
+
+   type name_Item is access all name_Item_Record'Class;
+
+
    type directive_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
       record
          the_Directive : Directive.Item;
@@ -2306,15 +2316,14 @@ is
 
 
 
-   procedure on_Check (Self : access Gtk_Button_Record'Class)
+   procedure check_Names (Before : in String := "")
    --
    -- Lists the names which the directives of the interface file act on, as it is edited, but
    -- which neither the headers which it binds nor the interface file itself declare, as where a
-   -- name is misspelt or the library has changed it, so that the directive does nothing.
+   -- name is misspelt or the library has changed it, so that the directive does nothing. What
+   -- is Before is told of ahead of what is found, as what was done to the interface file.
    --
    is
-      pragma Unreferenced (Self);
-
       use gtk.Text_Iter;
 
       LF : constant Character := ada.Characters.latin_1.LF;
@@ -2332,23 +2341,24 @@ is
    begin
       if the_Filename = ""
       then
-         show_Status ("Save the interface file first, so that the messages can name it.");
+         show_Status (Before & "Save the interface file first, so that the messages can name it.");
          return;
 
       elsif Headers.is_Empty
       then
-         show_Status ("This file binds no header to look the names of its directives up in.");
-         return;
-
-      elsif Names.is_Empty
-      then
-         show_Status ("No directive of this file names a declaration, as %ignore, %rename, %warnfilter, %feature and %newobject do.");
+         show_Status (Before & "This file binds no header to look the names of its directives up in.");
          return;
       end if;
 
       the_Messages.Set_Text ("");
       run_Folder  := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));     -- Which the messages name the file from.
       has_Context := False;
+
+      if Names.is_Empty     -- As when the last of them has been removed.
+      then
+         show_Status (Before & "No directive of this file names a declaration, as %ignore, %rename, %warnfilter, %feature and %newobject do.");
+         return;
+      end if;
 
       for Each of Names
       loop
@@ -2359,8 +2369,7 @@ is
               and then declaration_Site (Name, Headers).Line = 0            -- nor does a header.
             then
                Missing := Missing + 1;
-               add_Message (  ada.Directories.simple_Name (to_String (the_Filename)) & ":" & ada.Strings.fixed.Trim (Each.Line'Image, ada.Strings.Left)
-                            & ": " & Name & " is declared in no header which this file binds." & LF);
+               add_Message (Directive.not_Declared (ada.Directories.simple_Name (to_String (the_Filename)), Each) & LF);
             end if;
          end;
       end loop;
@@ -2376,7 +2385,7 @@ is
          Ignored : Boolean;
       begin
          add_Message (Summary & LF);
-         show_Status (Summary);
+         show_Status (Before & Summary);
 
          if Missing > 0     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
          then
@@ -2390,6 +2399,15 @@ is
    exception
       when E : others =>
          show_Error ("Unable to check the names." & LF & ada.Exceptions.exception_Message (E));
+   end check_Names;
+
+
+
+   procedure on_Check (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      check_Names;
    end on_Check;
 
 
@@ -3839,6 +3857,65 @@ is
 
 
 
+   procedure on_name_Fix (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Changes the name of the directive, or removes the directive, as one edit, then checks the
+   -- names again, so that the messages fit the text as it now is. The directive is found again,
+   -- as the text may have changed since the names were checked.
+   --
+   is
+      use gtk.Text_Iter;
+
+      the_Item : name_Item_Record renames name_Item_Record (Self.all);
+
+      Name  : constant String                         := to_String (the_Item.Name);
+      To    : constant String                         := to_String (the_Item.To);
+      Text  : constant String                         := whole_Text (the_Text);
+      Names : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Index : constant Natural                        := Directive.nearest (Names, Name, the_Item.Line);
+   begin
+      if Index = 0
+      then
+         show_Status ("No directive of the interface file names " & Name & " now.");
+         return;
+      end if;
+
+      declare
+         the_Named : constant Directive.Named  := Names (Index);
+         Span      : constant Directive.Extent := (if To = "" then Directive.Removal_of (the_Named, Text)
+                                                              else the_Named.Place);
+         Start     :          Gtk_Text_Iter;
+         the_End   :          Gtk_Text_Iter;
+      begin
+         the_Text.Get_Iter_At_Offset (Start,   Characters_in (Text (Text'First .. Span.First - 1)));
+         the_Text.Get_Iter_At_Offset (the_End, Characters_in (Text (Text'First .. Span.Last)));
+
+         the_Text.Begin_User_Action;     -- So that one undo puts it back.
+         the_Text.Delete (Start, the_End);
+
+         if To /= ""
+         then
+            the_Text.Insert (Start, To);
+         end if;
+
+         the_Text.End_User_Action;
+
+         the_Text.Get_Iter_At_Offset (Start, Characters_in (Text (Text'First .. Span.First - 1)));
+         the_Text.Place_Cursor (Start);
+         reveal_Cursor;
+
+         check_Names (Before => (if To = "" then "Removed the directive of " & Name
+                                            else "Changed " & Name & " to " & To)
+                                & ", on line" & the_Named.Line'Image & ". ");
+      end;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to change the directive." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_name_Fix;
+
+
+
    procedure on_message_Menu (Self  : access Gtk_Text_View_Record'Class;
                               Popup : not null access Gtk_Widget_Record'Class)
    --
@@ -3889,6 +3966,80 @@ is
          Menu.Show_All;
       end add_Fixes;
 
+
+      procedure add_name_Fixes (the_Message : in String)
+      --
+      -- For a name which no header declares, as 'Check names' tells of: to change it to each name
+      -- near it which they do declare, and to remove its directive.
+      --
+      is
+         Name      : constant String                         := Directive.undeclared_Name (the_Message);
+         the_Place : constant Message.Place                  := Message.Place_of (the_Message);
+         Text      : constant String                         := whole_Text (the_Text);
+         Names     : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+         Index     :          Natural;
+         Near      :          Declaration.near_Vectors.Vector;
+
+
+         procedure prepend_Item (Label : in String;   To : in String)
+         is
+            the_Item  : constant name_Item := new name_Item_Record;
+            the_Label : Gtk_Label;
+         begin
+            Initialize_With_Label (the_Item, Label);
+
+            the_Label := Gtk_Label (the_Item.Get_Child);
+            the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);     -- A directive may be of any length.
+            the_Label.Set_Max_Width_Chars (100);
+
+            the_Item.Name := to_unbounded_String (Name);
+            the_Item.Line := Integer'Max (1, the_Place.Line);
+            the_Item.To   := to_unbounded_String (To);
+            the_Item.On_Activate (on_name_Fix'Access);
+            Menu.Prepend (the_Item);
+         end prepend_Item;
+
+      begin
+         if        the_Generator.is_Running
+           or else the_Place.Length = 0
+           or else not is_Edited (place_File (the_Place))
+         then
+            return;
+         end if;
+
+         Index := Directive.nearest (Names, Name, Line => Integer'Max (1, the_Place.Line));
+
+         if Index = 0     -- It has been removed since.
+         then
+            return;
+         end if;
+
+         for Each of bound_Headers
+         loop
+            know (Each);
+            Declaration.add_near_Names (Name, the_Uses => known_Headers (Each).the_Uses,
+                                              Plain    => to_String (known_Headers (Each).Plain),
+                                              To       => Near);
+         end loop;
+
+         Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+         declare
+            Whole : constant String  := Text (Names (Index).Whole.First .. Names (Index).Whole.Last);
+            Ends  : constant Natural := ada.Strings.fixed.Index (Whole, [1 => ada.Characters.latin_1.LF]);
+         begin
+            prepend_Item ("Remove the directive: " & (if Ends = 0 then Whole else ada.Strings.fixed.Trim (Whole (Whole'First .. Ends - 1), ada.Strings.Right) & " ..."),
+                          To => "");
+         end;
+
+         for Each of reverse Near
+         loop
+            prepend_Item ("Change the name to " & to_String (Each.Name),   To => to_String (Each.Name));
+         end loop;
+
+         Menu.Show_All;
+      end add_name_Fixes;
+
    begin
       if menu_Offset >= 0
       then   the_Messages.Get_Iter_At_Offset (Site, glib.Gint (menu_Offset));
@@ -3896,7 +4047,11 @@ is
       end if;
 
       menu_Offset := -1;
-      add_Fixes (message_At (Site));
+
+      if Directive.undeclared_Name (message_At (Site)) /= ""     -- Of 'Check names', which swig4ada's fixes are not for.
+      then   add_name_Fixes (message_At (Site));
+      else   add_Fixes      (message_At (Site));
+      end if;
 
    exception
       when E : others =>

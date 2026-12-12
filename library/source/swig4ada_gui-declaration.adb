@@ -1705,4 +1705,238 @@ is
    end defined_At;
 
 
+
+   function Distance (From : in String;   To : in String) return Natural
+   --
+   -- How many letters must be added, taken out, changed, or swapped with the next, to make To
+   -- of From, where none is changed twice: the optimal string alignment distance.
+   --
+   is
+      type Row is array (0 .. To'Length) of Natural;
+
+      before_Last : Row;
+      Last        : Row;
+      This        : Row;
+   begin
+      for Each in Row'Range
+      loop
+         Last (Each) := Each;
+      end loop;
+
+      before_Last := Last;
+
+      for I in 1 .. From'Length
+      loop
+         This (0) := I;
+
+         for J in 1 .. To'Length
+         loop
+            declare
+               A : Character renames From (From'First + I - 1);
+               B : Character renames To   (To'First   + J - 1);
+            begin
+               This (J) := Natural'Min (Natural'Min (Last (J) + 1,  This (J - 1) + 1),
+                                        Last (J - 1) + (if A = B then 0 else 1));
+
+               if         I > 1
+                 and then J > 1
+                 and then A = To   (To'First   + J - 2)
+                 and then B = From (From'First + I - 2)
+               then
+                  This (J) := Natural'Min (This (J), before_Last (J - 2) + 1);
+               end if;
+            end;
+         end loop;
+
+         before_Last := Last;
+         Last        := This;
+      end loop;
+
+      return Last (To'Length);
+   end Distance;
+
+
+
+   procedure add_near_Names (Name : in     String;   the_Uses : in Use_Vector;
+                                                      Plain    : in String;
+                                                      To       : in out near_Vectors.Vector)
+   is
+      use ada.Strings.fixed;
+
+      Colons : constant Natural := Index (Name, "::", Going => ada.Strings.Backward);
+      Scope  : constant String  := (if Colons = 0 then "" else Name (Name'First .. Colons + 1));
+      Part   : constant String  := Name (Name'First + Scope'Length .. Name'Last);
+
+
+      function Allowed (Length : in Natural) return Positive
+      is (Integer'Min (3, Integer'Max (1, Length / 4)));     -- The distance of a near name, at most.
+
+
+      procedure add (Full : in String;   Distance : in Positive)
+      --
+      -- In its place among those of To, unless it is there already.
+      --
+      is
+         Site : Positive := To.first_Index;
+      begin
+         for Each of To
+         loop
+            if Each.Name = Full
+            then
+               return;
+            end if;
+         end loop;
+
+         while         Site <= To.last_Index
+           and then (        To (Site).Distance < Distance
+                     or else (To (Site).Distance = Distance and then To (Site).Name < Full))
+         loop
+            Site := Site + 1;
+         end loop;
+
+         if Site <= most_Near
+         then
+            To.insert (Before   => Site,
+                       New_Item => Near' (to_unbounded_String (Full), Distance));
+
+            if Natural (To.Length) > most_Near
+            then
+               To.delete_Last;
+            end if;
+         end if;
+      end add;
+
+
+      function last_Parts (Scope : in String;   Count : in Natural) return String
+      --
+      -- Those of the Scope, as 'b::c::' of 'a::b::c::' for two.
+      --
+      is
+         First : Natural := Scope'Last + 1;
+      begin
+         for Each in 1 .. Count
+         loop
+            First := Index (Scope (Scope'First .. First - 3), "::", Going => ada.Strings.Backward);
+            First := (if First = 0 then Scope'First else First + 2);
+         end loop;
+
+         return Scope (First .. Scope'Last);
+      end last_Parts;
+
+
+      procedure consider (Full : in String)
+      --
+      -- Adds the Full name of a declaration or a macro, where it is near, as the Name has it: with
+      -- the outer scopes which the Name has, and without those which it leaves out, as the lookup
+      -- of a name takes either (declared_In).
+      --
+      is
+         its_Colons : constant Natural := Index (Full, "::", Going => ada.Strings.Backward);
+         its_Scope  : constant String  := (if its_Colons = 0 then "" else Full (Full'First .. its_Colons + 1));
+         its_Part   : constant String  := Full (Full'First + its_Scope'Length .. Full'Last);
+
+         Common     : constant Natural := Natural'Min (Count (Scope, "::"), Count (its_Scope, "::"));     -- The scopes which are compared, the innermost.
+         Tail       : constant String  := last_Parts (Scope,     Common);
+         its_Tail   : constant String  := last_Parts (its_Scope, Common);
+         Head       : constant String  := Scope (Scope'First .. Scope'Last - Tail'Length);                -- The outer scopes which the declaration leaves out.
+      begin
+         if         its_Scope = ""
+           and then Count (Scope, "::") > 1     -- That of a member is not a name outside the scopes.
+         then
+            return;
+         end if;
+
+         if         Tail = its_Tail
+           and then its_Part /= Part
+           and then abs (its_Part'Length - Part'Length) <= Allowed (Part'Length)
+         then
+            declare
+               Apart : constant Natural := Distance (Part, its_Part);
+            begin
+               if Apart <= Allowed (Part'Length)
+               then
+                  add (Scope & its_Part, Apart);
+               end if;
+            end;
+
+         elsif      its_Part = Part
+           and then Tail    /= its_Tail
+           and then abs (its_Tail'Length - Tail'Length) <= Allowed (Tail'Length)
+         then
+            declare
+               Apart : constant Natural := Distance (Tail, its_Tail);
+            begin
+               if Apart <= Allowed (Tail'Length)
+               then
+                  add (Head & its_Tail & Part, Apart);
+               end if;
+            end;
+         end if;
+      end consider;
+
+
+      Cursor : Natural := Plain'First;
+
+   begin
+      if Part = ""
+      then
+         return;
+      end if;
+
+      for Each of the_Uses
+      loop
+         for each_Name of Each.Names
+         loop
+            consider (to_String (Each.Scope) & each_Name);
+         end loop;
+      end loop;
+
+      if Scope /= ""     -- A macro has no scope.
+      then
+         return;
+      end if;
+
+      loop     -- For each '#define'.
+         Cursor := (if Cursor > Plain'Last then 0 else Index (Plain, "#", From => Cursor));
+         exit when Cursor = 0;
+
+         declare
+            First : Positive := Cursor + 1;
+            Last  : Natural;
+         begin
+            while First <= Plain'Last and then Plain (First) in ' ' | HT
+            loop
+               First := First + 1;
+            end loop;
+
+            if         First + 6 <= Plain'Last
+              and then Plain (First .. First + 5) = "define"
+              and then Plain (First + 6) in ' ' | HT
+            then
+               First := First + 7;
+
+               while First <= Plain'Last and then Plain (First) in ' ' | HT
+               loop
+                  First := First + 1;
+               end loop;
+
+               Last := First - 1;
+
+               while Last < Plain'Last and then Header.is_Word (Plain (Last + 1))
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               if Last >= First
+               then
+                  consider (Plain (First .. Last));
+               end if;
+            end if;
+
+            Cursor := First;
+         end;
+      end loop;
+   end add_near_Names;
+
+
 end swig4ada_GUI.Declaration;

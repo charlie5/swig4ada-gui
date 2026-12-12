@@ -210,6 +210,18 @@ is
             +"on_next_line",         +"second_on_line",     +"Esc",
             +"pq",                   +"last"];
       Lines    : constant array (Positive range <>) of Positive := [4, 5, 7, 9, 10, 11, 21, 22, 28, 29, 30];
+      Wholes   : constant array (Positive range <>) of unbounded_String
+        := [+"%ignore geo::Circle::scale;",
+            +"%rename (shape_area) geo::Shape::area;",
+            +"%warnfilter(861, 862) bar (int) const;",
+            +"%feature(""notabstract"") Shape;",
+            +"%feature(""docstring"") Shape::x ""Not %ignore in_string; (nor ')'"";",
+            +"%newobject ::make;",
+            +"%ignore" & LF & "   on_next_line;",
+            +"%ignore second_on_line;",
+            +"%feature(""docstring"") Esc ""A \""quoted %ignore inside;\"" one"";",
+            +"%rename(""odd)name"") pq;",
+            +"%ignore last"];
 
       Names    : constant named_Vectors.Vector := Names_in (Text);
       Own      : constant String               := own_Text (Text);
@@ -238,6 +250,8 @@ is
       loop
          check  (to_String (Names (Each).Name), to_String (Expected (Each)));
          assert (Names (Each).Line = Lines (Each),   to_String (Expected (Each)) & " is on line" & Names (Each).Line'Image & " ... failed !");
+         check  (Text (Names (Each).Place.First .. Names (Each).Place.Last),   to_String (Expected (Each)));
+         check  (Text (Names (Each).Whole.First .. Names (Each).Whole.Last),   to_String (Wholes   (Each)));
       end loop;
 
       assert (ada.Strings.fixed.Count (Own, [1 => LF]) = 29,   "the lines are not kept ... failed !");
@@ -250,8 +264,106 @@ is
       check (Line_of (Own,  8), [1 .. 20 => ' '] & ";");
       check (Line_of (Own, 22), [1 .. 15 => ' '] & ";" & [1 .. 23 => ' '] & ";");
       check (Line_of (Own, 16), [1 .. 16 => ' ']);                      -- nor code which is not bound,
-      check (Line_of (Own,  3), " ");                                   -- nor a comment.
+      check (Line_of (Own,  3), [1 .. 31 => ' ']);                      -- nor a comment, though all else keeps its place.
    end named_Test;
+
+
+
+   procedure removal_Test
+   is
+      CR : constant Character := ada.Characters.latin_1.CR;
+
+      Text : constant String :=   "%module foo"                                        & LF     --  1
+                                & "%ignore alone;"                                     & LF     --  2
+                                & "   %ignore indented;   // Gone in 2.0."             & LF     --  3
+                                & "int x; %ignore after_code;"                         & LF     --  4
+                                & "%ignore before_code; int y;"                        & LF     --  5
+                                & "%ignore first_of_two;  %ignore second_of_two;"      & LF     --  6
+                                & "%ignore with_block; /* begins"                      & LF     --  7
+                                & "ends */"                                            & LF     --  8
+                                & "%feature(""except"") with_code {"                   & LF     --  9
+                                & "  try { $action } catch (...) { return; }"          & LF     -- 10
+                                & "}"                                                  & LF     -- 11
+                                & "%feature(""except"") with_block_code %{ $action %}" & LF     -- 12
+                                & "%ignore no_end"                                     & LF     -- 13
+                                & "%ignore crlf;" & CR                                 & LF     -- 14
+                                & "%ignore on_line; /* closed */  "                    & LF     -- 15
+                                & "int z;  %ignore between; int w;"                    & LF     -- 16
+                                & "%ignore last;";                                              -- 17
+
+      Names : constant named_Vectors.Vector := Names_in (Text);
+
+
+      procedure check_Removal (Name : in String;   Expected : in String)
+      is
+         Index : constant Natural := nearest (Names, Name, Line => 1);
+      begin
+         assert (Index /= 0,   Name & " is not found ... failed !");
+
+         declare
+            Removal : constant Extent := Removal_of (Names (Index), Text);
+         begin
+            check (Text (Removal.First .. Removal.Last), Expected);
+         end;
+      end check_Removal;
+
+   begin
+      check_Removal ("alone",           "%ignore alone;" & LF);                                  -- Its line,
+      check_Removal ("indented",        "   %ignore indented;   // Gone in 2.0." & LF);          -- with a comment after it,
+      check_Removal ("on_line",         "%ignore on_line; /* closed */  " & LF);
+      check_Removal ("crlf",            "%ignore crlf;" & CR & LF);
+      check_Removal ("last",            "%ignore last;");
+      check_Removal ("after_code",      " %ignore after_code;");                                 -- else it and the blanks which part it from the rest,
+      check_Removal ("before_code",     "%ignore before_code; ");
+      check_Removal ("first_of_two",    "%ignore first_of_two;  ");
+      check_Removal ("second_of_two",   "  %ignore second_of_two;");
+      check_Removal ("between",         "%ignore between; ");
+      check_Removal ("with_block",      "%ignore with_block; ");                                 -- but not a part of a comment.
+      check_Removal ("with_code",       "%feature(""except"") with_code {" & LF                  -- With the code which it ends with.
+                                      & "  try { $action } catch (...) { return; }" & LF
+                                      & "}" & LF);
+      check_Removal ("with_block_code", "%feature(""except"") with_block_code %{ $action %}" & LF);
+      check_Removal ("no_end",          "%ignore no_end" & LF);                                  -- Where it has no end, as far as it goes.
+   end removal_Test;
+
+
+
+   procedure nearest_Test
+   is
+      Text : constant String :=   "%ignore a;"      & LF     -- 1
+                                & "%ignore b;"      & LF     -- 2
+                                & "%ignore a;"      & LF     -- 3
+                                & ""                & LF     -- 4
+                                & "%rename(x) a;"   & LF;    -- 5
+
+      Names : constant named_Vectors.Vector := Names_in (Text);
+   begin
+      assert (nearest (Names, "a", Line => 3) = 3,   "that on the line is not found ... failed !");
+      assert (nearest (Names, "a", Line => 5) = 4,   "that on the last line is not found ... failed !");
+      assert (nearest (Names, "a", Line => 2) = 1,   "the earlier of two as near is not found ... failed !");
+      assert (nearest (Names, "a", Line => 4) = 3,   "the earlier of two as near is not found ... failed !");
+      assert (nearest (Names, "b", Line => 9) = 2,   "the nearest is not found ... failed !");
+      assert (nearest (Names, "c", Line => 1) = 0,   "a name which no directive has is found ... failed !");
+   end nearest_Test;
+
+
+
+   procedure Messages_Test
+   is
+      the_Named : constant Named   := (Name  => to_unbounded_String ("geo::Circle::spin"),
+                                       Line  => 12,
+                                       Place => (1, 1),
+                                       Whole => (1, 1));
+      Message   : constant String  := not_Declared ("foo.i", the_Named);
+   begin
+      check (Message, "foo.i:12: geo::Circle::spin is declared in no header which this file binds.");
+      check (undeclared_Name (Message), "geo::Circle::spin");
+
+      check (undeclared_Name ("foo.i:12: Warning 861: Not bound."), "");
+      check (undeclared_Name ("foo.i:12: a b is declared in no header which this file binds."), "");
+      check (undeclared_Name ("foo.i:12:  is declared in no header which this file binds."),    "");
+      check (undeclared_Name (" is declared in no header which this file binds."),              "");
+   end Messages_Test;
 
 
 
@@ -261,11 +373,14 @@ is
    begin
       T.set_Name ("Directive Tests");
 
-      Framework.add_test_Routine (T, Names_Test 'Access, "Names Test");
-      Framework.add_test_Routine (T, filled_Test'Access, "filled Test");
-      Framework.add_test_Routine (T, Place_Test 'Access, "Place Test");
-      Framework.add_test_Routine (T, Lists_Test 'Access, "Lists Test");
-      Framework.add_test_Routine (T, named_Test 'Access, "named Test");
+      Framework.add_test_Routine (T, Names_Test   'Access, "Names Test");
+      Framework.add_test_Routine (T, filled_Test  'Access, "filled Test");
+      Framework.add_test_Routine (T, Place_Test   'Access, "Place Test");
+      Framework.add_test_Routine (T, Lists_Test   'Access, "Lists Test");
+      Framework.add_test_Routine (T, named_Test   'Access, "named Test");
+      Framework.add_test_Routine (T, removal_Test 'Access, "removal Test");
+      Framework.add_test_Routine (T, nearest_Test 'Access, "nearest Test");
+      Framework.add_test_Routine (T, Messages_Test'Access, "Messages Test");
    end initialize;
 
 

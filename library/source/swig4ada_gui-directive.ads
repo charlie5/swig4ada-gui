@@ -59,10 +59,18 @@ is
    -- at its end; and otherwise before it. The Index is as for 'Name_at'.
 
 
+   type Extent is
+      record
+         First : Positive;     -- The index in a text of its first character,
+         Last  : Natural;      -- and of its last.
+      end record;
+
    type Named is
       record
-         Name : ada.Strings.unbounded.unbounded_String;     -- As 'geo::Circle::scale', less any parameters.
-         Line : Positive;                                   -- That which the directive begins on.
+         Name  : ada.Strings.unbounded.unbounded_String;     -- As 'geo::Circle::scale', less any parameters,
+         Line  : Positive;                                   -- the line which the directive begins on,
+         Place : Extent;                                     -- where in the text the Name is,
+         Whole : Extent;                                     -- and the directive, from its '%' to its ';', or to the end of its value or its code.
       end record;
 
    package named_Vectors is new ada.Containers.Vectors (Positive, Named);
@@ -82,6 +90,35 @@ is
    -- The Text of an interface file, less its comments, the directives which Names_in reads and
    -- the code of its blocks, but for those of '%inline': what may declare a name in the interface
    -- file itself, which SWIG binds. Each line keeps its end.
+
+   function nearest (Names : in named_Vectors.Vector;   Name : in String;
+                                                         Line : in Positive) return Natural;
+   --
+   -- The index among the Names of that which is of the Name and whose directive begins on the
+   -- Line, else of that of the Name which is nearest to it, the earlier of two as near. So a
+   -- directive is found again after lines are added or taken out above it. Zero for none.
+
+   function Removal_of (the_Named : in Named;   Text : in String) return Extent;
+   --
+   -- What to take out of the Text, as Names_in read it, to remove the directive. Its lines, with
+   -- their ends, where it has them to itself, but for blanks, and for a comment after it which
+   -- ends on its last line. Else the directive, and the blanks which part it from what is left
+   -- of the line.
+
+
+   ------------
+   --- Messages
+   --
+
+   function not_Declared (Filename : in String;   the_Named : in Named) return String;
+   --
+   -- That a name which a directive of an interface file acts on is declared in no header, as
+   -- 'foo.i:12: geo::Circle::spin is declared in no header which this file binds.', which
+   -- begins with the place, as the messages of swig4ada do, and has no line end.
+
+   function undeclared_Name (Message : in String) return String;
+   --
+   -- The name which a message of not_Declared tells of, or "" for any other message.
 
 
 end swig4ada_GUI.Directive;

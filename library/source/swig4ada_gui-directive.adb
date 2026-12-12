@@ -1,5 +1,5 @@
 with
-     swig4ada_GUI.Header,
+     swig4ada_GUI.Syntax,
 
      ada.Characters.latin_1,
      ada.Strings.fixed;
@@ -253,10 +253,40 @@ is
 
 
 
+   function without_Comments (Text : in String) return String
+   --
+   -- The Text, with each character of its comments but a line end made a space, so that all
+   -- else keeps its place, as the comments are found by Syntax, which reads them as SWIG does.
+   --
+   is
+      use type Syntax.Kind;
+
+      Result : String := Text;
+   begin
+      for Each of Syntax.Spans_of (Text)
+      loop
+         if Each.Kind = Syntax.Comment
+         then
+            for Within in Each.First .. Each.Last
+            loop
+               if Result (Within) /= LF
+               then
+                  Result (Within) := ' ';
+               end if;
+            end loop;
+         end if;
+      end loop;
+
+      return Result;
+   end without_Comments;
+
+
+
    procedure scan (Plain : in out String;   Names : in out named_Vectors.Vector)
    --
-   -- Finds the names in the Plain text of an interface file, which is less its comments, and
-   -- blanks the directives which name them and the code of the blocks but for '%inline'.
+   -- Finds the names in the Plain text of an interface file, which is less its comments, each
+   -- character of which is a space, and blanks the directives which name them and the code of
+   -- the blocks but for '%inline'.
    --
    is
       use ada.Strings.fixed;
@@ -353,41 +383,93 @@ is
       end after_String;
 
 
-      function after_Parentheses (First : in Positive) return Positive
+      function after_Pair (First : in Positive) return Positive
       --
-      -- After those whose '(' is at First, and those within them.
+      -- After the parentheses or the braces whose '(' or '{' is at First, with those within them.
       --
       is
-         Depth  : Natural  := 0;
-         Result : Positive := First;
+         Open   : constant Character := Plain (First);
+         Close  : constant Character := (if Open = '(' then ')' else '}');
+         Depth  :          Natural   := 0;
+         Result :          Positive  := First;
       begin
          while Result <= Plain'Last
          loop
-            case Plain (Result)
-            is
-               when '"' =>
-                  Result := after_String (Result);
+            if Plain (Result) = '"'
+            then
+               Result := after_String (Result);
 
-               when '(' =>
-                  Depth  := Depth  + 1;
-                  Result := Result + 1;
+            elsif Plain (Result) = Open
+            then
+               Depth  := Depth  + 1;
+               Result := Result + 1;
 
-               when ')' =>
-                  Depth  := Depth  - 1;
-                  Result := Result + 1;
+            elsif Plain (Result) = Close
+            then
+               Depth  := Depth  - 1;
+               Result := Result + 1;
 
-                  if Depth = 0
-                  then
-                     return Result;
-                  end if;
+               if Depth = 0
+               then
+                  return Result;
+               end if;
 
-               when others =>
-                  Result := Result + 1;
-            end case;
+            else
+               Result := Result + 1;
+            end if;
          end loop;
 
          return Plain'Last + 1;
-      end after_Parentheses;
+      end after_Pair;
+
+
+      function directive_End (From : in Positive) return Positive
+      --
+      -- The last character of the directive whose name ends just ahead of From: its ';', or the
+      -- end of the value or the code which it ends with, as '%feature("docstring") f "...";' and
+      -- '%feature("except") f { ... }' do. Where it has no end, as ahead of the next directive,
+      -- that of what it has.
+      --
+      is
+         Cursor : Positive := From;
+         Last   : Positive := From - 1;     -- Of what is not blank so far.
+         Close  : Natural;
+      begin
+         while Cursor <= Plain'Last
+         loop
+            case Plain (Cursor)
+            is
+               when ';' =>
+                  return Cursor;
+
+               when '{' =>
+                  return after_Pair (Cursor) - 1;
+
+               when '"' | '(' =>
+                  Cursor := (if Plain (Cursor) = '"' then after_String (Cursor) else after_Pair (Cursor));
+                  Last   := Cursor - 1;
+
+               when '%' =>
+                  if Cursor < Plain'Last and then Plain (Cursor + 1) = '{'
+                  then
+                     Close := found ("%}", From => Cursor + 2);
+                     return (if Close = 0 then Plain'Last else Close + 1);
+                  end if;
+
+                  return Last;     -- Another directive begins.
+
+               when others =>
+                  if not is_Blank (Cursor)
+                  then
+                     Last := Cursor;
+                  end if;
+
+                  Cursor := Cursor + 1;
+            end case;
+         end loop;
+
+         return Last;
+      end directive_End;
 
 
       function is_Inline (Block : in Positive) return Boolean
@@ -417,7 +499,7 @@ is
       begin
          if Cursor <= Plain'Last and then Plain (Cursor) = '('
          then
-            Cursor := after_Blanks (after_Parentheses (Cursor));
+            Cursor := after_Blanks (after_Pair (Cursor));
          end if;
 
          while Cursor <= Plain'Last and then Plain (Cursor) = ':'     -- As '::foo', of the outermost scope.
@@ -451,8 +533,10 @@ is
               and then (Next > Plain'Last or else Plain (Next) /= '<')                            -- or of an instance of a template.
             then
                count_to (Start);
-               Names.append (Named' (Name => to_unbounded_String (Plain (First .. Last)),
-                                     Line => Line));
+               Names.append (Named' (Name  => to_unbounded_String (Plain (First .. Last)),
+                                     Line  => Line,
+                                     Place => (First, Last),
+                                     Whole => (Start, directive_End (From => Cursor))));
             end if;
          end;
 
@@ -509,7 +593,7 @@ is
 
    function Names_in (Text : in String) return named_Vectors.Vector
    is
-      Plain  : String := Header.without_Comments (Text);
+      Plain  : String := without_Comments (Text);
       Result : named_Vectors.Vector;
    begin
       scan (Plain, Result);
@@ -520,12 +604,141 @@ is
 
    function own_Text (Text : in String) return String
    is
-      Plain   : String := Header.without_Comments (Text);
+      Plain   : String := without_Comments (Text);
       Ignored : named_Vectors.Vector;
    begin
       scan (Plain, Ignored);
       return Plain;
    end own_Text;
+
+
+
+   function nearest (Names : in named_Vectors.Vector;   Name : in String;
+                                                         Line : in Positive) return Natural
+   is
+      Result   : Natural := 0;
+      Distance : Natural := Natural'Last;     -- In lines, of the Result.
+   begin
+      for Each in Names.first_Index .. Names.last_Index
+      loop
+         if         Names (Each).Name = Name
+           and then abs (Names (Each).Line - Line) < Distance
+         then
+            Result   := Each;
+            Distance := abs (Names (Each).Line - Line);
+         end if;
+      end loop;
+
+      return Result;
+   end nearest;
+
+
+
+   function Removal_of (the_Named : in Named;   Text : in String) return Extent
+   is
+      use ada.Characters.latin_1,
+          ada.Strings.fixed;
+
+      First : Positive := the_Named.Whole.First;     -- Of the blanks ahead of the directive,
+      Last  : Natural  := the_Named.Whole.Last;      -- and of those after it, with a comment which ends on its line.
+
+
+      procedure skip_Blanks
+      is
+      begin
+         while Last < Text'Last and then Text (Last + 1) in ' ' | HT | CR
+         loop
+            Last := Last + 1;
+         end loop;
+      end skip_Blanks;
+
+
+      Close : Natural;
+
+   begin
+      while First > Text'First and then Text (First - 1) in ' ' | HT
+      loop
+         First := First - 1;
+      end loop;
+
+      skip_Blanks;
+
+      if Last + 2 <= Text'Last and then Text (Last + 1 .. Last + 2) = "//"
+      then
+         Close := Index (Text, [1 => LF], From => Last + 1);
+         Last  := (if Close = 0 then Text'Last else Close - 1);
+
+      elsif Last + 2 <= Text'Last and then Text (Last + 1 .. Last + 2) = "/*"
+      then
+         Close := Index (Text, "*/", From => Last + 3);
+
+         if         Close /= 0
+           and then Index (Text (Last + 1 .. Close), [1 => LF]) = 0     -- It ends on the line, so that no part of it is left.
+         then
+            Last := Close + 1;
+            skip_Blanks;
+         end if;
+      end if;
+
+      declare
+         at_Start : constant Boolean := First = Text'First or else Text (First - 1) = LF;
+         at_End   : constant Boolean := Last  = Text'Last  or else Text (Last  + 1) = LF;
+      begin
+         if at_Start and at_End
+         then
+            return (First, (if Last = Text'Last then Last else Last + 1));     -- The lines, with their ends.
+
+         elsif at_End
+         then
+            return (First, Last);
+
+         else
+            return (the_Named.Whole.First, Last);
+         end if;
+      end;
+   end Removal_of;
+
+
+
+   ------------
+   --- Messages
+   --
+
+   no_Header : constant String := " is declared in no header which this file binds.";
+
+
+   function not_Declared (Filename : in String;   the_Named : in Named) return String
+   is
+   begin
+      return  Filename & ":" & ada.Strings.fixed.Trim (the_Named.Line'Image, ada.Strings.Left)
+            & ": " & to_String (the_Named.Name) & no_Header;
+   end not_Declared;
+
+
+
+   function undeclared_Name (Message : in String) return String
+   is
+      use ada.Strings.fixed;
+   begin
+      if         Message'Length <= no_Header'Length
+        or else Message (Message'Last - no_Header'Length + 1 .. Message'Last) /= no_Header
+      then
+         return "";
+      end if;
+
+      declare
+         Rest  : String  renames Message (Message'First .. Message'Last - no_Header'Length);
+         Colon : constant Natural := Index (Rest, ": ", Going => ada.Strings.Backward);
+      begin
+         if         Colon = 0
+           or else Index (Rest (Colon + 2 .. Rest'Last), " ") /= 0
+         then
+            return "";
+         end if;
+
+         return Rest (Colon + 2 .. Rest'Last);
+      end;
+   end undeclared_Name;
 
 
 end swig4ada_GUI.Directive;
