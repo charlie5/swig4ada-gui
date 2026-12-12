@@ -634,6 +634,39 @@ is
 
 
 
+   function Edits_for (Changes : in change_Vectors.Vector;   Text : in String) return edit_Vectors.Vector
+   is
+      Names  : constant named_Vectors.Vector := Names_in (Text);
+      To     : array (1 .. Natural (Names.Length)) of unbounded_String;     -- For each of the Names, the name to change it to, or "".
+      Result : edit_Vectors.Vector;
+   begin
+      for Each of Changes
+      loop
+         declare
+            Index : constant Natural := nearest (Names, to_String (Each.Name), Each.Line);
+         begin
+            if         Index /= 0
+              and then To (Index) = ""
+            then
+               To (Index) := Each.To;
+            end if;
+         end;
+      end loop;
+
+      for Each in reverse To'Range
+      loop
+         if To (Each) /= ""
+         then
+            Result.append (Edit' (Place => Names (Each).Place,
+                                  By    => To (Each)));
+         end if;
+      end loop;
+
+      return Result;
+   end Edits_for;
+
+
+
    function Removal_of (the_Named : in Named;   Text : in String) return Extent
    is
       use ada.Characters.latin_1,

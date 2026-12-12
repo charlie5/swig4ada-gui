@@ -348,6 +348,42 @@ is
 
 
 
+   procedure Edits_Test
+   is
+      Text : constant String :=   "%module m"                 & LF     -- 1
+                                & "%ignore aa;"               & LF     -- 2
+                                & "%rename(x) bb;"            & LF     -- 3
+                                & "%ignore aa;"               & LF     -- 4
+                                & "%feature(""f"") cc ""v"";" & LF;    -- 5
+
+      function "+" (Text : in String) return unbounded_String renames to_unbounded_String;
+
+      Changes : constant change_Vectors.Vector := [(+"aa", 2, +"AA"),
+                                                   (+"cc", 6, +"CC"),          -- Whose directive has moved since,
+                                                   (+"bb", 3, +"BBB"),
+                                                   (+"aa", 4, +"A3"),
+                                                   (+"zz", 2, +"ZZ"),          -- whose directive is gone,
+                                                   (+"aa", 2, +"again")];      -- and a second for one directive.
+
+      Edits   : constant edit_Vectors.Vector   := Edits_for (Changes, Text);
+      Changed :          unbounded_String      := +Text;
+   begin
+      assert (Natural (Edits.Length) = 4,   "there are" & Edits.Length'Image & " edits ... failed !");
+
+      for Each of Edits     -- In their order, which leaves the places of the rest as they are.
+      loop
+         replace_Slice (Changed, Each.Place.First, Each.Place.Last, to_String (Each.By));
+      end loop;
+
+      check (to_String (Changed),   "%module m"                  & LF
+                                  & "%ignore AA;"                & LF
+                                  & "%rename(x) BBB;"            & LF
+                                  & "%ignore A3;"                & LF
+                                  & "%feature(""f"") CC ""v"";"  & LF);
+   end Edits_Test;
+
+
+
    procedure Messages_Test
    is
       the_Named : constant Named   := (Name  => to_unbounded_String ("geo::Circle::spin"),
@@ -380,6 +416,7 @@ is
       Framework.add_test_Routine (T, named_Test   'Access, "named Test");
       Framework.add_test_Routine (T, removal_Test 'Access, "removal Test");
       Framework.add_test_Routine (T, nearest_Test 'Access, "nearest Test");
+      Framework.add_test_Routine (T, Edits_Test   'Access, "Edits Test");
       Framework.add_test_Routine (T, Messages_Test'Access, "Messages Test");
    end initialize;
 

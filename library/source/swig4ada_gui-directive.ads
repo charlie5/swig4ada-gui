@@ -98,6 +98,32 @@ is
    -- Line, else of that of the Name which is nearest to it, the earlier of two as near. So a
    -- directive is found again after lines are added or taken out above it. Zero for none.
 
+   type Change is
+      record
+         Name : ada.Strings.unbounded.unbounded_String;     -- That which a directive acts on,
+         Line : Positive;                                   -- the line which the directive began on when its name was checked,
+         To   : ada.Strings.unbounded.unbounded_String;     -- and the name to change it to.
+      end record;
+
+   package change_Vectors is new ada.Containers.Vectors (Positive, Change);
+
+
+   type Edit is
+      record
+         Place : Extent;                                    -- Of a text,
+         By    : ada.Strings.unbounded.unbounded_String;    -- and what is to take its place.
+      end record;
+
+   package edit_Vectors is new ada.Containers.Vectors (Positive, Edit);
+
+
+   function Edits_for (Changes : in change_Vectors.Vector;   Text : in String) return edit_Vectors.Vector;
+   --
+   -- Those which make the Changes of the names of the directives of the Text, as Names_in reads
+   -- it. The directive of each is found as 'nearest' finds it, so a Change is left out where no
+   -- directive of its name is left, and only the first of two which find one directive is made.
+   -- The last is first, so that each leaves the places of those after it as they are.
+
    function Removal_of (the_Named : in Named;   Text : in String) return Extent;
    --
    -- What to take out of the Text, as Names_in read it, to remove the directive. Its lines, with
