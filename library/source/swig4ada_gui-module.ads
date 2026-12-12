@@ -61,4 +61,27 @@ is
    -- looks in only when an option names them. "" when it is in none of those.
 
 
+   function include_Name (Header : in String;   Folder  : in String;
+                                                 Options : in String) return String;
+   --
+   -- The name by which an interface file in the Folder, generated with the Options, includes
+   -- the Header, of an absolute name, so that swig4ada finds it there (included_File) and the
+   -- wrapper's compiler does too: from the Folder, where it is within it, else from the first
+   -- folder which a '-I' option names that it is within and from which no other file of that
+   -- name is found ahead of it, else from a folder which they share by '../', at most two
+   -- folders up, else the Header's own name, as one in a folder of the system is not looked for
+   -- unless an option names it.
+
+
+   function with_Headers (Text : in String;   Names : in Filenames.Vector) return String;
+   --
+   -- The Text of an interface file, with an '%include' of each header of the Names, as they
+   -- are included (include_Name): after the last line which includes a header, else at the
+   -- end, after the directives which may act on it. And with an '#include' of each in its
+   -- first block of code ('%{ ... %}', or '%header %{ ... %}', but not one which '%inline' or
+   -- another directive begins), after the last there, else at its start, or in a block of its
+   -- own after the '%module' where the Text has none, so that the wrapper declares what it
+   -- binds. A name which the Text includes so already is not included again.
+
+
 end swig4ada_GUI.Module;

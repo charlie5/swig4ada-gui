@@ -1,6 +1,7 @@
 with
      swig4ada_GUI.Generator,
      swig4ada_GUI.Header,
+     swig4ada_GUI.Syntax,
      swig4ada_GUI.text_File,
 
      GNAT.OS_Lib,
@@ -156,6 +157,275 @@ is
 
       return "";
    end included_File;
+
+
+
+   function include_Name (Header : in String;   Folder  : in String;
+                                                 Options : in String) return String
+   is
+      the_Module : Item;     -- For the folders which its options name.
+
+
+      function from (the_Folder : in String) return String
+      --
+      -- The Header's name within the Folder, which it is within.
+      --
+      is (Header (Header'First + the_Folder'Length + 1 .. Header'Last));
+
+   begin
+      if is_Within (Header, Folder)     -- Which swig4ada looks in first, as the compiler does (Compiler.to_Plan).
+      then
+         return from (Folder);
+      end if;
+
+      read_Options (Options, Folder, the_Module);
+
+      for Each of the_Module.Folders
+      loop
+         if         is_Within (Header, Each)
+           and then included_File (from (Each), Folder, Options, Library => "") = Header     -- Not another of the name, in a folder looked in ahead of it.
+         then
+            return from (Each);
+         end if;
+      end loop;
+
+      declare     -- By '../', from a folder which they share, at most two up, as a project keeps its interface files and its headers
+                  -- near each other (bindings/ada and include). Farther, the folders are taken for unrelated, as /usr/include and
+                  -- one of the user's, and the absolute name is kept.
+         Up    : Natural := 0;
+         Above : unbounded_String := to_unbounded_String (Folder);
+      begin
+         while Up < 2
+         loop
+            Up    := Up + 1;
+            Above := to_unbounded_String (ada.Directories.containing_Directory (to_String (Above)));
+
+            if is_Within (Header, to_String (Above))
+            then
+               return (Up * "../") & from (to_String (Above));
+            end if;
+         end loop;
+      end;
+
+      return Header;
+
+   exception
+      when ada.Directories.use_Error =>     -- Above the root, which has none. Nor is any name within the root, by 'is_Within'.
+         return Header;
+   end include_Name;
+
+
+
+   function with_Headers (Text : in String;   Names : in Filenames.Vector) return String
+   is
+      use type Syntax.Kind;
+
+      Spans : constant Syntax.Span_Vector := Syntax.Spans_of (Text);
+
+
+      function line_Start (Offset : in Positive) return Positive
+      is
+         Last_LF : constant Natural := Index (Text (Text'First .. Offset - 1), [1 => LF], Going => ada.Strings.Backward);
+      begin
+         return (if Last_LF = 0 then Text'First else Last_LF + 1);
+      end line_Start;
+
+
+      function line_End (From : in Positive) return Positive
+      --
+      -- Just past the line end after the From, or past the end of the Text where it has none.
+      --
+      is
+         Last : constant Natural := Index (Text, [1 => LF], From => From);
+      begin
+         return (if Last = 0 then Text'Last + 1 else Last + 1);
+      end line_End;
+
+
+      function is_Of (Offset : in Positive;   Kind : in Syntax.Kind) return Boolean
+      is (for some Each of Spans => Each.Kind = Kind and then Offset in Each.First .. Each.Last);
+
+
+      function spells (Span : in Syntax.Span;   Word : in String) return Boolean
+      is (Span.Kind = Syntax.Directive and then Text (Span.First .. Span.Last) = Word);
+
+
+      block_First   : Natural := 0;     -- The code of the first block, between its '%{' and its '%}', or 0 for none.
+      block_Last    : Natural := 0;
+
+      included      : Filenames.Vector;     -- What the Text includes already, by '%include' or '%import',
+      hashed        : Filenames.Vector;     -- and by '#include'.
+
+      after_Header  : Natural := 0;     -- Just past the line which includes a header last, or 0 for none,
+      after_Module  : Natural := 0;     -- that of the '%module',
+      after_Hash    : Natural := 0;     -- and that of the last '#include' in the block.
+
+      Includes      : unbounded_String;     -- What is put in of the Names,
+      Hashes        : unbounded_String;     -- and in the block.
+
+   begin
+      -- The block, which no directive but '%header' begins, and which is closed, so that what is put in stays in it.
+      --
+      for Each in Spans.first_Index .. Spans.last_Index
+      loop
+         if         spells (Spans (Each), "%{")
+           and then trim (Text (line_Start (Spans (Each).First) .. Spans (Each).First - 1), Blanks, Blanks) in "" | "%header"
+         then
+            for Later in Each + 1 .. Spans.last_Index
+            loop
+               if spells (Spans (Later), "%}")
+               then
+                  block_First := Spans (Each).Last + 1;
+                  block_Last  := Spans (Later).First - 1;
+                  exit;
+               end if;
+            end loop;
+
+            exit;     -- As one which is not closed holds the rest of the Text.
+         end if;
+      end loop;
+
+      -- The lines.
+      --
+      declare
+         First : Positive := Text'First;
+      begin
+         while First <= Text'Last
+         loop
+            declare
+               Next    : constant Positive := line_End (First);
+               Line    : constant String   := Text (First .. Next - 1);
+               Leading : constant Natural  := Index_Non_Blank (Line);
+            begin
+               if        Leading = 0
+                 or else is_Of (Leading, Syntax.Comment)
+               then
+                  null;
+
+               elsif is_Of (Leading, Syntax.Code)
+               then
+                  if Name_in (Line, "#include") /= ""
+                  then
+                     add (Name_in (Line, "#include"), To => hashed);
+
+                     if         block_First /= 0
+                       and then Leading in block_First .. block_Last
+                       and then Next - 1 <= block_Last + 1     -- Its line ends within the block.
+                     then
+                        after_Hash := Next;
+                     end if;
+                  end if;
+
+               else
+                  if         Name_in (Line, "%module") /= ""
+                    and then after_Module = 0
+                  then
+                     after_Module := Next;
+                  end if;
+
+                  if Name_in (Line, "%import") /= ""
+                  then
+                     add (Name_in (Line, "%import"), To => included);
+                  end if;
+
+                  if Name_in (Line, "%include") /= ""
+                  then
+                     add (Name_in (Line, "%include"), To => included);
+
+                     if ada.Directories.Extension (Name_in (Line, "%include")) not in "i" | "swg"     -- Not a library file, as <std_string.i>.
+                     then
+                        after_Header := Next;
+                     end if;
+                  end if;
+               end if;
+
+               First := Next;
+            end;
+         end loop;
+      end;
+
+      -- What is put in.
+      --
+      for Each of Names
+      loop
+         if not included.contains (Each)
+         then
+            append (Includes, "%include """ & Each & '"' & LF);
+            included.append (Each);
+         end if;
+
+         if not hashed.contains (Each)
+         then
+            append (Hashes, "#include """ & Each & '"' & LF);
+            hashed.append (Each);
+         end if;
+      end loop;
+
+      declare
+         type Insertion is
+            record
+               Offset : Positive;     -- Of the character which it goes ahead of, or one past the end.
+               Text   : unbounded_String;
+            end record;
+
+         function with_Break (Offset : in Positive;   Lines : in unbounded_String) return Insertion
+         --
+         -- The Lines, after a line end where the Offset is not at the start of a line.
+         --
+         is (Offset, (if Offset = Text'First or else Text (Offset - 1) = LF then Lines else LF & Lines));
+
+         Block  : Insertion;
+         Header : Insertion;
+      begin
+         if Hashes = ""
+         then
+            Block := (Text'First, null_unbounded_String);
+
+         elsif block_First = 0
+         then
+            Block := with_Break ((if after_Module /= 0 then after_Module else Text'First),  to_unbounded_String ("%{" & LF) & Hashes & "%}" & LF);
+
+         elsif after_Hash /= 0
+         then
+            Block := (after_Hash, Hashes);
+
+         elsif line_End (block_First) <= block_Last + 1     -- Nothing but blanks after the '%{', on its line, which ends within the block.
+           and then trim (Text (block_First .. line_End (block_First) - 2), Blanks, Blanks) = ""
+         then
+            Block := (line_End (block_First), Hashes);
+
+         else
+            Block := (block_First, LF & Hashes);
+         end if;
+
+         if Includes = ""
+         then
+            Header := (Text'Last + 1, null_unbounded_String);
+         else
+            Header := with_Break ((if after_Header /= 0 then after_Header     -- Else after all, as a directive must come ahead of
+                                                           else Text'Last + 1),   -- the header which it acts on.
+                                  Includes);
+         end if;
+
+         if         Header.Offset = Block.Offset     -- After the block, which ends its line.
+           and then Header.Text /= ""
+           and then Element (Header.Text, 1) = LF
+         then
+            Delete (Header.Text, 1, 1);
+         end if;
+
+         if Header.Offset < Block.Offset
+         then
+            return   Text (Text'First    .. Header.Offset - 1) & to_String (Header.Text)
+                   & Text (Header.Offset .. Block.Offset  - 1) & to_String (Block.Text)
+                   & Text (Block.Offset  .. Text'Last);
+         else
+            return   Text (Text'First    .. Block.Offset  - 1) & to_String (Block.Text)
+                   & Text (Block.Offset  .. Header.Offset - 1) & to_String (Header.Text)
+                   & Text (Header.Offset .. Text'Last);
+         end if;
+      end;
+   end with_Headers;
 
 
 

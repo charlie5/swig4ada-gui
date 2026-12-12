@@ -4355,6 +4355,81 @@ is
 
 
 
+   procedure on_add_Headers (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Asks for headers, and puts each in the interface file by an '%include', and by an
+   -- '#include' in its block of code (Module.with_Headers), as one edit. Each is named as an
+   -- interface file in its folder, generated with its options, includes it (Module.include_Name).
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gtk.File_Chooser_Dialog;
+
+      Dialog : Gtk_File_Chooser_Dialog;
+      Chosen : Filenames.Vector;
+   begin
+      open_Chooser (Dialog, "Choose the headers to add to the interface file", "Add", gtk.File_Chooser.Action_Open);
+      add_Filter   (Dialog, "C and C++ headers", ["*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.H"]);
+      add_Filter   (Dialog, "All files",         ["*"]);
+      run_Chooser  (Dialog, header_Folder, Chosen);
+
+      if Chosen.is_Empty
+      then
+         return;
+      end if;
+
+      declare
+         use type glib.Gint;
+
+         Folder : constant String := (if the_Filename = "" then ada.Directories.current_Directory
+                                                           else ada.Directories.containing_Directory (to_String (the_Filename)));
+         Old    : constant String := whole_Text (the_Text);
+         Names  :          Filenames.Vector;
+         Listed :          unbounded_String;     -- The names, for the status.
+      begin
+         for Each of Chosen
+         loop
+            Names.append (Module.include_Name (Each, Folder, options_Entry.Get_Text));
+            append (Listed, (if Listed = "" then "" else ", ") & Names.last_Element);
+         end loop;
+
+         if not is_UTF_8 (to_String (Listed))
+         then
+            show_Error ("The name of a header is not UTF-8 text, which is all that can be edited.");
+            return;
+         end if;
+
+         declare
+            Change  : constant History.Replacement := History.Difference (Old, Module.with_Headers (Old, Names));
+            Start   :          gtk.Text_Iter.Gtk_Text_Iter;
+            the_End :          gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            if Change.Deleted = 0 and Length (Change.Text) = 0
+            then
+               show_Status ("The interface file includes " & (if Natural (Names.Length) = 1 then "it" else "them") & " already: " & to_String (Listed) & ".");
+               return;
+            end if;
+
+            the_Text.Get_Iter_At_Offset (Start,   glib.Gint (Change.Offset));
+            the_Text.Get_Iter_At_Offset (the_End, glib.Gint (Change.Offset + Change.Deleted));
+
+            the_Text.Begin_User_Action;
+            the_Text.Delete (Start, the_End);
+            the_Text.Insert (Start, to_String (Change.Text));
+            the_Text.End_User_Action;
+
+            show_Status ("Added " & to_String (Listed) & " by '%include' and '#include'. A header must come after those whose types it uses.");
+         end;
+      end;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to add the headers." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_add_Headers;
+
+
+
    function insert_Menu (Offset : in Integer;   Named : in Boolean := False;
                                                 Name  : in String  := "") return gtk.Menu.Gtk_Menu
    --
@@ -4417,6 +4492,15 @@ is
          files_Item.Set_Submenu (files_Menu);
          the_Menu.Append (Gtk_Separator_Menu_Item_New);
          the_Menu.Append (files_Item);
+
+         declare
+            headers_Item : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Headers...");
+         begin
+            headers_Item.Set_Tooltip_Text ("Choose headers to bind, and put in an %include of each, and an #include in the block of code, "
+                                           & "named as swig4ada finds them from the folder of the interface file, with its options");
+            headers_Item.On_Activate (on_add_Headers'Access);
+            the_Menu.Append (headers_Item);
+         end;
       end if;
 
       the_Menu.Show_All;

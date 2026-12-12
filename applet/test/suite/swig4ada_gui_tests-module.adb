@@ -6,6 +6,8 @@ with
      ada.Characters.latin_1,
      ada.Directories,
      ada.IO_Exceptions,
+     ada.Strings.fixed,
+     ada.Strings.maps,
      ada.Strings.unbounded;
 
 
@@ -291,6 +293,151 @@ is
 
 
 
+   procedure include_Name_Test
+   --
+   -- Each header is named so that swig4ada finds it from the folder of the interface file.
+   --
+   is
+      function name (Header : in String;   Options : in String := "") return String
+      is
+         Result : constant String := include_Name (full (Header), Folder  => full ("p/b/i"),
+                                                                  Options => Options);
+      begin
+         if swig4ada_GUI.Filenames.is_Within (Result, scratch_Folder)
+         then   return '~' & Result (Result'First + scratch_Folder'Length .. Result'Last);
+         else   return Result;
+         end if;
+      end name;
+
+
+      procedure check (Actual : in String;   Expected : in String)
+      is
+      begin
+         assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      make ("p/b/i/beside.h");
+      make ("p/b/i/sub/deep.h");
+      make ("p/b/one.h");
+      make ("p/inc/a.h");
+      make ("p/inc/both.h");
+      make ("p/inc2/both.h");
+      make ("far.h");
+
+      check (name ("p/b/i/beside.h"),                     "beside.h");                -- Beside the interface file,
+      check (name ("p/b/i/sub/deep.h"),                   "sub/deep.h");              -- or below it.
+      check (name ("p/inc/a.h",  "-I../../inc"),          "a.h");                     -- From a '-I' folder.
+      check (name ("p/inc/both.h",  "-I../../inc -I../../inc2"),  "both.h");
+      check (name ("p/inc2/both.h", "-I../../inc -I../../inc2"),  "../../inc2/both.h");   -- Not where another of the name is found ahead of it.
+      check (name ("p/b/one.h"),                          "../one.h");                -- From a folder above, by '../',
+      check (name ("p/inc/a.h"),                          "../../inc/a.h");           -- at most two up,
+      check (name ("far.h"),                              "~/far.h");                 -- else by its own name.
+
+      check (include_Name ("/usr/include/stdio.h", Folder => full ("p/b/i"), Options => ""),
+             "/usr/include/stdio.h");                                                 -- One of the system, which is not looked for,
+      check (include_Name ("/usr/include/stdio.h", Folder => full ("p/b/i"), Options => "-I/usr/include"),
+             "stdio.h");                                                              -- unless an option names its folder.
+      check (include_Name ("/a.h",   Folder => "/",   Options => ""),   "/a.h");      -- The root, which has nothing above it,
+      check (include_Name ("/a.h",   Folder => "/x",  Options => ""),   "/a.h");      -- nor is shared by '../'.
+   end include_Name_Test;
+
+
+
+   procedure with_Headers_Test
+   --
+   -- Where each header goes in, written with a '|' for each line end.
+   --
+   is
+      function lines (Text : in String) return String
+      is (ada.Strings.fixed.Translate (Text, ada.Strings.maps.to_Mapping ("|", [1 => LF])));
+
+
+      procedure check (Text : in String;   Names : in String;   Expected : in String)
+      --
+      -- The Names are those of the headers, each with a '|' after it.
+      --
+      is
+         the_Names : swig4ada_GUI.Filenames.Vector;
+         First     : Positive := Names'First;
+      begin
+         for Each in Names'Range
+         loop
+            if Names (Each) = '|'
+            then
+               the_Names.append (Names (First .. Each - 1));
+               First := Each + 1;
+            end if;
+         end loop;
+
+         declare
+            Found : constant String := ada.Strings.fixed.Translate (with_Headers (lines (Text), the_Names),
+                                                                    ada.Strings.maps.to_Mapping ([1 => LF], "|"));
+         begin
+            assert (Found = Expected,   "'" & Text & "' with '" & Names & "' is '" & Found & "', not '" & Expected & "' ... failed !");
+         end;
+      end check;
+
+   begin
+      check ("%module m|%{|#include ""a.h""|%}||%include ""a.h""|",   "b.h|",                                      -- Each after the last of its kind.
+             "%module m|%{|#include ""a.h""|#include ""b.h""|%}||%include ""a.h""|%include ""b.h""|");
+      check ("%module m|%{|#include ""a.h""|%}||%include ""a.h""|",   "a.h|",                                      -- Not again.
+             "%module m|%{|#include ""a.h""|%}||%include ""a.h""|");
+      check ("%module m|%{|#include ""a.h""|%}||%include ""a.h""|",   "b.h|c.h|b.h|",                              -- Each once, in their order.
+             "%module m|%{|#include ""a.h""|#include ""b.h""|#include ""c.h""|%}||%include ""a.h""|%include ""b.h""|%include ""c.h""|");
+      check ("%module m|%include <a.h>|",                              "a.h|",                                     -- Within <>.
+             "%module m|%{|#include ""a.h""|%}|%include <a.h>|");
+
+      check ("%module m||%include ""a.h""|",                           "b.h|",                                     -- A block of its own, after the '%module',
+             "%module m|%{|#include ""b.h""|%}||%include ""a.h""|%include ""b.h""|");
+      check ("%include ""a.h""|",                                      "b.h|",                                     -- else at the start.
+             "%{|#include ""b.h""|%}|%include ""a.h""|%include ""b.h""|");
+      check ("",                                                       "b.h|",
+             "%{|#include ""b.h""|%}|%include ""b.h""|");
+      check ("%module m|%include ""a.h""",                             "b.h|",                                     -- With no line end at the last.
+             "%module m|%{|#include ""b.h""|%}|%include ""a.h""|%include ""b.h""|");
+      check ("%module m",                                              "b.h|",
+             "%module m|%{|#include ""b.h""|%}|%include ""b.h""|");
+      check ("%module m|%module n|",                                   "b.h|",                                     -- After the first.
+             "%module m|%{|#include ""b.h""|%}|%module n|%include ""b.h""|");
+      check ("%include ""a.h""|%module m",                             "a.h|",                                     -- But the block, as the '%include' is there.
+             "%include ""a.h""|%module m|%{|#include ""a.h""|%}|");
+      check ("%module m|",                                             "",                                         -- No headers.
+             "%module m|");
+      check ("",                                                       "",
+             "");
+
+      check ("%module m|%include <std_string.i>|%include ""a.h""|%include <std_vector.i>|",   "b.h|",            -- After the last header, not a library file,
+             "%module m|%{|#include ""b.h""|%}|%include <std_string.i>|%include ""a.h""|%include ""b.h""|%include <std_vector.i>|");
+      check ("%include ""a.h""|%include <x.swg>|",                    "b.h|",
+             "%{|#include ""b.h""|%}|%include ""a.h""|%include ""b.h""|%include <x.swg>|");
+      check ("%module m|%include <std_string.i>|%ignore f;|",         "b.h|",                                     -- else at the end, after the directives
+             "%module m|%{|#include ""b.h""|%}|%include <std_string.i>|%ignore f;|%include ""b.h""|");          -- which may act on it,
+      check ("%module m|%import ""x.h""|%ignore f;|",                 "b.h|",                                     -- as after an '%import'.
+             "%module m|%{|#include ""b.h""|%}|%import ""x.h""|%ignore f;|%include ""b.h""|");
+      check ("%module m|%import ""b.h""|",                             "b.h|",                                     -- Which may have it already.
+             "%module m|%{|#include ""b.h""|%}|%import ""b.h""|");
+      check ("%module m|/*|%include ""z.h""|*/|",                      "z.h|",                                     -- Not one in a comment.
+             "%module m|%{|#include ""z.h""|%}|/*|%include ""z.h""|*/|%include ""z.h""|");
+
+      check ("%module m|%inline %{|int f ();|%}|%{|#include ""a.h""|%}|",   "b.h|",                              -- Not in a block of '%inline',
+             "%module m|%inline %{|int f ();|%}|%{|#include ""a.h""|#include ""b.h""|%}|%include ""b.h""|");
+      check ("%module m|%header %{|#include ""a.h""|%}|",              "b.h|",                                     -- but in one of '%header'.
+             "%module m|%header %{|#include ""a.h""|#include ""b.h""|%}|%include ""b.h""|");
+      check ("%module m|%{|// headers|%}|",                            "b.h|",                                     -- At its start, where it has none,
+             "%module m|%{|#include ""b.h""|// headers|%}|%include ""b.h""|");
+      check ("%{ int x; %}|",                                          "b.h|",                                     -- on a line of its own,
+             "%{|#include ""b.h""| int x; %}|%include ""b.h""|");
+      check ("%{|#include ""a.h"" %}|",                                "b.h|",                                     -- as where the last ends the block.
+             "%{|#include ""b.h""|#include ""a.h"" %}|%include ""b.h""|");
+      check ("%module m|%{|#include ""a.h""|",                         "b.h|",                                     -- A block which is not closed is not used.
+             "%module m|%{|#include ""b.h""|%}|%{|#include ""a.h""|%include ""b.h""|");
+      check ("%module m|%{|#include ""a.h""|%}|%{|#include ""b.h""|%}|",   "c.h|",                                -- The first block.
+             "%module m|%{|#include ""a.h""|#include ""c.h""|%}|%{|#include ""b.h""|%}|%include ""c.h""|");
+   end with_Headers_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -304,6 +451,8 @@ is
       Framework.add_test_Routine (T, CPP_Test             'Access, "C++ Test");
       Framework.add_test_Routine (T, missing_Module_Test  'Access, "missing Module Test");
       Framework.add_test_Routine (T, included_File_Test   'Access, "included File Test");
+      Framework.add_test_Routine (T, include_Name_Test    'Access, "include Name Test");
+      Framework.add_test_Routine (T, with_Headers_Test    'Access, "with Headers Test");
    end initialize;
 
 
