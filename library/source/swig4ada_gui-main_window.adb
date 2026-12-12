@@ -130,6 +130,8 @@ is
    source_Offset   : Integer := -1;                 -- Where in it the menu is asked for, or -1 when that is at its cursor.
    source_Uses     : Declaration.Use_Vector;        -- What it declares, for the names which directives are put in for,
    uses_Read       : Boolean := False;              -- once that has been read.
+   warned_Tag      : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks each line of the source which a message of the latest run is about,
+   warns_Pending   : Boolean := False;              -- which are to be marked again once idle, as the messages have changed.
    line_Tag        : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the line of the source which is gone to,
    source_Line     : Natural := 0;                  -- which is this, or zero for none.
    line_Start      : gtk.Text_Mark.Gtk_Text_Mark;   -- Of the line of the source's cursor, which it is scrolled to.
@@ -234,6 +236,14 @@ is
       end record;
 
    type acting_Item is access all acting_Item_Record'Class;
+
+
+   type message_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         Line : glib.Gint;     -- That of the messages, from zero, which the item goes to.
+      end record;
+
+   type message_Item is access all message_Item_Record'Class;
 
 
    type source_Place is
@@ -508,6 +518,36 @@ is
 
 
 
+   procedure select_Message (Line : in glib.Gint)
+   --
+   -- Selects the Line of the messages, from zero, with the cursor at its start, for the menu,
+   -- and scrolls them to it.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      the_Messages.Get_Iter_At_Line (Start, Line);
+      the_End := Start;
+
+      if not Ends_Line (the_End)
+      then
+         Forward_To_Line_End (the_End, Ignored);
+      end if;
+
+      the_Messages.Select_Range (Ins => Start, Bound => the_End);
+
+      messages_View.Scroll_To_Mark (the_Messages.Get_Insert, Within_Margin => 0.1,
+                                                             Use_Align     => False,
+                                                             Xalign        => 0.0,
+                                                             Yalign        => 0.0);
+   end select_Message;
+
+
+
    procedure go_to_Warning (Forward : in Boolean)
    --
    -- Selects the next warning of the messages after that which is selected, or the one before
@@ -576,26 +616,7 @@ is
          end if;
       end loop;
 
-      declare
-         Start   : Gtk_Text_Iter;
-         the_End : Gtk_Text_Iter;
-         Ignored : Boolean;
-      begin
-         the_Messages.Get_Iter_At_Line (Start, Found);
-         the_End := Start;
-
-         if not Ends_Line (the_End)
-         then
-            Forward_To_Line_End (the_End, Ignored);
-         end if;
-
-         the_Messages.Select_Range (Ins => Start, Bound => the_End);     -- The cursor at its start, for the menu.
-      end;
-
-      messages_View.Scroll_To_Mark (the_Messages.Get_Insert, Within_Margin => 0.1,
-                                                             Use_Align     => False,
-                                                             Xalign        => 0.0,
-                                                             Yalign        => 0.0);
+      select_Message (Found);
       messages_View.Grab_Focus;
 
       show_Status (  "Warning" & Order'Image & " of" & Total'Image
@@ -1938,7 +1959,8 @@ is
 
 
 
-   procedure mark_Soon;     -- Ahead of its body, which needs what comes after show_Source.
+   procedure mark_Soon;     -- Ahead of their bodies, which need what comes after show_Source.
+   procedure warn_Soon;
 
 
 
@@ -2008,6 +2030,7 @@ is
 
       Scroll := glib.Main.Idle_Add (scroll_Source'Access);     -- Left until idle, as Gtk has yet to lay the text out.
       mark_Soon;
+      warn_Soon;
 
       if in_Source     -- The find bar searches the new text, from the line.
       then
@@ -3057,6 +3080,139 @@ is
 
 
 
+   type source_Warning is
+      record
+         Line    : Positive;              -- That of the source which a message is about,
+         Message : glib.Gint;             -- the line of the messages which has it, from zero,
+         Text    : unbounded_String;      -- and the message.
+      end record;
+
+   package source_Warning_Vectors is new ada.Containers.Vectors (Positive, source_Warning);
+
+
+
+   function source_Warnings return source_Warning_Vectors.Vector
+   --
+   -- The messages which are about the file that the source shows, in their order, but for
+   -- those which tell of progress, so that its errors are among them. One which is about the
+   -- end of the file is of its last line.
+   --
+   is
+      use ada.Strings.fixed;
+
+      use type glib.Gint;
+
+      Messages : constant String := whole_Text (the_Messages);
+      Source   : constant String := to_String (source_Filename);
+      Result   :          source_Warning_Vectors.Vector;
+      First    :          Positive  := Messages'First;
+      Last     :          Natural;
+      Line     :          glib.Gint := 0;
+   begin
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => ada.Characters.latin_1.LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            Text : constant String := Messages (First .. Last);
+         begin
+            if not Message.is_Progress (Text)
+            then
+               declare
+                  the_Place : constant Message.Place := Message.Place_of (Text);
+               begin
+                  if         the_Place.Length > 0
+                    and then place_File (the_Place) = Source
+                  then
+                     Result.append (source_Warning' (Line    => (if the_Place.Line = 0 then Positive (the_Source.Get_Line_Count)
+                                                                                       else the_Place.Line),
+                                                     Message => Line,
+                                                     Text    => to_unbounded_String (Text)));
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+         Line  := Line + 1;
+      end loop;
+
+      return Result;
+   end source_Warnings;
+
+
+
+   function mark_Warnings (Unused : in Boolean) return Boolean
+   --
+   -- Marks each line of the source which a message of the latest run is about, but those which
+   -- tell of progress, once the run has ended, so that a header shows what swig4ada could not
+   -- bind. None is marked while a run goes on. False is returned, so as to be called but once.
+   --
+   is
+      use type glib.Gint;
+
+      Start   : gtk.Text_Iter.Gtk_Text_Iter;
+      the_End : gtk.Text_Iter.Gtk_Text_Iter;
+      Ignored : Boolean;
+   begin
+      warns_Pending := False;
+
+      if not source_Box.Get_Visible
+      then
+         return False;
+      end if;
+
+      the_Source.Get_Bounds (Start, the_End);
+      the_Source.Remove_Tag (warned_Tag, Start, the_End);
+
+      if the_Generator.is_Running     -- Its messages are marked once it ends, rather than read again at each tick: 8,767 lines for podofo.
+      then
+         return False;
+      end if;
+
+      for Each of source_Warnings
+      loop
+         if Each.Line <= Natural (the_Source.Get_Line_Count)
+         then
+            the_Source.Get_Iter_At_Line (Start, glib.Gint (Each.Line) - 1);
+            the_End := Start;
+            gtk.Text_Iter.Forward_Line (the_End, Ignored);
+
+            the_Source.Apply_Tag (warned_Tag, Start, the_End);
+         end if;
+      end loop;
+
+      return False;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to mark the warnings in the source: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end mark_Warnings;
+
+
+
+   procedure warn_Soon
+   --
+   -- Once idle, and once for all the messages which have come meanwhile.
+   --
+   is
+      Marking : glib.Main.G_Source_Id;
+      pragma Unreferenced (Marking);
+   begin
+      if         not warns_Pending
+        and then source_Box.Get_Visible
+      then
+         warns_Pending := True;
+         Marking       := Idle_Sources.Idle_Add (mark_Warnings'Access,
+                                                 Data     => True,
+                                                 Priority => glib.Main.Priority_Default_Idle);
+      end if;
+   end warn_Soon;
+
+
+
    procedure check_Names (Before  : in     String;
                           Done    : in     String;
                           Quiet   : in     Boolean;
@@ -3807,6 +3963,7 @@ is
       end if;
 
       finish_Compiling;
+      warn_Soon;
       return False;
 
    exception
@@ -3911,6 +4068,8 @@ is
       then
          return True;
       end if;
+
+      warn_Soon;
 
       if the_Generator.exit_Status = 0     -- As swig4ada says nothing of a directive whose name matches nothing.
       then
@@ -4192,6 +4351,15 @@ is
       note_Soon;
       acted_Key := null_unbounded_String;     -- So that F12 finds the places anew.
    end on_Text_changed;
+
+
+
+   procedure on_Messages_changed (Self : access Gtk_Text_Buffer_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      warn_Soon;
+   end on_Messages_changed;
 
 
 
@@ -4849,6 +5017,42 @@ is
 
 
 
+   procedure prepend_Fixes (Menu : in out gtk.Menu.Gtk_Menu_Record'Class;   Message   : in String;
+                                                                             Separated : in Boolean)
+   --
+   -- Puts an item for each fix of the Message ahead of what the Menu has, in their order, with
+   -- a separator after them where they are Separated and there are any.
+   --
+   is
+      the_Fixes : constant Fix.Vector := Fixes_for (Message);
+   begin
+      if         Separated
+        and then not the_Fixes.is_Empty
+      then
+         Menu.Prepend (gtk.Separator_Menu_Item.Gtk_Separator_Menu_Item_New);
+      end if;
+
+      for Each of reverse the_Fixes
+      loop
+         declare
+            the_Item  : constant fix_Item := new fix_Item_Record;
+            the_Label : Gtk_Label;
+         begin
+            gtk.Menu_Item.Initialize_With_Label (the_Item, to_UTF_8 (to_String (Each.Label)));
+
+            the_Label := Gtk_Label (the_Item.Get_Child);
+            the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);     -- A declaration may be of any length.
+            the_Label.Set_Max_Width_Chars (100);
+
+            the_Item.the_Fix := Each;
+            the_Item.On_Activate (on_Fix'Access);
+            Menu.Prepend (the_Item);
+         end;
+      end loop;
+   end prepend_Fixes;
+
+
+
    procedure on_message_Menu (Self  : access Gtk_Text_View_Record'Class;
                               Popup : not null access Gtk_Widget_Record'Class)
    --
@@ -4868,34 +5072,8 @@ is
 
       procedure add_Fixes (Message : in String)
       is
-         the_Fixes     : constant Fix.Vector          := Fixes_for (Message);
-         the_Separator : constant Gtk_Separator_Menu_Item := Gtk_Separator_Menu_Item_New;
       begin
-         if the_Fixes.is_Empty
-         then
-            return;
-         end if;
-
-         Menu.Prepend (the_Separator);
-
-         for Each of reverse the_Fixes
-         loop
-            declare
-               the_Item  : constant fix_Item := new fix_Item_Record;
-               the_Label : Gtk_Label;
-            begin
-               Initialize_With_Label (the_Item, to_UTF_8 (to_String (Each.Label)));
-
-               the_Label := Gtk_Label (the_Item.Get_Child);
-               the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);     -- A declaration may be of any length.
-               the_Label.Set_Max_Width_Chars (100);
-
-               the_Item.the_Fix := Each;
-               the_Item.On_Activate (on_Fix'Access);
-               Menu.Prepend (the_Item);
-            end;
-         end loop;
-
+         prepend_Fixes (Menu, Message, Separated => True);
          Menu.Show_All;
       end add_Fixes;
 
@@ -5281,14 +5459,31 @@ is
 
 
 
+   procedure on_go_to_Message (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      the_Item : message_Item_Record renames message_Item_Record (Self.all);
+   begin
+      select_Message (the_Item.Line);
+      messages_View.Grab_Focus;
+      show_Status ("Right click the message, or press Shift+F10, for what may be done about it.");
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_go_to_Message;
+
+
+
    procedure on_source_Menu (Self  : access Gtk_Text_View_Record'Class;
                              Popup : not null access Gtk_Widget_Record'Class)
    --
-   -- Puts ahead of what Gtk has in the menu: an item which goes to the declaration of the name
-   -- which the menu is asked for on, one which goes back from the latest, the directives which
-   -- take a name, to go into the interface file at its cursor with that name, and an item which
-   -- goes to each directive of the interface file which acts on the name, where it is marked.
-   -- An Ada file is given none, as its names are not those of the headers.
+   -- Puts ahead of what Gtk has in the menu: the messages of the latest run which are about the
+   -- line that the menu is asked for on, each with its fixes, an item which goes to the
+   -- declaration of the name which it is asked for on, one which goes back from the latest, the
+   -- directives which take a name, to go into the interface file at its cursor with that name,
+   -- and an item which goes to each directive of the interface file which acts on the name,
+   -- where it is marked. An Ada file is given but the messages, as its names are not those of
+   -- the headers.
    --
    is
       pragma Unreferenced (Self);
@@ -5311,6 +5506,56 @@ is
          Count         := Count + 1;
          Items (Count) := the_Item;
       end add;
+
+
+      procedure add_Warnings
+      --
+      -- Ahead of the rest: the first three messages which are about the line, each followed by
+      -- its fixes.
+      --
+      is
+         Line   : constant Positive := source_Line_at (Offset);
+         Chosen : source_Warning_Vectors.Vector;
+      begin
+         for Each of source_Warnings
+         loop
+            if         Each.Line = Line
+              and then Natural (Chosen.Length) < 3
+            then
+               Chosen.append (Each);
+            end if;
+         end loop;
+
+         if Chosen.is_Empty
+         then
+            return;
+         end if;
+
+         Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+         for Each of reverse Chosen
+         loop
+            prepend_Fixes (Menu, to_String (Each.Text), Separated => False);
+
+            declare
+               the_Item  : constant message_Item := new message_Item_Record;
+               the_Label : gtk.Label.Gtk_Label;
+            begin
+               Initialize_With_Label (the_Item, to_String (Each.Text));
+
+               the_Label := gtk.Label.Gtk_Label (the_Item.Get_Child);
+               the_Label.Set_Ellipsize       (pango.Layout.Ellipsize_End);
+               the_Label.Set_Max_Width_Chars (100);
+
+               the_Item.Line := Each.Message;
+               the_Item.Set_Tooltip_Text ("Go to this message, among those of the latest run");
+               the_Item.On_Activate      (on_go_to_Message'Access);
+               Menu.Prepend (the_Item);
+            end;
+         end loop;
+
+         Menu.Show_All;
+      end add_Warnings;
 
 
       procedure add_Directives
@@ -5365,6 +5610,7 @@ is
 
       if is_Ada_File (to_String (source_Filename))
       then
+         add_Warnings;
          return;
       end if;
 
@@ -5436,6 +5682,8 @@ is
 
          Menu.Show_All;
       end if;
+
+      add_Warnings;
 
    exception
       when E : others =>
@@ -5746,7 +5994,12 @@ is
                              gtk.Text_Tag.Background_Rgba_Property,
                              (Red => 1.0, Green => 0.5, Blue => 0.0, Alpha => 0.6));      -- A stronger orange.
 
-      line_Tag := the_Text.Create_Tag;     -- For the source, which shares the tags of the text.
+      warned_Tag := the_Text.Create_Tag;     -- For the source, which shares the tags of the text, under the line which is gone to.
+      gdk.RGBA.Set_Property (warned_Tag,
+                             gtk.Text_Tag.Paragraph_Background_Rgba_Property,
+                             (Red => 1.0, Green => 0.0, Blue => 0.0, Alpha => 0.12));     -- A faint red, which shows on a light theme and on a dark.
+
+      line_Tag := the_Text.Create_Tag;
       gdk.RGBA.Set_Property (line_Tag,
                              gtk.Text_Tag.Paragraph_Background_Rgba_Property,
                              (Red => 1.0, Green => 0.8, Blue => 0.0, Alpha => 0.3));      -- The amber of the matches.
@@ -5769,6 +6022,7 @@ is
       messages_View.On_Button_Press_Event   (on_message_Press'Access);
       messages_View.On_Populate_Popup       (on_message_Menu'Access);
       the_Messages := messages_View.Get_Buffer;
+      the_Messages.On_Changed (on_Messages_changed'Access);
 
       place_Tag := the_Messages.Create_Tag;
       pango.Enums.Set_Property (place_Tag,
