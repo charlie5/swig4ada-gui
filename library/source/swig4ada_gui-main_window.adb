@@ -275,6 +275,14 @@ is
    type source_Item is access all source_Item_Record'Class;
 
 
+   type switch_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
+      record
+         Line : glib.Gint;     -- That of the text, from zero, whose '%include' is changed to an '%import', or the '%import' to an '%include'.
+      end record;
+
+   type switch_Item is access all switch_Item_Record'Class;
+
+
    type line_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
       record
          Line : Positive;              -- Of the source, which a declaration begins at,
@@ -6751,6 +6759,126 @@ is
 
 
 
+   procedure on_switch_Inclusion (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Changes the '%include' of a header on the line of the item to an '%import', or the
+   -- '%import' to an '%include' (Module.Switched), as one edit of the span which differs, so
+   -- that the cursor keeps its place.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Moved   : Boolean;
+   begin
+      the_Text.Get_Iter_At_Line (Start, switch_Item_Record (Self.all).Line);
+      the_End := Start;
+
+      if not Ends_Line (the_End)
+      then
+         Forward_To_Line_End (the_End, Moved);
+      end if;
+
+      declare
+         Base     : constant glib.Gint := Get_Offset (Start);
+         Old      : constant String    := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         Switched : constant String    := Module.Switched (Old);
+         Included : constant Boolean   := Module.Name_in (Switched, "%include") /= "";
+      begin
+         if Switched = ""
+         then
+            show_Status ("The line no longer includes nor imports a header.");
+            return;
+         end if;
+
+         declare
+            Change : constant History.Replacement := History.Difference (Old, Switched);
+         begin
+            the_Text.Get_Iter_At_Offset (Start,   Base + glib.Gint (Change.Offset));
+            the_Text.Get_Iter_At_Offset (the_End, Base + glib.Gint (Change.Offset + Change.Deleted));
+
+            the_Text.Begin_User_Action;
+            the_Text.Delete (Start, the_End);
+            the_Text.Insert (Start, to_String (Change.Text));
+            the_Text.End_User_Action;
+         end;
+
+         show_Status (if Included then "The header is included now, so that a run binds it."
+                                  else "The header is imported now, so that a run gives but its types and macros.");
+      end;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to change the line." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_switch_Inclusion;
+
+
+
+   function switch_Item_for (Offset : in Integer) return gtk.Menu_Item.Gtk_Menu_Item
+   --
+   -- An item of the editor's menu, which changes the '%include' of a header on the line of the
+   -- Offset, or of the cursor where it is -1, to an '%import', or the '%import' to an '%include'.
+   -- Its tooltip tells what an '%include' binds which an '%import' does not (inclusion_Tip).
+   -- Null where the line is of neither.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Start   : Gtk_Text_Iter;
+      the_End : Gtk_Text_Iter;
+      Moved   : Boolean;
+   begin
+      if Offset < 0
+      then   the_Text.Get_Iter_At_Mark   (Start, the_Text.Get_Insert);
+      else   the_Text.Get_Iter_At_Offset (Start, glib.Gint (Offset));
+      end if;
+
+      Set_Line_Offset (Start, 0);
+      the_End := Start;
+
+      if not Ends_Line (the_End)
+      then
+         Forward_To_Line_End (the_End, Moved);
+      end if;
+
+      declare
+         Line       : constant String  := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
+         is_Include : constant Boolean := Module.Name_in (Line, "%include") /= "";
+         the_Item   : switch_Item;
+         Tip        : unbounded_String;
+      begin
+         if Module.Switched (Line) = ""
+         then
+            return null;
+         end if;
+
+         begin
+            Tip := to_unbounded_String (inclusion_Tip (Line));
+
+         exception
+            when others =>     -- As where the header can not be read, which the item need not tell.
+               null;
+         end;
+
+         the_Item      := new switch_Item_Record;
+         the_Item.Line := Get_Line (Start);
+
+         gtk.Menu_Item.Initialize_With_Label (the_Item, (if is_Include then "Change to an %import" else "Change to an %include"));
+
+         the_Item.Set_Tooltip_Text (if    Tip /= ""  then to_String (Tip)
+                                    elsif is_Include then "Change the line to an %import, which gives the types and macros of the header, but does not bind it"
+                                    else                  "Change the line to an %include, which binds the header");
+         the_Item.On_Activate (on_switch_Inclusion'Access);
+
+         return gtk.Menu_Item.Gtk_Menu_Item (the_Item);
+      end;
+   end switch_Item_for;
+
+
+
    procedure on_show_Declaration (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
    --
    -- Shows the header which has the name, at the name. What the header declares is not read
@@ -7277,8 +7405,9 @@ is
                            Popup : not null access Gtk_Widget_Record'Class)
    --
    -- Puts the directives ahead of what Gtk has in the menu, and the file which the line names
-   -- in an include, where it names one, or else where the name there is declared, the toggle
-   -- of comments, and the moves of the lines.
+   -- in an include, where it names one, with the change of an '%include' of a header to an
+   -- '%import', or back, or else where the name there is declared, the toggle of comments, and
+   -- the moves of the lines.
    --
    is
       pragma Unreferenced (Self);
@@ -7293,6 +7422,7 @@ is
       Complete  : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Complete the name (Ctrl+Space)");
       Included  : constant String        := included_At (text_Offset);
       Name      : constant String        := Name_in (the_Text, text_Offset);
+      Place     : constant Integer       := text_Offset;
    begin
       the_Item.Set_Submenu (insert_Menu (text_Offset));
       complete_Place := text_Offset;
@@ -7305,6 +7435,15 @@ is
 
       if Included /= ""
       then
+         declare
+            Switch : constant Gtk_Menu_Item := switch_Item_for (Place);
+         begin
+            if Switch /= null
+            then
+               Menu.Prepend (Switch);
+            end if;
+         end;
+
          Menu.Prepend (source_Item_for (Included));
 
       elsif     Name /= ""
