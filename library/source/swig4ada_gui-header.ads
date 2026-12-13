@@ -1,4 +1,5 @@
 with
+     ada.Containers.indefinite_ordered_Maps,
      ada.Containers.indefinite_ordered_Sets,
      ada.Containers.Vectors,
      ada.Strings.unbounded;
@@ -10,6 +11,15 @@ package swig4ada_GUI.Header
 -- header is only looked over, not compiled, so these are but the likeliest answers.
 --
 is
+   package Name_Sets is new ada.Containers.indefinite_ordered_Sets (String);
+   subtype Name_Set  is     Name_Sets.Set;
+
+   -- Of the name of a macro to its definition, the rest of its '#define': 'LZMA_H_INTERNAL 1'.
+   --
+   package Definition_Maps is new ada.Containers.indefinite_ordered_Maps (String, String);
+   subtype Definition_Map  is     Definition_Maps.Map;
+
+
    type Include is
       record
          Name        : ada.Strings.unbounded.unbounded_String;
@@ -18,14 +28,32 @@ is
                                     -- is defined, which the header has defined by then.
          is_Late     : Boolean;     -- Most of the declarations of the header come before it.
 
+         hiding_Macros : ada.Strings.unbounded.unbounded_String;     -- Those whose definition hides it, as of '#ifndef FOO', or the '#else'
+                                                                     -- of '#ifdef FOO', each after a blank, and a blank after the last (hides).
+
          needed_Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful but for whether a macro is defined, as within '#ifdef FOO',
       end record;                                                    -- or after the '#else' of '#ifndef FOO', that macro, else "".
 
    package Include_Vectors is new ada.Containers.Vectors (Positive, Include);
    subtype Include_Vector  is     Include_Vectors.Vector;
 
-   package Name_Sets is new ada.Containers.indefinite_ordered_Sets (String);
-   subtype Name_Set  is     Name_Sets.Set;
+   function hides (Macro : in String;   the_Include : in Include) return Boolean;
+   --
+   -- Whether a definition of the Macro hides the Include (hiding_Macros).
+
+
+   -- A definition of a macro which a header has ahead of some of its includes (given_Macros).
+   --
+   type given_Definition is
+      record
+         Text  : ada.Strings.unbounded.unbounded_String;     -- The rest of its '#define'.
+         First : Positive;                                   -- The first of the includes, by their numbers,
+         Last  : Positive;                                   -- and the last.
+      end record;
+
+   package given_Definition_Vectors is new ada.Containers.Vectors (Positive, given_Definition);
+   package given_Definition_Maps    is new ada.Containers.indefinite_ordered_Maps (String, given_Definition_Vectors.Vector,
+                                                                                    "=" => given_Definition_Vectors."=");
 
 
    type Item is
@@ -39,6 +67,9 @@ is
          empty_Macros    : Name_Set;             -- Those which are defined as nothing,
          sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
 
+         deciding_Names    : Name_Set;                      -- Those of the tested_Names which decide whether more than includes are seen.
+         given_Definitions : given_Definition_Maps.Map;     -- Of each macro which is defined ahead of an include, its definitions (given_Macros).
+
          is_CPP          : Boolean := False;     -- A C header may have parts for C++ alone, which do not count.
          is_Bare         : Boolean := False;     -- It declares nothing, so is there for what it includes.
          has_Structures   : Boolean := False;     -- It defines a structure, union or class,
@@ -46,6 +77,16 @@ is
       end record;
 
    function to_Header (Text : in String) return Item;
+
+
+   function given_Macros (the_Header : in Item;   Include : in Positive;
+                                                   Names   : in Name_Set) return Definition_Map;
+   --
+   -- Those of the Names which the header has defined ahead of its Include, by its number, and
+   -- not undefined, in the parts which that is within, each to its definition, as libxml2's
+   -- parser.h defines XML_TREE_INTERNALS just ahead of its include of tree.h. A definition in a
+   -- part which has ended, or in one before an '#elif' or '#else', is not, as it may not have
+   -- been made.
 
 
    ------------

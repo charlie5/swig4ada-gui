@@ -1,7 +1,6 @@
 with
      ada.Characters.handling,
      ada.Characters.latin_1,
-     ada.Containers.indefinite_ordered_Maps,
      ada.Containers.indefinite_Vectors,
      ada.Strings.fixed,
      ada.Strings.maps;
@@ -171,6 +170,133 @@ is
 
       the_Macros : Macro_Vectors.Vector;
 
+      -- The macros which the header has defined, and not undefined since, in the parts which the
+      -- latest line is within, each with the number of the first include after its definition,
+      -- and the names of those defined in each part, each after a blank, by its depth, where that
+      -- of the header outside any part is 0. A definition in a part which has ended, or in one
+      -- before an '#elif' or '#else', is forgotten, as it may not have been made.
+      --
+      type open_Definition is
+         record
+            Text  : unbounded_String;
+            Since : Positive;
+         end record;
+
+      package open_Definition_Maps is new ada.Containers.indefinite_ordered_Maps (String, open_Definition);
+      package Names_Vectors        is new ada.Containers.Vectors (Natural, unbounded_String);
+
+      Defined    : open_Definition_Maps.Map;
+      Defined_in : Names_Vectors.Vector := [null_unbounded_String];
+
+
+      generic
+         with procedure take (Name : in String);
+      procedure for_each (Names : in String);
+      --
+      -- Takes each of the Names, which are between blanks.
+
+      procedure for_each (Names : in String)
+      is
+         First : Positive := Names'First;
+      begin
+         for Each in Names'Range
+         loop
+            if Names (Each) = ' '
+            then
+               if Each > First
+               then
+                  take (Names (First .. Each - 1));
+               end if;
+
+               First := Each + 1;
+            end if;
+         end loop;
+
+         if First <= Names'Last
+         then
+            take (Names (First .. Names'Last));
+         end if;
+      end for_each;
+
+
+      procedure forget (Name : in String)
+      --
+      -- Ends the definition of the macro of the Name, which is given to the includes since it.
+      --
+      is
+         Cursor : open_Definition_Maps.Cursor := Defined.find (Name);
+      begin
+         if open_Definition_Maps.has_Element (Cursor)
+         then
+            declare
+               the_Definition : constant open_Definition := open_Definition_Maps.Element (Cursor);
+            begin
+               if the_Definition.Since <= Result.Includes.last_Index
+               then
+                  if not Result.given_Definitions.contains (Name)
+                  then
+                     Result.given_Definitions.insert (Name, given_Definition_Vectors.Empty_Vector);
+                  end if;
+
+                  Result.given_Definitions (Name).append (given_Definition' (Text  => the_Definition.Text,
+                                                                             First => the_Definition.Since,
+                                                                             Last  => Result.Includes.last_Index));
+               end if;
+            end;
+
+            Defined.delete (Cursor);
+         end if;
+      end forget;
+
+
+      procedure forget_Part
+      --
+      -- Forgets the definitions of the latest part.
+      --
+      is
+         procedure forget_All is new for_each (forget);
+      begin
+         forget_All (to_String (Defined_in (Defined_in.last_Index)));
+         Defined_in (Defined_in.last_Index) := null_unbounded_String;
+      end forget_Part;
+
+
+      -- The names which the condition of each part which the latest line is within tests, with
+      -- those of the '#elif's before it, each after a blank, and whether they have been taken for
+      -- 'deciding_Names' since they last changed.
+      --
+      package Boolean_Vectors is new ada.Containers.Vectors (Natural, Boolean);     -- As 'part_Names', from 0.
+
+      part_Names : Names_Vectors.Vector;
+      Decided    : Boolean_Vectors.Vector;
+
+
+      procedure take_Deciding (Name : in String)
+      is
+      begin
+         Result.deciding_Names.include (Name);
+      end take_Deciding;
+
+      procedure take_all_Deciding is new for_each (take_Deciding);
+
+
+      procedure decide
+      --
+      -- The latest line is more than an include, so the conditions of the parts which it is
+      -- within decide whether it is seen. Those of a part which has been taken are, and so are
+      -- those of the parts outside it.
+      --
+      is
+      begin
+         for Each in reverse Decided.first_Index .. Decided.last_Index
+         loop
+            exit when Decided (Each);
+
+            take_all_Deciding (to_String (part_Names (Each)));
+            Decided (Each) := True;
+         end loop;
+      end decide;
+
       -- The latest pieces of the code.
       --
       Prior  : unbounded_String;
@@ -281,8 +407,9 @@ is
       end add_Macro;
 
 
-      procedure read_Code      (Line : in String);
-      procedure read_Condition (Line : in String);
+      procedure read_Code      (Line  : in     String);
+      procedure read_Condition (Line  : in     String;
+                                Names : in out unbounded_String);
 
 
       procedure read_Directive (Line : in String)
@@ -303,9 +430,16 @@ is
             Directive : constant String := Trimmed (Trimmed'First .. last_Word);
             Rest      : constant String := trim (Trimmed (last_Word + 1 .. Trimmed'Last), Blanks, Blanks);
          begin
+            if Directive not in "" | "if" | "ifdef" | "ifndef" | "elif" | "else" | "endif" | "include" | "include_next" | "import"
+            then
+               decide;     -- As of a '#define' or an '#error'.
+            end if;
+
             if Directive in "if" | "ifdef" | "ifndef"
             then
-               read_Condition (Rest);
+               part_Names.append (null_unbounded_String);
+               Decided   .append (False);
+               read_Condition (Rest, part_Names (part_Names.last_Index));
 
                declare
                   is_Negative : constant Boolean :=         Directive = "ifndef"     -- As of the guard which nearly every header has.
@@ -319,12 +453,18 @@ is
                   end if;
 
                   the_Macros.append (to_unbounded_String (tested_Macro (Directive, Rest)));     -- Of use but where the part is doubtful.
+                  Defined_in.append (null_unbounded_String);
                end;
 
             elsif         Directive in "else" | "elif"
                  and then not the_Conditions.is_Empty
             then
-               read_Condition (Rest);
+               read_Condition (Rest, part_Names (part_Names.last_Index));
+
+               if Directive = "elif"     -- Whose names have not been taken.
+               then
+                  Decided (Decided.last_Index) := False;
+               end if;
 
                the_Conditions (the_Conditions.last_Index) := (case the_Conditions.last_Element
                                                               is
@@ -337,11 +477,18 @@ is
                   the_Macros (the_Macros.last_Index) := null_unbounded_String;
                end if;
 
+               forget_Part;
+
             elsif         Directive = "endif"
                  and then not the_Conditions.is_Empty
             then
                the_Conditions.delete_last;
                the_Macros    .delete_last;
+
+               forget_Part;
+               Defined_in.delete_last;
+               part_Names.delete_last;
+               Decided   .delete_last;
 
             elsif is_Within (for_CPP)
             then
@@ -351,14 +498,24 @@ is
             then
                for Each in Rest'Range
                loop
-                  if not is_Word (Rest (Each))
+                  if        not is_Word (Rest (Each))
+                    or else Each = Rest'Last
                   then
-                     add_Macro (Rest (Rest'First .. Each - 1));
-                     exit;
+                     declare
+                        Name : constant String := Rest (Rest'First .. (if is_Word (Rest (Each)) then Each else Each - 1));
+                     begin
+                        add_Macro (Name);
 
-                  elsif Each = Rest'Last
-                  then
-                     add_Macro (Rest);
+                        if Name /= ""
+                        then
+                           forget (Name);     -- Any definition before.
+                           Defined.insert (Name, (Text  => to_unbounded_String (Rest),
+                                                  Since => Result.Includes.last_Index + 1));
+                           append (Defined_in (Defined_in.last_Index), " " & Name);
+                        end if;
+                     end;
+
+                     exit;
                   end if;
                end loop;
 
@@ -372,6 +529,8 @@ is
 
             elsif Directive = "undef"
             then
+               forget (Rest);
+
                if         not is_Within (Doubtful)
                  and then not is_Within (for_C)
                then
@@ -389,14 +548,25 @@ is
                   if Last /= 0
                   then
                      declare
-                        Name : constant String := Rest (Rest'First + 1 .. Last - 1);
+                        Name   : constant String := Rest (Rest'First + 1 .. Last - 1);
+                        Hiding : unbounded_String;
                      begin
-                        Result.Includes.append (Include' (Name         => to_unbounded_String (Name),
-                                                          is_Quoted    => is_Quoted,
-                                                          is_Doubtful  =>          is_Within (Doubtful)
-                                                                          and then not Result.sure_Macros.contains (needed_Macro),
-                                                          is_Late      => False,     -- Set when the declarations have been counted.
-                                                          needed_Macro => to_unbounded_String (needed_Macro)));
+                        for Each in the_Conditions.first_Index .. the_Conditions.last_Index
+                        loop
+                           if         the_Conditions (Each) = Likely
+                             and then the_Macros (Each)     /= ""
+                           then
+                              append (Hiding, " " & the_Macros (Each));     -- As the part is seen only where it is not defined.
+                           end if;
+                        end loop;
+
+                        Result.Includes.append (Include' (Name          => to_unbounded_String (Name),
+                                                          is_Quoted     => is_Quoted,
+                                                          is_Doubtful   =>          is_Within (Doubtful)
+                                                                           and then not Result.sure_Macros.contains (needed_Macro),
+                                                          is_Late       => False,     -- Set when the declarations have been counted.
+                                                          needed_Macro  => to_unbounded_String (needed_Macro),
+                                                          hiding_Macros => (if Hiding = "" then Hiding else Hiding & " ")));
                         prior_Counts.append (declaration_Count);
 
                         if         not is_Quoted
@@ -531,7 +701,8 @@ is
       end read_Code;
 
 
-      procedure read_Condition (Line : in String)
+      procedure read_Condition (Line  : in     String;
+                                Names : in out unbounded_String)
       is
          First : Positive := Line'First;
       begin
@@ -543,6 +714,7 @@ is
                  or else not is_Word (Line (Each + 1))
                then
                   Result.tested_Names.include (Line (First .. Each));
+                  append (Names, " " & Line (First .. Each));
                end if;
             else
                First := Each + 1;
@@ -575,9 +747,13 @@ is
                then
                   read_Directive (Line (Start + 1 .. Line'Last));
 
-               elsif not is_Within (for_CPP)
-               then
-                  read_Code (Line);
+               else
+                  decide;
+
+                  if not is_Within (for_CPP)
+                  then
+                     read_Code (Line);
+                  end if;
                end if;
             end if;
          end;
@@ -592,8 +768,68 @@ is
 
       Result.is_Bare := declaration_Count = 0;
 
+      while not Defined.is_Empty
+      loop
+         forget (Defined.first_Key);
+      end loop;
+
       return Result;
    end to_Header;
+
+
+
+   function hides (Macro : in String;   the_Include : in Include) return Boolean
+   is
+   begin
+      return Index (the_Include.hiding_Macros, " " & Macro & " ") /= 0;
+   end hides;
+
+
+
+   function given_Macros (the_Header : in Item;   Include : in Positive;
+                                                   Names   : in Name_Set) return Definition_Map
+   is
+      use type ada.Containers.Count_Type;
+
+      Result : Definition_Map;
+
+
+      procedure take (Name : in String;   Definitions : in given_Definition_Vectors.Vector)
+      is
+      begin
+         for Each of Definitions
+         loop
+            if Include in Each.First .. Each.Last
+            then
+               Result.insert (Name, to_String (Each.Text));
+               exit;
+            end if;
+         end loop;
+      end take;
+
+   begin
+      if the_Header.given_Definitions.Length < Names.Length     -- Go over the fewer.
+      then
+         for Each in the_Header.given_Definitions.iterate
+         loop
+            if Names.contains (given_Definition_Maps.Key (Each))
+            then
+               take (given_Definition_Maps.Key (Each), the_Header.given_Definitions (Each));
+            end if;
+         end loop;
+
+      else
+         for Name of Names
+         loop
+            if the_Header.given_Definitions.contains (Name)
+            then
+               take (Name, the_Header.given_Definitions (Name));
+            end if;
+         end loop;
+      end if;
+
+      return Result;
+   end given_Macros;
 
 
 

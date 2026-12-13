@@ -155,7 +155,10 @@ is
    -- An include on some condition is followed where it is but whether a macro is defined, and a
    -- header which is followed defines it outside any doubtful part. As fann.h, lib.h has all but
    -- the include of float_lib.h only where LIB_INCLUDE is defined, which float_lib.h does before
-   -- it includes lib.h again. That FIXED is defined in a doubtful part does not count.
+   -- it includes lib.h again. That FIXED is defined in a doubtful part does not count. Where
+   -- float_lib.h is chosen, it gives lib.h LIB_INCLUDE, which hides the include of fixed_lib.h,
+   -- which is then not told of either; nor is lib.h put between a '#define' and an '#undef' of
+   -- the macro, as float_lib.h ahead of it defines it for good.
    --
    is
    begin
@@ -181,8 +184,7 @@ is
 
       check (Lines (to_Draft ([full ("float_lib.h")])),
              "%module float_lib_c|%{|#include ""float_lib.h""|%}|"
-           & "%include ""float_lib.h""|%include ""lib_data.h""|%import  ""lib_io.h""     // a function|%include ""lib.h""|"
-           & "// %include ""fixed_lib.h""|");
+           & "%include ""float_lib.h""|%include ""lib_data.h""|%import  ""lib_io.h""     // a function|%include ""lib.h""|");
 
       make ("defines_after.h",   "#include ""uses_m.h""" & LF & "#define M" & LF & "int a (void);");     -- It defines M after it includes that which tests it,
       make ("uses_m.h",          "#ifdef M" & LF & "#include ""m_part.h""" & LF & "#endif" & LF & "int b (void);");
@@ -204,6 +206,130 @@ is
 
 
 
+   procedure given_Macros_Test
+   --
+   -- A header which another includes with a macro defined, which it tests, is put between a
+   -- '#define' and an '#undef' of it, as a compiler reads it with the macro, and its includes
+   -- are followed as the macro has them. As libxml2's tree.h, tree.h has all but its include of
+   -- parser.h only where INTERNALS is defined, which parser.h, and valid.h, define around their
+   -- include of it. So it is ordered where parser.h includes it, ahead of its declarations.
+   --
+   is
+      the_Draft : Item;
+   begin
+      make ("given/tree.h",      "#ifndef INTERNALS"   & LF & "#include ""parser.h"""   & LF
+                               & "#else"               & LF & "#ifndef TREE_H"          & LF & "#define TREE_H" & LF
+                               &                              "#include ""chars.h"""    & LF
+                               &                              "struct Node { xchar c; };" & LF & "int tree_f (struct Node *n);" & LF
+                               &                              "#endif"                  & LF
+                               & "#endif");
+      make ("given/chars.h",     "typedef char xchar;");
+      make ("given/parser.h",    "#ifndef PARSER_H"    & LF & "#define PARSER_H"        & LF
+                               & "#define INTERNALS"   & LF & "#include ""tree.h"""     & LF & "#undef INTERNALS" & LF
+                               & "#include ""valid.h""" & LF
+                               & "struct Parser { struct Node *root; };" & LF
+                               & "#endif");
+      make ("given/valid.h",     "#define INTERNALS"   & LF & "#include ""tree.h"""     & LF & "#undef INTERNALS" & LF
+                               & "struct Valid { struct Node *n; };");
+
+      the_Draft := to_Draft ([full ("given/tree.h")]);
+
+      check (Lines (the_Draft),   "%module tree_c|%{|#include ""tree.h""|%}|"
+                                & "%import  ""chars.h""     // nothing|"
+                                & "#define INTERNALS|%include ""tree.h""|#undef INTERNALS|"
+                                & "%include ""valid.h""|%include ""parser.h""|");
+      assert (Index (the_Draft.Text, "is put between a #define") /= 0,
+              "the draft should tell of its '#define's ... failed !");
+
+      -- As python's listobject.h, list.h defines one just ahead of an include of a header which
+      -- is an error without it, with a value, and undefines it after.
+      --
+      make ("given/list.h",      "#ifndef LIST_H"      & LF & "#define LIST_H"          & LF
+                               & "#ifndef LIMITED"     & LF & "#  define CPY_LIST_H 1"  & LF & "#  include ""cpy_list.h""" & LF & "#  undef CPY_LIST_H" & LF
+                               & "#endif"              & LF
+                               & "int list_len (void);" & LF
+                               & "#endif");
+      make ("given/cpy_list.h",  "#ifndef CPY_LIST_H"  & LF & "#  error ""include list.h""" & LF & "#endif" & LF
+                               & "#ifdef CPY_LIST_H"   & LF & "int cpy_len (void);"     & LF & "#endif");
+
+      the_Draft := to_Draft ([full ("given/list.h")]);
+
+      check (Lines (the_Draft),   "%module list_c|%{|#include ""list.h""|%}|"
+                                & "#define CPY_LIST_H 1|%import  ""cpy_list.h""     // a function|#undef CPY_LIST_H|"
+                                & "%include ""list.h""|");
+
+      make ("given/lz.h",        "int lz (void);"        & LF                                                                    -- Those which follow each other
+                               & "#define LZ_INTERNAL 1" & LF & "#include ""lz_one.h""" & LF & "#include ""lz_two.h""" & LF     -- with the same are put together,
+                               & "#undef LZ_INTERNAL");                                                                          -- as are lzma's, at its end.
+      make ("given/lz_one.h",    "#ifndef LZ_INTERNAL" & LF & "#error ""include lz.h""" & LF & "#endif" & LF & "int one (void);");
+      make ("given/lz_two.h",    "#ifndef LZ_INTERNAL" & LF & "#error ""include lz.h""" & LF & "#endif" & LF & "int two (void);");
+
+      check (Lines (to_Draft ([full ("given/lz.h")])),
+             "%module lz_c|%{|#include ""lz.h""|%}|%include ""lz.h""|#define LZ_INTERNAL 1|%include ""lz_one.h""|%include ""lz_two.h""|"
+           & "#undef LZ_INTERNAL|");
+
+      make ("given/self.h",      "#ifdef SELF_CYCLE"     & LF & "#include ""self_other.h""" & LF & "#endif" & LF     -- One which includes itself,
+                               & "#ifndef SELF_H"        & LF & "#define SELF_H"         & LF                        -- as fltk's FL/math.h does,
+                               & "#define SELF_CYCLE"    & LF & "#include ""self.h"""    & LF & "#undef SELF_CYCLE" & LF
+                               & "int self (void);"      & LF & "#endif");                                           -- is not given its own guard.
+      make ("given/self_other.h", "int other (void);");
+
+      check (Lines (to_Draft ([full ("given/self.h")])),
+             "%module self_c|%{|#include ""self.h""|%}|%include ""self.h""|// %include ""self_other.h""|");
+
+      make ("given/wmain.h",     "#define WRAP" & LF & "#include ""w.h""" & LF & "#undef WRAP" & LF & "#include ""wlater.h""" & LF
+                               & "int m (void);");
+      make ("given/w.h",         "#ifdef WRAP" & LF & "int w (void);"  & LF & "#endif");
+      make ("given/wlater.h",    "#ifdef WRAP" & LF & "int wl (void);" & LF & "#endif");     -- One after them is told what it binds
+
+      check (Lines (to_Draft ([full ("given/wmain.h")])),                                -- without the macro.
+             "%module wmain_c|%{|#include ""wmain.h""|%}|#define WRAP|%import  ""w.h""          // a function|#undef WRAP|"
+           & "%import  ""wlater.h""     // nothing|%include ""wmain.h""|");
+
+      make ("given/keeps.h",     "#define KEPT" & LF & "#include ""kept.h""" & LF & "int k (void);");     -- One which the header which includes it keeps,
+      make ("given/kept.h",      "#ifdef KEPT" & LF & "int kept (void);" & LF & "#endif");
+
+      check (Lines (to_Draft ([full ("given/keeps.h")])),
+             "%module keeps_c|%{|#include ""keeps.h""|%}|#define KEPT|%import  ""kept.h""     // a function|#undef KEPT|%include ""keeps.h""|");
+
+      make ("given/twice.h",     "#include ""once.h""" & LF & "#define NEED" & LF & "#include ""once.h""" & LF & "int t (void);");
+      make ("given/once.h",      "#ifndef ONCE_H"      & LF & "#define ONCE_H"         & LF     -- but not one which the header has been read without.
+                               & "#ifdef NEED"         & LF & "#include ""extra.h"""   & LF & "#endif" & LF
+                               & "int o (void);"       & LF
+                               & "#endif");
+      make ("given/extra.h",     "int e (void);");
+
+      check (Lines (to_Draft ([full ("given/twice.h")])),
+             "%module twice_c|%{|#include ""twice.h""|%}|%import  ""once.h""     // a function|%include ""twice.h""|// %include ""extra.h""|");
+
+      make ("given/qg.h",        "#define QG_H" & LF & "#include ""qsys.h""" & LF & "int qg (void);");     -- Not one which but guards an include, as Qt's,
+      make ("given/qsys.h",      "#ifndef QG_H" & LF & "#include ""qg.h""" & LF & "#endif" & LF & "int qsys (void);");
+
+      check (Lines (to_Draft ([full ("given/qg.h")])),
+             "%module qg_c|%{|#include ""qg.h""|%}|%import  ""qsys.h""     // a function|%include ""qg.h""|");
+
+      make ("given/opts.h",      "struct Opts {"           & LF & "#define OPT(Name) int Name;" & LF & "#include ""opts.def""" & LF     -- nor an X-macro,
+                               & "#undef OPT"              & LF & "};");
+      make ("given/opts.def",    "#ifndef OPT"             & LF & "#error ""define OPT"""   & LF & "#endif"      & LF
+                               & "OPT (width)"             & LF & "OPT (height)");
+
+      assert (Index (to_Draft ([full ("given/opts.h")]).Text, "#define OPT") = 0,   "an X-macro is defined ... failed !");
+
+      make ("given/ver.h",       "#define VER_CHECK(v) (v)" & LF & "#include ""feat.h""" & LF & "int ver (void);");     -- but one of parameters which is but tested.
+      make ("given/feat.h",      "#if VER_CHECK (1)"      & LF & "int feat (void);"    & LF & "#endif");
+
+      check (Lines (to_Draft ([full ("given/ver.h")])),
+             "%module ver_c|%{|#include ""ver.h""|%}|#define VER_CHECK(v) (v)|%import  ""feat.h""     // a function|#undef VER_CHECK|%include ""ver.h""|");
+
+      make ("given/ping.h",      "#define PING" & LF & "#include ""pong.h""" & LF & "#ifdef PONG" & LF & "struct Ping { int i; };" & LF & "#endif");
+      make ("given/pong.h",      "#define PONG" & LF & "#include ""ping.h""" & LF & "#ifdef PING" & LF & "struct Pong { int o; };" & LF & "#endif");
+
+      check (Lines (to_Draft ([full ("given/ping.h")])),     -- Each is visited again but once, so the draft ends, though a compiler would not.
+             "%module ping_c|%{|#include ""ping.h""|%}|#define PING|%include ""pong.h""|#undef PING|%include ""ping.h""|");
+   end given_Macros_Test;
+
+
+
    procedure import_Comments_Test
    --
    -- Each '%import' tells, in a comment after it, what an '%include' of its header would bind,
@@ -212,7 +338,7 @@ is
    is
       the_Draft : Item;
    begin
-      make ("main.h",      "#define MAIN_H" & LF & "#include ""many.h""" & LF & "#include ""const_v.h""" & LF & "int f (T t, U u);");
+      make ("main.h",      "#include ""many.h""" & LF & "#include ""const_v.h""" & LF & "#define MAIN_H" & LF & "int f (T t, U u);");
       make ("many.h",      "typedef int T;" & LF & "int g (T t);" & LF & "int h (T t);" & LF & "extern T v;" & LF
                          & "#define N 4" & LF & "enum { A };" & LF
                          & "#ifdef _WIN32" & LF & "int w (void);" & LF & "#endif" & LF     -- Which swig4ada does not see,
@@ -311,7 +437,7 @@ is
    --
    is
    begin
-      make ("foo.h",     "#define FOO_API" & LF & "#define FOO_LATER" & LF & "#include ""parts.h""" & LF & "FOO_LATER int f (void);");
+      make ("foo.h",     "#define FOO_API" & LF & "#include ""parts.h""" & LF & "#define FOO_LATER" & LF & "FOO_LATER int f (void);");
       make ("parts.h",   "#ifdef FOO_LATER" & LF & "#endif" & LF & "FOO_API int p (void) __attribute__((pure));");
       make ("too.h",     "#define FOO_API");
 
@@ -495,6 +621,7 @@ is
       Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
+      Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");

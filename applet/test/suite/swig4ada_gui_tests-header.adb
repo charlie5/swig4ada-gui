@@ -182,6 +182,112 @@ is
 
 
 
+   procedure given_Macros_Test
+   --
+   -- The macros which the header has defined ahead of each include, in the parts which it is
+   -- within, and those whose definition hides it.
+   --
+   is
+      function Image (the_Header : in Item) return String
+      --
+      -- Each include is as its name, the definitions of the macros given to it, of those which
+      -- the header defines, and of a name of none, which none should be, and, after a '/', its
+      -- hiding macros.
+      --
+      is
+         Names  : Name_Set := the_Header.Macros;
+         Result : unbounded_String;
+      begin
+         Names.include ("");
+
+         for Number in the_Header.Includes.first_Index .. the_Header.Includes.last_Index
+         loop
+            append (Result, the_Header.Includes (Number).Name & ":");
+
+            for Definition of given_Macros (the_Header, Number, Names)
+            loop
+               append (Result, " " & Definition & ",");
+            end loop;
+
+            append (Result, " /" & the_Header.Includes (Number).hiding_Macros & "|");
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+   begin
+      check (Image (to_Header (  "#ifndef G_H"          & LF & "#define G_H"            & LF
+                               & "#define KEPT 1"       & LF
+                               & "#  define F(x)  x"    & LF                                                          -- With its parameters, as it is.
+                               & "#define (x)"          & LF                                                          -- A define with no name defines none.
+                               & "#define GONE"         & LF & "#undef GONE"            & LF                         -- Not one which it has undefined,
+                               & "#ifdef X"             & LF & "#define IN_X"           & LF & "#endif"   & LF      -- nor one of a part which has ended,
+                               & "#if A"                & LF & "#define IN_A"           & LF                         -- or which an '#else' has.
+                               & "#else"                & LF & "#define IN_ELSE"        & LF & "#include ""one.h""" & LF
+                               & "#endif"               & LF & "#include ""two.h"""     & LF
+                               & "#define LATER"        & LF
+                               & "#ifndef H"            & LF & "#include ""three.h"""   & LF
+                               & "#else"                & LF & "#include ""four.h"""    & LF & "#endif"   & LF
+                               & "#ifdef I"             & LF & "#define IN_I"           & LF
+                               & "#elif J"              & LF & "#include ""five.h"""    & LF & "#endif"   & LF      -- Which tests another.
+                               & "#ifdef I"             & LF & "#else"                  & LF & "#include ""six.h""" & LF & "#endif" & LF
+                               & "#ifdef Z"             & LF & "#undef LATER"           & LF & "#endif"   & LF      -- It may be undefined.
+                               & "#if !defined (K)"     & LF & "#include ""seven.h"""   & LF & "#endif"   & LF
+                               & "#ifdef __cplusplus"   & LF & "#define CPP"            & LF & "#endif"   & LF
+                               & "#include ""eight.h"""     & LF
+                               & "#endif")),
+               "one.h: F(x)  x, G_H, IN_ELSE, KEPT 1, / G_H |two.h: F(x)  x, G_H, KEPT 1, / G_H |"
+             & "three.h: F(x)  x, G_H, KEPT 1, LATER, / G_H H |four.h: F(x)  x, G_H, KEPT 1, LATER, / G_H |"
+             & "five.h: F(x)  x, G_H, KEPT 1, LATER, / G_H |six.h: F(x)  x, G_H, KEPT 1, LATER, / G_H I |"
+             & "seven.h: F(x)  x, G_H, KEPT 1, / G_H K |eight.h: F(x)  x, G_H, KEPT 1, / G_H |");
+
+      check (Image (to_Header (  "#define ONE 1"        & LF & "#include ""a.h"""       & LF
+                               & "#define ONE 2"        & LF & "#include ""b.h"""       & LF     -- As it is defined again,
+                               & "#undef ONE"           & LF & "#include ""c.h"""       & LF
+                               & "#define ONE 3"        & LF & "#include ""d.h""")),            -- and after it is undefined.
+             "a.h: ONE 1, /|b.h: ONE 2, /|c.h: /|d.h: ONE 3, /|");
+
+      declare
+         the_Header : constant Item := to_Header (  "#define ONE 1"     & LF
+                                                  & "#ifndef XG_H"      & LF & "#include ""a.h""" & LF & "#endif");
+      begin
+         assert (given_Macros (the_Header, 1, Names => ["TWO", "THREE"]).is_Empty,     -- Only those of the Names.
+                 "given_Macros gives a macro which is not of the Names ... failed !");
+
+         assert (        hides ("XG_H", the_Header.Includes (1))
+                 and not hides ("G_H",  the_Header.Includes (1)),                       -- A whole name.
+                 "hides ... failed !");
+      end;
+   end given_Macros_Test;
+
+
+
+   procedure deciding_Names_Test
+   --
+   -- Those of the conditions of parts which have more than includes.
+   --
+   is
+   begin
+      check (Image (to_Header (  "#ifndef D_H"          & LF & "#define D_H"            & LF                         -- Of a define,
+                               & "#ifndef INC_ONLY"     & LF & "#include ""x.h"""       & LF & "#endif"   & LF      -- not but an include,
+                               & "#ifdef OUTER"         & LF & "#ifdef INNER"           & LF & "int f (void);" & LF  -- of each part around,
+                               &                               "#endif"                 & LF & "#endif"   & LF
+                               & "#if A"                & LF & "#include ""y.h"""       & LF                         -- of an '#elif' and the '#if' before,
+                               & "#elif B"              & LF & "#error ""no"""          & LF & "#endif"   & LF
+                               & "#if C"                & LF & "int g (void);"          & LF                         -- but not of an '#elif' after,
+                               & "#elif E"              & LF & "#include ""z.h"""       & LF & "#endif"   & LF
+                               & "#if F"                & LF & "int h (void);"          & LF                         -- unless it has more,
+                               & "#elif G"              & LF & "int i (void);"          & LF & "#endif"   & LF
+                               & "#ifdef DEF_ONLY"      & LF & "#define X 1"            & LF & "#endif"   & LF      -- of but a define,
+                               & "#ifdef __cplusplus"   & LF & "extern ""C"" {"         & LF & "#endif"   & LF      -- of code which is not read,
+                               & "#  "                  & LF                                                          -- nor a directive of nothing.
+                               & "#if NOTHING"          & LF & "#  "                    & LF & "#endif"   & LF
+                               & "#endif").deciding_Names),
+             "A B C DEF_ONLY D_H F G INNER OUTER __cplusplus ");
+   end deciding_Names_Test;
+
+
+
    procedure late_Includes_Test
    is
    begin
@@ -570,6 +676,8 @@ is
       Framework.add_test_Routine (T, Enumerations_Test     'Access, "Enumerations Test");
       Framework.add_test_Routine (T, needed_Macros_Test    'Access, "needed Macros Test");
       Framework.add_test_Routine (T, sure_Macros_Test      'Access, "sure Macros Test");
+      Framework.add_test_Routine (T, given_Macros_Test     'Access, "given Macros Test");
+      Framework.add_test_Routine (T, deciding_Names_Test   'Access, "deciding Names Test");
       Framework.add_test_Routine (T, bare_Test             'Access, "bare Test");
       Framework.add_test_Routine (T, Macros_Test           'Access, "Macros Test");
       Framework.add_test_Routine (T, Comments_Test         'Access, "Comments Test");

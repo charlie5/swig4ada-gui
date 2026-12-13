@@ -132,6 +132,7 @@ is
                       Modules : in Module.Vector := []) return Item
    is
       package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.item, "=" => Header."=");
+      package Given_Maps  is new ada.Containers.indefinite_ordered_Maps (String, Header.Definition_Map, "=" => Header.Definition_Maps."=");
 
       package Sorting     is new Filenames.Vectors.generic_Sorting;
 
@@ -145,6 +146,7 @@ is
       Ordered     : Filenames.Vector;     -- All, each after those whose types it uses.
       Bound       : Filenames.Vector;     -- Those which the binding is to be of.
       Doubtful    : Filenames.Vector;     -- Those which are included only on some condition.
+      Given       : Given_Maps.Map;       -- Of each which is ordered, the macros which the header that includes it gives it (visit).
 
 
       function Root_of (Filename : in String) return String
@@ -269,7 +271,8 @@ is
       end load;
 
 
-      Visited : Filenames.Vector;     -- Those which 'visit' has begun on.
+      Visited   : Filenames.Vector;     -- Those which 'visit' has begun on,
+      Revisited : Filenames.Vector;     -- and those which it has begun on again, with the macros which an include gives them.
 
 
       function is_Defined (Macro : in String;   Includer : in String) return Boolean
@@ -290,7 +293,8 @@ is
       end is_Defined;
 
 
-      procedure visit (Filename : in String)
+      procedure visit (Filename : in String;   Includer : in String  := "";
+                                               Include  : in Natural := 0)
       --
       -- Adds the header and those which it includes to 'Ordered'. One which is included only on
       -- some condition is not, unless it is chosen, or it is but whether a macro is defined and
@@ -298,45 +302,117 @@ is
       -- where FANN_INCLUDE is defined, and else includes floatfann.h, which defines it and then
       -- includes fann.h again.
       --
+      -- Of the macros which the Includer has defined ahead of the Include, by its number, it is
+      -- given those which it tests (Header.given_Macros), as a compiler reads it with them: an
+      -- include which they hide is not followed, and one on whether they are defined is. A header
+      -- which is still being visited, which such an include comes to, is visited again with them,
+      -- and so ordered there, as a compiler reads it there: libxml2's tree.h has all but its
+      -- include of parser.h only where XML_TREE_INTERNALS is defined, which parser.h does around
+      -- its include of tree.h, ahead of its own declarations, which use those of tree.h. A macro
+      -- of parameters which the header uses in its code is not given, as such a header is a part
+      -- of a declaration of the Includer, as clang's LangOptions.def, of its macro LANGOPT, is of
+      -- the class which LangOptions.h includes it within. Nor is a header given those which it
+      -- defines itself, ahead of an include of itself, as fltk's FL/math.h does its guard, as it
+      -- is then the header which includes itself that has its declarations.
+      --
       is
+         Macros : Header.Definition_Map;     -- Those given.
+
+
          procedure visit_Includes (are_Late : in Boolean)
          is
             the_Includes : constant Header.Include_Vector := the_Headers (Filename).Includes;     -- A copy, as the visits add to the headers.
          begin
-            for Each of the_Includes
+            for Number in the_Includes.first_Index .. the_Includes.last_Index
             loop
-               if Each.is_Late = are_Late
-               then
-                  declare
-                     Found : constant String := found_Header (Each, Includer => Filename);
-                  begin
-                     if Found = ""
-                     then
-                        null;
+               declare
+                  Each : Header.Include renames the_Includes (Number);
+               begin
+                  if         Each.is_Late = are_Late
+                    and then not (for some Macro in Macros.iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
+                  then
+                     declare
+                        Found : constant String := found_Header (Each, Includer => Filename);
+                     begin
+                        if Found = ""
+                        then
+                           null;
 
-                     elsif         Each.is_Doubtful
-                          and then not Chosen.contains (Found)
-                          and then not is_Defined (to_String (Each.needed_Macro), Includer => Filename)
-                     then
-                        add (Found, To => Doubtful);
+                        elsif         Each.is_Doubtful
+                             and then not Chosen.contains (Found)
+                             and then not Macros.contains (to_String (Each.needed_Macro))
+                             and then not is_Defined (to_String (Each.needed_Macro), Includer => Filename)
+                        then
+                           add (Found, To => Doubtful);
 
-                     else
-                        visit (Found);
-                     end if;
-                  end;
-               end if;
+                        else
+                           visit (Found, Includer => Filename,
+                                         Include  => Number);
+                        end if;
+                     end;
+                  end if;
+               end;
             end loop;
          end visit_Includes;
 
+
+         procedure visit_All
+         is
+         begin
+            visit_Includes (are_Late => False);
+
+            if not Ordered.contains (Filename)     -- As where it was visited again meanwhile.
+            then
+               Ordered.append (Filename);
+               Given  .insert (Filename, Macros);
+            end if;
+
+            visit_Includes (are_Late => True);
+         end visit_All;
+
       begin
+         if         Visited.contains (Filename)
+           and then (Ordered.contains (Filename) or else Revisited.contains (Filename))
+         then
+            return;     -- As nothing more is to be done.
+         end if;
+
+         load (Filename);
+
+         if Includer not in "" | Filename
+         then
+            declare
+               Offered : constant Header.Definition_Map := Header.given_Macros (the_Headers (Includer), Include,
+                                                                                Names => the_Headers (Filename).tested_Names);
+            begin
+               for Each in Offered.iterate
+               loop
+                  declare
+                     Name       : constant String := Header.Definition_Maps.Key     (Each);
+                     Definition : constant String := Header.Definition_Maps.Element (Each);
+                  begin
+                     if not (         Definition'Length > Name'Length
+                             and then Definition (Definition'First + Name'Length) = '('
+                             and then the_Headers (Filename).Names.contains (Name))
+                     then
+                        Macros.insert (Name, Definition);
+                     end if;
+                  end;
+               end loop;
+            end;
+         end if;
+
          if not Visited.contains (Filename)
          then
             Visited.append (Filename);     -- Before its includes are visited, as they may include it.
-            load (Filename);
+            visit_All;
 
-            visit_Includes (are_Late => False);
-            Ordered.append (Filename);
-            visit_Includes (are_Late => True);
+         elsif         not Macros   .is_Empty
+              and then not Ordered  .contains (Filename)
+              and then not Revisited.contains (Filename)
+         then
+            Revisited.append (Filename);
+            visit_All;
          end if;
       end visit;
 
@@ -384,6 +460,55 @@ is
                      or else the_Headers (Filename).has_Structures
                      or else the_Headers (Filename).has_Enumerations);
       end is_Imported;
+
+
+      ahead_of_Headers : Header.Known_Macros;     -- The macros which may be defined ahead of the headers, by the options, the draft and its modules.
+
+
+      function Defines (Filename : in String) return Header.Definition_Map
+      --
+      -- Those of the macros given to the header (visit) which the draft is to define around it:
+      -- each which decides whether more of it than its includes is seen (Header.deciding_Names),
+      -- as one which but guards an include, as Qt's QGLOBAL_H, changes nothing which swig4ada
+      -- sees, as it follows no include; and which may not be defined ahead of the headers already,
+      -- nor does a header ahead of it define outside any doubtful part, as fann's floatfann.h
+      -- does FANN_INCLUDE ahead of fann.h, as to undefine it after would undo that.
+      --
+      is
+         function is_Defined (Macro : in String) return Boolean
+         is
+         begin
+            if ahead_of_Headers.Names.contains (Macro)
+            then
+               return True;
+            end if;
+
+            for Each of Ordered
+            loop
+               exit when Each = Filename;
+
+               if the_Headers (Each).sure_Macros.contains (Macro)
+               then
+                  return True;
+               end if;
+            end loop;
+
+            return False;
+         end is_Defined;
+
+         Result : Header.Definition_Map;
+      begin
+         for Each in Given (Filename).iterate
+         loop
+            if         the_Headers (Filename).deciding_Names.contains (Header.Definition_Maps.Key (Each))
+              and then not is_Defined (Header.Definition_Maps.Key (Each))
+            then
+               Result.insert (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+            end if;
+         end loop;
+
+         return Result;
+      end Defines;
 
 
       function is_CPP return Boolean
@@ -693,6 +818,24 @@ is
       add_library_Files;
       add_Macros;
 
+      ahead_of_Headers := Module.option_Macros (Options);                          -- Those which may be defined ahead of the headers,
+      ahead_of_Headers.Names.union (Header.defined_Names (to_String (Text)));     -- as by the draft, as '#define __attribute__(x)',
+
+      for Each of Modules                                                          -- and by the modules which it imports.
+      loop
+         ahead_of_Headers.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
+
+         for Filename of Each.Bound
+         loop
+            ahead_of_Headers.Names.union (Header.defined_Names (text_File.load (Filename)));
+         end loop;
+
+         for Filename of Each.Known
+         loop
+            ahead_of_Headers.Names.union (Header.defined_Names (text_File.load (Filename)));
+         end loop;
+      end loop;
+
       add_Line ("// SWIG does not follow an #include, so each header is named here, after those whose types it uses.");
 
       if (for some Each of Ordered => is_Imported (Each))
@@ -701,30 +844,37 @@ is
          add_Line ("// or constants, which the comment after it counts. Change it to an %include to bind them too.");
       end if;
 
+      if (for some Each of Ordered => not Defines (Each).is_Empty)
+      then
+         add_Line ("// A header which another includes with a macro defined, which it tests, is put between a #define");
+         add_Line ("// and an #undef of the macro, so that swig4ada sees of it what a compiler does.");
+      end if;
+
       add_Line ("//");
 
       declare
          Width : Natural := 0;                         -- Of the longest line of an '%import', which their comments are put after.
          CPP   : constant Boolean := is_CPP;
-         Ahead : Header.Known_Macros := Module.option_Macros (Options);     -- Those which may be defined ahead of the header,
+         Ahead : Header.Known_Macros := ahead_of_Headers;     -- Those which may be defined ahead of the header.
+
+         Defined : Header.Definition_Map;     -- By the draft, around the latest headers which are given the same (Defines).
+
+
+         procedure undefine
+         --
+         -- Ends the latest headers which the draft defines macros around. Its '#undef' ends any
+         -- definition of the macro, as one of those headers may make, so none is Ahead after it.
+         --
+         is
+         begin
+            for Name in Defined.iterate
+            loop
+               add_Line ("#undef " & Header.Definition_Maps.Key (Name));
+               Ahead.Names.exclude (Header.Definition_Maps.Key (Name));
+            end loop;
+         end undefine;
+
       begin
-         Ahead.Names.union (Header.defined_Names (to_String (Text)));          -- as by the draft, as '#define __attribute__(x)',
-
-         for Each of Modules                                                   -- and by the modules which it imports.
-         loop
-            Ahead.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
-
-            for Filename of Each.Bound
-            loop
-               Ahead.Names.union (Header.defined_Names (text_File.load (Filename)));
-            end loop;
-
-            for Filename of Each.Known
-            loop
-               Ahead.Names.union (Header.defined_Names (text_File.load (Filename)));
-            end loop;
-         end loop;
-
          for Each of Ordered
          loop
             if is_Imported (Each)
@@ -736,8 +886,21 @@ is
          for Each of Ordered
          loop
             declare
-               the_Text : constant String := text_File.load (Each);
+               the_Text    : constant String                 := text_File.load (Each);
+               the_Defines : constant Header.Definition_Map := Defines (Each);
             begin
+               if not Header.Definition_Maps."=" (the_Defines, Defined)
+               then
+                  undefine;
+                  Defined := the_Defines;
+
+                  for Name in the_Defines.iterate
+                  loop
+                     add_Line ("#define " & Header.Definition_Maps.Element (Name));
+                     Ahead.Names.include (Header.Definition_Maps.Key (Name));
+                  end loop;
+               end if;
+
                if is_Imported (Each)
                then
                   declare
@@ -757,6 +920,8 @@ is
                Ahead.Names.union (Header.defined_Names (the_Text));
             end;
          end loop;
+
+         undefine;
       end;
 
       if (for some Each of Doubtful => not Ordered.contains (Each))
