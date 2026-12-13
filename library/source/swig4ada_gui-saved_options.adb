@@ -189,6 +189,29 @@ is
 
 
 
+   function Place (of_File : in String) return Search.Position
+   is
+   begin
+      return Search.Position_of (Value (of_File, in_List => "places"));
+   end Place;
+
+
+
+   procedure Place_is (Now : in Search.Position;   for_File : in String)
+   is
+      use ada.Strings,
+          ada.Strings.fixed;
+   begin
+      if Now.Line <= 1 and Now.Column <= 1
+      then
+         Value_is ("", for_File, in_List => "places");
+      else
+         Value_is (trim (Now.Line'Image, Left) & ":" & trim (Now.Column'Image, Left), for_File, in_List => "places");
+      end if;
+   end Place_is;
+
+
+
    function support_Folder return String
    is
       use ada.Strings.fixed;

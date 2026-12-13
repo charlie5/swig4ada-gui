@@ -444,6 +444,60 @@ is
 
 
 
+   procedure put_Cursor (View : in Gtk_Text_View;   Goal : in Search.Position)
+   --
+   -- Puts the cursor of the View at the line and the column of the Goal, which is not none, and
+   -- scrolls to the line. A line or a column past the last is taken for the last.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Buffer   : constant Gtk_Text_Buffer := View.Get_Buffer;
+      Line     : constant glib.Gint       := glib.Gint (Natural'Min (Goal.Line, Natural (Buffer.Get_Line_Count)));
+      Site     :          Gtk_Text_Iter;
+      line_End :          Gtk_Text_Iter;
+      Moved    :          Boolean;
+   begin
+      Buffer.Get_Iter_At_Line (Site, Line - 1);
+      line_End := Site;
+
+      if not Ends_Line (line_End)
+      then
+         Forward_To_Line_End (line_End, Moved);
+      end if;
+
+      if Goal.Column > 1
+      then
+         Set_Line_Offset (Site, glib.Gint (Natural'Min (Goal.Column - 1, Natural (Get_Line_Offset (line_End)))));
+      end if;
+
+      declare
+         use type gtk.Text_Mark.Gtk_Text_Mark;
+
+         line_Start : Gtk_Text_Iter                := Site;
+         Goal_Mark  : gtk.Text_Mark.Gtk_Text_Mark := Buffer.Get_Mark ("go to line");
+      begin
+         Set_Line_Offset (line_Start, 0);
+
+         if Goal_Mark = null
+         then
+            Goal_Mark := Buffer.Create_Mark ("go to line", line_Start);
+         else
+            Buffer.Move_Mark (Goal_Mark, line_Start);
+         end if;
+
+         Buffer.Place_Cursor (Site);
+         View.Scroll_To_Mark (Goal_Mark, Within_Margin => 0.0,     -- Once Gtk has laid the text out, as it may not have yet. The start of
+                                         Use_Align     => True,    -- the line, so that it is not scrolled across to the column.
+                                         Xalign        => 0.0,
+                                         Yalign        => 0.3);
+      end;
+   end put_Cursor;
+
+
+
    procedure reveal_Cursor
    is
    begin
@@ -1261,15 +1315,24 @@ is
 
    procedure remember_Options
    --
-   -- Keeps the options, and the libraries, for the next time that the interface file is opened.
-   -- A failure is but told of among the messages, as it ought not to stop what the user is doing.
+   -- Keeps the options, the libraries and the place of the editor's cursor, for the next time
+   -- that the interface file is opened. A failure is but told of among the messages, as it
+   -- ought not to stop what the user is doing.
    --
    is
+      use type glib.Gint;
+
+      Cursor : gtk.Text_Iter.Gtk_Text_Iter;
    begin
       if the_Filename /= ""
       then
+         the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+
          saved_Options.Options_are   (options_Entry  .Get_Text, for_File => to_String (the_Filename));
          saved_Options.Libraries_are (libraries_Entry.Get_Text, for_File => to_String (the_Filename));
+         saved_Options.Place_is      ((Line   => Natural (gtk.Text_Iter.Get_Line        (Cursor) + 1),
+                                       Column => Natural (gtk.Text_Iter.Get_Line_Offset (Cursor) + 1)),
+                                      for_File => to_String (the_Filename));
       end if;
 
    exception
@@ -1604,6 +1667,45 @@ is
 
 
 
+   function scroll_to_Goal return Boolean
+   --
+   -- Scrolls the editor to the line which put_Cursor put its cursor on, once Gtk has laid out
+   -- the text: until then it does not know its height, and the scroll stops near the top.
+   -- False is returned, so as to be called but once.
+   --
+   is
+   begin
+      text_View.Scroll_To_Mark (the_Text.Get_Mark ("go to line"), Within_Margin => 0.0,
+                                                                  Use_Align     => True,
+                                                                  Xalign        => 0.0,
+                                                                  Yalign        => 0.3);
+      return False;
+   end scroll_to_Goal;
+
+
+
+   procedure recall_Place
+   --
+   -- Puts the editor's cursor where it was when the interface file was last left.
+   --
+   is
+      Goal   : constant Search.Position := saved_Options.Place (of_File => to_String (the_Filename));
+      Scroll :          glib.Main.G_Source_Id;
+      pragma Unreferenced (Scroll);
+   begin
+      if Goal.Line /= 0
+      then
+         put_Cursor (text_View, Goal);
+         Scroll := glib.Main.Idle_Add (scroll_to_Goal'Access);     -- Left until idle, as Gtk has yet to lay the text out.
+      end if;
+
+   exception
+      when E : others =>
+         add_Message ("Unable to recall the place of the cursor: " & ada.Exceptions.exception_Message (E) & ada.Characters.latin_1.LF);
+   end recall_Place;
+
+
+
    procedure load (Filename : in String)
    is
    begin
@@ -1616,6 +1718,7 @@ is
             Document_is     (Name, Text);
             disk_is         (Text);
             remember_Recent (Name);
+            recall_Place;
             show_Status     ("Opened '" & Name & "'.");
          else
             show_Error ("'" & Name & "' is not UTF-8 text, which is all that can be edited.");
@@ -7708,9 +7811,7 @@ is
    -- column past the last is taken for the last.
    --
    is
-      use
-           gtk.Dialog,
-           gtk.Text_Iter;
+      use gtk.Dialog;
 
       use type glib.Gint;
 
@@ -7738,12 +7839,8 @@ is
       Response := Dialog.Run;
 
       declare
-         Text      : constant String          := Number.Get_Text;
-         Goal      : constant Search.Position := Search.Position_of (Text);
-         Line      : constant glib.Gint       := glib.Gint (Natural'Min (Goal.Line, Natural (Count)));
-         Site      :          Gtk_Text_Iter;
-         line_End  :          Gtk_Text_Iter;
-         Moved     :          Boolean;
+         Text : constant String          := Number.Get_Text;
+         Goal : constant Search.Position := Search.Position_of (Text);
       begin
          Dialog.Destroy;
 
@@ -7758,41 +7855,7 @@ is
             return;
          end if;
 
-         Buffer.Get_Iter_At_Line (Site, Line - 1);
-         line_End := Site;
-
-         if not Ends_Line (line_End)
-         then
-            Forward_To_Line_End (line_End, Moved);
-         end if;
-
-         if Goal.Column > 1
-         then
-            Set_Line_Offset (Site, glib.Gint (Natural'Min (Goal.Column - 1, Natural (Get_Line_Offset (line_End)))));
-         end if;
-
-         declare
-            use type gtk.Text_Mark.Gtk_Text_Mark;
-
-            line_Start : Gtk_Text_Iter                := Site;
-            Goal_Mark  : gtk.Text_Mark.Gtk_Text_Mark := Buffer.Get_Mark ("go to line");
-         begin
-            Set_Line_Offset (line_Start, 0);
-
-            if Goal_Mark = null
-            then
-               Goal_Mark := Buffer.Create_Mark ("go to line", line_Start);
-            else
-               Buffer.Move_Mark (Goal_Mark, line_Start);
-            end if;
-
-            Buffer.Place_Cursor (Site);
-            View.Scroll_To_Mark (Goal_Mark, Within_Margin => 0.0,     -- Once Gtk has laid the text out, as it may not have yet. The start of
-                                            Use_Align     => True,    -- the line, so that it is not scrolled across to the column.
-                                            Xalign        => 0.0,
-                                            Yalign        => 0.3);
-         end;
-
+         put_Cursor (View, Goal);
          View.Grab_Focus;
 
          show_Status (if Goal.Line > Natural (Count) then "There are only" & Count'Image & " lines, so the cursor is on the last."

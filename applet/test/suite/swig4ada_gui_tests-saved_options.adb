@@ -1,6 +1,7 @@
 with
      swig4ada_GUI.Filenames,
      swig4ada_GUI.saved_Options,
+     swig4ada_GUI.Search,
      swig4ada_GUI.text_File,
 
      ada.Characters.latin_1,
@@ -131,6 +132,46 @@ is
       assert (Libraries (of_File => "/a/foo.i") = "",   "the libraries of foo.i should be forgotten ... failed !");
       check  ("/a/foo.i", "-DX");
    end Libraries_Test;
+
+
+
+   procedure place_Test
+   is
+      places_File : constant String := scratch_Folder & "/swig4ada_gui/places";
+
+      procedure check_Place (Filename : in String;   Line : in Natural;   Column : in Natural)
+      is
+         use type swig4ada_GUI.Search.Position;
+
+         Found : constant swig4ada_GUI.Search.Position := Place (of_File => Filename);
+      begin
+         assert (Found = (Line, Column),   "the place of '" & Filename & "' is" & Found.Line'Image & ":" & Found.Column'Image & " ... failed !");
+      end check_Place;
+
+   begin
+      check_Place ("/a/foo.i", 0, 0);     -- None at first.
+
+      Place_is    ((120, 5), for_File => "/a/foo.i");
+      Place_is    ((7, 1),   for_File => "/a/bar.i");
+      Options_are ("-DX",    for_File => "/a/foo.i");
+
+      check_Place ("/a/foo.i", 120, 5);
+      check_Place ("/a/bar.i",   7, 1);
+      check       ("/a/foo.i", "-DX");     -- Kept apart from the options.
+      assert (swig4ada_GUI.text_File.load (places_File) = "/a/bar.i" & HT & "7:1" & LF & "/a/foo.i" & HT & "120:5" & LF,
+              "the places are written as '" & swig4ada_GUI.text_File.load (places_File) & "' ... failed !");
+
+      Place_is    ((1, 1), for_File => "/a/foo.i");     -- The start is not kept,
+      check_Place ("/a/foo.i", 0, 0);
+      Place_is    ((1, 9), for_File => "/a/bar.i");     -- but a column of the first line is,
+      check_Place ("/a/bar.i", 1, 9);
+      Place_is    ((0, 0), for_File => "/a/bar.i");     -- and none forgets it.
+      check_Place ("/a/bar.i", 0, 0);
+      assert (swig4ada_GUI.text_File.load (places_File) = "",   "places are left in '" & swig4ada_GUI.text_File.load (places_File) & "' ... failed !");
+
+      swig4ada_GUI.text_File.save (places_File, "/a/foo.i" & HT & "here" & LF);     -- Damaged.
+      check_Place ("/a/foo.i", 0, 0);
+   end place_Test;
 
 
 
@@ -300,6 +341,7 @@ is
       Framework.add_test_Routine (T, Libraries_Test   'Access, "Libraries Test");
       Framework.add_test_Routine (T, zoom_Test        'Access, "zoom Test");
       Framework.add_test_Routine (T, recent_Test      'Access, "recent Test");
+      Framework.add_test_Routine (T, place_Test       'Access, "place Test");
    end initialize;
 
 

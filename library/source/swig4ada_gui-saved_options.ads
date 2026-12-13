@@ -1,5 +1,6 @@
 with
-     swig4ada_GUI.Filenames;
+     swig4ada_GUI.Filenames,
+     swig4ada_GUI.Search;
 
 
 package swig4ada_GUI.saved_Options
@@ -28,6 +29,15 @@ is
    --
    -- Those which the binding of each interface file is linked with to check it ('-lxml2'),
    -- kept as its options are, in 'swig4ada_gui/libraries'.
+
+
+   function  Place    (of_File : in String) return Search.Position;
+   procedure Place_is (Now     : in Search.Position;   for_File : in String);
+   --
+   -- Where the editor's cursor was in each interface file when it was last left, by its line
+   -- and its column, so that it is opened there again; none (0, 0) where it was not kept or is
+   -- damaged. It is kept as the options are, in 'swig4ada_gui/places', as 'line:column'. The
+   -- start of the file is not kept, as none means that.
 
 
    function  support_Folder    return String;
