@@ -2,6 +2,7 @@ with
      swig4ada_GUI.Header,
 
      ada.Characters.latin_1,
+     ada.Strings.fixed,
      ada.Strings.unbounded;
 
 
@@ -335,6 +336,169 @@ is
 
 
 
+   procedure Seen_Test
+   --
+   -- A part which swig4ada does not see is made blank. Each text has a '$' for each line end,
+   -- and the result is the words of the lines left, but for those of a directive.
+   --
+   is
+      function Seen (Text    : in String;
+                     is_CPP  : in Boolean  := False;
+                     Names   : in String   := "";     -- Those which may be defined ahead, each followed by a blank.
+                     Whole   : in Boolean  := True;
+                     Version : in Positive := 199711) return String
+      is
+         Ahead  : Known_Macros := (is_Whole => Whole, CPP_Version => Version, others => <>);
+         Lines  : String       := Text;
+         Result : unbounded_String;
+         First  : Positive     := Names'First;
+      begin
+         for Each in Names'Range
+         loop
+            if Names (Each) = ' '
+            then
+               Ahead.Names.include (Names (First .. Each - 1));
+               First := Each + 1;
+            end if;
+         end loop;
+
+         for Each of Lines
+         loop
+            if Each = '$'
+            then
+               Each := LF;
+            end if;
+         end loop;
+
+         declare
+            Seen_Text : constant String  := as_Seen (Lines, is_CPP, Ahead);
+            Start     :          Positive := Seen_Text'First;
+         begin
+            assert (Seen_Text'Length = without_Comments (Lines)'Length,   "the lines should keep their places ... failed !");
+
+            for Each in Seen_Text'Range
+            loop
+               if Each = Seen_Text'Last or else Seen_Text (Each + 1) = LF
+               then
+                  declare
+                     Line : constant String := ada.Strings.fixed.trim (Seen_Text (Start .. Each), ada.Strings.Both);
+                  begin
+                     if Line /= "" and then Line (Line'First) /= '#'
+                     then
+                        append (Result, (if Result = "" then "" else " ") & Line);
+                     end if;
+                  end;
+
+                  Start := Each + 2;
+               end if;
+            end loop;
+         end;
+
+         return to_String (Result);
+      end Seen;
+
+   begin
+      check (Seen ("#ifdef _WIN32$w$#else$e$#endif"),                       "e");          -- A macro which nothing defines ahead is not defined,
+      check (Seen ("#ifdef _WIN32$w$#else$e$#endif", Whole => False),       "w e");        -- unless those ahead may not be whole,
+      check (Seen ("#ifdef _WIN32$w$#else$e$#endif", Names => "_WIN32 "),   "w e");        -- or one of them may define it.
+      check (Seen ("#ifndef X$n$#endif$o"),                                 "n o");
+      check (Seen ("#ifndef V$n$#else$e$#endif", Names => "V "),            "n e");
+      check (Seen ("  #  ifdef X$w$#endif"),                                "");
+      check (Seen ("#if 0$z$#endif$o"),                                     "o");
+      check (Seen ("#if defined (X) || defined Y$a$#elif 1$b$#else$c$#endif"), "b");       -- Only the first part which is seen.
+      check (Seen ("#ifdef X$a$#elifdef Y$b$#elifndef Z$c$#else$d$#endif"), "c");
+      check (Seen ("#if 1$a$#elif 0$b$#else$c$#endif"),                     "a");
+      check (Seen ("#if 0$#else$#define D$#endif$#ifdef D$d$#else$n$#endif", Whole => False), "d");
+      check (Seen ("#endif$a$#else$b"),                                     "a b");        -- Of no '#if'.
+
+      check (Seen ("#ifdef __cplusplus$p$#else$c$#endif"),                  "c");          -- Of swig4ada's own macros,
+      check (Seen ("#ifdef __cplusplus$p$#else$c$#endif", is_CPP => True),  "p");
+      check (Seen ("#if __cplusplus >= 201103L$e$#endif", is_CPP => True),  "");           -- of their values,
+      check (Seen ("#if __cplusplus >= 201103L$e$#endif", is_CPP => True,
+                                                          Version => 201103), "e");
+      check (Seen ("#if true$t$#endif", is_CPP => True),                    "t");
+      check (Seen ("#if true$t$#endif"),                                    "");
+      check (Seen ("#ifndef SWIG$h$#endif$#if SWIG && __STDC__ == 1$s$#endif$#ifdef SWIGADA$a$#endif"), "s a");
+      check (Seen ("#ifndef SWIGADA$n$#endif$#ifndef SWIG_VERSION$v$#endif$#ifndef SWIGWORDSIZE64$w$#endif"), "");
+      check (Seen ("#if __STDC__ == 1$s$#else$n$#endif"),                   "s");
+      check (Seen ("#ifdef __STDC__$s$#else$n$#endif"),                     "s");
+      check (Seen ("#ifdef SWIG_OTHER$o$#endif"),                           "o");          -- and of those of its library.
+
+      check (Seen ("#define D$#ifdef D$d$#else$n$#endif"),                  "d");          -- The header's own macros.
+      check (Seen ("#define D$#undef D$#ifdef D$d$#endif"),                 "");
+      check (Seen ("#define D$#if 0$#undef D$#endif$#ifdef D$d$#else$n$#endif"),            "d");
+      check (Seen ("#define D$#if defined D && defined (SWIG)$d$#else$n$#endif"),           "d");
+      check (Seen ("#undef D$#ifdef D$d$#endif",  Whole => False),          "");
+      check (Seen ("#ifdef M$#define D$#endif$#ifdef D$d$#endif", Names => "M "),           "d");
+      check (Seen ("#ifdef M$#define D$#endif$#ifndef D$n$#endif", Names => "M "),          "n");
+      check (Seen ("#ifdef X$#define D$#endif$#ifdef D$d$#endif"),          "");
+      check (Seen ("#define D$#ifdef M$#undef D$#endif$#ifdef D$d$#endif", Names => "M "),  "d");
+      check (Seen ("#define D$#ifdef M$#define D 2$#endif$#ifndef D$n$#endif", Names => "M "), "");
+      check (Seen ("#ifdef M$#undef D$#endif$#ifdef D$d$#endif", Names => "M "),            "");
+
+      check (Seen ("#ifdef X$#ifdef Y$a$#else$b$#endif$c$#else$e$#endif"),  "e");          -- Within a part which is not seen, none is,
+      check (Seen ("#ifdef M$#if 0$a$#else$b$#endif$#endif", Names => "M "), "b");         -- and within one which may be, the rest are read.
+
+      check (Seen ("#if __GNUC__ * 100 + __GNUC_MINOR__ >= 402$g$#endif"),  "");           -- Values,
+      check (Seen ("#if 10 / 3 == 3 && 10 % 3 == 1 && -1 < 0 && !0 && ~0 == -1 && 2 - 1 == 1 && +1$m$#endif"), "m");
+      check (Seen ("#if !1 || 1 / 2$m$#endif"),                             "");
+      check (Seen ("#if 017 == 15 && 0x10 == 16 && 10UL == 10 && 0 == 0x0$n$#endif"), "n");
+      check (Seen ("#if 0x10 != 16 || 0X1f != 31$h$#endif"),                "");
+      check (Seen ("#if 1 != 2 && 1 <= 1 && 2 > 1 && 1 >= 1 && 0 < 1$c$#endif"), "c");
+      check (Seen ("#if 1 == 2 || 2 <= 1 || 1 > 2 || 0 >= 1 || 1 < 0 || 1 != 1$c$#endif"), "");
+      check (Seen ("#if (1 + 2) * 3 == 9 && 1 + 2 * 3 == 7$p$#endif"),      "p");          -- by precedence,
+      check (Seen ("#if 1 || 0 && 0$p$#endif$#if 2 == 2 < 3$q$#else$r$#endif"), "p r");
+      check (Seen ("#if 1 | 2 || 1$b$#else$e$#endif"),                      "b");
+      check (Seen ("#if 0" & HT & "|| 0$z$#endif"),                         "");
+      check (Seen ("#if V > 2$v$#endif",       Names => "V "),              "v");          -- which may not be known,
+      check (Seen ("#if V > 2 && 0$v$#endif",  Names => "V "),              "");
+      check (Seen ("#if 0 || V > 2$v$#endif",  Names => "V "),              "v");
+      check (Seen ("#if V || 1$v$#endif$#if !V$n$#else$e$#endif", Names => "V "), "v n e");
+      check (Seen ("#if 1 && V$v$#else$e$#endif",     Names => "V "),       "v e");
+      check (Seen ("#if 1 + V > 5$v$#else$e$#endif",  Names => "V "),       "v e");
+      check (Seen ("#if 1 & 1$b$#endif$#if 1 / 0$d$#endif"),                "b d");        -- as of bits, and of a division by zero,
+      check (Seen ("#if 2305843009213693952 + 2305843009213693952 < 0$o$#endif"), "o");    -- or which would be too large.
+      check (Seen ("#if 2305843009213693952 * 2 < 0$o$#endif"),             "o");
+      check (Seen ("#if 2305843009213693952 * 2305843009213693952 < 0$o$#endif"), "o");
+      check (Seen ("#if 9223372036854775807 < 0$o$#endif"),                 "o");
+
+      check (Seen ("#if 1 ? 1 : 0$t$#else$e$#endif"),                       "e");          -- What swig4ada can not work out is false:
+      check (Seen ("#if 'a' == 97$c$#else$e$#endif"),                       "e");          -- a literal,
+      check (Seen ("#if __has_include (<a.h>)$h$#else$e$#endif"),           "e");          -- or a macro of parameters which is not defined,
+      check (Seen ("#if __has_include (<a.h>)$h$#else$e$#endif", Whole => False), "h e");
+      check (Seen ("#if F (1, (2))$f$#else$e$#endif", Names => "F "),       "f e");        -- else its value is not known.
+      check (Seen ("#define F(x) x$#if F ((1)) || 1$f$#else$e$#endif"),     "f");
+
+      check (Seen ("#if 1e3 == 0$x$#endif$#if (0$y$#endif$#if 0 2$z$#endif"), "x y z");     -- What is not read here is kept.
+      check (Seen ("#if$x$#endif$#if defined$y$#endif$#if defined (X$z$#endif$#if defined +$w$#endif"), "x y z w");
+      check (Seen ("#if F (1$f$#endif", Names => "F "),                     "f");
+
+      check (Seen ("#ifdef _WIN32 /* a */$w$#endif$/*$#ifdef X$*/$c"),      "c");          -- Comments are passed over,
+      check (Seen ("#if defined (A) \$  || 1$x$#endif"),                    "x");          -- and lines are joined by '\'.
+   end Seen_Test;
+
+
+
+   procedure defined_Names_Test
+   is
+   begin
+      check (Image (defined_Names (  "#define A 1"           & LF
+                                   & "#  define B(x) x"      & LF
+                                   & "# define" & HT & "C"   & LF
+                                   & "%define D %enddef"     & LF
+                                   & "#undef E"              & LF
+                                   & "#definex F"            & LF
+                                   & "#define"               & LF
+                                   & "int G;"                & LF
+                                   & "// #define H"          & LF     -- Not of a line of a directive,
+                                   & "/*"                    & LF     -- though within a comment, it is.
+                                   & "#define I"             & LF
+                                   & "*/")),
+             "A B C D I ");
+   end defined_Names_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -353,6 +517,8 @@ is
       Framework.add_test_Routine (T, bare_Test             'Access, "bare Test");
       Framework.add_test_Routine (T, Macros_Test           'Access, "Macros Test");
       Framework.add_test_Routine (T, Comments_Test         'Access, "Comments Test");
+      Framework.add_test_Routine (T, Seen_Test             'Access, "Seen Test");
+      Framework.add_test_Routine (T, defined_Names_Test    'Access, "defined Names Test");
    end initialize;
 
 

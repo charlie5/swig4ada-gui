@@ -1,6 +1,8 @@
 with
      ada.Characters.handling,
      ada.Characters.latin_1,
+     ada.Containers.indefinite_ordered_Maps,
+     ada.Containers.indefinite_Vectors,
      ada.Strings.fixed,
      ada.Strings.maps;
 
@@ -592,6 +594,625 @@ is
 
       return Result;
    end to_Header;
+
+
+
+   ------------
+   --- As seen
+   --
+
+   function first_Word (Text : in String) return String
+   --
+   -- The identifier at the start of the Text, or "" where none is.
+   --
+   is
+      Last : Natural := Text'First - 1;
+   begin
+      while Last < Text'Last and then is_Word (Text (Last + 1))
+      loop
+         Last := Last + 1;
+      end loop;
+
+      return Text (Text'First .. Last);
+   end first_Word;
+
+
+
+   function as_Seen (Text : in String;   is_CPP : in Boolean;
+                                         Ahead  : in Known_Macros) return String
+   is
+      type Truth is (No, Yes, Maybe);
+
+      function "not" (Right : in Truth) return Truth
+      is (case Right is
+             when No    => Yes,
+             when Yes   => No,
+             when Maybe => Maybe);
+
+      function "and" (Left, Right : in Truth) return Truth
+      is (if    Left = No  or else  Right = No  then No
+          elsif Left = Yes and then Right = Yes then Yes
+          else                                       Maybe);
+
+      function "or" (Left, Right : in Truth) return Truth
+      is (not ((not Left) and (not Right)));
+
+
+      Result : String := without_Comments (Text);
+
+      -- Whether each macro which the header defines or undefines is defined, after the latest
+      -- '#define' or '#undef' of it which is seen, or may be.
+      --
+      package Truth_Maps is new ada.Containers.indefinite_ordered_Maps (String, Truth);
+
+      States : Truth_Maps.Map;
+
+      -- Of each '#if' which the line is within, the innermost last.
+      --
+      type Part is
+         record
+            Seen  : Truth;     -- Whether the part of the '#if', or of its latest '#elif' or '#else', is seen,
+            Prior : Truth;     -- and whether one ahead of that is.
+         end record;
+
+      package Part_Vectors is new ada.Containers.Vectors (Positive, Part);
+
+      Parts : Part_Vectors.Vector;
+
+
+      function is_Seen return Truth
+      is
+         Result : Truth := Yes;
+      begin
+         for Each of Parts
+         loop
+            Result := Result and Each.Seen;
+         end loop;
+
+         return Result;
+      end is_Seen;
+
+
+      function is_Defined (Name : in String) return Truth
+      is
+      begin
+         if Name = "__cplusplus"
+         then
+            return (if is_CPP then Yes else No);
+
+         elsif States.contains (Name)
+         then
+            return States (Name);
+
+         elsif Name in "SWIG" | "SWIGADA" | "SWIG_VERSION" | "SWIGWORDSIZE64" | "__STDC__"     -- Which swig4ada defines itself.
+         then
+            return Yes;
+
+         elsif     not Ahead.is_Whole
+           or else Ahead.Names.contains (Name)
+           or else (Name'Length >= 4 and then Name (Name'First .. Name'First + 3) = "SWIG")
+         then
+            return Maybe;
+
+         else
+            return No;
+         end if;
+      end is_Defined;
+
+
+      function Truth_of (Condition : in String) return Truth
+      --
+      -- That of the Condition of an '#if' or '#elif'.
+      --
+      is
+         -- A value which is known, or not, as that of a macro which may be defined.
+         --
+         type Value is
+            record
+               is_Known : Boolean           := False;
+               Number   : Long_Long_Integer := 0;
+            end record;
+
+         Unknown : constant Value             := (others => <>);
+         Most    : constant Long_Long_Integer := 2 ** 61;     -- Beyond which a value is not worked out, so that none overflows.
+
+         not_Worked : exception;     -- The Condition is one which swig4ada can not work out,
+         not_Read   : exception;     -- or one which is not read here.
+
+         package Token_Vectors is new ada.Containers.indefinite_Vectors (Positive, String);
+
+         Tokens : Token_Vectors.Vector;
+         Cursor : Positive := 1;
+
+
+         function Next return String
+         is (if Cursor <= Tokens.last_Index then Tokens (Cursor) else "");
+
+
+         function to_Value (Number : in Long_Long_Integer) return Value
+         is (if abs Number > Most then Unknown else (True, Number));
+
+
+         function Number_of (Token : in String) return Value
+         --
+         -- As '1300', '201103L' or '0x7F', or '017' in octal.
+         --
+         is
+            First  : Positive          := Token'First;
+            Last   : Natural           := Token'Last;
+            Base   : Long_Long_Integer := 10;
+            Result : Long_Long_Integer := 0;
+         begin
+            while Last > First and then Token (Last) in 'u' | 'U' | 'l' | 'L'
+            loop
+               Last := Last - 1;
+            end loop;
+
+            if         Last > First + 1
+              and then Token (First + 1) in 'x' | 'X'
+            then
+               Base  := 16;
+               First := First + 2;
+
+            elsif     Last > First
+              and then Token (First) = '0'
+            then
+               Base  := 8;
+               First := First + 1;
+            end if;
+
+            for Each of Token (First .. Last)
+            loop
+               declare
+                  Digit : constant Long_Long_Integer := (case Each is
+                                                            when '0' .. '9' => Character'Pos (Each) - Character'Pos ('0'),
+                                                            when 'a' .. 'f' => Character'Pos (Each) - Character'Pos ('a') + 10,
+                                                            when 'A' .. 'F' => Character'Pos (Each) - Character'Pos ('A') + 10,
+                                                            when others     => 99);
+               begin
+                  if Digit >= Base     -- As of '1e3'.
+                  then
+                     raise not_Read;
+                  end if;
+
+                  if Result > (Most - Digit) / Base
+                  then
+                     return Unknown;
+                  end if;
+
+                  Result := Result * Base + Digit;
+               end;
+            end loop;
+
+            return (True, Result);
+         end Number_of;
+
+
+         function parse_Conditional return Value;
+
+
+         function parse_Primary return Value
+         is
+            Token : constant String := Next;
+         begin
+            if Token = ""
+            then
+               raise not_Read;
+            end if;
+
+            Cursor := Cursor + 1;
+
+            if Token = "("
+            then
+               declare
+                  Result : constant Value := parse_Conditional;
+               begin
+                  if Next /= ")"
+                  then
+                     raise not_Read;
+                  end if;
+
+                  Cursor := Cursor + 1;
+                  return Result;
+               end;
+
+            elsif Token = "defined"
+            then
+               declare
+                  in_Parentheses : constant Boolean := Next = "(";
+               begin
+                  if in_Parentheses
+                  then
+                     Cursor := Cursor + 1;
+                  end if;
+
+                  declare
+                     Name : constant String := Next;
+                  begin
+                     if        Name = ""
+                       or else not is_Word (Name (Name'First))
+                     then
+                        raise not_Read;
+                     end if;
+
+                     Cursor := Cursor + 1;
+
+                     if in_Parentheses
+                     then
+                        if Next /= ")"
+                        then
+                           raise not_Read;
+                        end if;
+
+                        Cursor := Cursor + 1;
+                     end if;
+
+                     return (case is_Defined (Name) is
+                                when Yes   => (True, 1),
+                                when No    => (True, 0),
+                                when Maybe => Unknown);
+                  end;
+               end;
+
+            elsif Token (Token'First) in '0' .. '9'
+            then
+               return Number_of (Token);
+
+            elsif is_Word (Token (Token'First))
+            then
+               if Next = "("     -- A macro of parameters.
+               then
+                  if is_Defined (Token) = No
+                  then
+                     raise not_Worked;
+                  end if;
+
+                  declare
+                     Depth : Natural := 0;
+                  begin
+                     loop
+                        if    Next = ""  then   raise not_Read;
+                        elsif Next = "(" then   Depth := Depth + 1;
+                        elsif Next = ")" then   Depth := Depth - 1;
+                        end if;
+
+                        Cursor := Cursor + 1;
+                        exit when Depth = 0;
+                     end loop;
+                  end;
+
+                  return Unknown;
+               end if;
+
+               if         Token = "__cplusplus"
+                 and then is_CPP
+               then
+                  return (True, Long_Long_Integer (Ahead.CPP_Version));
+
+               elsif     Token = "true"     -- Which only C++ knows, as a name of its own.
+                 and then is_CPP
+               then
+                  return (True, 1);
+
+               elsif Token in "SWIG" | "__STDC__"
+               then
+                  return (True, 1);
+               end if;
+
+               return (if is_Defined (Token) = No then (True, 0) else Unknown);
+
+            elsif Token in "'" | """"
+            then
+               raise not_Worked;
+            end if;
+
+            raise not_Read;
+         end parse_Primary;
+
+
+         function parse_Unary return Value
+         is
+            Token : constant String := Next;
+         begin
+            if Token not in "!" | "~" | "-" | "+"
+            then
+               return parse_Primary;
+            end if;
+
+            Cursor := Cursor + 1;
+
+            declare
+               Right : constant Value := parse_Unary;
+            begin
+               if not Right.is_Known
+               then
+                  return Unknown;
+               end if;
+
+               return (if    Token = "!" then (True, (if Right.Number = 0 then 1 else 0))
+                       elsif Token = "~" then (True, -Right.Number - 1)
+                       elsif Token = "-" then (True, -Right.Number)
+                       else                   Right);
+            end;
+         end parse_Unary;
+
+
+         function Level_of (Operator : in String) return Natural
+         --
+         -- Of the precedence of the binary Operator, from 1 for '||', or 0 where it is none.
+         --
+         is (if    Operator = "||"                      then  1
+             elsif Operator = "&&"                      then  2
+             elsif Operator = "|"                       then  3
+             elsif Operator = "^"                       then  4
+             elsif Operator = "&"                       then  5
+             elsif Operator in "==" | "!="              then  6
+             elsif Operator in "<"  | ">" | "<=" | ">=" then  7
+             elsif Operator in "<<" | ">>"              then  8
+             elsif Operator in "+"  | "-"               then  9
+             elsif Operator in "*"  | "/" | "%"         then 10
+             else                                             0);
+
+
+         function applied (Operator : in String;   Left, Right : in Value) return Value
+         is
+            A : Long_Long_Integer renames Left .Number;
+            B : Long_Long_Integer renames Right.Number;
+         begin
+            if Operator = "||"
+            then
+               return (if         (Left .is_Known and then A /= 0)
+                          or else (Right.is_Known and then B /= 0) then (True, 1)
+                       elsif Left.is_Known and then Right.is_Known then (True, 0)
+                       else                                             Unknown);
+
+            elsif Operator = "&&"
+            then
+               return (if         (Left .is_Known and then A = 0)
+                          or else (Right.is_Known and then B = 0)  then (True, 0)
+                       elsif Left.is_Known and then Right.is_Known then (True, 1)
+                       else                                             Unknown);
+
+            elsif not (Left.is_Known and then Right.is_Known)
+            then
+               return Unknown;
+            end if;
+
+            return (if    Operator = "==" then (True, Boolean'Pos (A =  B))
+                    elsif Operator = "!=" then (True, Boolean'Pos (A /= B))
+                    elsif Operator = "<"  then (True, Boolean'Pos (A <  B))
+                    elsif Operator = ">"  then (True, Boolean'Pos (A >  B))
+                    elsif Operator = "<=" then (True, Boolean'Pos (A <= B))
+                    elsif Operator = ">=" then (True, Boolean'Pos (A >= B))
+                    elsif Operator = "+"  then to_Value (A + B)
+                    elsif Operator = "-"  then to_Value (A - B)
+                    elsif Operator = "*"  then (if A /= 0 and then abs B > Most / abs A then Unknown else to_Value (A * B))
+                    elsif B = 0           then Unknown
+                    elsif Operator = "/"  then (True, A / B)
+                    elsif Operator = "%"  then (True, A rem B)
+                    else                       Unknown);     -- Of the bits, as of 'FLAGS & 4', which are not worked out.
+         end applied;
+
+
+         function parse_Binary (Least : in Positive) return Value
+         --
+         -- Of the operators of the Least level and above, from the left.
+         --
+         is
+            Result : Value := parse_Unary;
+         begin
+            loop
+               declare
+                  Operator : constant String  := Next;
+                  Level    : constant Natural := Level_of (Operator);
+               begin
+                  exit when Level < Least;
+
+                  Cursor := Cursor + 1;
+                  Result := applied (Operator, Result, parse_Binary (Level + 1));
+               end;
+            end loop;
+
+            return Result;
+         end parse_Binary;
+
+
+         function parse_Conditional return Value
+         is
+            Result : constant Value := parse_Binary (1);
+         begin
+            if Next = "?"
+            then
+               raise not_Worked;
+            end if;
+
+            return Result;
+         end parse_Conditional;
+
+      begin
+         declare
+            Each : Positive := Condition'First;
+         begin
+            while Each <= Condition'Last
+            loop
+               if Condition (Each) in ' ' | HT | CR | LF
+               then
+                  Each := Each + 1;
+
+               elsif is_Word (Condition (Each))
+               then
+                  declare
+                     Word : constant String := first_Word (Condition (Each .. Condition'Last));
+                  begin
+                     Tokens.append (Word);
+                     Each := Each + Word'Length;
+                  end;
+
+               elsif Condition (Each) in ''' | '"'     -- A literal, whose quote alone is kept.
+               then
+                  Tokens.append (String' [1 => Condition (Each)]);
+                  Each := literal_End (Condition, From => Each) + 1;
+
+               elsif     Each < Condition'Last
+                 and then Condition (Each .. Each + 1) in "&&" | "||" | "==" | "!=" | "<=" | ">=" | "<<" | ">>"
+               then
+                  Tokens.append (Condition (Each .. Each + 1));
+                  Each := Each + 2;
+
+               else
+                  Tokens.append (String' [1 => Condition (Each)]);
+                  Each := Each + 1;
+               end if;
+            end loop;
+         end;
+
+         declare
+            Result : constant Value := parse_Conditional;
+         begin
+            if Cursor <= Tokens.last_Index
+            then
+               raise not_Read;
+            end if;
+
+            return (if    not Result.is_Known then Maybe
+                    elsif Result.Number /= 0  then Yes
+                    else                           No);
+         end;
+
+      exception
+         when not_Worked =>
+            return No;
+
+         when not_Read =>
+            return Maybe;
+      end Truth_of;
+
+
+      procedure read_Directive (Line : in String;   Seen : in Truth)
+      --
+      -- The Line is without its '#', and is Seen or not, as the parts which it is within are.
+      --
+      is
+         Trimmed   : constant String := trim (Line, Blanks, Blanks);
+         Directive : constant String := first_Word (Trimmed);
+         Rest      : constant String := trim (Trimmed (Trimmed'First + Directive'Length .. Trimmed'Last), Blanks, Blanks);
+         Name      : constant String := first_Word (Rest);
+      begin
+         if Directive in "if" | "ifdef" | "ifndef"
+         then
+            Parts.append (Part' (Seen  => (if    Directive = "if"    then Truth_of   (Rest)
+                                           elsif Directive = "ifdef" then is_Defined (Name)
+                                           else                       not is_Defined (Name)),
+                                 Prior => No));
+
+         elsif         Directive in "elif" | "elifdef" | "elifndef" | "else"
+              and then not Parts.is_Empty
+         then
+            declare
+               Latest : constant Part  := Parts.last_Element;
+               Prior  : constant Truth := Latest.Prior or Latest.Seen;
+            begin
+               Parts.replace_Element (Parts.last_Index,
+                                      (Seen  => (if    Directive = "else"    then not Prior
+                                                 elsif Directive = "elif"    then (not Prior) and Truth_of   (Rest)
+                                                 elsif Directive = "elifdef" then (not Prior) and is_Defined (Name)
+                                                 else                             (not Prior) and not is_Defined (Name)),
+                                       Prior => Prior));
+            end;
+
+         elsif         Directive = "endif"
+              and then not Parts.is_Empty
+         then
+            Parts.delete_Last;
+
+         elsif         Directive = "define"
+              and then Seen /= No
+         then
+            States.include (Name, (if Seen = Yes or else is_Defined (Name) = Yes then Yes else Maybe));
+
+         elsif         Directive = "undef"
+              and then Seen /= No
+         then
+            States.include (Name, (if Seen = Yes or else is_Defined (Name) = No then No else Maybe));
+         end if;
+      end read_Directive;
+
+
+      First : Positive := Result'First;
+      Last  : Natural;
+
+   begin
+      while First <= Result'Last
+      loop
+         Last := Index (Result, [1 => LF], From => First);
+         Last := (if Last = 0 then Result'Last else Last - 1);
+
+         declare
+            Seen  : constant Truth   := is_Seen;     -- Ahead of the line, whose directive may change it.
+            Start : constant Natural := Index (Result (First .. Last), Blanks, Test => ada.Strings.Outside);
+         begin
+            if         Start /= 0
+              and then Result (Start) = '#'
+            then
+               read_Directive (Result (Start + 1 .. Last), Seen);
+            end if;
+
+            if Seen = No
+            then
+               Result (First .. Last) := [others => ' '];
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      return Result;
+   end as_Seen;
+
+
+
+   function defined_Names (Text : in String) return Name_Set
+   is
+      Result : Name_Set;
+      First  : Positive := Text'First;
+      Last   : Natural;
+   begin
+      while First <= Text'Last
+      loop
+         Last := Index (Text, [1 => LF], From => First);
+         Last := (if Last = 0 then Text'Last else Last - 1);
+
+         declare
+            Line  : constant String  := Text (First .. Last);
+            Start : constant Natural := Index (Line, Blanks, Test => ada.Strings.Outside);
+         begin
+            if         Start /= 0
+              and then Line (Start) in '#' | '%'
+            then
+               declare
+                  Rest      : constant String := trim (Line (Start + 1 .. Line'Last), Blanks, ada.Strings.maps.Null_Set);
+                  Directive : constant String := first_Word (Rest);
+               begin
+                  if Directive = "define"
+                  then
+                     declare
+                        Name : constant String := first_Word (trim (Rest (Rest'First + Directive'Length .. Rest'Last), Blanks, ada.Strings.maps.Null_Set));
+                     begin
+                        if Name /= ""
+                        then
+                           Result.include (Name);
+                        end if;
+                     end;
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      return Result;
+   end defined_Names;
 
 
 end swig4ada_GUI.Header;

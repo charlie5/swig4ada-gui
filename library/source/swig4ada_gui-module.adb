@@ -1,6 +1,5 @@
 with
      swig4ada_GUI.Generator,
-     swig4ada_GUI.Header,
      swig4ada_GUI.Syntax,
      swig4ada_GUI.text_File,
 
@@ -687,6 +686,132 @@ is
 
       return Result;
    end Headers_of;
+
+
+
+   function is_Interface (Name : in String) return Boolean
+   --
+   -- Whether the Name is that of an interface file, rather than of a header.
+   --
+   is
+      Extension : constant String := ada.Directories.Extension (Name);
+   begin
+      return Extension in "i" | "swg" | "swig";
+   end is_Interface;
+
+
+
+   function option_Macros (Options : in String) return Header.Known_Macros
+   is
+      use GNAT.OS_Lib;
+
+      the_Arguments : Argument_List       := Generator.to_Arguments (Options);
+      Result        : Header.Known_Macros := (is_Whole => True, others => <>);
+   begin
+      for Each of the_Arguments
+      loop
+         declare
+            Argument : String renames Each.all;
+
+
+            function after (Prefix : in String) return String
+            is (if         Argument'Length > Prefix'Length
+                  and then Head (Argument, Prefix'Length) = Prefix
+                then Argument (Argument'First + Prefix'Length .. Argument'Last)
+                else "");
+
+            Defined : constant String  := after ("-D");
+            Equals  : constant Natural := Index (Defined, "=");
+         begin
+            if Defined /= ""
+            then
+               Result.Names.include (if Equals = 0 then Defined else Defined (Defined'First .. Equals - 1));
+
+            elsif after ("-std=c++") /= ""
+            then
+               Result.CPP_Version := (if    after ("-std=c++") in "98" | "03" then 199711
+                                      elsif after ("-std=c++") = "11"         then 201103
+                                      elsif after ("-std=c++") = "14"         then 201402
+                                      elsif after ("-std=c++") = "17"         then 201703
+                                      elsif after ("-std=c++") = "20"         then 202002
+                                      else                                         202302);
+
+            elsif after ("-std=c") not in "" | "89" | "90"
+            then
+               Result.Names.include ("__STDC_VERSION__");
+            end if;
+         end;
+      end loop;
+
+      for Each of the_Arguments
+      loop
+         free (Each);
+      end loop;
+
+      return Result;
+   end option_Macros;
+
+
+
+   function Macros_ahead (Text    : in String;
+                          Line    : in Positive;
+                          Folder  : in String;
+                          Options : in String;
+                          Library : in String) return Header.Known_Macros
+   is
+      Result : Header.Known_Macros := option_Macros (Options);
+      Read   : Filenames.Vector;     -- The interface files read so far, so that none is read twice.
+
+
+
+      procedure add (Text : in String;   Line : in Positive)
+      --
+      -- Of the Text of an interface file, ahead of its Line.
+      --
+      is
+         Last : Natural := Text'First - 1;     -- Of the Text ahead of the Line.
+      begin
+         for Each in 2 .. Line
+         loop
+            Last := Index (Text (Last + 1 .. Text'Last), [1 => LF]);
+
+            if Last = 0
+            then
+               Last := Text'Last;
+               exit;
+            end if;
+         end loop;
+
+         Result.Names.union (Header.defined_Names (Text (Text'First .. Last)));
+
+         for Each of Inclusions_in (Text)
+         loop
+            exit when Each.Line >= Line;
+
+            declare
+               Found : constant String := included_File (to_String (Each.Name), Folder, Options, Library);
+            begin
+               if Found = ""
+               then
+                  Result.is_Whole := False;
+
+               elsif not is_Interface (Found)
+               then
+                  Result.Names.union (Names_in (Found));
+
+               elsif not Read.contains (Found)
+               then
+                  Read.append (Found);
+                  add (text_File.load (Found), Line => Positive'Last);
+               end if;
+            end;
+         end loop;
+      end add;
+
+   begin
+      add (Text, Line);
+      return Result;
+   end Macros_ahead;
 
 
 end swig4ada_GUI.Module;

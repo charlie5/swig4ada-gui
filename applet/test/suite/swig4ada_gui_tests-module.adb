@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
      swig4ada_GUI.Module,
      swig4ada_GUI.text_File,
 
@@ -536,6 +537,80 @@ is
 
 
 
+   procedure Macros_Test
+   --
+   -- Those which may be defined ahead of a line: by the options, by the interface file, and by
+   -- the files which it includes ahead of the line, all of an interface file of those.
+   --
+   is
+      use swig4ada_GUI.Header;
+
+
+      function Image (Macros : in Known_Macros) return String
+      --
+      -- As 'A B ...|whole|199711'.
+      --
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Macros.Names
+         loop
+            append (Result, Each & " ");
+         end loop;
+
+         return to_String (Result) & "|" & (if Macros.is_Whole then "whole" else "part") & "|" & ada.Strings.fixed.trim (Macros.CPP_Version'Image, ada.Strings.Left);
+      end Image;
+
+
+      function Names_in (File : in String) return Name_Set
+      is (defined_Names (swig4ada_GUI.text_File.load (File)));
+
+      function ahead is new Macros_ahead (Names_in);
+
+
+      Text : constant String :=   "%module m"              & LF     -- 1
+                                & "#define OWN"            & LF
+                                & "%include ""a.h"""       & LF
+                                & "%include ""c.i"""       & LF
+                                & "%include ""b.h"""       & LF     -- 5
+                                & "#define LATE"           & LF
+                                & "%include ""gone.h"""    & LF
+                                & "%include ""a.h"""       & LF;
+
+
+      procedure check (Line : in Positive;   Options : in String;   Expected : in String)
+      is
+         Actual : constant String := Image (ahead (Text, Line, Folder  => full ("macros"),
+                                                               Options => Options,
+                                                               Library => full ("macros/lib")));
+      begin
+         assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      make ("macros/a.h",    "#define A_H");
+      make ("macros/b.h",    "#define B_H");
+      make ("macros/c.i",    "#define C_I" & LF & "%include ""d.h""" & LF & "%include ""c.i""" & LF);     -- Which includes itself, as a guard against that.
+      make ("macros/d.h",    "#define D_H");
+
+      check (1, "",                          "|whole|199711");
+      check (5, "",                          "A_H C_I D_H OWN |whole|199711");     -- Not those of the line, nor after it,
+      check (8, "",                          "A_H B_H C_I D_H LATE OWN |part|199711");     -- and not whole where a file is not found.
+      check (1, "-DX -DY=2 -I.. -std=c++11", "X Y |whole|201103");     -- Of the options.
+
+      check (1, "-std=c++98", "|whole|199711");
+      check (1, "-std=c++03", "|whole|199711");
+      check (1, "-std=c++14", "|whole|201402");
+      check (1, "-std=c++17", "|whole|201703");
+      check (1, "-std=c++20", "|whole|202002");
+      check (1, "-std=c++23", "|whole|202302");
+      check (1, "-std=c11",   "__STDC_VERSION__ |whole|199711");
+      check (1, "-std=c89",   "|whole|199711");
+      check (1, "-std=c90",   "|whole|199711");
+   end Macros_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -554,6 +629,7 @@ is
       Framework.add_test_Routine (T, Inclusions_Test      'Access, "Inclusions Test");
       Framework.add_test_Routine (T, Name_in_Test         'Access, "Name_in Test");
       Framework.add_test_Routine (T, Switched_Test        'Access, "Switched Test");
+      Framework.add_test_Routine (T, Macros_Test          'Access, "Macros Test");
    end initialize;
 
 

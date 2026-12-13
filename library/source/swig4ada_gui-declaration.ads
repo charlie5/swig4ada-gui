@@ -249,13 +249,14 @@ is
       end record;
 
 
-   function Contents (Text : in String;   is_CPP : in Boolean) return Content;
+   function Contents (Text : in String;   is_CPP : in Boolean;
+                                           Ahead  : in Header.Known_Macros := (others => <>)) return Content;
    --
    -- That of a header, given its Text, in a module of C++ (swig4ada's '-c++') where is_CPP. The
    -- members of a class are passed over, as they are bound with it, and so is a template, which
    -- only '%template' binds, and a 'static' variable, which has no symbol outside its file, but
-   -- where it is a constant. Like the rest of this package, it only looks the header over, so
-   -- what a part on some condition declares counts too, as of '#ifdef _WIN32'.
+   -- where it is a constant. So is a part on a condition which is false to swig4ada, given the
+   -- macros which may be defined Ahead of the header (Header.as_Seen), as of '#ifdef _WIN32'.
 
    function Summary (the_Content : in Content;   most_Names : in Natural := 0) return String;
    --

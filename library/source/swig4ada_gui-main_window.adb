@@ -5314,10 +5314,49 @@ is
 
 
 
+   type known_Names is
+      record
+         Time  : ada.Calendar.Time;            -- When the header had last been written, as it was read,
+         Names : Header.Name_Set;              -- and the macros which it defines.
+      end record;
+
+   package Names_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Names);
+
+   known_Macros : Names_Maps.Map;     -- By the absolute names of the headers which an interface file includes or imports.
+
+
+
+   function macros_In (Filename : in String) return Header.Name_Set
+   --
+   -- Those which the header of the Filename defines (Header.defined_Names), as it was last
+   -- written.
+   --
+   is
+      use type ada.Calendar.Time;
+
+      Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Filename);
+   begin
+      if        not known_Macros.contains (Filename)
+        or else known_Macros (Filename).Time /= Time
+      then
+         known_Macros.include (Filename, known_Names' (Time  => Time,
+                                                       Names => Header.defined_Names (text_File.load (Filename))));
+      end if;
+
+      return known_Macros (Filename).Names;
+   end macros_In;
+
+
+
+   function Macros_ahead is new Module.Macros_ahead (Names_in => macros_In);
+
+
+
    type known_Content is
       record
          Time    : ada.Calendar.Time;            -- When the header had last been written, as it was read,
          is_CPP  : Boolean;                      -- whether it was read for a module of C++,
+         Ahead   : Header.Known_Macros;          -- and with which macros defined ahead of it,
          Content : Declaration.Content;          -- and what an '%include' of it binds.
       end record;
 
@@ -5327,40 +5366,40 @@ is
 
 
 
-   procedure learn_Content (Header : in String;   is_CPP : in Boolean)
+   function is_Known (Filename : in String;   is_CPP : in Boolean;
+                                              Ahead  : in Header.Known_Macros) return Boolean
    --
-   -- Reads the Header for what an '%include' of it binds (known_Contents), unless that is
-   -- known already, of the header as it was last written.
+   -- Whether what an '%include' of the header of the Filename binds is known, of the header as
+   -- it was last written, read with those macros Ahead.
    --
    is
       use type ada.Calendar.Time;
-
-      Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Header);
+      use type Header.Known_Macros;
    begin
-      if        not known_Contents.contains (Header)
-        or else known_Contents (Header).Time   /= Time
-        or else known_Contents (Header).is_CPP /= is_CPP
+      return         known_Contents.contains (Filename)
+             and then known_Contents (Filename).Time   = ada.Directories.Modification_Time (Filename)
+             and then known_Contents (Filename).is_CPP = is_CPP
+             and then known_Contents (Filename).Ahead  = Ahead;
+   end is_Known;
+
+
+
+   procedure learn_Content (Filename : in String;   is_CPP : in Boolean;
+                                                    Ahead  : in Header.Known_Macros)
+   --
+   -- Reads the header of the Filename for what an '%include' of it binds (known_Contents),
+   -- unless that is known already (is_Known).
+   --
+   is
+   begin
+      if not is_Known (Filename, is_CPP, Ahead)
       then
-         known_Contents.include (Header, known_Content' (Time    => Time,
-                                                         is_CPP  => is_CPP,
-                                                         Content => Declaration.Contents (text_File.load (Header), is_CPP)));
+         known_Contents.include (Filename, known_Content' (Time    => ada.Directories.Modification_Time (Filename),
+                                                           is_CPP  => is_CPP,
+                                                           Ahead   => Ahead,
+                                                           Content => Declaration.Contents (text_File.load (Filename), is_CPP, Ahead)));
       end if;
    end learn_Content;
-
-
-
-   function is_Known (Header : in String;   is_CPP : in Boolean) return Boolean
-   --
-   -- Whether what an '%include' of the Header binds is known, of the header as it was last
-   -- written.
-   --
-   is
-      use type ada.Calendar.Time;
-   begin
-      return         known_Contents.contains (Header)
-             and then known_Contents (Header).Time   = ada.Directories.Modification_Time (Header)
-             and then known_Contents (Header).is_CPP = is_CPP;
-   end is_Known;
 
 
 
@@ -5495,7 +5534,7 @@ is
                      begin
                         if Found /= ""
                         then
-                           learn_Content (Found, is_CPP);
+                           learn_Content (Found, is_CPP, Ahead => Macros_ahead (Text, Number, Folder, Options, swig_Library_Folder));
                            Imports.append (Hollow.Import' (Line    => Number,
                                                            Name    => to_unbounded_String (Name),
                                                            Content => known_Contents (Found).Content));
@@ -6359,12 +6398,13 @@ is
 
 
 
-   function inclusion_Tip (Line : in String) return String
+   function inclusion_Tip (Line : in String;   Number : in Positive) return String
    --
-   -- What an '%include' of the header which the Line includes or imports binds, which an
-   -- '%import' does not (Declaration.Contents), with some of the names of each kind. "" where
-   -- the Line is of neither (Module.Switched), or the header is not found, or is not known yet
-   -- and is too large to read as the pointer goes over the line.
+   -- What an '%include' of the header which the Line, of that Number in the editor's text,
+   -- includes or imports binds, which an '%import' does not (Declaration.Contents), with some
+   -- of the names of each kind, as the macros defined ahead of the line leave it to swig4ada
+   -- (Macros_ahead). "" where the Line is of neither (Module.Switched), or the header is not
+   -- found, or is not known yet and is too large to read as the pointer goes over the line.
    --
    is
       use type ada.Directories.File_Size;
@@ -6391,15 +6431,19 @@ is
             return "";
          end if;
 
-         if not is_Known (Found, is_CPP)
-         then
-            if ada.Directories.Size (Found) > most_Unread_for_Tip
+         declare
+            Ahead : constant Header.Known_Macros := Macros_ahead (whole_Text (the_Text), Number, Folder, Options, swig_Library_Folder);
+         begin
+            if not is_Known (Found, is_CPP, Ahead)
             then
-               return "";
-            end if;
+               if ada.Directories.Size (Found) > most_Unread_for_Tip
+               then
+                  return "";
+               end if;
 
-            learn_Content (Found, is_CPP);
-         end if;
+               learn_Content (Found, is_CPP, Ahead);
+            end if;
+         end;
 
          declare
             use Declaration;
@@ -7027,7 +7071,7 @@ is
          end if;
 
          begin
-            Tip := to_unbounded_String (inclusion_Tip (Line));
+            Tip := to_unbounded_String (inclusion_Tip (Line, Number => Natural (Get_Line (Start)) + 1));
 
          exception
             when others =>     -- As where the header can not be read, which the item need not tell.
@@ -7549,7 +7593,7 @@ is
          Line        : constant String  := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
          Index       : constant Integer := Line'First + Integer (Get_Line_Index (Site));     -- In bytes, as Directive reads the Line.
          Explanation : constant String  := (if Index > Line'Last then "" else Directive.Explanation_at (Line, Index));
-         Included    : constant String  := (if Index > Line'Last then "" else inclusion_Tip (Line));
+         Included    : constant String  := (if Index > Line'Last then "" else inclusion_Tip (Line, Number => Natural (Get_Line (Site)) + 1));
       begin
          if Explanation /= "" or else Included /= ""
          then

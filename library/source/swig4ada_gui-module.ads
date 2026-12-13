@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
      ada.Containers.Vectors,
      ada.Strings.unbounded;
 
@@ -83,6 +84,30 @@ is
    --
    -- Each '%include' and '%import' of the Text of an interface file, in their order, but those
    -- in a comment or in a block of code.
+
+
+   function option_Macros (Options : in String) return Header.Known_Macros;
+   --
+   -- Those which swig4ada defines, given the Options, ahead of an interface file: of each '-D'
+   -- option, '__cplusplus' of the value of a '-std=c++11' option, or the like, and '__STDC_VERSION__'
+   -- of '-std=c11', or the like. They are whole, as swig4ada defines no other but its own.
+
+   generic
+      -- The macros which the File of a header defines (Header.defined_Names), as the caller may keep them.
+      --
+      with function Names_in (File : in String) return Header.Name_Set;
+   function Macros_ahead (Text    : in String;
+                          Line    : in Positive;
+                          Folder  : in String;
+                          Options : in String;
+                          Library : in String) return Header.Known_Macros;
+   --
+   -- Those which may be defined as swig4ada comes to the Line of the Text of an interface file
+   -- in the Folder, generated with the Options: by a '-D' option, by the Text ahead of the Line,
+   -- and by each file which it includes or imports ahead of the Line (Inclusions_in), found as
+   -- swig4ada finds it (included_File), with all of an interface file of those, and of each
+   -- which that includes, and so on, as well as those of the Options (option_Macros). They are
+   -- whole but where such a file is not found.
 
 
    function include_Name (Header : in String;   Folder  : in String;

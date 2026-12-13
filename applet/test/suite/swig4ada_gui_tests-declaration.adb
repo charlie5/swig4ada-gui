@@ -976,6 +976,20 @@ is
               "C:SPACED,TAB|");                                                                                   -- but where there are blanks,
       expect ("#defined 5" & LF & "#pragma pack 4" & LF & "x define Y 2",
               "");                                                                                                -- and not of another word.
+
+      declare
+         Text : constant String :=   "#ifdef _WIN32"          & LF
+                                   & "int w (void);"          & LF
+                                   & "#define SEP 92"         & LF
+                                   & "#else"                  & LF
+                                   & "int u (void);"          & LF
+                                   & "#endif";
+      begin
+         check (Summary (Contents (Text, is_CPP => False, Ahead => (is_Whole => True, others => <>)), most_Names => 3),     -- A part which swig4ada does not see
+                "a function (u)");                                                                                            -- is passed over,
+         check (Summary (Contents (Text, is_CPP => False), most_Names => 3),                                                  -- where the macros ahead are whole.
+                "2 functions (w, u) and a constant (SEP)");
+      end;
    end Contents_Test;
 
 

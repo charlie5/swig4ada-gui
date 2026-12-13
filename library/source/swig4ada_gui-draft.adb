@@ -706,7 +706,25 @@ is
       declare
          Width : Natural := 0;                         -- Of the longest line of an '%import', which their comments are put after.
          CPP   : constant Boolean := is_CPP;
+         Ahead : Header.Known_Macros := Module.option_Macros (Options);     -- Those which may be defined ahead of the header,
       begin
+         Ahead.Names.union (Header.defined_Names (to_String (Text)));          -- as by the draft, as '#define __attribute__(x)',
+
+         for Each of Modules                                                   -- and by the modules which it imports.
+         loop
+            Ahead.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
+
+            for Filename of Each.Bound
+            loop
+               Ahead.Names.union (Header.defined_Names (text_File.load (Filename)));
+            end loop;
+
+            for Filename of Each.Known
+            loop
+               Ahead.Names.union (Header.defined_Names (text_File.load (Filename)));
+            end loop;
+         end loop;
+
          for Each of Ordered
          loop
             if is_Imported (Each)
@@ -717,21 +735,27 @@ is
 
          for Each of Ordered
          loop
-            if is_Imported (Each)
-            then
-               declare
-                  use ada.Strings.fixed;
+            declare
+               the_Text : constant String := text_File.load (Each);
+            begin
+               if is_Imported (Each)
+               then
+                  declare
+                     use ada.Strings.fixed;
 
-                  Name  : constant String := included_Name (Each);
-                  Bound : constant String := Declaration.Summary (Declaration.Contents (text_File.load (Each), is_CPP => CPP));
-               begin
-                  add_Line (  "%import  " & Name & (Width - Name'Length + 5) * ' '
-                            & "// " & (if Bound = "" then "nothing" else Bound));
-               end;
+                     Name  : constant String := included_Name (Each);
+                     Bound : constant String := Declaration.Summary (Declaration.Contents (the_Text, CPP, Ahead));
+                  begin
+                     add_Line (  "%import  " & Name & (Width - Name'Length + 5) * ' '
+                               & "// " & (if Bound = "" then "nothing" else Bound));
+                  end;
 
-            else
-               add_Line ("%include " & included_Name (Each));
-            end if;
+               else
+                  add_Line ("%include " & included_Name (Each));
+               end if;
+
+               Ahead.Names.union (Header.defined_Names (the_Text));
+            end;
          end loop;
       end;
 

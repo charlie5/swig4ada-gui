@@ -212,9 +212,11 @@ is
    is
       the_Draft : Item;
    begin
-      make ("main.h",      "#include ""many.h""" & LF & "#include ""const_v.h""" & LF & "int f (T t, U u);");
+      make ("main.h",      "#define MAIN_H" & LF & "#include ""many.h""" & LF & "#include ""const_v.h""" & LF & "int f (T t, U u);");
       make ("many.h",      "typedef int T;" & LF & "int g (T t);" & LF & "int h (T t);" & LF & "extern T v;" & LF
-                         & "#define N 4" & LF & "enum { A };");
+                         & "#define N 4" & LF & "enum { A };" & LF
+                         & "#ifdef _WIN32" & LF & "int w (void);" & LF & "#endif" & LF     -- Which swig4ada does not see,
+                         & "#ifdef MAIN_H" & LF & "int m (void);" & LF & "#endif");        -- nor this, as main.h comes after.
       make ("const_v.h",   "typedef int U;" & LF & "const U size = 3;");
 
       the_Draft := to_Draft ([full ("main.h")]);
@@ -230,6 +232,13 @@ is
 
       check (Lines (to_Draft ([full ("main.hpp")])),
              "%module main_c|%{|#include ""main.hpp""|%}|%import  ""const_v.h""     // a constant|%include ""main.hpp""|");
+
+      make ("base.h",      "#define BASE_H" & LF & "typedef int B;");
+      make ("uses.h",      "#include ""base.h""" & LF & "B use (void);" & LF & "#ifdef BASE_H" & LF & "int seen (void);" & LF & "#endif");
+      make ("top.h",       "#include ""uses.h""" & LF & "int top (B b);");
+
+      check (Lines (to_Draft ([full ("top.h")])),     -- Which a header ahead defines.
+             "%module top_c|%{|#include ""top.h""|%}|%import  ""base.h""     // nothing|%import  ""uses.h""     // 2 functions|%include ""top.h""|");
    end import_Comments_Test;
 
 
@@ -366,6 +375,37 @@ is
 
 
 
+   procedure macros_Ahead_Test
+   --
+   -- What an '%import' would bind is told as the macros which the draft and its modules define
+   -- ahead of it leave it to swig4ada.
+   --
+   is
+   begin
+      make ("api/main.h",   "#define API" & LF & "#include ""sub.h""" & LF & "API int f (void);");
+      make ("api/sub.h",    "API int g (void);" & LF & "#ifdef API" & LF & "int h (void);" & LF & "#endif");
+
+      check (Lines (to_Draft ([full ("api/main.h")])),     -- Which the draft defines, as main.h comes after sub.h.
+             "%module main_c|%{|#include ""main.h""|%}|#define API|%import  ""sub.h""     // 2 functions|%include ""main.h""|");
+
+      make ("mod/low.h",    "#define LOW_ONE 1");
+      make ("mod/low.i",    "%module low_c" & LF & "#define LOW_I" & LF & "%import ""base.h""" & LF & "%include ""low.h""");
+      make ("mod/base.h",   "#define LOW_BASE");
+      make ("mod/top.h",    "#include ""mid.h""" & LF & "int top (void);");
+      make ("mod/mid.h",    "int mid (void);"
+                          & LF & "#if LOW_ONE"      & LF & "int one (void);"  & LF & "#endif"
+                          & LF & "#ifdef LOW_I"     & LF & "int i (void);"    & LF & "#endif"
+                          & LF & "#ifdef LOW_BASE"  & LF & "int base (void);" & LF & "#endif"
+                          & LF & "#ifdef LOW_OPT"   & LF & "int opt (void);"  & LF & "#endif"
+                          & LF & "#ifdef OTHER"     & LF & "int o (void);"    & LF & "#endif");
+
+      check (Lines (to_Draft (Headers => [full ("mod/top.h")],     -- Which a module, its headers, those it imports and its options define.
+                              Modules => [module_From ("mod/low.i", "-DLOW_OPT")])),
+             "%module top_c|%{|#include ""top.h""|%}|%import ""low.i""|%import  ""mid.h""     // 5 functions|%include ""top.h""|");
+   end macros_Ahead_Test;
+
+
+
    procedure chosen_and_imported_Test
    --
    -- A chosen header which a module binds is but for the others to be compiled with.
@@ -456,6 +496,7 @@ is
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
+      Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
       Framework.add_test_Routine (T, Folders_Test            'Access, "Folders Test");
       Framework.add_test_Routine (T, library_Files_Test      'Access, "library Files Test");

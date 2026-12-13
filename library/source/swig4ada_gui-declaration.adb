@@ -2215,9 +2215,10 @@ is
    --- Contents
    --
 
-   function Contents (Text : in String;   is_CPP : in Boolean) return Content
+   function Contents (Text : in String;   is_CPP : in Boolean;
+                                           Ahead  : in Header.Known_Macros := (others => <>)) return Content
    is
-      Self    : constant Source := to_Source (Text);
+      Self    : constant Source := to_Source (Header.as_Seen (Text, is_CPP, Ahead));
       Result  :          Content;
       Seen    :          array (Kind) of Header.Name_Set;     -- The names of the Result, so that each is added once.
       Filled  :          Header.Name_Set;                     -- The scopes of the classes which have a data member, as 'geo::Point::',
