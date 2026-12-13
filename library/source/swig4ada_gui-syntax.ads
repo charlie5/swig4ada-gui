@@ -50,15 +50,28 @@ is
          Match : Bracket;     -- and that which it pairs with.
       end record;
 
+   package bracket_Vectors is new ada.Containers.Vectors (Positive, Bracket_Pair);
+   subtype Bracket_Vector  is     bracket_Vectors.Vector;
+
+   function Brackets_of (Text  : in String;
+                         Spans : in Span_Vector) return Bracket_Vector;
+   --
+   -- Each bracket of the Text, of which the Spans are those of Spans_of or of Ada_Spans_of, in
+   -- the order of the Text: a '(', ')', '[', ']', '{' or '}', or the '%{' or '%}' of a block of
+   -- code. With each is that which it pairs with, of its kind, in the text which it is in: the
+   -- code of its block, else that outside of each block, but for the Spans, as comments and
+   -- strings, which have none. Its Match is none where it has no pair, as an unclosed '%{'.
+
+   function Brackets_at (Brackets : in Bracket_Vector;   Index : in Positive) return Bracket_Pair;
+   --
+   -- That of the Brackets whose own bracket the character at the Index is of, else that which
+   -- the character before it is of, as where the cursor is just after it; or none. The Index
+   -- may be of a character past the text, as the cursor may be at its end. The places may be
+   -- of bytes, as Brackets_of gives them, or of characters, counted from 1, as Gtk counts them.
+
    function Brackets_at (Text : in String;   Index : in Positive) return Bracket_Pair;
    --
-   -- The bracket of the Text of an interface file which the character at the Index is of, else
-   -- that which the character before it is of, as where the cursor is just after it: a '(', ')',
-   -- '[', ']', '{' or '}', or the '%{' or '%}' of a block of code. And that which it pairs with,
-   -- of its kind, counting those between, in the text which it is in: the code of its block,
-   -- else that outside of each block, but for comments and strings. A bracket in a comment or a
-   -- string is none. The Match is none where it has no pair, as an unclosed '%{'. The Index may
-   -- be just past the Text, as the cursor may be at its end.
+   -- Of the Text of an interface file: Brackets_at (Brackets_of (Text, Spans_of (Text)), Index).
 
 
    function Indentation (Line : in String) return String;

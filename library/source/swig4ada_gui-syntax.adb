@@ -2,8 +2,7 @@ with
      ada.Characters.latin_1,
      ada.Strings.fixed,
      ada.Strings.maps.constants,
-     ada.Strings.unbounded,
-     ada.Unchecked_Deallocation;
+     ada.Strings.unbounded;
 
 
 package body swig4ada_GUI.Syntax
@@ -321,161 +320,174 @@ is
 
 
 
-   function Brackets_at (Text : in String;   Index : in Positive) return Bracket_Pair
+   function Brackets_of (Text  : in String;
+                         Spans : in Span_Vector) return Bracket_Vector
    is
-      Spans : constant Span_Vector := Spans_of (Text);
+      type Bracket_Kind is (Round, Square, Curly);
+
+      package index_Vectors is new ada.Containers.Vectors (Positive, Positive);
+
+      type Stacks is array (Bracket_Kind) of index_Vectors.Vector;
+      --
+      -- Of the brackets of each kind which are yet to be closed, by their indices among the
+      -- Result, the last opened last.
+
+      Result   : Bracket_Vector;
+      Outside  : Stacks;                -- Those outside of each block,
+      Inside   : Stacks;                -- and those in the code of that being read.
+      Here     : Positive := Text'First;     -- The first character which is yet to be read.
+      code_End : Natural  := 0;              -- The last of the code of the block being read, or 0 where none is.
+      Fence    : Natural  := 0;              -- The index among the Result of the '%{' of the block which is open, or 0 where none is.
 
 
-      function span_at (Place : in Positive) return Natural
-      --
-      -- The index among the Spans of the innermost which has the Place, as a comment in a block
-      -- of code, or 0 where none has it.
-      --
+      function kind_of (Char : in Character) return Bracket_Kind
+      is (case Char is
+             when '(' | ')' => Round,
+             when '[' | ']' => Square,
+             when others    => Curly);
+
+
+      procedure close (Own : in Bracket;   Open : in out Natural)     -- That which is Open, if any, by its index among the Result.
       is
-         Found : Natural := 0;
       begin
-         for Each in Spans.first_Index .. Spans.last_Index     -- They are in the order of their first characters,
-         loop                                                  -- so one within another comes after it.
-            exit when Spans (Each).First > Place;
+         if Open = 0
+         then
+            Result.append (Bracket_Pair'(Own, Match => <>));
+         else
+            declare
+               Opener : constant Bracket := Result (Open).Own;     -- A copy, as the Result is not to be appended to while an element of it is referred to.
+            begin
+               Result (Open).Match := Own;
+               Result.append (Bracket_Pair'(Own, Match => Opener));
+               Open := 0;
+            end;
+         end if;
+      end close;
 
-            if Place <= Spans (Each).Last
-            then
-               Found := Each;
-            end if;
+
+      procedure read (Last : in Natural;   Open : in out Stacks)     -- From Here, which then goes after it.
+      is
+      begin
+         for Each in Here .. Last
+         loop
+            case Text (Each)
+            is
+               when '(' | '[' | '{' =>
+                  Result.append (Bracket_Pair'(Own => (Each, Each), Match => <>));
+                  Open (kind_of (Text (Each))).append (Result.last_Index);
+
+               when ')' | ']' | '}' =>
+                  declare
+                     Pending : index_Vectors.Vector renames Open (kind_of (Text (Each)));
+                     Opened  : Natural := (if Pending.is_Empty then 0 else Pending.last_Element);
+                  begin
+                     close ((Each, Each), Opened);
+
+                     if not Pending.is_Empty
+                     then
+                        Pending.delete_Last;
+                     end if;
+                  end;
+
+               when others =>
+                  null;
+            end case;
          end loop;
 
-         return Found;
-      end span_at;
+         Here := Last + 1;
+      end read;
 
 
-      function fence_Pair (Within : in Positive) return Bracket_Pair
-      --
-      -- Of the '%{' or '%}' which the span of the index Within is. No directive is read within a
-      -- block, so that which is next after a '%{' is its '%}', if it has one, and that which is
-      -- next ahead of a '%}' is its '%{'.
-      --
+      procedure leave_Code     -- Reads the rest of the code of the block, whose brackets which are still open have no pair.
       is
-         Own : constant Bracket := (Spans (Within).First, Spans (Within).Last);
       begin
-         if Text (Own.Last) = '{'
-         then
-            for Each in Within + 1 .. Spans.last_Index
-            loop
-               if Spans (Each).Kind = Directive
-               then
-                  return (Own, Match => (Spans (Each).First, Spans (Each).Last));
-               end if;
-            end loop;
-         else
-            for Each in reverse Spans.first_Index .. Within - 1
-            loop
-               if Spans (Each).Kind = Directive
-               then
-                  return (Own, Match => (Spans (Each).First, Spans (Each).Last));
-               end if;
-            end loop;
-         end if;
-
-         return (Own, Match => <>);
-      end fence_Pair;
-
-
-      function pair_at (Place : in Positive) return Bracket_Pair
-      --
-      -- Of the bracket at the Place, or none where it is not one.
-      --
-      is
-         type Flags      is array (Positive range <>) of Boolean;
-         type Flags_view is access Flags;
-
-         procedure free is new ada.Unchecked_Deallocation (Flags, Flags_view);
-
-         Within : constant Natural   := span_at (Place);
-         Char   : constant Character := Text (Place);
-      begin
-         if         Within /= 0
-           and then Spans (Within).Kind = Directive
-           and then Text (Spans (Within).First .. Spans (Within).Last) in "%{" | "%}"
-         then
-            return fence_Pair (Within);
-         end if;
-
-         if        Char not in '(' | ')' | '[' | ']' | '{' | '}'
-           or else (Within /= 0 and then Spans (Within).Kind /= Code)     -- In a comment or a string.
-         then
-            return (others => <>);
-         end if;
-
-         declare
-            Lo      : constant Positive  := (if Within = 0 then Text'First else Spans (Within).First);     -- What it is matched in: the code of
-            Hi      : constant Natural   := (if Within = 0 then Text'Last  else Spans (Within).Last);      -- its block, else the whole text.
-            Opens   : constant Boolean   := Char in '(' | '[' | '{';
-            Partner : constant Character := (case Char is
-                                                when '(' => ')',   when ')' => '(',
-                                                when '[' => ']',   when ']' => '[',
-                                                when '{' => '}',   when others => '{');
-            Skipped :          Flags_view := new Flags'(Lo .. Hi => False);     -- Of each other span, as a comment, or a block where it is outside of them.
-            Depth   :          Natural    := 0;                                 -- Of the brackets of its kind which are open between.
-            Each    :          Integer    := Place;
-         begin
-            for Other in Spans.first_Index .. Spans.last_Index
-            loop
-               if Other /= Within
-               then
-                  for Skip in Integer'Max (Spans (Other).First, Lo) .. Integer'Min (Spans (Other).Last, Hi)
-                  loop
-                     Skipped (Skip) := True;
-                  end loop;
-               end if;
-            end loop;
-
-            loop
-               Each := (if Opens then Each + 1 else Each - 1);
-               exit when Each not in Lo .. Hi;
-
-               if not Skipped (Each)
-               then
-                  if Text (Each) = Char
-                  then
-                     Depth := Depth + 1;
-
-                  elsif Text (Each) = Partner
-                  then
-                     if Depth = 0
-                     then
-                        free (Skipped);
-                        return ((Place, Place), Match => (Each, Each));
-                     end if;
-
-                     Depth := Depth - 1;
-                  end if;
-               end if;
-            end loop;
-
-            free (Skipped);
-            return ((Place, Place), Match => <>);
-         end;
-      end pair_at;
+         read (code_End, Inside);
+         code_End := 0;
+         Inside   := [others => index_Vectors.Empty_Vector];
+      end leave_Code;
 
    begin
-      if Index <= Text'Last
-      then
-         declare
-            Found : constant Bracket_Pair := pair_at (Index);
-         begin
-            if Found.Own.First /= 0
+      for Each of Spans
+      loop
+         if         code_End /= 0
+           and then Each.First > code_End
+         then
+            leave_Code;
+         end if;
+
+         if code_End = 0     -- No span is in another but in code.
+         then   read (Each.First - 1, Outside);
+         else   read (Each.First - 1, Inside);
+         end if;
+
+         if Each.Kind = Code
+         then
+            code_End := Each.Last;
+
+         else
+            if Each.Kind = Directive and then Text (Each.First .. Each.Last) = "%{"
             then
-               return Found;
+               Result.append (Bracket_Pair'(Own => (Each.First, Each.Last), Match => <>));
+               Fence := Result.last_Index;
+
+            elsif Each.Kind = Directive and then Text (Each.First .. Each.Last) = "%}"
+            then
+               close ((Each.First, Each.Last), Fence);
             end if;
-         end;
-      end if;
 
-      if Index > Text'First
+            Here := Each.Last + 1;
+         end if;
+      end loop;
+
+      if code_End /= 0
       then
-         return pair_at (Index - 1);
+         leave_Code;
       end if;
 
-      return (others => <>);
+      read (Text'Last, Outside);
+      return Result;
+   end Brackets_of;
+
+
+
+   function Brackets_at (Brackets : in Bracket_Vector;   Index : in Positive) return Bracket_Pair
+   is
+      function pair_at (Place : in Natural) return Bracket_Pair     -- By halves, as they are in order.
+      is
+         Low  : Positive := Brackets.first_Index;
+         High : Natural  := Brackets.last_Index;
+      begin
+         while Low <= High
+         loop
+            declare
+               Middle : constant Positive := (Low + High) / 2;
+            begin
+               if    Brackets (Middle).Own.Last  < Place then   Low  := Middle + 1;
+               elsif Brackets (Middle).Own.First > Place then   High := Middle - 1;
+               else                                             return Brackets (Middle);
+               end if;
+            end;
+         end loop;
+
+         return (others => <>);
+      end pair_at;
+
+      Found : constant Bracket_Pair := pair_at (Index);
+   begin
+      if Found.Own.First /= 0
+      then
+         return Found;
+      end if;
+
+      return pair_at (Index - 1);
+   end Brackets_at;
+
+
+
+   function Brackets_at (Text : in String;   Index : in Positive) return Bracket_Pair
+   is
+   begin
+      return Brackets_at (Brackets_of (Text, Spans_of (Text)), Index);
    end Brackets_at;
 
 

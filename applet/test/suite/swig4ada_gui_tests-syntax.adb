@@ -261,6 +261,10 @@ is
       check_Brackets ("%{ ( %} )",              9, " 9 9 > 0 0");       -- nor into it,
       check_Brackets ("( %{ ) %}",              6, " 6 6 > 0 0");       -- from either side.
       check_Brackets ("{ %{} %} }",             1, " 1 1 > 10 10");     -- Code which begins with one.
+      check_Brackets ("{ %{} %} }",             5, " 5 5 > 0 0");
+      check_Brackets ("%{ ( %} %{ ) %}",        4, " 4 4 > 0 0");       -- Not into another block,
+      check_Brackets ("%{ ( %} %{ ) %}",       12, " 12 12 > 0 0");
+      check_Brackets ("( %{ )",                 1, " 1 1 > 0 0");       -- even one not closed.
       check_Brackets ("{ %{ } %} }",            1, " 1 1 > 11 11");
       check_Brackets ("{ %{ } %} }",           11, " 11 11 > 1 1");
       check_Brackets ("%typemap(in) int { f(); }",  9, " 9 9 > 12 12");     -- After a directive.
@@ -274,6 +278,41 @@ is
       end;
 
       check_Brackets ("", 1, " 0 0 > 0 0");
+
+      declare
+         function Images (the_Brackets : in Bracket_Vector) return String
+         is
+            Result : ada.Strings.unbounded.unbounded_String;
+         begin
+            for Each of the_Brackets
+            loop
+               ada.Strings.unbounded.append (Result, Image (Each) & "|");
+            end loop;
+
+            return ada.Strings.unbounded.to_String (Result);
+         end Images;
+
+         Text : constant String := "f (x) [ %{ { %} }";
+         Ada  : constant String := "f (')', ""("") -- (";
+         Many : constant String := [1 .. 500 => '('] & [1 .. 500 => ')'];
+      begin
+         assert (Images (Brackets_of (Text, Spans_of (Text))) = " 3 3 > 5 5| 5 5 > 3 3| 7 7 > 0 0| 9 10 > 14 15| 12 12 > 0 0| 14 15 > 9 10| 17 17 > 0 0|",     -- Each, in order.
+                 "the brackets are '" & Images (Brackets_of (Text, Spans_of (Text))) & "' ... failed !");
+
+         assert (Image (Brackets_at (Brackets_of (Ada, Ada_Spans_of (Ada)),  3)) = " 3 3 > 12 12",   "the brackets of Ada are wrong ... failed !");     -- By the spans
+         assert (Image (Brackets_at (Brackets_of (Ada, Ada_Spans_of (Ada)), 17)) = " 0 0 > 0 0",     "a bracket in a comment of Ada is one ... failed !");    -- given.
+
+         assert (Images (Brackets_of ("%}", [Span'(Directive, 1, 2)])) = " 1 2 > 0 0|",     -- A '%}' with no '%{', which Spans_of does not give,
+                 "a '%}' alone is '" & Images (Brackets_of ("%}", [Span'(Directive, 1, 2)])) & "' ... failed !");
+         assert (Images (Brackets_of ("%{%}%}", [Span'(Directive, 1, 2), (Directive, 3, 4), (Directive, 5, 6)])) = " 1 2 > 3 4| 3 4 > 1 2| 5 6 > 0 0|",     -- nor after one is closed.
+                 "a second '%}' is '" & Images (Brackets_of ("%{%}%}", [Span'(Directive, 1, 2), (Directive, 3, 4), (Directive, 5, 6)])) & "' ... failed !");
+
+         check_Brackets (Many,    1, " 1 1 > 1000 1000");     -- Among many.
+         check_Brackets (Many,  250, " 250 250 > 751 751");
+         check_Brackets (Many,  751, " 751 751 > 250 250");
+         check_Brackets (Many, 1000, " 1000 1000 > 1 1");
+         check_Brackets (Many, 1001, " 1000 1000 > 1 1");
+      end;
    end Brackets_Test;
 
 

@@ -360,9 +360,11 @@ is
    same_Tag    : gtk.Text_Tag.Gtk_Text_Tag;                           -- Marks each place of the name at the editor's cursor,
    same_Timer  : glib.Main.G_Source_Id := glib.Main.No_Source_Id;     -- once the cursor rests.
 
-   bracket_Tag      : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the bracket at the editor's cursor and that which it pairs with,
+   bracket_Tag      : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks the bracket at the cursor of the editor or the source and that which it pairs with,
    unpaired_Tag     : gtk.Text_Tag.Gtk_Text_Tag;     -- or it alone, where it has none.
    brackets_Pending : Boolean := False;              -- They are to be marked again, before Gtk next draws the text.
+   text_Brackets    : Syntax.Bracket_Vector;         -- Those of the editor, by the number of each character, from 1, as Gtk counts them,
+   source_Brackets  : Syntax.Bracket_Vector;         -- and of the source, as apply_Syntax read them.
 
 
    type declaration_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
@@ -1255,7 +1257,8 @@ is
    --
    -- Colours the whole of the Buffer's text, the editor's or the source's, by its syntax: that
    -- of Ada where of_Ada, as of a spec which swig4ada wrote, else that of an interface file,
-   -- which is near enough that of C.
+   -- which is near enough that of C. Its brackets are read too, so that those at its cursor
+   -- are found at once.
    --
    is
       Start   : gtk.Text_Iter.Gtk_Text_Iter;
@@ -1302,6 +1305,28 @@ is
             Buffer.Get_Iter_At_Offset (Last,  Offset_of (Each.Last + 1));
             Buffer.Apply_Tag          (syntax_Tags (Each.Kind), First, Last);
          end loop;
+
+         declare
+            Brackets : Syntax.Bracket_Vector := Syntax.Brackets_of (Text, Spans);
+
+
+            function to_Characters (the_Bracket : in Syntax.Bracket) return Syntax.Bracket
+            is (if the_Bracket.First = 0 then the_Bracket
+                                         else (First => Natural (Offset_of (the_Bracket.First)) + 1,     -- Counted from 1.
+                                               Last  => Natural (Offset_of (the_Bracket.Last))  + 1));
+
+         begin
+            for Each of Brackets
+            loop
+               Each := (Own   => to_Characters (Each.Own),
+                        Match => to_Characters (Each.Match));
+            end loop;
+
+            if Buffer = the_Text
+            then   Syntax.bracket_Vectors.Move (Target => text_Brackets,   Source => Brackets);
+            else   Syntax.bracket_Vectors.Move (Target => source_Brackets, Source => Brackets);
+            end if;
+         end;
 
          free (Offset_of);
       end;
@@ -2432,6 +2457,12 @@ is
 
 
 
+   procedure brackets_Soon;
+   --
+   -- Marks the brackets at the cursors, before Gtk next draws.
+
+
+
    function colour_Text (Unused : in Boolean) return Boolean
    --
    -- Colours the whole of the text by its syntax, and marks the matches of the find bar again,
@@ -2442,6 +2473,7 @@ is
    begin
       colour_Pending := False;
       apply_Syntax (the_Text);
+      brackets_Soon;     -- Now that they are read anew.
 
       if find_Bar.Get_Visible and then Searched = in_Text
       then
@@ -2704,8 +2736,7 @@ is
    --
    -- Shows the file beside the editor, at the Line, which is marked. The Line is zero for none,
    -- so for the start of the file, and beyond the last line for its end. The file is read again
-   -- each time, as it may have been written since. An Ada file is not coloured, as Syntax would
-   -- take its comments and its attributes for C.
+   -- each time, as it may have been written since. An Ada file is coloured as Ada.
    --
    is
       use gtk.Text_Iter;
@@ -4377,49 +4408,55 @@ is
 
    type bracket_Places is
       record
-         Own   : Characters;     -- The bracket at the editor's cursor,
+         Own   : Characters;     -- The bracket at a cursor,
          Match : Characters;     -- and that which it pairs with.
       end record;
 
 
-   function cursor_Brackets return bracket_Places
+   function cursor_Brackets (Buffer : in Gtk_Text_Buffer) return bracket_Places
    --
-   -- Syntax.Brackets_at the editor's cursor.
+   -- Syntax.Brackets_at the cursor of the Buffer, the editor's or the source's, of those which
+   -- apply_Syntax read as it last coloured it.
    --
    is
-      use gtk.Text_Iter;
+      use type glib.Gint;
 
-      Start  : Gtk_Text_Iter;
-      Cursor : Gtk_Text_Iter;
+      Cursor   : gtk.Text_Iter.Gtk_Text_Iter;
+      Index    : Positive;
+      the_Pair : Syntax.Bracket_Pair;
+
+
+      function to_Characters (the_Bracket : in Syntax.Bracket) return Characters
+      is (if the_Bracket.First = 0 then (others => <>)
+                                   else (Found => True,
+                                         First => glib.Gint (the_Bracket.First) - 1,
+                                         Last  => glib.Gint (the_Bracket.Last)));
+
    begin
-      the_Text.Get_Start_Iter   (Start);
-      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+      Buffer.Get_Iter_At_Mark (Cursor, Buffer.Get_Insert);
+      Index := Natural (gtk.Text_Iter.Get_Offset (Cursor)) + 1;     -- As the brackets count characters from 1.
 
-      declare
-         Text     : constant String              := whole_Text (the_Text);
-         Ahead    : constant Natural             := String'(the_Text.Get_Text (Start, Cursor, Include_Hidden_Chars => True))'Length;     -- In bytes.
-         the_Pair : constant Syntax.Bracket_Pair := Syntax.Brackets_at (Text, Index => Text'First + Ahead);
+      if Buffer = the_Text
+      then   the_Pair := Syntax.Brackets_at (text_Brackets,   Index);     -- Not by a conditional expression, which would copy the
+      else   the_Pair := Syntax.Brackets_at (source_Brackets, Index);     -- brackets, as many as 600,000 of them (simdjson.h).
+      end if;
 
-
-         function to_Characters (the_Bracket : in Syntax.Bracket) return Characters
-         is (if the_Bracket.First = 0 then (others => <>)
-                                      else (Found => True,
-                                            First => Characters_in (Text (Text'First .. the_Bracket.First - 1)),
-                                            Last  => Characters_in (Text (Text'First .. the_Bracket.Last))));
-
-      begin
-         return (Own   => to_Characters (the_Pair.Own),
-                 Match => to_Characters (the_Pair.Match));
-      end;
+      return (Own   => to_Characters (the_Pair.Own),
+              Match => to_Characters (the_Pair.Match));
    end cursor_Brackets;
 
 
 
+   source_Marked : bracket_Places;     -- The brackets of the source which were marked last.
+
+
    function mark_Brackets (Unused : in Boolean) return Boolean
    --
-   -- Marks the bracket at the editor's cursor, or the '%{' or '%}' of a block of code, and that
-   -- which it pairs with, else it alone, in red, where it has none, as an unclosed '%{', which
-   -- takes in the rest of the file. False is returned, so as to be called but once.
+   -- Marks the bracket at the cursor of the editor, and of the source where that is shown, or
+   -- the '%{' or '%}' of a block of code, and that which it pairs with, else it alone, in red,
+   -- where it has none, as an unclosed '%{', which takes in the rest of the file. Where the text
+   -- is yet to be coloured, its brackets are yet to be read, and colour_Text marks them. False
+   -- is returned, so as to be called but once.
    --
    is
       use gtk.Text_Iter;
@@ -4428,30 +4465,58 @@ is
       the_End : Gtk_Text_Iter;
 
 
-      procedure mark (Place : in Characters;   Tag : in gtk.Text_Tag.Gtk_Text_Tag)
+      procedure mark (Buffer : in Gtk_Text_Buffer;   Places : in bracket_Places)
+      is
+         procedure mark (Place : in Characters;   Tag : in gtk.Text_Tag.Gtk_Text_Tag)
+         is
+         begin
+            if Place.Found
+            then
+               Buffer.Get_Iter_At_Offset (Start,   Place.First);
+               Buffer.Get_Iter_At_Offset (the_End, Place.Last);
+               Buffer.Apply_Tag          (Tag, Start, the_End);
+            end if;
+         end mark;
+
+      begin
+         mark (Places.Own,   (if Places.Match.Found then bracket_Tag else unpaired_Tag));
+         mark (Places.Match, bracket_Tag);
+      end mark;
+
+
+      procedure unmark (Place : in Characters)     -- Of the source.
       is
       begin
          if Place.Found
          then
-            the_Text.Get_Iter_At_Offset (Start,   Place.First);
-            the_Text.Get_Iter_At_Offset (the_End, Place.Last);
-            the_Text.Apply_Tag          (Tag, Start, the_End);
+            the_Source.Get_Iter_At_Offset (Start,   Place.First);     -- Past the end of another file shown since, it is the end.
+            the_Source.Get_Iter_At_Offset (the_End, Place.Last);
+            the_Source.Remove_Tag         (bracket_Tag,  Start, the_End);
+            the_Source.Remove_Tag         (unpaired_Tag, Start, the_End);
          end if;
-      end mark;
+      end unmark;
 
    begin
       brackets_Pending := False;
 
-      the_Text.Get_Bounds (Start, the_End);
+      if colour_Pending
+      then
+         return False;
+      end if;
+
+      the_Text.Get_Bounds (Start, the_End);     -- The whole of the editor's text, whose marks move as it is edited, and which is small.
       the_Text.Remove_Tag (bracket_Tag,  Start, the_End);
       the_Text.Remove_Tag (unpaired_Tag, Start, the_End);
+      mark (the_Text, cursor_Brackets (the_Text));
 
-      declare
-         Places : constant bracket_Places := cursor_Brackets;
-      begin
-         mark (Places.Own,   (if Places.Match.Found then bracket_Tag else unpaired_Tag));
-         mark (Places.Match, bracket_Tag);
-      end;
+      if source_Box.Get_Visible
+      then
+         unmark (source_Marked.Own);     -- But the marks of the source, which is not edited, as to unmark the whole of
+         unmark (source_Marked.Match);   -- simdjson.h, of 11 MB, takes 15 ms.
+
+         source_Marked := cursor_Brackets (the_Source);
+         mark (the_Source, source_Marked);
+      end if;
 
       return False;
 
@@ -4485,11 +4550,13 @@ is
 
    procedure go_to_Bracket
    --
-   -- Of Ctrl+]: puts the editor's cursor ahead of the bracket which that at the cursor pairs
-   -- with, so that a second goes back.
+   -- Of Ctrl+]: puts the cursor of the source, where that has the focus, else of the editor,
+   -- ahead of the bracket which that at the cursor pairs with, so that a second goes back.
    --
    is
-      Places : constant bracket_Places := cursor_Brackets;
+      View   : constant Gtk_Text_View   := (if source_View.Has_Focus then source_View else text_View);
+      Buffer : constant Gtk_Text_Buffer := View.Get_Buffer;
+      Places : constant bracket_Places  := cursor_Brackets (Buffer);
       Site   :          gtk.Text_Iter.Gtk_Text_Iter;
    begin
       if not Places.Own.Found
@@ -4501,9 +4568,12 @@ is
          show_Status ("The bracket at the cursor has no pair.");
 
       else
-         the_Text.Get_Iter_At_Offset (Site, Places.Match.First);
-         the_Text.Place_Cursor (Site);
-         text_View.Scroll_Mark_Onscreen (the_Text.Get_Insert);
+         Buffer.Get_Iter_At_Offset (Site, Places.Match.First);
+         Buffer.Place_Cursor (Site);
+         View.Scroll_To_Mark (Buffer.Get_Insert, Within_Margin => 0.1,     -- Not at the edge, as it may be far.
+                                                 Use_Align     => False,
+                                                 Xalign        => 0.0,
+                                                 Yalign        => 0.0);
       end if;
    end go_to_Bracket;
 
@@ -5595,7 +5665,6 @@ is
       mark_Soon;
       note_Soon;
       same_Soon;
-      brackets_Soon;
       acted_Key := null_unbounded_String;     -- So that F12 finds the places anew.
    end on_Text_changed;
 
@@ -5706,6 +5775,12 @@ is
          then
             same_Soon;
          end if;
+      end if;
+
+      if         Gtk_Text_Buffer (Self) = the_Source
+        and then Name = "insert"
+      then
+         brackets_Soon;
       end if;
 
       if         Gtk_Text_Buffer (Self) = searched_Text
@@ -7902,7 +7977,7 @@ is
    -- source, where that has the focus. Alt+Left goes back from the declaration which the source
    -- was taken to. Ctrl+/ puts lines of the editor in a comment, or out of one, rather than
    -- select all, as Gtk would. Ctrl+L goes to a line, and Ctrl+] to the bracket which that at
-   -- the editor's cursor pairs with. Ctrl++ (or Ctrl+=) and Ctrl+- zoom in and out, and Ctrl+0
+   -- the cursor pairs with. Ctrl++ (or Ctrl+=) and Ctrl+- zoom in and out, and Ctrl+0
    -- back to the size of the theme. Return in the editor keeps the indentation of the line,
    -- once the input method has had the key, as it may be composing. Alt+Up and Alt+Down move
    -- the lines of the editor's selection, or that of its cursor. True is returned when the key
@@ -7936,7 +8011,7 @@ is
 
       elsif    Event.Keyval = GDK_bracketright
         and then (Event.State and Control_Mask) /= 0
-        and then text_View.Has_Focus
+        and then (text_View.Has_Focus or source_View.Has_Focus)
       then
          go_to_Bracket;
          return True;
