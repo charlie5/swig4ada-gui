@@ -2,6 +2,7 @@ with
      swig4ada_GUI_Tests.Bound,
      swig4ada_GUI_Tests.Compiler,
      swig4ada_GUI_Tests.Counts,
+     swig4ada_GUI_Tests.Coverage,
      swig4ada_GUI_Tests.Declaration,
      swig4ada_GUI_Tests.Directive,
      swig4ada_GUI_Tests.Draft,
@@ -34,6 +35,7 @@ begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Bound        .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Compiler     .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Counts       .Test);
+   the_Suite.add_Test (new swig4ada_GUI_Tests.Coverage     .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Declaration  .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Directive    .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Draft        .Test);

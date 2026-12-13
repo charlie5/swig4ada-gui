@@ -541,6 +541,7 @@ is
       Result   : Item;
       the_Name : constant String := absolute (Filename);
       Visited  :          Filenames.Vector;
+      Reached  :          Filenames.Vector;     -- The headers which have been included or imported.
 
 
       function found_File (Name : in String;   Folder : in String) return String
@@ -607,20 +608,32 @@ is
                   read (Found, is_Imported => is_Imported or is_Import);     -- A module which this one imports binds its headers too.
                end if;
 
-            elsif is_Import
-            then
-               add (Found, To => Result.Known);
-
             else
-               add (Found, To => Result.Bound);
-
-               if is_Imported
+               if not Reached.contains (Found)
                then
-                  add (Found, To => Result.Imported);
+                  Reached.append (Found);
+
+                  if not (is_Import or is_Imported)
+                  then
+                     Result.Own.append (Found);
+                  end if;
                end if;
 
-               Result.is_CPP :=         Result.is_CPP
-                                or else (find_Kind and then Header.to_Header (text_File.load (Found)).is_CPP);
+               if is_Import
+               then
+                  add (Found, To => Result.Known);
+
+               else
+                  add (Found, To => Result.Bound);
+
+                  if is_Imported
+                  then
+                     add (Found, To => Result.Imported);
+                  end if;
+
+                  Result.is_CPP :=         Result.is_CPP
+                                   or else (find_Kind and then Header.to_Header (text_File.load (Found)).is_CPP);
+               end if;
             end if;
          end read_Include;
 
@@ -686,6 +699,14 @@ is
 
       return Result;
    end Headers_of;
+
+
+
+   function own_Headers (Filename : in String;   Options : in String;
+                                                  Text    : in String) return Filenames.Vector
+   is (module_of (Filename, Options, the_Text  => Text,
+                                     has_Text  => True,
+                                     find_Kind => False).Own);
 
 
 

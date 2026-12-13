@@ -481,7 +481,7 @@ is
 
    procedure unseen_Parts_Test
    --
-   -- Of each line, the part which swig4ada does not see that it is within.
+   -- Of each line, the part which swig4ada does not see that it is within, or may not see.
    --
    is
       Text   : constant String :=   "int a;"                    & LF     --  1
@@ -507,20 +507,30 @@ is
                                   & "int v;"                    & LF
                                   & "#endif"                    & LF;
       Unseen : constant Unseen_Lines := unseen_Parts (Text, is_CPP => False, Ahead => (is_Whole => True, others => <>));
-      Image  : unbounded_String;
-   begin
-      for Each in Unseen'Range
-      loop
-         if Unseen (Each).Part /= 0
-         then
-            append (Image, ada.Strings.fixed.trim (Each'Image, ada.Strings.Left) & ":" & ada.Strings.fixed.trim (Unseen (Each).Part  'Image, ada.Strings.Left)
-                                                                         & "/" & ada.Strings.fixed.trim (Unseen (Each).Opened'Image, ada.Strings.Left) & " ");
-         end if;
-      end loop;
 
+
+      function Image (Lines : in Unseen_Lines) return String
+      is
+         Result : unbounded_String;
+      begin
+         for Each in Lines'Range
+         loop
+            if Lines (Each).Part /= 0
+            then
+               append (Result, ada.Strings.fixed.trim (Each'Image, ada.Strings.Left) & ":" & ada.Strings.fixed.trim (Lines (Each).Part  'Image, ada.Strings.Left)
+                                                                             & "/" & ada.Strings.fixed.trim (Lines (Each).Opened'Image, ada.Strings.Left) & " ");
+            end if;
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+   begin
       check (Unseen'Length'Image, " 23");
-      check (to_String (Image), "3:2/2 4:2/2 5:2/2 6:2/2 7:2/2 10:8/2 17:16/16 ");     -- Not the directives of the part, nor a line which goes on from one of them,
-                                                                                    -- nor a part which may be seen.
+      check (Image (Unseen), "3:2/2 4:2/2 5:2/2 6:2/2 7:2/2 10:8/2 17:16/16 ");     -- Not the directives of the part, nor a line which goes on from one of them,
+                                                                                    -- nor a part which may be seen,
+      check (Image (doubtful_Parts (Text, is_CPP => False, Ahead => (is_Whole => True, others => <>))),
+             "3:2/2 4:2/2 5:2/2 6:2/2 7:2/2 10:8/2 17:16/16 21:20/20 ");                  -- but for doubtful_Parts.
    end unseen_Parts_Test;
 
 

@@ -623,12 +623,14 @@ is
 
 
 
-   function read_Seen (Text   : in     String;
-                       is_CPP : in     Boolean;
-                       Ahead  : in     Known_Macros;
-                       Unseen :    out Unseen_Lines) return String
+   function read_Seen (Text     : in     String;
+                       is_CPP   : in     Boolean;
+                       Ahead    : in     Known_Macros;
+                       Doubtful : in     Boolean;
+                       Unseen   :    out Unseen_Lines) return String
    --
-   -- That of as_Seen, with the Unseen of unseen_Parts, of each of the line_Count of the Text.
+   -- That of as_Seen, with the Unseen of unseen_Parts, of each of the line_Count of the Text,
+   -- or of doubtful_Parts where Doubtful.
    --
    is
       type Truth is (No, Yes, Maybe);
@@ -687,13 +689,15 @@ is
 
       function outer_Unseen (Last : in Natural) return Unseen_Line
       --
-      -- That of the first of the Parts up to the Last which is not seen.
+      -- That of the first of the Parts up to the Last which is not seen, or may not be, where
+      -- Doubtful.
       --
       is
       begin
          for Each in 1 .. Last
          loop
-            if Parts (Each).Seen = No
+            if        Parts (Each).Seen = No
+              or else (Doubtful and then Parts (Each).Seen = Maybe)
             then
                return (Parts (Each).Line, Parts (Each).Opened);
             end if;
@@ -1239,7 +1243,7 @@ is
    is
       Unseen : Unseen_Lines (1 .. line_Count (Text));
    begin
-      return read_Seen (Text, is_CPP, Ahead, Unseen);
+      return read_Seen (Text, is_CPP, Ahead, Doubtful => False, Unseen => Unseen);
    end as_Seen;
 
 
@@ -1248,11 +1252,23 @@ is
                                               Ahead  : in Known_Macros) return Unseen_Lines
    is
       Result : Unseen_Lines (1 .. line_Count (Text));
-      Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Result);
+      Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => False, Unseen => Result);
       pragma Unreferenced (Seen);
    begin
       return Result;
    end unseen_Parts;
+
+
+
+   function doubtful_Parts (Text : in String;   is_CPP : in Boolean;
+                                                Ahead  : in Known_Macros) return Unseen_Lines
+   is
+      Result : Unseen_Lines (1 .. line_Count (Text));
+      Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => True, Unseen => Result);
+      pragma Unreferenced (Seen);
+   begin
+      return Result;
+   end doubtful_Parts;
 
 
 

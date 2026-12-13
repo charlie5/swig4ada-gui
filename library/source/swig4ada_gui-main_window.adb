@@ -1,6 +1,7 @@
 with
      swig4ada_GUI.Bound,
      swig4ada_GUI.Compiler,
+     swig4ada_GUI.Coverage,
      swig4ada_GUI.Declaration,
      swig4ada_GUI.Directive,
      swig4ada_GUI.Draft,
@@ -224,6 +225,7 @@ is
    run_Bound       : Bound_Maps.Map;      -- The subprograms of the specs of the latest such run on each interface file,
    bound_Note      : unbounded_String;    -- and how the latest run changed them, empty when it failed or its specs are not found.
    hollow_Count    : Natural := 0;        -- How many '%import' lines of headers give the latest run types with nothing in them, which the binding uses.
+   unbound_Note    : unbounded_String;    -- What the binding of the latest run lacks of its headers (Coverage.Note), empty when it is not known.
 
    compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated,
    the_Plan        : Compiler.Plan;       -- by this plan.
@@ -5276,13 +5278,15 @@ is
 
    function bound_Status return String
    --
-   -- What the latest run bound, as against the run before, and how many of its imports bind
-   -- types empty which the binding uses, for the status, or "" when neither is known.
+   -- What the latest run bound, as against the run before, how many of its imports bind types
+   -- empty which the binding uses, and what it lacks of its headers, for the status, or ""
+   -- when none of these is known.
    --
    is (  (if bound_Note = "" then "" else " Its specs have " & to_String (bound_Note) & ".")
        & (if    hollow_Count = 0 then ""
           elsif hollow_Count = 1 then " The binding uses types which an %import binds empty: the menu of its message changes it to an %include."
-          else                        " The binding uses types which" & hollow_Count'Image & " imports bind empty: the menu of each message changes it to an %include."));
+          else                        " The binding uses types which" & hollow_Count'Image & " imports bind empty: the menu of each message changes it to an %include.")
+       & (if unbound_Note = "" then "" else " " & to_String (unbound_Note)));
 
 
 
@@ -5792,6 +5796,156 @@ is
 
 
 
+   procedure check_Coverage
+   --
+   -- Lists, after the messages of the run which has just ended and succeeded, the functions,
+   -- variables and constants which the headers that the interface file binds itself declare,
+   -- as swig4ada sees them, that the binding lacks (Coverage), each at its declaration, with
+   -- why, but for those which a directive leaves out, which are counted. The headers are read
+   -- as for the tooltip of an '%include', but one larger than 2 MB is passed over, as simdjson.h
+   -- (11 MB) takes 2 s to read for its declarations in the debug mode.
+   --
+   is
+      use ada.Characters.latin_1;
+      use type ada.Directories.File_Size;
+
+      largest_Header : constant := 2_000_000;     -- In bytes.
+
+      Filename : constant String           := to_String (run_Filename);
+      Options  : constant String           := to_String (run_Options);
+      Text     : constant String           := text_File.load (Filename);     -- As the run read it.
+      Folder   : constant String           := ada.Directories.containing_Directory (Filename);
+      is_CPP   : constant Boolean          := Compiler.is_CPP (Options);
+      Specs    : constant Filenames.Vector := Compiler.written_Specs (Filename,
+                                                                      Options  => Options,
+                                                                      Messages => whole_Text (the_Messages),
+                                                                      Since    => run_Start);
+      Wrapper  : constant String           := Compiler.wrapper_Name (Filename, Options);
+      Dirs     : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Texts    :          Filenames.Vector;
+      Unbounds :          Coverage.Unbound_Vectors.Vector;
+      Checked  :          Natural := 0;
+
+
+      function Shown (Header : in String) return String
+      --
+      -- The name of the Header as a message gives it: from the folder of the interface file,
+      -- where it is within that, else in full.
+      --
+      is (if         Header'Length > Folder'Length + 1
+            and then Header (Header'First .. Header'First + Folder'Length) = Folder & "/"
+          then Header (Header'First + Folder'Length + 1 .. Header'Last)
+          else Header);
+
+
+      function Told_about (Header : in String) return Coverage.told_Vectors.Vector
+      --
+      -- The messages of the run about the Header.
+      --
+      is
+         Result : Coverage.told_Vectors.Vector;
+      begin
+         for Each of file_Warnings (Header,   last_Line => 0)
+         loop
+            Result.append (Coverage.Told' (Line => Each.Line,
+                                           Text => Each.Text));
+         end loop;
+
+         return Result;
+      end Told_about;
+
+   begin
+      unbound_Note := null_unbounded_String;
+
+      if not Filenames.is_Readable (Wrapper)
+      then
+         return;
+      end if;
+
+      for Each of Specs
+      loop
+         Texts.append (text_File.load (Each));
+      end loop;
+
+      declare
+         the_Binding : constant Coverage.Binding := Coverage.to_Binding (text_File.load (Wrapper), Texts);
+      begin
+         for Each of Module.own_Headers (Filename, Options, Text)
+         loop
+            if ada.Directories.Size (Each) <= largest_Header
+            then
+               declare
+                  Found : Boolean;
+                  Ahead : Header.Known_Macros;
+               begin
+                  Macros_before (Text, Each, Folder, Options, swig_Library_Folder, Found, Ahead);
+                  learn_Content (Each, is_CPP, Ahead);
+                  know          (Each);
+
+                  declare
+                     Content  : constant Declaration.Content    := known_Contents (Each).Content;
+                     Source   : constant String                 := to_String (known_Headers (Each).Text);
+                     the_Uses : constant Declaration.Use_Vector := known_Headers (Each).the_Uses;
+                     Doubtful : constant Header.Unseen_Lines    := Header.doubtful_Parts (Source, is_CPP, Ahead);
+                     Lacked   : constant Coverage.Unbound_Vectors.Vector
+                       := Coverage.Unbound_in (Shown (Each), Source, Content, the_Uses, Doubtful,
+                                               Messages    => [],     -- As those of the run are read only where it lacks something.
+                                               Directives  => Dirs,
+                                               the_Binding => the_Binding);
+                  begin
+                     Checked := Checked + Coverage.checked_Count (Content);
+
+                     if not Lacked.is_Empty
+                     then
+                        Unbounds.append (Coverage.Unbound_in (Shown (Each), Source, Content, the_Uses, Doubtful,
+                                                              Messages    => Told_about (Each),
+                                                              Directives  => Dirs,
+                                                              the_Binding => the_Binding));
+                     end if;
+                  end;
+               end;
+            end if;
+         end loop;
+      end;
+
+      unbound_Note := to_unbounded_String (Coverage.Note (Unbounds, Checked));
+
+      declare
+         Told    : constant String := Coverage.Report (Unbounds, Checked);
+         the_End :          gtk.Text_Iter.Gtk_Text_Iter;
+      begin
+         if Told = ""
+         then
+            return;
+         end if;
+
+         the_Messages.Get_End_Iter (the_End);
+
+         if not gtk.Text_Iter.Starts_Line (the_End)     -- The last of a run may have no line end.
+         then
+            add_Message ([1 => LF]);
+         end if;
+
+         declare
+            First : constant glib.Gint := the_Messages.Get_Char_Count;
+            Start :          gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            add_Message (Told);
+
+            the_Messages.Get_Iter_At_Offset (Start, First);
+            the_Messages.Get_End_Iter       (the_End);
+            the_Messages.Apply_Tag          (listed_Tag, Start, the_End);     -- Which F8 passes over, as it does the subprograms lost.
+         end;
+      end;
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error =>     -- A spec, a header, the wrapper or the interface file has gone since.
+         unbound_Note := null_unbounded_String;
+   end check_Coverage;
+
+
+
    function on_Tick return Boolean
    --
    -- Shows what swig4ada has put out since the last tick, a whole line at a time so as
@@ -5833,7 +5987,8 @@ is
       then
          compare_Run;         -- Ahead of the check, whose messages are not of the run,
          compare_Binding;     -- and of the subprograms which are lost,
-         check_Imports;       -- and of the types which are bound empty.
+         check_Imports;       -- of the types which are bound empty,
+         check_Coverage;      -- and of what the headers declare that the binding lacks.
       end if;
 
       if the_Generator.exit_Status = 0     -- As swig4ada says nothing of a directive whose name matches nothing.
@@ -5897,6 +6052,7 @@ is
       run_Output    := null_unbounded_String;
       run_Note      := null_unbounded_String;
       bound_Note    := null_unbounded_String;
+      unbound_Note  := null_unbounded_String;
       has_Context   := False;
 
       the_Messages.Set_Text ("");
@@ -8555,19 +8711,23 @@ is
          Menu.Show_All;
       end add_name_Fixes;
 
-      procedure add_listed_Items (Subprogram : in String;   is_Lost : in Boolean)
+      type listed_Kind is (Lost, Gained, Unbound);
+
+      procedure add_listed_Items (Subprogram : in String;   Kind  : in listed_Kind;
+                                                            Names : in Filenames.Vector)
       --
-      -- For a subprogram which the latest run lost, or gained, of the Ada name: to show its
-      -- declaration, to go to each directive of the interface file which acts on it, as an
-      -- '%ignore' which leaves it out, or one which leaves out or renames its class, and to go to
-      -- each message of the run about its declaration, as of a type which it uses that is not
-      -- known, with the fixes of each.
+      -- For a subprogram which the latest run lost, or gained, of the Ada name, or for what it
+      -- did not bind (Coverage), of the C or C++ name, which C++ may give the Names, best first:
+      -- to show its declaration, to go to each directive of the interface file which acts on it,
+      -- as an '%ignore' which leaves it out, or one which leaves out or renames its class, and to
+      -- go to each message of the run about its declaration, as of a type which it uses that is
+      -- not known, with the fixes of each.
       --
       is
          package Item_Vectors is new ada.Containers.Vectors (Positive, Gtk_Menu_Item);
 
+         is_Lost  : constant Boolean          := Kind /= Gained;
          Headers  : constant Filenames.Vector := bound_Headers;
-         Names    : constant Filenames.Vector := Bound.cpp_Names (Subprogram);
          Items    :          Item_Vectors.Vector;
          Warnings :          source_Warning_Vectors.Vector;
          the_Site :          main_Window.Site;     -- Not the place of the menu, which this name has here.
@@ -8707,8 +8867,9 @@ is
             loop
                exit when Natural (Warnings.Length) = 3;
 
-               if        Lines.contains (Each.Line)
-                 or else Lines.contains (Declaration.begun_At (Each.Line, Uses))
+               if         (       Lines.contains (Each.Line)
+                           or else Lines.contains (Declaration.begun_At (Each.Line, Uses)))
+                 and then Coverage.unbound_Name (to_String (Each.Text)) = ""     -- Not a line of what it lacks, which is no message of swig4ada.
                then
                   Warnings.append (Each);
                end if;
@@ -8720,7 +8881,7 @@ is
             then
                add_greyed ("No directive of this file acts on " & Found,
                            "Nor is a message of the latest run about its declaration. One about its class, or about a type which it uses, "
-                           & "may tell why it is lost");
+                           & "may tell why it is " & (if Kind = Lost then "lost" else "not bound"));
             end if;
          end add_Directives;
 
@@ -8864,11 +9025,15 @@ is
 
       elsif Bound.lost_Name (message_At (Site)) /= ""
       then
-         add_listed_Items (Bound.lost_Name (message_At (Site)),     is_Lost => True);
+         add_listed_Items (Bound.lost_Name (message_At (Site)),   Lost,     Names => Bound.cpp_Names (Bound.lost_Name (message_At (Site))));
 
       elsif Bound.gained_Name (message_At (Site)) /= ""
       then
-         add_listed_Items (Bound.gained_Name (message_At (Site)),   is_Lost => False);
+         add_listed_Items (Bound.gained_Name (message_At (Site)), Gained,   Names => Bound.cpp_Names (Bound.gained_Name (message_At (Site))));
+
+      elsif Coverage.unbound_Name (message_At (Site)) /= ""
+      then
+         add_listed_Items (Coverage.unbound_Name (message_At (Site)), Unbound,   Names => [Coverage.unbound_Name (message_At (Site))]);
 
       elsif created_Spec (message_At (Site)) /= ""
       then

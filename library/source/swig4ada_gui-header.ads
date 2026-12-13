@@ -95,6 +95,12 @@ is
    -- within the parts around that, and a line which goes on from one which ends in a backslash
    -- is within those which that one is.
 
+   function doubtful_Parts (Text : in String;   is_CPP : in Boolean;
+                                                Ahead  : in Known_Macros) return Unseen_Lines;
+   --
+   -- As unseen_Parts, but of the parts which swig4ada may not see too, as one which turns on
+   -- a macro which may or may not be defined Ahead: the outermost which it is not sure to see.
+
    function defined_Names (Text : in String) return Name_Set;
    --
    -- The macros which a '#define' of the Text defines, or a '%define' of an interface file, in

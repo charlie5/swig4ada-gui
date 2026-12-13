@@ -89,6 +89,7 @@ is
       assert (the_Module.Filename = full ("a/foo.i"),   "the file is '" & to_String (the_Module.Filename) & "' ... failed !");
       check  (the_Module.Bound,    "~/a/one.h|~/a/two.h|~/a/four.h|~/b/five.h|");
       check  (the_Module.Known,    "~/a/three.h|");
+      check  (the_Module.Own,      "~/a/one.h|~/a/two.h|~/a/four.h|~/b/five.h|");
       check  (the_Module.Folders,  "~/b|");
    end Headers_Test;
 
@@ -121,6 +122,36 @@ is
 
 
 
+   procedure own_Headers_Test
+   --
+   -- Those which the module binds itself are those which it first comes to by an '%include',
+   -- as SWIG reads a file once, and not in a module which it imports.
+   --
+   is
+   begin
+      make ("o/first_imported.h");
+      make ("o/first_included.h");
+      make ("o/twice.h");
+      make ("o/nested.h");
+      make ("o/of_module.h");
+      make ("o/part.i",     "%include ""nested.h""");
+      make ("o/module.i",   "%module other" & LF & "%include ""of_module.h""");
+
+      check (own_Headers (full ("o/foo.i"), Options => "",
+                                            Text    =>   "%import  ""first_imported.h""" & LF
+                                                       & "%include ""first_imported.h""" & LF
+                                                       & "%include ""first_included.h""" & LF
+                                                       & "%import  ""first_included.h""" & LF
+                                                       & "%include ""twice.h"""          & LF
+                                                       & "%include ""twice.h"""          & LF
+                                                       & "%import  ""module.i"""         & LF
+                                                       & "%include ""of_module.h"""      & LF     -- Which the module has come to.
+                                                       & "%include ""part.i"""),
+             "~/o/first_included.h|~/o/twice.h|~/o/nested.h|");
+   end own_Headers_Test;
+
+
+
    procedure imported_Modules_Test
    --
    -- The headers of a module which the module itself imports are bound by that.
@@ -138,6 +169,7 @@ is
       assert (the_Module.Name = "top",   "the name is '" & to_String (the_Module.Name) & "' ... failed !");
       check  (the_Module.Bound,      "~/base.h|~/top.h|");
       check  (the_Module.Imported,   "~/base.h|");
+      check  (the_Module.Own,        "~/top.h|");
    end imported_Modules_Test;
 
 
@@ -643,6 +675,7 @@ is
 
       Framework.add_test_Routine (T, Headers_Test         'Access, "Headers Test");
       Framework.add_test_Routine (T, edited_Text_Test     'Access, "edited Text Test");
+      Framework.add_test_Routine (T, own_Headers_Test     'Access, "own Headers Test");
       Framework.add_test_Routine (T, imported_Modules_Test'Access, "imported Modules Test");
       Framework.add_test_Routine (T, Options_Test         'Access, "Options Test");
       Framework.add_test_Routine (T, CPP_Test             'Access, "C++ Test");

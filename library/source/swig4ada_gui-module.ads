@@ -19,6 +19,7 @@ is
          Bound    : Filenames.Vector;                           -- The headers which the module binds, as absolute names.
          Imported : Filenames.Vector;                           -- Those of them which are bound by a module that it imports.
          Known    : Filenames.Vector;                           -- Those of which it has but the types and macros.
+         Own      : Filenames.Vector;                           -- Those which it binds itself, as SWIG reads a file once: those which it first comes to by an '%include', not in a module which it imports.
 
          Folders  : Filenames.Vector;                           -- Where its files are found, beside its own folder.
          Options  : Filenames.Vector;                           -- The others which it must be read with, one to each element.
@@ -44,6 +45,12 @@ is
    -- differ from the file, which need not be there: the Filename tells where the files which it
    -- includes are looked for. The headers are not read, as to_Module reads them to tell whether
    -- they are of C++: 1 s for simdjson.h, in the debug mode.
+
+   function own_Headers (Filename : in String;   Options : in String;
+                                                  Text    : in String) return Filenames.Vector;
+   --
+   -- The headers which the interface file binds itself (Item.Own), as for Headers_of, in the
+   -- order that it comes to them.
 
    function Name_in   (Line : in String;   Directive : in String) return String;
    --
