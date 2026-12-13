@@ -167,7 +167,9 @@ is
       Prior  : unbounded_String;
       Latest : unbounded_String;
 
-      in_Structure : Boolean := False;     -- From the word 'struct', or the like, to what may be its members.
+      in_Structure    : Boolean := False;     -- From the word 'struct', or the like, to what may be its members,
+      Depth           : Natural := 0;         -- of the parentheses which the latest piece is within,
+      structure_Depth : Natural := 0;         -- and those which the word was within.
 
       -- The declarations, by the semicolons which end them.
       --
@@ -305,7 +307,28 @@ is
          if is_Identifier
          then
             Result.Names.include (Piece);
-            in_Structure := in_Structure or else Piece in "struct" | "union" | "class";
+
+            if Piece in "struct" | "union" | "class"     -- The latest, as in 'struct S *next (struct S *s) { ... }'.
+            then
+               in_Structure    := True;
+               structure_Depth := Depth;
+            end if;
+
+         elsif Piece = "("
+         then
+            Depth := Depth + 1;
+
+         elsif Piece = ")"
+         then
+            Depth := (if Depth = 0 then 0 else Depth - 1);
+
+            if         Depth  <  structure_Depth     -- Of a parameter, as of 'int f (struct S *s) { ... }', not of the members which follow,
+              and then Latest /= "struct"            -- but not as bullet's 'ATTRIBUTE_ALIGNED16(class) btBoxShape : public ... {'.
+              and then Latest /= "union"
+              and then Latest /= "class"
+            then
+               in_Structure := False;
+            end if;
 
          elsif Piece = ";"
          then

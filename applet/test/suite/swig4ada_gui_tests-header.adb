@@ -166,6 +166,21 @@ is
       check ("class API Foo : public Bar" & LF & "{" & LF,    True);
       check ("struct Foo;",                                   False);
       check ("typedef struct Foo *Foo_p; enum E { a, b };",   False);
+
+      check ("int f (struct Foo *foo) { return foo->a; }",    False);     -- The body of a function is not,
+      check ("#define GET(name) int get_ ## name (struct Foo *foo) { return foo->name; }",   False);     -- as fann_internal.h has,
+      check ("void f (struct Foo *);" & LF & "struct Bar { int a; };",           True);      -- but a structure after one is,
+      check ("struct __attribute__ ((packed)) Foo { int a; };",                  True);      -- as is one with an attribute,
+      check ("#define OPEN (" & LF & "int a;" & LF & "struct Bar { int b; };",   True);      -- and one after a parenthesis left open,
+      check ("#define OPEN (" & LF & "struct Bar { int b; };",                   True);
+      check ("PACKED (struct Foo { int a; });",                                  True);      -- or within one,
+      check ("void f (int a, struct Foo *foo, struct Bar *bar) { }",             False);     -- but not two parameters,
+      check ("struct Foo *next (struct Foo *foo) { return foo; }",               False);     -- nor a result and a parameter,
+      check ("void f (struct Foo *foo) { }" & LF & "struct Bar { int b; };",     True);      -- which a structure may follow,
+      check ("ATTRIBUTE_ALIGNED16(class) Box : public Shape" & LF & "{",         True);      -- nor a word alone, as bullet has,
+      check ("ALIGNED (struct) Foo { int a; };",                                 True);
+      check ("ALIGNED (union) Foo { int a; };",                                  True);
+      check ("#define CLOSE )" & LF & "struct Bar { int b; };",                  True);      -- and a parenthesis which closes none is passed over.
    end Structures_Test;
 
 
