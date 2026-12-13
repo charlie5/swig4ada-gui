@@ -317,6 +317,72 @@ is
 
 
 
+   procedure Outline_Test
+   is
+      function Image (the_Headings : in heading_Vectors.Vector) return String
+      is
+         Result : unbounded_String;
+      begin
+         for Each of the_Headings
+         loop
+            append (Result, ada.Strings.fixed.Trim (Each.Line'Image, ada.Strings.Left) & ":"
+                          & ada.Strings.fixed.Trim (Each.Column'Image, ada.Strings.Left) & " " & Each.Text & "|");
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+
+      procedure check_Outline (Text : in String;   Expected : in String)
+      is
+         Found : constant String := Image (Outline_of (ada.Strings.fixed.Translate (Text, ada.Strings.maps.to_Mapping ("|", [1 => LF]))));
+      begin
+         assert (Found = Expected,   "the outline of '" & Text & "' is '" & Found & "', not '" & Expected & "' ... failed !");
+      end check_Outline;
+
+   begin
+      check_Outline ("%module m|%include ""a.h""  // The header.|  %ignore f;   |",
+                     "1:1 %module m|2:1 %include ""a.h""|3:3 %ignore f;|");                  -- Each, less a comment and blanks after.
+      check_Outline ("// %ignore x;|/*|%ignore y;|*/|%ignore z;",
+                     "5:1 %ignore z;|");                                                    -- None in a comment.
+      check_Outline ("%{||  #include ""a.h""|  int x;|%}|%ignore f;",
+                     "1:1 %{ #include ""a.h""|6:1 %ignore f;|");                             -- A block, by its first line of code, not by
+      check_Outline ("%inline %{|int h (void);|%}",                                         -- its lines, nor by its end.
+                     "1:1 %inline %{ int h (void);|");
+      check_Outline ("%{ /* The headers. */|#include ""a.h""|%}",
+                     "1:1 %{ #include ""a.h""|");                                            -- Past a comment after its '%{',
+      check_Outline ("%{ #include ""a.h"" %}",
+                     "1:1 %{ #include ""a.h"" %}|");                                         -- or on its line.
+      check_Outline ("%{ int x;|int y;|%}",
+                     "1:1 %{ int x;|");                                                     -- Not where the code begins on it.
+      check_Outline ("%{|%}|%{|int x;|%}",
+                     "1:1 %{|3:1 %{ int x;|");                                              -- One with no code, ahead of another.
+      check_Outline ("%{ %} %{|int x;|%}",
+                     "1:1 %{ %} %{ int x;|");                                               -- The code of the last on the line.
+      check_Outline ("%{||",
+                     "1:1 %{|");                                                            -- One not closed,
+      check_Outline ("%{|int x;",
+                     "1:1 %{ int x;|");
+      check_Outline ("#define X 1|#ifdef X",
+                     "1:1 #define X 1|2:1 #ifdef X|");                                      -- The preprocessor.
+      check_Outline ("%rename (g) f;  %ignore h;",
+                     "1:1 %rename (g) f;  %ignore h;|");                                     -- Once for a line,
+      check_Outline ("f (); %ignore h;",
+                     "");                                                                   -- which begins with one.
+      check_Outline ([1 => HT] & "%ignore f;" & ada.Characters.latin_1.CR & "|%ignore g;",
+                     "1:2 %ignore f;|2:1 %ignore g;|");                                     -- After a tab, less the end of a line of DOS.
+      check_Outline ("", "");
+
+      declare
+         Text : constant String := "xx%ignore f;" & LF & "%ignore g;";
+      begin
+         assert (Image (Outline_of (Text (3 .. Text'Last))) = "1:1 %ignore f;|2:1 %ignore g;|",     -- Of a slice.
+                 "the outline of a slice is '" & Image (Outline_of (Text (3 .. Text'Last))) & "' ... failed !");
+      end;
+   end Outline_Test;
+
+
+
    procedure Swapped_Test
    is
       procedure check_Swapped (First : in String;   Second : in String;   Expected : in String)
@@ -424,6 +490,7 @@ is
       Framework.add_test_Routine (T, Indentation_Test 'Access, "Indentation Test");
       Framework.add_test_Routine (T, Swapped_Test     'Access, "Swapped Test");
       Framework.add_test_Routine (T, Brackets_Test    'Access, "Brackets Test");
+      Framework.add_test_Routine (T, Outline_Test     'Access, "Outline Test");
       Framework.add_test_Routine (T, Toggled_Test     'Access, "Toggled Test");
    end initialize;
 

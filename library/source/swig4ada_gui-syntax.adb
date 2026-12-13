@@ -1,8 +1,7 @@
 with
      ada.Characters.latin_1,
      ada.Strings.fixed,
-     ada.Strings.maps.constants,
-     ada.Strings.unbounded;
+     ada.Strings.maps.constants;
 
 
 package body swig4ada_GUI.Syntax
@@ -489,6 +488,124 @@ is
    begin
       return Brackets_at (Brackets_of (Text, Spans_of (Text)), Index);
    end Brackets_at;
+
+
+
+   function Outline_of (Text : in String) return heading_Vectors.Vector
+   is
+      use ada.Strings,
+          ada.Strings.fixed,
+          ada.Strings.unbounded;
+
+      Spans    : constant Span_Vector := Spans_of (Text);
+      Blanks   : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set (' ' & HT & ada.Characters.latin_1.CR);
+      Result   :          heading_Vectors.Vector;
+      Line     :          Positive := 1;              -- That of Counted.
+      Counted  :          Positive := Text'First;     -- The first character whose line end is yet to be counted.
+      code_End :          Natural  := 0;              -- The last character of the code of the block which was read last.
+
+
+      function line_End (From : in Positive) return Natural     -- The last character of the line, less its end.
+      is
+         Found : constant Natural := Index (Text (From .. Text'Last), [1 => LF]);
+      begin
+         return (if Found = 0 then Text'Last else Found - 1);
+      end line_End;
+
+
+      function first_Line (Code : in Span) return String     -- Of the Code which is not blank, after the line of its '%{'.
+      is
+         First : Natural := Index (Text (Code.First .. Code.Last), [1 => LF]);
+      begin
+         while First /= 0
+         loop
+            declare
+               Last : constant Natural := Natural'Min (line_End (First + 1), Code.Last);
+            begin
+               if Index (Text (First + 1 .. Last), Blanks, Test => Outside) /= 0
+               then
+                  return Trim (Text (First + 1 .. Last), Blanks, Blanks);
+               end if;
+
+               First := (if Last < Code.Last then Last + 1 else 0);
+            end;
+         end loop;
+
+         return "";
+      end first_Line;
+
+   begin
+      for Index_of in Spans.first_Index .. Spans.last_Index
+      loop
+         declare
+            the_Span   : Span renames Spans (Index_of);
+            line_Ahead : constant Natural  := Ada.Strings.fixed.Index (Text (Text'First .. the_Span.First - 1), [1 => LF], Going => Backward);
+            line_Start : constant Positive := (if line_Ahead = 0 then Text'First else line_Ahead + 1);
+         begin
+            for Each in Counted .. the_Span.First - 1
+            loop
+               if Text (Each) = LF
+               then
+                  Line := Line + 1;
+               end if;
+            end loop;
+
+            Counted := the_Span.First;
+
+            if the_Span.Kind = Code
+            then
+               code_End := the_Span.Last;
+
+            elsif     the_Span.Kind in Directive | Preprocessor
+              and then the_Span.First > code_End                                                     -- Not in the code of a block,
+              and then Text (the_Span.First .. the_Span.Last) /= "%}"                                -- nor its end,
+              and then Ada.Strings.fixed.Index (Text (line_Start .. the_Span.First - 1), Blanks, Test => Outside) = 0     -- and first on its line.
+            then
+               declare
+                  Last : Natural := line_End (the_Span.First);
+               begin
+                  for Later in Index_of + 1 .. Spans.last_Index
+                  loop
+                     exit when Spans (Later).First > Last;
+
+                     if Spans (Later).Kind = Comment
+                     then
+                        Last := Spans (Later).First - 1;
+                        exit;
+                     end if;
+                  end loop;
+
+                  declare
+                     Heading_Text : constant String   := Trim (Text (the_Span.First .. Last), Blanks, Blanks);     -- Of no blanks ahead.
+                     code_First   : constant Positive := the_Span.First + Heading_Text'Length;                       -- Where the code would begin, of a
+                     Code_Line    :          unbounded_String;                                                        -- block which the line ends with.
+                  begin
+                     if         Heading_Text'Length >= 2
+                       and then Heading_Text (Heading_Text'Last - 1 .. Heading_Text'Last) = "%{"
+                     then
+                        for Later in Index_of + 1 .. Spans.last_Index     -- The last code which begins by there, as that of a block
+                        loop                                              -- ahead on the line has no line end, so no first line.
+                           exit when Spans (Later).First > code_First;
+
+                           if Spans (Later).Kind = Code
+                           then
+                              Code_Line := to_unbounded_String (first_Line (Spans (Later)));
+                           end if;
+                        end loop;
+                     end if;
+
+                     Result.append (Heading'(Line   => Line,
+                                             Column => the_Span.First - line_Start + 1,
+                                             Text   => (if Code_Line = "" then to_unbounded_String (Heading_Text)
+                                                                          else Heading_Text & " " & Code_Line)));
+                  end;
+               end;
+            end if;
+         end;
+      end loop;
+
+      return Result;
+   end Outline_of;
 
 
 

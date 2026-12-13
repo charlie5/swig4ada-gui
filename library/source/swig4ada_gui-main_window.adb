@@ -21,6 +21,7 @@ with
      gtk.Adjustment,
      gtk.Box,
      gtk.Button,
+     gtk.Cell_Renderer_Text,
      gtk.Check_Button,
      gtk.Css_Provider,
      gtk.Dialog,
@@ -30,6 +31,7 @@ with
      gtk.File_Filter,
      gtk.GEntry,
      gtk.Label,
+     gtk.List_Store,
      gtk.Main,
      gtk.Menu,
      gtk.Menu_Button,
@@ -48,6 +50,10 @@ with
      gtk.Text_View,
      gtk.Toggle_Button,
      gtk.Tooltip,
+     gtk.Tree_Model,
+     gtk.Tree_Selection,
+     gtk.Tree_View,
+     gtk.Tree_View_Column,
      gtk.Widget,
      gtk.Window,
 
@@ -7940,6 +7946,260 @@ is
 
 
 
+   -----------
+   --- Outline
+   --
+
+   outline_Headings : Syntax.heading_Vectors.Vector;            -- Those of the interface file as the outline was asked for,
+   outline_Store    : gtk.List_Store.Gtk_List_Store;            -- the rows of those which the filter keeps, of their lines, columns and texts,
+   outline_List     : gtk.Tree_View.Gtk_Tree_View;              -- the list which shows them,
+   outline_Filter   : gtk.Search_Entry.Gtk_Search_Entry;        -- what is typed to keep those which have it,
+   outline_Dialog   : gtk.Dialog.Gtk_Dialog;                    -- and the dialog which holds them.
+
+
+   procedure select_Row (Row : in gtk.Tree_Model.Gtk_Tree_Iter)
+   --
+   -- Of the outline, which is scrolled to it.
+   --
+   is
+      Path : constant gtk.Tree_Model.Gtk_Tree_Path := outline_Store.Get_Path (Row);
+   begin
+      outline_List.Get_Selection.Select_Iter (Row);
+      outline_List.Scroll_To_Cell (Path, null, Use_Align => False,
+                                               Row_Align => 0.0,
+                                               Col_Align => 0.0);
+      gtk.Tree_Model.Path_Free (Path);
+   end select_Row;
+
+
+
+   procedure fill_Outline
+   --
+   -- With the headings which have what the filter holds, as the case may be, and selects the
+   -- first of them; or with all of them, where it holds nothing, and selects that which the
+   -- editor's cursor is under: the last which begins on its line or ahead of it.
+   --
+   is
+      use ada.Characters.handling,
+          gtk.Tree_Model;
+
+      use type glib.Gint;
+
+      Wanted : constant String := to_Lower (outline_Filter.Get_Text);
+      Cursor :          gtk.Text_Iter.Gtk_Text_Iter;
+      Row    :          Gtk_Tree_Iter;
+      Chosen :          Gtk_Tree_Iter := Null_Iter;
+   begin
+      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+      outline_Store.Clear;
+
+      for Each of outline_Headings
+      loop
+         if        Wanted = ""
+           or else ada.Strings.fixed.Index (to_Lower (to_String (Each.Text)), Wanted) /= 0
+         then
+            outline_Store.Append (Row);
+            outline_Store.Set    (Row, 0, glib.Gint (Each.Line));
+            outline_Store.Set    (Row, 1, glib.Gint (Each.Column));
+            outline_Store.Set    (Row, 2, to_String (Each.Text));
+
+            if        Chosen = Null_Iter
+              or else (    Wanted = ""
+                       and glib.Gint (Each.Line) <= gtk.Text_Iter.Get_Line (Cursor) + 1)
+            then
+               Chosen := Row;
+            end if;
+         end if;
+      end loop;
+
+      if Chosen /= Null_Iter
+      then
+         select_Row (Chosen);
+      end if;
+   end fill_Outline;
+
+
+
+   procedure on_outline_Changed (Self : access gtk.Search_Entry.Gtk_Search_Entry_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      fill_Outline;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to list the outline." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_outline_Changed;
+
+
+
+   procedure on_outline_Stop (Self : access gtk.Search_Entry.Gtk_Search_Entry_Record'Class)
+   --
+   -- Of Escape, which the filter would take, rather than the dialog.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      outline_Dialog.Response (gtk.Dialog.Gtk_Response_Cancel);
+   end on_outline_Stop;
+
+
+
+   procedure on_outline_Activate (Self : access Gtk_Entry_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      outline_Dialog.Response (gtk.Dialog.Gtk_Response_Accept);
+   end on_outline_Activate;
+
+
+
+   procedure on_outline_Row (Self   : access gtk.Tree_View.Gtk_Tree_View_Record'Class;
+                             Path   : gtk.Tree_Model.Gtk_Tree_Path;
+                             Column : not null access gtk.Tree_View_Column.Gtk_Tree_View_Column_Record'Class)
+   --
+   -- Of a double click, or Return in the list.
+   --
+   is
+      pragma Unreferenced (Self, Path, Column);
+   begin
+      outline_Dialog.Response (gtk.Dialog.Gtk_Response_Accept);
+   end on_outline_Row;
+
+
+
+   function on_outline_Key (Self  : access Gtk_Widget_Record'Class;
+                            Event : in     gdk.Event.Gdk_Event_Key) return Boolean
+   --
+   -- Of the filter, whose Up and Down move the selection in the list, so that the hands need not
+   -- leave the keys.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gdk.Types.Keysyms,
+          gtk.Tree_Model;
+
+      Model : Gtk_Tree_Model;
+      Row   : Gtk_Tree_Iter;
+   begin
+      if Event.Keyval not in GDK_Up | GDK_Down | GDK_KP_Up | GDK_KP_Down
+      then
+         return False;
+      end if;
+
+      outline_List.Get_Selection.Get_Selected (Model, Row);
+
+      if Row /= Null_Iter
+      then
+         if Event.Keyval in GDK_Up | GDK_KP_Up
+         then   Previous (Model, Row);
+         else   Next     (Model, Row);
+         end if;
+
+         if Row /= Null_Iter     -- Not past the first or the last.
+         then
+            select_Row (Row);
+         end if;
+      end if;
+
+      return True;
+   end on_outline_Key;
+
+
+
+   procedure show_Outline
+   --
+   -- Of Ctrl+R: lists the headings of the interface file as it is edited (Syntax.Outline_of),
+   -- each by its line, with an entry above which keeps those which have what is typed in it,
+   -- and puts the editor's cursor at that which is chosen, by Return or a double click.
+   --
+   is
+      use gtk.Dialog,
+          gtk.Tree_Model;
+
+      Scroller      : gtk.Scrolled_Window.Gtk_Scrolled_Window;
+      Column        : gtk.Tree_View_Column.Gtk_Tree_View_Column;
+      Render        : gtk.Cell_Renderer_Text.Gtk_Cell_Renderer_Text;
+      Response      : Gtk_Response_Type;
+      Ignored       : Gtk_Widget;
+      Ignored_Count : glib.Gint;
+   begin
+      outline_Headings := Syntax.Outline_of (whole_Text (the_Text));
+
+      if outline_Headings.is_Empty
+      then
+         show_Status ("No line of this file begins with a directive to go to.");
+         return;
+      end if;
+
+      Gtk_New (outline_Dialog, "Outline", front_Window, Modal);
+      Ignored := outline_Dialog.Add_Button ("Cancel", Gtk_Response_Cancel);
+      Ignored := outline_Dialog.Add_Button ("Go",     Gtk_Response_Accept);
+      outline_Dialog.Set_Default_Size (700, 600);
+
+      gtk.Search_Entry.Gtk_New (outline_Filter);
+      outline_Filter.Set_Placeholder_Text ("Keep those which have ...");
+      outline_Filter.On_Search_Changed    (on_outline_Changed 'Access);
+      outline_Filter.On_Stop_Search       (on_outline_Stop    'Access);
+      outline_Filter.On_Activate          (on_outline_Activate'Access);
+      outline_Filter.On_Key_Press_Event   (on_outline_Key     'Access);
+
+      gtk.List_Store.Gtk_New (outline_Store, [glib.GType_Int, glib.GType_Int, glib.GType_String]);     -- The line, the column and the text.
+      gtk.Tree_View.Gtk_New  (outline_List, gtk.List_Store."+" (outline_Store));
+      outline_List.Set_Enable_Search (False);     -- What is typed goes to the filter.
+      outline_List.On_Row_Activated  (on_outline_Row'Access);
+
+      gtk.Tree_View_Column.Gtk_New      (Column);
+      gtk.Cell_Renderer_Text.Gtk_New    (Render);
+      Render.Set_Alignment (Xalign => 1.0, Yalign => 0.5);
+      Column.Set_Title     ("Line");
+      Column.Pack_Start    (Render, Expand => False);
+      Column.Add_Attribute (Render, "text", 0);
+      Ignored_Count := outline_List.Append_Column (Column);
+
+      gtk.Tree_View_Column.Gtk_New      (Column);
+      gtk.Cell_Renderer_Text.Gtk_New    (Render);
+      glib.Properties.Set_Property (Render, gtk.Cell_Renderer_Text.Family_Property, "Monospace");     -- As the editor's.
+      Column.Set_Title     ("Directive");
+      Column.Pack_Start    (Render, Expand => True);
+      Column.Add_Attribute (Render, "text", 2);
+      Ignored_Count := outline_List.Append_Column (Column);
+
+      gtk.Scrolled_Window.Gtk_New (Scroller);
+      Scroller.Add (outline_List);
+
+      outline_Dialog.Get_Content_Area.Pack_Start (outline_Filter, Expand => False, Padding => 6);
+      outline_Dialog.Get_Content_Area.Pack_Start (Scroller,       Expand => True);
+      outline_Dialog.Show_All;
+
+      fill_Outline;
+      outline_Filter.Grab_Focus;
+
+      Response := outline_Dialog.Run;
+
+      if Response = Gtk_Response_Accept
+      then
+         declare
+            Model : Gtk_Tree_Model;
+            Row   : Gtk_Tree_Iter;
+         begin
+            outline_List.Get_Selection.Get_Selected (Model, Row);
+
+            if Row /= Null_Iter
+            then
+               put_Cursor (text_View, (Line   => Natural (Get_Int (Model, Row, 0)),
+                                       Column => Natural (Get_Int (Model, Row, 1))));
+            end if;
+         end;
+      end if;
+
+      outline_Dialog.Destroy;
+      text_View.Grab_Focus;
+   end show_Outline;
+
+
+
    procedure break_Line
    --
    -- Of Return in the editor: puts a line end in place of the selection, or at the cursor, as
@@ -7976,8 +8236,8 @@ is
    -- what the directive at the editor's cursor acts on. Escape closes the find bar, else the
    -- source, where that has the focus. Alt+Left goes back from the declaration which the source
    -- was taken to. Ctrl+/ puts lines of the editor in a comment, or out of one, rather than
-   -- select all, as Gtk would. Ctrl+L goes to a line, and Ctrl+] to the bracket which that at
-   -- the cursor pairs with. Ctrl++ (or Ctrl+=) and Ctrl+- zoom in and out, and Ctrl+0
+   -- select all, as Gtk would. Ctrl+L goes to a line, Ctrl+R to one of the outline, and Ctrl+]
+   -- to the bracket which that at the cursor pairs with. Ctrl++ (or Ctrl+=) and Ctrl+- zoom in and out, and Ctrl+0
    -- back to the size of the theme. Return in the editor keeps the indentation of the line,
    -- once the input method has had the key, as it may be composing. Alt+Up and Alt+Down move
    -- the lines of the editor's selection, or that of its cursor. True is returned when the key
@@ -8007,6 +8267,12 @@ is
         and then (Event.State and Control_Mask) /= 0
       then
          go_to_Line;
+         return True;
+
+      elsif    Event.Keyval in GDK_LC_r | GDK_R
+        and then (Event.State and Control_Mask) /= 0
+      then
+         show_Outline;
          return True;
 
       elsif    Event.Keyval = GDK_bracketright

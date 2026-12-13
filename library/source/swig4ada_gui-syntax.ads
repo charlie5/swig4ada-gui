@@ -1,5 +1,6 @@
 with
-     ada.Containers.Vectors;
+     ada.Containers.Vectors,
+     ada.Strings.unbounded;
 
 
 package swig4ada_GUI.Syntax
@@ -72,6 +73,25 @@ is
    function Brackets_at (Text : in String;   Index : in Positive) return Bracket_Pair;
    --
    -- Of the Text of an interface file: Brackets_at (Brackets_of (Text, Spans_of (Text)), Index).
+
+
+   type Heading is
+      record
+         Line   : Positive;                                   -- That of its directive, counted from 1,
+         Column : Positive;                                   -- the column which that begins at,
+         Text   : ada.Strings.unbounded.unbounded_String;     -- and its line, from there.
+      end record;
+
+   package heading_Vectors is new ada.Containers.Vectors (Positive, Heading);
+
+   function Outline_of (Text : in String) return heading_Vectors.Vector;
+   --
+   -- A heading for each line of the Text of an interface file which begins with a directive or
+   -- a word of the preprocessor, after its blanks, in their order, so that the user may go to
+   -- it: but for the '%}' which ends a block of code, and for the lines of the code itself, as
+   -- its '#include', which are of C. Its text is the line, from there, less a comment after it
+   -- and the blanks at its end. Where that ends with the '%{' of a block, the first line of its
+   -- code which is not blank is added, as '%{ #include "geo.h"', as a block has no name.
 
 
    function Indentation (Line : in String) return String;
