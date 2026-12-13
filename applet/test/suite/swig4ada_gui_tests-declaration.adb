@@ -559,6 +559,41 @@ is
 
 
 
+   procedure declaration_Text_Test
+   is
+      Text : constant String :=   "#define LIMIT 10"                       & LF
+                                & "   class Circle"                        & LF
+                                & "   {"                                   & LF
+                                & "      void scale (double by,"           & LF
+                                & "                  int    times);"       & LF
+                                & "      int  area ();"                    & ASCII.CR & LF
+                                & "  int ragged (int a,"                   & LF
+                                & "  int b, int c,"                        & LF
+                                & "  int d, int e,"                        & LF
+                                & "  int f, int g,"                        & LF
+                                & "  int h);"                              & LF
+                                & "int last (void)";
+   begin
+      check (declaration_Text (Text,  1),           "#define LIMIT 10" & LF & "   class Circle" & LF & "   {");     -- To that which ends it,
+      check (declaration_Text (Text,  1, Most => 1), "#define LIMIT 10");                                       -- or no more than Most,
+      check (declaration_Text (Text,  2),           "class Circle" & LF & "{");                                 -- less the indentation of the first,
+      check (declaration_Text (Text,  4),           "void scale (double by," & LF & "            int    times);");
+      check (declaration_Text (Text,  6),           "int  area ();");                                           -- less a carriage return,
+      check (declaration_Text (Text,  7),           "int ragged (int a," & LF & "int b, int c," & LF & "int d, int e," & LF & "int f, int g,");
+      check (declaration_Text (Text, 12),           "int last (void)");                                         -- to the end of the text,
+      check (declaration_Text (Text, 13),           "");                                                        -- but for a line it has not.
+      check (declaration_Text (Text, 40),           "");
+      check (declaration_Text ("",    1),           "");
+      check (declaration_Text ("a;" & LF,  2),      "");                                                        -- Past a last line end,
+      check (declaration_Text ("a;" & LF,  3),      "");
+      check (declaration_Text ("int f (int a," & LF, 1),   "int f (int a,");
+      check (declaration_Text (LF & "int x;", 1),   LF & "int x;");                                             -- from an empty line,
+      check (declaration_Text (HT & "int f ();", 1), "int f ();");                                              -- less a tab,
+      check (declaration_Text ("    void f (int a," & LF & "  int b);", 1),   "void f (int a," & LF & "int b);");     -- and no more than a line has.
+   end declaration_Text_Test;
+
+
+
    procedure declared_Names_Test
    is
       Text : constant String :=   "#define NAV_LIMIT 10"                   & LF
@@ -807,6 +842,7 @@ is
       Framework.add_test_Routine (T, begun_At_Test       'Access, "begun_At Test");
       Framework.add_test_Routine (T, derived_From_Test   'Access, "derived_From Test");
       Framework.add_test_Routine (T, declared_Names_Test 'Access, "declared_Names Test");
+      Framework.add_test_Routine (T, declaration_Text_Test'Access, "declaration_Text Test");
    end initialize;
 
 

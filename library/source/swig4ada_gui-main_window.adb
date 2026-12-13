@@ -64,6 +64,7 @@ with
      gdk.Types.Keysyms,
 
      glib.Error,
+     glib.Convert,
      glib.Main,
      glib.Object,
      glib.Properties,
@@ -6078,6 +6079,117 @@ is
 
 
 
+   -------------
+   --- Name tips
+   --
+
+   tip_Key  : unbounded_String;     -- The name which the editor's tooltip told of last, and its line,
+   tip_Text : unbounded_String;     -- and what it told, as markup, or "" for nothing, until the text changes.
+
+   most_Unread_for_Tip : constant := 2_000_000;     -- Bytes of headers which a tooltip reads, at most, as 0.4 s in the debug mode.
+
+
+
+   function unread_Size (Headers : in Filenames.Vector) return ada.Directories.File_Size
+   --
+   -- That of those of the Headers which have not been read, or have been written since.
+   --
+   is
+      use type ada.Calendar.Time,
+               ada.Directories.File_Size;
+
+      Size : ada.Directories.File_Size := 0;
+   begin
+      for Each of Headers
+      loop
+         if        not known_Headers.contains (Each)
+           or else known_Headers (Each).Time /= ada.Directories.Modification_Time (Each)
+         then
+            Size := Size + ada.Directories.Size (Each);
+         end if;
+      end loop;
+
+      return Size;
+   end unread_Size;
+
+
+
+   function name_Tip (Name : in     String;   Line : in String;
+                      Read :    out Boolean) return String
+   --
+   -- What the editor's tooltip tells of the Name, which the Line has, as markup: where the
+   -- headers which the interface file binds or imports declare it (as the editor's menu finds
+   -- it), with the lines of the declaration, or define it as a macro, or name it; else, where
+   -- a directive on the Line acts on it, that none does. "" for nothing, as where there are no
+   -- headers, or where those not read yet are too large to read as the pointer goes over a name:
+   -- they are not Read, so the tip may be other once something else has read them.
+   --
+   is
+      use type ada.Directories.File_Size;
+
+      Headers : constant Filenames.Vector := bound_Headers;
+
+
+      function code (Text : in String) return String
+      is ("<tt>" & glib.Convert.Escape_Text (Text) & "</tt>");
+
+   begin
+      Read := Headers.is_Empty or else unread_Size (Headers) <= most_Unread_for_Tip;
+
+      if        Headers.is_Empty
+        or else not Read
+      then
+         return "";
+      end if;
+
+      declare
+         the_Site : constant Site := declaration_Site (Name, Headers);
+      begin
+         if the_Site.Line = 0
+         then
+            for Each of Directive.Names_in (Line)
+            loop
+               if Each.Name = Name
+               then
+                  return glib.Convert.Escape_Text (Name & " is declared in no header which this file binds, nor is it a macro of one, "
+                                                        & "so the directive does nothing.");
+               end if;
+            end loop;
+
+            return "";
+         end if;
+
+         declare
+            Filename : constant String  := to_String (the_Site.Filename);
+            the_Uses : Declaration.Use_Vector renames known_Headers (Filename).the_Uses;
+            Text     : constant String  := to_String (known_Headers (Filename).Text);
+            Place    : constant String  := ada.Directories.simple_Name (Filename) & ", line" & the_Site.Line'Image;
+         begin
+            case the_Site.Kind
+            is
+               when Declared =>
+                  declare
+                     Others_Count : constant Integer := Integer (Declaration.declaring_Lines (Name, the_Uses).Length) - 1;     -- As of overloads.
+                  begin
+                     return glib.Convert.Escape_Text (  to_String (the_Site.Found) & " is declared in " & Place
+                                                      & (if Others_Count > 0 then " (and" & Others_Count'Image & " more)" else "") & ":")
+                            & ada.Characters.latin_1.LF & code (Declaration.declaration_Text (Text, the_Site.Line));
+                  end;
+
+               when Defined =>
+                  return glib.Convert.Escape_Text (Name & " is a macro of " & Place & ":")
+                         & ada.Characters.latin_1.LF & code (Declaration.declaration_Text (Text, the_Site.Line, Most => 1));
+
+               when Named =>
+                  return glib.Convert.Escape_Text ("No header is seen to declare " & Name & ", but a macro may, as on " & Place & ":")
+                         & ada.Characters.latin_1.LF & code (Declaration.declaration_Text (Text, the_Site.Line, Most => 1));
+            end case;
+         end;
+      end;
+   end name_Tip;
+
+
+
    complete_Place : Integer := -1;     -- Where in the text the editor's menu was asked for, or -1 when that is at its cursor.
 
 
@@ -6134,7 +6246,8 @@ is
       note_Soon;
       same_Soon;
       complete_Soon;
-      acted_Key := null_unbounded_String;     -- So that F12 finds the places anew.
+      acted_Key := null_unbounded_String;     -- So that F12 finds the places anew,
+      tip_Key   := null_unbounded_String;     -- and a tooltip, the declaration of a name.
    end on_Text_changed;
 
 
@@ -6872,8 +6985,9 @@ is
                              Tooltip       : not null access glib.Object.GObject_Record'Class) return Boolean
    --
    -- Explains the directive under the pointer, or the library file which an '%include' there
-   -- names, as the insert menu does (Directive.Explanation_at). True is returned where there
-   -- is one, so that the tooltip shows.
+   -- names, as the insert menu does (Directive.Explanation_at); else tells where the name there
+   -- is declared (name_Tip). True is returned where there is something to tell, so that the
+   -- tooltip shows. Gtk asks again as the pointer moves, so the latest name's is kept.
    --
    is
       pragma Unreferenced (Self);
@@ -6916,18 +7030,46 @@ is
          Index       : constant Integer := Line'First + Integer (Get_Line_Index (Site));     -- In bytes, as Directive reads the Line.
          Explanation : constant String  := (if Index > Line'Last then "" else Directive.Explanation_at (Line, Index));
       begin
-         if Explanation = ""
+         if Explanation /= ""
          then
-            return False;
+            gtk.Tooltip.Gtk_Tooltip (Tooltip).Set_Text (Explanation);
+            return True;
          end if;
 
-         gtk.Tooltip.Gtk_Tooltip (Tooltip).Set_Text (Explanation);
-         return True;
+         declare
+            Name : constant String := (if Index > Line'Last then "" else Directive.Name_at (Line, Index));
+         begin
+            if        Name = ""
+              or else Declaration.is_Keyword (last_Part (Name))     -- As the editor's menu passes these over.
+              or else ada.Strings.fixed.Index (Name, "~") /= 0
+            then
+               return False;
+            end if;
+
+            if tip_Key /= Name & ada.Characters.latin_1.LF & Line
+            then
+               declare
+                  Read : Boolean;
+               begin
+                  tip_Text := to_unbounded_String (name_Tip (Name, Line, Read));
+                  tip_Key  := (if Read then to_unbounded_String (Name & ada.Characters.latin_1.LF & Line)     -- Else it is asked again.
+                                       else null_unbounded_String);
+               end;
+            end if;
+
+            if tip_Text = ""
+            then
+               return False;
+            end if;
+
+            gtk.Tooltip.Gtk_Tooltip (Tooltip).Set_Markup (to_String (tip_Text));
+            return True;
+         end;
       end;
 
    exception
       when E : others =>
-         show_Status ("Unable to explain the directive: " & ada.Exceptions.exception_Message (E));
+         show_Status ("Unable to explain what is under the pointer: " & ada.Exceptions.exception_Message (E));
          return False;
    end on_text_Tooltip;
 

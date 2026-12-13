@@ -1982,6 +1982,66 @@ is
 
 
 
+   function declaration_Text (Text : in String;   Line : in Positive;
+                                                   Most : in Positive := 4) return String
+   is
+      use ada.Strings.fixed;
+
+      Start  : Positive := Text'First;
+      Indent : Natural  := 0;
+      Result : unbounded_String;
+   begin
+      for Each in 2 .. Line     -- To the start of the Line.
+      loop
+         declare
+            Ends : constant Natural := (if Start > Text'Last then 0 else Index (Text, [1 => LF], From => Start));
+         begin
+            if Ends = 0
+            then
+               return "";
+            end if;
+
+            Start := Ends + 1;
+         end;
+      end loop;
+
+      for Count in 1 .. Most
+      loop
+         exit when Start > Text'Last;
+
+         declare
+            Ends  : constant Natural := Index (Text, [1 => LF], From => Start);
+            Last  : constant Natural := (if Ends = 0 then Text'Last else Ends - 1);
+            This  : constant String  := Text (Start .. (if Last >= Start and then Text (Last) = CR then Last - 1 else Last));
+            Blank :          Natural := 0;
+         begin
+            while Blank < This'Length and then This (This'First + Blank) in ' ' | HT
+            loop
+               Blank := Blank + 1;
+            end loop;
+
+            if Count = 1
+            then
+               Indent := Blank;
+            else
+               append (Result, LF);
+            end if;
+
+            append (Result, This (This'First + Natural'Min (Blank, Indent) .. This'Last));
+
+            exit when Ends = 0
+              or else Index (This, ";") /= 0
+              or else Index (This, "{") /= 0;
+
+            Start := Ends + 1;
+         end;
+      end loop;
+
+      return to_String (Result);
+   end declaration_Text;
+
+
+
    function declared_Names (the_Uses : in Use_Vector;   Plain : in String) return Header.Name_Set
    is
       Result : Header.Name_Set;

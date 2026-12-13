@@ -186,6 +186,14 @@ is
    -- none, or the Name has a scope.
 
 
+   function declaration_Text (Text : in String;   Line : in Positive;
+                                                   Most : in Positive := 4) return String;
+   --
+   -- The lines of the Text of a header which a declaration that begins on the Line has: up to
+   -- that which ends it, by a ';' or a '{', but no more than Most, each less the indentation of
+   -- the first, and with a line end between each. "" where the Text has no such Line.
+
+
    function declared_Names (the_Uses : in Use_Vector;   Plain : in String) return Header.Name_Set;
    --
    -- Those of what a header declares, given its Uses, each with the scopes which it is in, as
