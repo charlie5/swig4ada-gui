@@ -302,6 +302,44 @@ is
 
 
 
+   procedure in_Declaration_Test
+   --
+   -- An include within the braces of a declaration is a part of it, but not one within those
+   -- of 'extern "C"' or a namespace. Those of the body of a '#define' do not count, and each
+   -- part of an '#if' begins with the braces which it began with.
+   --
+   is
+      the_Header : constant Item := to_Header (  "}"                                       & LF                                          -- A brace which closes none is passed over.
+                                               & "#include ""top.h"""                      & LF
+                                               & "extern ""C"" {"                          & LF & "#include ""c.h"""     & LF & "}" & LF
+                                               & "namespace a { inline namespace b {"      & LF & "#include ""ns.h"""    & LF & "} }" & LF
+                                               & "namespace n {"                           & LF & "struct T {"           & LF & "#include ""t.inc""" & LF & "}; }" & LF
+                                               & "namespace fs = std::filesystem;"         & LF
+                                               & "enum E {"                                & LF & "#include ""e.inc"""   & LF & "  LAST };" & LF
+                                               & "#if X"                                   & LF & "struct S : B {"
+                                               & LF & "#else"                              & LF & "struct S {"           & LF & "#endif" & LF
+                                               & "#include ""s.inc"""                      & LF & "};" & LF
+                                               & "#define OPEN {"                          & LF
+                                               & "#include ""after.h"""                    & LF
+                                               & "class C { void f () { int a[] = {1, 2}; }" & LF & "#define END_C }"     & LF
+                                               & "#include ""c.inc"""                      & LF & "};" & LF
+                                               & "#if Y"                                   & LF & "struct U {"           & LF
+                                               & "#elif Z"                                 & LF & "#include ""z.h"""     & LF            -- Each other begins as it did,
+                                               & "#else"                                   & LF & "#endif"               & LF            -- and it ends by its first part.
+                                               & "#include ""u.inc"""                      & LF & "};" & LF
+                                               & "#include ""end.h""");
+      Result : unbounded_String;
+   begin
+      for Each of the_Header.Includes
+      loop
+         append (Result, Each.Name & (if Each.in_Declaration then "{" else "") & " ");
+      end loop;
+
+      check (to_String (Result),   "top.h c.h ns.h t.inc{ e.inc{ s.inc{ after.h c.inc{ z.h u.inc{ end.h ");
+   end in_Declaration_Test;
+
+
+
    procedure CPP_Test
    is
       procedure check (Text : in String;   is_CPP : in Boolean)
@@ -676,6 +714,7 @@ is
       Framework.add_test_Routine (T, Includes_Test         'Access, "Includes Test");
       Framework.add_test_Routine (T, doubtful_Includes_Test'Access, "doubtful Includes Test");
       Framework.add_test_Routine (T, late_Includes_Test    'Access, "late Includes Test");
+      Framework.add_test_Routine (T, in_Declaration_Test   'Access, "in Declaration Test");
       Framework.add_test_Routine (T, CPP_Test              'Access, "C++ Test");
       Framework.add_test_Routine (T, Names_Test            'Access, "Names Test");
       Framework.add_test_Routine (T, Structures_Test       'Access, "Structures Test");

@@ -308,14 +308,16 @@ is
       check (Lines (to_Draft ([full ("given/qg.h")])),
              "%module qg_c|%{|#include ""qg.h""|%}|%import  ""qsys.h""     // a function|%include ""qg.h""|");
 
-      make ("given/opts.h",      "struct Opts {"           & LF & "#define OPT(Name) int Name;" & LF & "#include ""opts.def""" & LF     -- nor an X-macro,
-                               & "#undef OPT"              & LF & "};");
+      make ("given/opts.h",      "#define OPT(Name) int get_##Name (void);" & LF & "#include ""opts.def""" & LF     -- A macro of parameters is given,
+                               & "#undef OPT"              & LF & "int opts (void);");
       make ("given/opts.def",    "#ifndef OPT"             & LF & "#error ""define OPT"""   & LF & "#endif"      & LF
                                & "OPT (width)"             & LF & "OPT (height)");
 
-      assert (Index (to_Draft ([full ("given/opts.h")]).Text, "#define OPT") = 0,   "an X-macro is defined ... failed !");
+      check (Lines (to_Draft ([full ("given/opts.h")])),     -- as an X-macro, which declares what a compiler sees there,
+             "%module opts_c|%{|#include ""opts.h""|%}|#define OPT(Name) int get_##Name (void);|%import  ""opts.def""     // nothing|"
+           & "#undef OPT|%include ""opts.h""|");
 
-      make ("given/ver.h",       "#define VER_CHECK(v) (v)" & LF & "#include ""feat.h""" & LF & "int ver (void);");     -- but one of parameters which is but tested.
+      make ("given/ver.h",       "#define VER_CHECK(v) (v)" & LF & "#include ""feat.h""" & LF & "int ver (void);");     -- or one which is but tested.
       make ("given/feat.h",      "#if VER_CHECK (1)"      & LF & "int feat (void);"    & LF & "#endif");
 
       check (Lines (to_Draft ([full ("given/ver.h")])),
@@ -327,6 +329,29 @@ is
       check (Lines (to_Draft ([full ("given/ping.h")])),     -- Each is visited again but once, so the draft ends, though a compiler would not.
              "%module ping_c|%{|#include ""ping.h""|%}|#define PING|%include ""pong.h""|#undef PING|%include ""ping.h""|");
    end given_Macros_Test;
+
+
+
+   procedure in_Declaration_Test
+   --
+   -- A header which another includes within the braces of a declaration is a part of it, as
+   -- LLVM's Attributes.inc is of 'enum AttrKind', so it is not put in as a header of its own.
+   --
+   is
+   begin
+      make ("decl/attrs.h",      "#include ""base.h"""   & LF
+                               & "enum Kind {"           & LF & "#define ATTR(x) x," & LF & "#include ""attrs.inc""" & LF & "#undef ATTR" & LF
+                               & "  LAST };"             & LF
+                               & "extern ""C"" {"        & LF & "#include ""c_part.h""" & LF & "}" & LF     -- Those of 'extern "C"' do not count.
+                               & "base_t f (enum Kind k);");
+      make ("decl/attrs.inc",    "ATTR(A)" & LF & "ATTR(B)");
+      make ("decl/base.h",       "typedef int base_t;");
+      make ("decl/c_part.h",     "int c_f (void);");
+
+      check (Lines (to_Draft ([full ("decl/attrs.h")])),
+             "%module attrs_c|%{|#include ""attrs.h""|%}|%import  ""base.h""       // nothing|%import  ""c_part.h""     // a function|"
+           & "%include ""attrs.h""|");
+   end in_Declaration_Test;
 
 
 
@@ -630,6 +655,7 @@ is
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
+      Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");

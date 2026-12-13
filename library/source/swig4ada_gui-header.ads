@@ -28,6 +28,9 @@ is
                                     -- is defined, which the header has defined by then.
          is_Late     : Boolean;     -- Most of the declarations of the header come before it.
 
+         in_Declaration : Boolean;     -- It is within the braces of a declaration, so is a part of it, as LLVM's Attributes.inc is of 'enum AttrKind',
+                                       -- not those of 'extern "C"' nor of a namespace.
+
          hiding_Macros : ada.Strings.unbounded.unbounded_String;     -- Those whose definition hides it, as of '#ifndef FOO', or the '#else'
                                                                      -- of '#ifdef FOO', each after a blank, and a blank after the last (hides).
 

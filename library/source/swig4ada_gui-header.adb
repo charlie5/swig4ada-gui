@@ -309,6 +309,22 @@ is
       structure_Depth : Natural := 0;         -- and those which the word was within.
       in_Typedef      : Boolean := False;     -- From the word 'typedef' to the end of its declaration.
 
+      -- The braces which the latest piece is within, each as '1' where it is of a declaration,
+      -- else as '0', as of 'extern "C"' or a namespace. Those of the body of a '#define' are not
+      -- counted, as the macro may be used anywhere. Each part of an '#if' begins with the braces
+      -- which it began with, and they are those which its first part ended with after its
+      -- '#endif', as each part is but one way to write the same.
+      --
+      Braces          : unbounded_String;
+      in_Namespace    : Boolean := False;     -- From the word 'namespace' to its '{' or ';'.
+      in_Definition   : Boolean := False;     -- Where the body of a '#define' is read.
+
+      package Braces_Vectors is new ada.Containers.Vectors (Positive, unbounded_String);
+
+      if_Braces    : Braces_Vectors.Vector;     -- Of each part which the latest line is within, those at its '#if',
+      first_Braces : Braces_Vectors.Vector;     -- and those which its first part ended with, once that has.
+      has_Ended    : Boolean_Vectors.Vector;    -- Whether it has.
+
       -- The declarations, by the semicolons which end them.
       --
       package Count_Vectors is new ada.Containers.Vectors (Positive, Natural);
@@ -440,6 +456,10 @@ is
             then
                part_Names.append (null_unbounded_String);
                Decided   .append (False);
+
+               if_Braces   .append (Braces);
+               first_Braces.append (null_unbounded_String);
+               has_Ended   .append (False);
                read_Condition (Rest, part_Names (part_Names.last_Index));
 
                declare
@@ -480,6 +500,14 @@ is
 
                forget_Part;
 
+               if not has_Ended.last_Element
+               then
+                  first_Braces (first_Braces.last_Index) := Braces;
+                  has_Ended    (has_Ended   .last_Index) := True;
+               end if;
+
+               Braces := if_Braces.last_Element;
+
             elsif         Directive = "endif"
                  and then not the_Conditions.is_Empty
             then
@@ -490,6 +518,15 @@ is
                Defined_in.delete_last;
                part_Names.delete_last;
                Decided   .delete_last;
+
+               if has_Ended.last_Element
+               then
+                  Braces := first_Braces.last_Element;
+               end if;
+
+               if_Braces   .delete_last;
+               first_Braces.delete_last;
+               has_Ended   .delete_last;
 
             elsif is_Within (for_CPP)
             then
@@ -525,8 +562,10 @@ is
                then
                   Result.empty_Macros.include (Rest);
                else
+                  in_Definition := True;
                   read_Code (Rest (body_First (Rest) .. Rest'Last));     -- Its name and parameters are no use of them, as pyconfig.h's
-               end if;                                                     -- '#define HAVE_WCHAR_H 1' is not of HAVE_WCHAR_H.
+                  in_Definition := False;                                -- '#define HAVE_WCHAR_H 1' is not of HAVE_WCHAR_H.
+               end if;
 
             elsif Directive = "undef"
             then
@@ -561,13 +600,14 @@ is
                            end if;
                         end loop;
 
-                        Result.Includes.append (Include' (Name          => to_unbounded_String (Name),
-                                                          is_Quoted     => is_Quoted,
-                                                          is_Doubtful   =>          is_Within (Doubtful)
-                                                                           and then not Result.sure_Macros.contains (needed_Macro),
-                                                          is_Late       => False,     -- Set when the declarations have been counted.
-                                                          needed_Macro  => to_unbounded_String (needed_Macro),
-                                                          hiding_Macros => (if Hiding = "" then Hiding else Hiding & " ")));
+                        Result.Includes.append (Include' (Name           => to_unbounded_String (Name),
+                                                          is_Quoted      => is_Quoted,
+                                                          is_Doubtful    =>          is_Within (Doubtful)
+                                                                            and then not Result.sure_Macros.contains (needed_Macro),
+                                                          is_Late        => False,     -- Set when the declarations have been counted.
+                                                          in_Declaration => Index (Braces, "1") /= 0,
+                                                          needed_Macro   => to_unbounded_String (needed_Macro),
+                                                          hiding_Macros  => (if Hiding = "" then Hiding else Hiding & " ")));
                         prior_Counts.append (declaration_Count);
 
                         if         not is_Quoted
@@ -611,6 +651,11 @@ is
                is_Named := True;     -- By its tag.
             end if;
 
+            if Piece = "namespace"
+            then
+               in_Namespace := True;
+            end if;
+
          elsif Piece = "("
          then
             Depth := Depth + 1;
@@ -632,6 +677,15 @@ is
             declaration_Count := declaration_Count + 1;
             in_Structure      := False;
             in_Typedef        := False;
+            in_Namespace      := False;     -- As 'namespace fs = std::filesystem;'.
+
+         elsif Piece = "}"
+         then
+            if         not in_Definition
+              and then Braces /= ""
+            then
+               delete (Braces, length (Braces), length (Braces));
+            end if;
 
          elsif Piece = "{"
          then
@@ -642,6 +696,13 @@ is
             Result.has_Structures   := Result.has_Structures   or else (in_Structure and then not is_Enumeration);
             Result.has_Enumerations := Result.has_Enumerations or else (in_Structure and then     is_Enumeration
                                                                                      and then     is_Named);
+
+            if not in_Definition
+            then
+               append (Braces, (if in_Namespace or else Latest = "extern" then '0' else '1'));     -- The "C" of 'extern "C"' is no piece.
+            end if;
+
+            in_Namespace := False;
          end if;
 
          if Prior = "std" and then Latest = "::" and then is_Identifier

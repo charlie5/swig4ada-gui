@@ -300,7 +300,8 @@ is
       -- some condition is not, unless it is chosen, or it is but whether a macro is defined and
       -- a header visited defines it: fann.h has its declarations, and includes the others, only
       -- where FANN_INCLUDE is defined, and else includes floatfann.h, which defines it and then
-      -- includes fann.h again.
+      -- includes fann.h again. Nor is one which it includes within the braces of a declaration,
+      -- as LLVM's Attributes.inc is a part of 'enum AttrKind' of Attributes.h.
       --
       -- Of the macros which the Includer has defined ahead of the Include, by its number, it is
       -- given those which it tests (Header.given_Macros), as a compiler reads it with them: an
@@ -308,12 +309,11 @@ is
       -- which is still being visited, which such an include comes to, is visited again with them,
       -- and so ordered there, as a compiler reads it there: libxml2's tree.h has all but its
       -- include of parser.h only where XML_TREE_INTERNALS is defined, which parser.h does around
-      -- its include of tree.h, ahead of its own declarations, which use those of tree.h. A macro
-      -- of parameters which the header uses in its code is not given, as such a header is a part
-      -- of a declaration of the Includer, as clang's LangOptions.def, of its macro LANGOPT, is of
-      -- the class which LangOptions.h includes it within. Nor is a header given those which it
-      -- defines itself, ahead of an include of itself, as fltk's FL/math.h does its guard, as it
-      -- is then the header which includes itself that has its declarations.
+      -- its include of tree.h, ahead of its own declarations, which use those of tree.h. So is a
+      -- macro of parameters which the header uses in its code, as an X-macro, which declares
+      -- what a compiler sees there. A header is not given those which it defines itself, ahead
+      -- of an include of itself, as fltk's FL/math.h does its guard, as it is then the header
+      -- which includes itself that has its declarations.
       --
       is
          Macros : Header.Definition_Map;     -- Those given.
@@ -329,6 +329,7 @@ is
                   Each : Header.Include renames the_Includes (Number);
                begin
                   if         Each.is_Late = are_Late
+                    and then not Each.in_Declaration     -- As it is a part of that, not a header of its own.
                     and then not (for some Macro in Macros.iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
                   then
                      declare
@@ -381,25 +382,8 @@ is
 
          if Includer not in "" | Filename
          then
-            declare
-               Offered : constant Header.Definition_Map := Header.given_Macros (the_Headers (Includer), Include,
-                                                                                Names => the_Headers (Filename).tested_Names);
-            begin
-               for Each in Offered.iterate
-               loop
-                  declare
-                     Name       : constant String := Header.Definition_Maps.Key     (Each);
-                     Definition : constant String := Header.Definition_Maps.Element (Each);
-                  begin
-                     if not (         Definition'Length > Name'Length
-                             and then Definition (Definition'First + Name'Length) = '('
-                             and then the_Headers (Filename).Names.contains (Name))
-                     then
-                        Macros.insert (Name, Definition);
-                     end if;
-                  end;
-               end loop;
-            end;
+            Macros := Header.given_Macros (the_Headers (Includer), Include,
+                                           Names => the_Headers (Filename).tested_Names);
          end if;
 
          if not Visited.contains (Filename)
