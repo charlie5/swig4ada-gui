@@ -2217,9 +2217,11 @@ is
 
    function Contents (Text : in String;   is_CPP : in Boolean) return Content
    is
-      Self   : constant Source := to_Source (Text);
-      Result :          Content;
-      Seen   :          array (Kind) of Header.Name_Set;     -- The names of the Result, so that each is added once.
+      Self    : constant Source := to_Source (Text);
+      Result  :          Content;
+      Seen    :          array (Kind) of Header.Name_Set;     -- The names of the Result, so that each is added once.
+      Filled  :          Header.Name_Set;                     -- The scopes of the classes which have a data member, as 'geo::Point::',
+      Classes :          Filenames.Vector;                    -- and the classes, which are empty where they have no such member.
 
 
       procedure add (Name : in String;   To : in Kind)
@@ -2248,6 +2250,72 @@ is
       --
       is (        is_Keyword (Word)
           or else (Word'Length > 2 and then Word (Word'First .. Word'First + 1) = "__"));
+
+
+      function is_Data (First, Last : in Positive) return Boolean
+      --
+      -- Whether the statement, within a class, declares a data member: not a function, but for
+      -- a pointer to one, as 'int (*f) (int);', nor a type, as 'struct N;' or 'enum class E : int;',
+      -- a friend or a 'static' member, which is no part of an object.
+      --
+      is
+         Depth : Natural := 0;     -- Of the angle brackets which the token is within, as of 'std::function<void (int)>'.
+
+
+         function declares_Type return Boolean
+         is
+            Name : Positive := First + 1;
+         begin
+            if         Image (Self, First) = "enum"
+              and then Image (Self, Name)  in "class" | "struct"
+            then
+               Name := Name + 1;
+            end if;
+
+            return     Image (Self, First) in "struct" | "class" | "union" | "enum"
+              and then Name < Last     -- Of a header which ends so, as 'struct S { struct;'.
+              and then Image (Self, Name + 1) in ";" | ":";     -- Of the underlying type of an enumeration.
+         end declares_Type;
+
+      begin
+         if        Image (Self, Last) /= ";"
+           or else Image (Self, First) in "typedef" | "using" | "friend" | "template"
+           or else (Image (Self, First) = "enum" and then Find (Self, "{", First, Last) /= 0)
+           or else declares_Type
+           or else Find (Self, "static", First, Last) /= 0
+         then
+            return False;
+         end if;
+
+         for Each in First .. Last - 1
+         loop
+            declare
+               Word : constant String := Image (Self, Each);
+            begin
+               if    Word = "<" then   Depth := Depth + 1;
+               elsif Word = ">" then   Depth := (if Depth = 0 then 0 else Depth - 1);
+
+               elsif Depth > 0
+               then
+                  null;
+
+               elsif Word = "operator"
+               then
+                  return False;
+
+               elsif Word = "("
+               then
+                  return Image (Self, Each + 1) = "*";
+
+               elsif Word in "=" | "["     -- A value, as of 'int a = f (1);', or an array, as of 'char s [sizeof (int)];'.
+               then
+                  return True;
+               end if;
+            end;
+         end loop;
+
+         return True;
+      end is_Data;
 
 
       procedure read_Typedef (First, Last : in Positive;   Scope : in String)
@@ -2299,6 +2367,12 @@ is
          if Key /= 0 and then Name /= 0
          then
             add (Scope & Image (Self, Name), To => (if Image (Self, Key) = "enum" then Enumerations else Structures));
+
+            if         Image (Self, Key) /= "enum"
+              and then Find (Self, ";", Opening, partner_of (Self, Opening)) = 0     -- Its members are within the typedef.
+            then
+               Filenames.add (Scope & Image (Self, Name), To => Result.Empty);
+            end if;
          end if;
       end read_Typedef;
 
@@ -2476,6 +2550,12 @@ is
          Scope : constant String   := to_String (the_Statement.Scope);
          Key   :          Natural;
       begin
+         if         the_Statement.in_Class
+           and then is_Data (First, Last)
+         then
+            Filled.include (Scope);
+         end if;
+
          if        the_Statement.in_Class                            -- It is bound with its class.
            or else Find (Self, "template", First, Last) /= 0         -- Only '%template' binds it.
            or else Image (Self, First) in "using" | "namespace"          -- As 'namespace fs = std::filesystem;', which declares no variable.
@@ -2502,7 +2582,8 @@ is
                begin
                   if Name /= 0
                   then
-                     add (Scope & Image (Self, Name), To => Structures);
+                     add           (Scope & Image (Self, Name), To => Structures);
+                     Filenames.add (Scope & Image (Self, Name), To => Classes);     -- An imported class has the members of its base, as swig4ada derives it from that of the base.
                   end if;
                end;
 
@@ -2635,6 +2716,14 @@ is
       for Each of Self.the_Statements
       loop
          read (Each);
+      end loop;
+
+      for Each of Classes
+      loop
+         if not Filled.contains (Each & "::")
+         then
+            Filenames.add (Each, To => Result.Empty);
+         end if;
       end loop;
 
       read_Macros;

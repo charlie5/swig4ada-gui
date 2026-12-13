@@ -103,6 +103,12 @@ is
    -- As of those lost, as 'Gained since the run before: json_c.Value.asString'.
 
 
+   function cpp_Words (Name : in String) return Filenames.Vector;
+   --
+   -- What C++ may name what swig4ada names Name, a simple name, best first: as it is, without
+   -- the 'the_' which swig4ada puts ahead of a reserved word of Ada ('the_at'), and without the
+   -- 'a' which it puts beside an underscore where Ada allows none ('a_xmlEntity', 'FLAC_a_int32').
+
    function cpp_Names (Name : in String) return Filenames.Vector;
    --
    -- What C++ may name the subprogram of the Name ('shapes.Circle.scale'), best first, to look

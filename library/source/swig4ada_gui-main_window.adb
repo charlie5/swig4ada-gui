@@ -9,6 +9,7 @@ with
      swig4ada_GUI.Generator,
      swig4ada_GUI.Header,
      swig4ada_GUI.History,
+     swig4ada_GUI.Hollow,
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
      swig4ada_GUI.saved_Options,
@@ -220,6 +221,7 @@ is
                                                                      "=" => Bound."=");
    run_Bound       : Bound_Maps.Map;      -- The subprograms of the specs of the latest such run on each interface file,
    bound_Note      : unbounded_String;    -- and how the latest run changed them, empty when it failed or its specs are not found.
+   hollow_Count    : Natural := 0;        -- How many '%import' lines of headers give the latest run types with nothing in them, which the binding uses.
 
    compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated,
    the_Plan        : Compiler.Plan;       -- by this plan.
@@ -5021,9 +5023,13 @@ is
 
    function bound_Status return String
    --
-   -- What the latest run bound, as against the run before, for the status, or "" when it is not known.
+   -- What the latest run bound, as against the run before, and how many of its imports bind
+   -- types empty which the binding uses, for the status, or "" when neither is known.
    --
-   is (if bound_Note = "" then "" else " Its specs have " & to_String (bound_Note) & ".");
+   is (  (if bound_Note = "" then "" else " Its specs have " & to_String (bound_Note) & ".")
+       & (if    hollow_Count = 0 then ""
+          elsif hollow_Count = 1 then " The binding uses types which an %import binds empty: the menu of its message changes it to an %include."
+          else                        " The binding uses types which" & hollow_Count'Image & " imports bind empty: the menu of each message changes it to an %include."));
 
 
 
@@ -5308,6 +5314,56 @@ is
 
 
 
+   type known_Content is
+      record
+         Time    : ada.Calendar.Time;            -- When the header had last been written, as it was read,
+         is_CPP  : Boolean;                      -- whether it was read for a module of C++,
+         Content : Declaration.Content;          -- and what an '%include' of it binds.
+      end record;
+
+   package Content_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Content);
+
+   known_Contents : Content_Maps.Map;     -- By the absolute names of the headers which a line includes or imports.
+
+
+
+   procedure learn_Content (Header : in String;   is_CPP : in Boolean)
+   --
+   -- Reads the Header for what an '%include' of it binds (known_Contents), unless that is
+   -- known already, of the header as it was last written.
+   --
+   is
+      use type ada.Calendar.Time;
+
+      Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Header);
+   begin
+      if        not known_Contents.contains (Header)
+        or else known_Contents (Header).Time   /= Time
+        or else known_Contents (Header).is_CPP /= is_CPP
+      then
+         known_Contents.include (Header, known_Content' (Time    => Time,
+                                                         is_CPP  => is_CPP,
+                                                         Content => Declaration.Contents (text_File.load (Header), is_CPP)));
+      end if;
+   end learn_Content;
+
+
+
+   function is_Known (Header : in String;   is_CPP : in Boolean) return Boolean
+   --
+   -- Whether what an '%include' of the Header binds is known, of the header as it was last
+   -- written.
+   --
+   is
+      use type ada.Calendar.Time;
+   begin
+      return         known_Contents.contains (Header)
+             and then known_Contents (Header).Time   = ada.Directories.Modification_Time (Header)
+             and then known_Contents (Header).is_CPP = is_CPP;
+   end is_Known;
+
+
+
    procedure compare_Binding
    --
    -- The subprograms of the specs which the run that has just ended and succeeded wrote, with
@@ -5378,6 +5434,110 @@ is
 
 
 
+   procedure check_Imports
+   --
+   -- Tells, by a message at each '%import' of a header in the interface file, of the types which
+   -- the run that has just ended and succeeded bound with nothing in them, as the header is only
+   -- imported, but which the binding uses (Hollow), so that the menu of the message changes the
+   -- line to an '%include'. The headers are read only where there are such types.
+   --
+   is
+      use ada.Characters.latin_1;
+
+      Filename : constant String           := to_String (run_Filename);
+      Options  : constant String           := to_String (run_Options);
+      Specs    : constant Filenames.Vector := Compiler.written_Specs (Filename,
+                                                                      Options  => Options,
+                                                                      Messages => whole_Text (the_Messages),
+                                                                      Since    => run_Start);
+      Texts    :          Filenames.Vector;
+   begin
+      hollow_Count := 0;
+
+      for Each of Specs
+      loop
+         Texts.append (text_File.load (Each));
+      end loop;
+
+      declare
+         Types : constant Hollow.Empty_Vectors.Vector := Hollow.Empty_Types (Texts);
+      begin
+         if Types.is_Empty
+         then
+            return;
+         end if;
+
+         declare
+            Text    : constant String  := text_File.load (Filename);     -- As the run read it.
+            Folder  : constant String  := ada.Directories.containing_Directory (Filename);
+            is_CPP  : constant Boolean := Compiler.is_CPP (Options);
+            Imports :          Hollow.Import_Vectors.Vector;
+            First   :          Positive := Text'First;
+            Number  :          Positive := 1;
+            Last    :          Natural;
+         begin
+            while First <= Text'Last
+            loop
+               Last := ada.Strings.fixed.Index (Text, [1 => LF], From => First);
+               Last := (if Last = 0 then Text'Last else Last - 1);
+
+               declare
+                  Line : constant String := Text (First .. Last);
+                  Name : constant String := Module.Name_in (Line, "%import");
+               begin
+                  if         Name /= ""
+                    and then Module.Switched (Line) /= ""     -- Of a header, not of a module.
+                  then
+                     declare
+                        Found : constant String := Module.included_File (Name, Folder  => Folder,
+                                                                               Options => Options,
+                                                                               Library => swig_Library_Folder);
+                     begin
+                        if Found /= ""
+                        then
+                           learn_Content (Found, is_CPP);
+                           Imports.append (Hollow.Import' (Line    => Number,
+                                                           Name    => to_unbounded_String (Name),
+                                                           Content => known_Contents (Found).Content));
+                        end if;
+                     end;
+                  end if;
+               end;
+
+               First  := Last + 2;
+               Number := Number + 1;
+            end loop;
+
+            declare
+               Told    : constant String := Hollow.Messages (ada.Directories.simple_Name (Filename), Imports, Types);
+               the_End :          gtk.Text_Iter.Gtk_Text_Iter;
+            begin
+               if Told = ""
+               then
+                  return;
+               end if;
+
+               the_Messages.Get_End_Iter (the_End);
+
+               if not gtk.Text_Iter.Starts_Line (the_End)     -- The last of a run may have no line end.
+               then
+                  add_Message ([1 => LF]);
+               end if;
+
+               add_Message (Told);
+               hollow_Count := ada.Strings.fixed.Count (Told, [1 => LF]);
+            end;
+         end;
+      end;
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error =>     -- A spec, a header or the interface file has gone since.
+         null;
+   end check_Imports;
+
+
+
    function on_Tick return Boolean
    --
    -- Shows what swig4ada has put out since the last tick, a whole line at a time so as
@@ -5418,7 +5578,8 @@ is
       if the_Generator.exit_Status = 0
       then
          compare_Run;         -- Ahead of the check, whose messages are not of the run,
-         compare_Binding;     -- and of the subprograms which are lost.
+         compare_Binding;     -- and of the subprograms which are lost,
+         check_Imports;       -- and of the types which are bound empty.
       end if;
 
       if the_Generator.exit_Status = 0     -- As swig4ada says nothing of a directive whose name matches nothing.
@@ -6198,19 +6359,6 @@ is
 
 
 
-   type known_Content is
-      record
-         Time    : ada.Calendar.Time;            -- When the header had last been written, as it was read,
-         is_CPP  : Boolean;                      -- whether it was read for a module of C++,
-         Content : Declaration.Content;          -- and what an '%include' of it binds.
-      end record;
-
-   package Content_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Content);
-
-   known_Contents : Content_Maps.Map;     -- By the absolute names of the headers which a line includes or imports.
-
-
-
    function inclusion_Tip (Line : in String) return String
    --
    -- What an '%include' of the header which the Line includes or imports binds, which an
@@ -6219,8 +6367,7 @@ is
    -- and is too large to read as the pointer goes over the line.
    --
    is
-      use type ada.Calendar.Time,
-               ada.Directories.File_Size;
+      use type ada.Directories.File_Size;
 
       is_Include : constant Boolean := Module.Name_in (Line, "%include") /= "";
       Name       : constant String  := Module.Name_in (Line, (if is_Include then "%include" else "%import"));
@@ -6244,23 +6391,15 @@ is
             return "";
          end if;
 
-         declare
-            Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Found);
-         begin
-            if        not known_Contents.contains (Found)
-              or else known_Contents (Found).Time   /= Time
-              or else known_Contents (Found).is_CPP /= is_CPP
+         if not is_Known (Found, is_CPP)
+         then
+            if ada.Directories.Size (Found) > most_Unread_for_Tip
             then
-               if ada.Directories.Size (Found) > most_Unread_for_Tip
-               then
-                  return "";
-               end if;
-
-               known_Contents.include (Found, known_Content' (Time    => Time,
-                                                              is_CPP  => is_CPP,
-                                                              Content => Declaration.Contents (text_File.load (Found), is_CPP)));
+               return "";
             end if;
-         end;
+
+            learn_Content (Found, is_CPP);
+         end if;
 
          declare
             use Declaration;
@@ -6759,11 +6898,12 @@ is
 
 
 
-   procedure on_switch_Inclusion (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   function switch_Line (Line : in glib.Gint) return String
    --
-   -- Changes the '%include' of a header on the line of the item to an '%import', or the
-   -- '%import' to an '%include' (Module.Switched), as one edit of the span which differs, so
-   -- that the cursor keeps its place.
+   -- Changes the '%include' of a header on the Line of the text, from zero, to an '%import', or
+   -- the '%import' to an '%include' (Module.Switched), as an edit of the span which differs, so
+   -- that the cursor keeps its place, and gives the line as it is now. Gives "" where the line
+   -- is of neither, and is left as it is.
    --
    is
       use gtk.Text_Iter;
@@ -6774,7 +6914,7 @@ is
       the_End : Gtk_Text_Iter;
       Moved   : Boolean;
    begin
-      the_Text.Get_Iter_At_Line (Start, switch_Item_Record (Self.all).Line);
+      the_Text.Get_Iter_At_Line (Start, Line);
       the_End := Start;
 
       if not Ends_Line (the_End)
@@ -6786,12 +6926,10 @@ is
          Base     : constant glib.Gint := Get_Offset (Start);
          Old      : constant String    := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
          Switched : constant String    := Module.Switched (Old);
-         Included : constant Boolean   := Module.Name_in (Switched, "%include") /= "";
       begin
          if Switched = ""
          then
-            show_Status ("The line no longer includes nor imports a header.");
-            return;
+            return "";
          end if;
 
          declare
@@ -6800,15 +6938,48 @@ is
             the_Text.Get_Iter_At_Offset (Start,   Base + glib.Gint (Change.Offset));
             the_Text.Get_Iter_At_Offset (the_End, Base + glib.Gint (Change.Offset + Change.Deleted));
 
-            the_Text.Begin_User_Action;
             the_Text.Delete (Start, the_End);
             the_Text.Insert (Start, to_String (Change.Text));
-            the_Text.End_User_Action;
          end;
 
-         show_Status (if Included then "The header is included now, so that a run binds it."
-                                  else "The header is imported now, so that a run gives but its types and macros.");
+         return Switched;
       end;
+   end switch_Line;
+
+
+
+   procedure on_switch_Inclusion (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Changes the '%include' of a header on the line of the item to an '%import', or the
+   -- '%import' to an '%include', as one edit (switch_Line).
+   --
+   is
+      Switched : unbounded_String;
+   begin
+      the_Text.Begin_User_Action;
+
+      begin
+         Switched := to_unbounded_String (switch_Line (switch_Item_Record (Self.all).Line));
+
+      exception
+         when others =>
+            the_Text.End_User_Action;
+            raise;
+      end;
+
+      the_Text.End_User_Action;
+
+      if Switched = ""
+      then
+         show_Status ("The line no longer includes nor imports a header.");
+
+      elsif Module.Name_in (to_String (Switched), "%include") /= ""
+      then
+         show_Status ("The header is included now, so that a run binds it.");
+
+      else
+         show_Status ("The header is imported now, so that a run gives but its types and macros.");
+      end if;
 
    exception
       when E : others =>
@@ -6876,6 +7047,135 @@ is
          return gtk.Menu_Item.Gtk_Menu_Item (the_Item);
       end;
    end switch_Item_for;
+
+
+
+   function import_Line (Name : in String;   Near : in Positive) return Natural
+   --
+   -- The line of the editor's text, from one, of the '%import' of the header of the Name, as a
+   -- message of Hollow names it, nearest to the line Near, as the text may have changed since
+   -- the run; else zero.
+   --
+   is
+      use ada.Characters.latin_1;
+
+      Text   : constant String := whole_Text (the_Text);
+      First  :          Positive := Text'First;
+      Last   :          Natural;
+      Number :          Positive := 1;
+      Result :          Natural  := 0;
+   begin
+      while First <= Text'Last
+      loop
+         Last := ada.Strings.fixed.Index (Text, [1 => LF], From => First);
+         Last := (if Last = 0 then Text'Last else Last - 1);
+
+         declare
+            Line : constant String := Text (First .. Last);
+         begin
+            if         Module.Name_in (Line, "%import") = Name
+              and then Module.Switched (Line) /= ""
+              and then (Result = 0 or else abs (Number - Near) < abs (Result - Near))
+            then
+               Result := Number;
+            end if;
+         end;
+
+         First  := Last + 2;
+         Number := Number + 1;
+      end loop;
+
+      return Result;
+   end import_Line;
+
+
+
+   function hollow_Lines return Declaration.line_Vectors.Vector
+   --
+   -- The lines of the editor's text, from one, of the '%import' which each message of Hollow
+   -- tells of (import_Line), each once, in their order.
+   --
+   is
+      use ada.Characters.latin_1;
+
+      package Sorting is new Declaration.line_Vectors.generic_Sorting;
+
+      Messages : constant String := whole_Text (the_Messages);
+      First    :          Positive := Messages'First;
+      Last     :          Natural;
+      Result   :          Declaration.line_Vectors.Vector;
+   begin
+      while First <= Messages'Last
+      loop
+         Last := ada.Strings.fixed.Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            the_Message : constant String        := Messages (First .. Last);
+            Name        : constant String        := Hollow.imported_Name (the_Message);
+            the_Place   : constant Message.Place := Message.Place_of (the_Message);
+         begin
+            if         Name /= ""
+              and then the_Place.Length /= 0
+              and then is_Edited (place_File (the_Place))
+            then
+               declare
+                  Line : constant Natural := import_Line (Name, Near => Integer'Max (1, the_Place.Line));
+               begin
+                  if         Line /= 0
+                    and then not Result.contains (Line)
+                  then
+                     Result.append (Line);
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      Sorting.sort (Result);
+      return Result;
+   end hollow_Lines;
+
+
+
+   procedure on_every_Inclusion (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Changes each '%import' which the messages of Hollow tell of to an '%include', as one edit.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      Lines   : constant Declaration.line_Vectors.Vector := hollow_Lines;
+      Changed :          Natural := 0;
+   begin
+      the_Text.Begin_User_Action;
+
+      begin
+         for Each of reverse Lines
+         loop
+            if switch_Line (glib.Gint (Each - 1)) /= ""
+            then
+               Changed := Changed + 1;
+            end if;
+         end loop;
+
+      exception
+         when others =>
+            the_Text.End_User_Action;
+            raise;
+      end;
+
+      the_Text.End_User_Action;
+
+      show_Status (if Changed = 1 then "The header is included now, so that a run binds it."
+                                  else "The" & Changed'Image & " headers are included now, so that a run binds them.");
+
+   exception
+      when E : others =>
+         show_Error ("Unable to change the lines." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_every_Inclusion;
 
 
 
@@ -8103,6 +8403,67 @@ is
          Menu.Show_All;
       end add_listed_Items;
 
+      procedure add_import_Items (the_Message : in String)
+      --
+      -- For an '%import' which binds types empty that the binding uses, as Hollow tells: to
+      -- change it to an '%include', and to change every such '%import' where there are others.
+      --
+      is
+         Name      : constant String        := Hollow.imported_Name (the_Message);
+         the_Place : constant Message.Place := Message.Place_of (the_Message);
+      begin
+         if        the_Generator.is_Running
+           or else the_Place.Length = 0
+           or else not is_Edited (place_File (the_Place))
+         then
+            return;
+         end if;
+
+         declare
+            Line  : constant Natural                          := import_Line (Name, Near => Integer'Max (1, the_Place.Line));
+            Lines : constant Declaration.line_Vectors.Vector := hollow_Lines;
+            Start :          gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+            if Natural (Lines.Length) > 1     -- One alone is offered by its own message.
+            then
+               declare
+                  the_Item : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Change every %import which binds types empty to an %include ("
+                                                                                     & ada.Strings.fixed.Trim (Lines.Length'Image, ada.Strings.Left)
+                                                                                     & " of them)");
+               begin
+                  the_Item.Set_Tooltip_Text ("Each line of which a message tells, as one edit");
+                  the_Item.On_Activate (on_every_Inclusion'Access);
+                  Menu.Prepend (the_Item);
+               end;
+            end if;
+
+            if Line = 0
+            then
+               declare
+                  the_Item : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("This file no longer imports " & Name);
+               begin
+                  the_Item.Set_Sensitive (False);
+                  Menu.Prepend (the_Item);
+               end;
+            else
+               the_Text.Get_Iter_At_Line (Start, glib.Gint (Line - 1));
+
+               declare
+                  the_Item : constant Gtk_Menu_Item := switch_Item_for (Integer (gtk.Text_Iter.Get_Offset (Start)));
+               begin
+                  if the_Item /= null
+                  then
+                     Menu.Prepend (the_Item);
+                  end if;
+               end;
+            end if;
+         end;
+
+         Menu.Show_All;
+      end add_import_Items;
+
       procedure add_spec_Item (Spec : in String)
       --
       -- To show the spec which the message tells of creating.
@@ -8150,6 +8511,10 @@ is
       elsif created_Spec (message_At (Site)) /= ""
       then
          add_spec_Item (created_Spec (message_At (Site)));
+
+      elsif Hollow.imported_Name (message_At (Site)) /= ""
+      then
+         add_import_Items (message_At (Site));
 
       else
          add_Fixes (message_At (Site));

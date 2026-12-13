@@ -980,6 +980,66 @@ is
 
 
 
+   procedure Empty_Test
+   is
+      function Empty (Text : in String;   is_CPP : in Boolean := True) return String
+      --
+      -- The structures which have no data members, each followed by a ','.
+      --
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Contents (Text, is_CPP).Empty
+         loop
+            append (Result, Each & ",");
+         end loop;
+
+         return to_String (Result);
+      end Empty;
+
+   begin
+      check (Empty ("struct S { int a; };"),                                    "");               -- A structure with members has them,
+      check (Empty ("typedef struct { int a; } T;",           is_CPP => False), "");
+      check (Empty ("struct S { int x, y; };"),                                 "");
+      check (Empty ("struct S { int (*f) (int); };"),                           "");               -- as a pointer to a function,
+      check (Empty ("struct S { int bits : 3; };"),                             "");               -- a field of bits,
+      check (Empty ("struct S { char s [sizeof (int)]; };"),                    "");               -- an array,
+      check (Empty ("struct S { int a = f (1); };"),                            "");               -- a member with a value,
+      check (Empty ("struct S { std::function<void (int)> f; };"),              "");               -- a template of a function,
+      check (Empty ("struct S { std::map<int, std::vector<int>> m; };"),        "");
+      check (Empty ("struct S { struct In { int a; } in; };"),                  "");               -- or a nested one which it has,
+      check (Empty ("class C { public: int a; };"),                             "");               -- also after an access.
+
+      check (Empty ("class C { void f (); C (); virtual ~C (); };"),            "C,");             -- but a class of functions alone has none,
+      check (Empty ("class C { public: void f (); };"),                         "C,");
+      check (Empty ("class C { public: typedef int T; };"),                     "C,");
+      check (Empty ("class C { void f () {}; };"),                              "C,");
+      check (Empty ("class C { std::vector<int> f (); };"),                     "C,");
+      check (Empty ("class C { std::map<int, std::vector<int>> f (); };"),      "C,");
+      check (Empty ("class C { Q_SIGNALS: void f (); };"),                      "C,");
+      check (Empty ("struct S { template <class T = int> void f (); };"),       "S,");
+      check (Empty ("namespace geo { class C { void f () const; }; }"),         "geo::C,");
+      check (Empty ("struct S { static int count; };"),                         "S,");             -- nor one of 'static' members,
+      check (Empty ("struct S { typedef int T; friend class F; };"),            "S,");             -- types and friends,
+      check (Empty ("struct S { using T = int; };"),                            "S,");
+      check (Empty ("struct S { template <class T> using P = T *; };"),         "S,");
+      check (Empty ("struct S { struct N; class D; };"),                        "S,");             -- or declarations of them,
+      check (Empty ("struct S { enum class E : int; enum F : short; };"),       "S,");
+      check (Empty ("struct S { struct N *p; };"),                              "");               -- but for a pointer to one,
+      check (Empty ("struct S { enum E e : 3; };"),                             "");               -- or a member of one.
+      check (Empty ("struct S { struct;"),                                      "");               -- One cut short is passed over.
+      check (Empty ("struct S { enum E { A, B }; };"),                          "S,");
+      check (Empty ("struct S { S &operator= (const S &); };"),                 "S,");             -- operators,
+      check (Empty ("struct S { struct In { int a; }; };"),                     "S,");             -- a nested structure alone,
+      check (Empty ("struct S { };"),                                           "S,");
+      check (Empty ("typedef struct { } T;",                  is_CPP => False), "T,");
+      check (Empty ("typedef enum { A } E;",                  is_CPP => False), "");             -- Not an enumeration.
+      check (Empty ("struct S { DECLARE (S); };"),                              "S,");             -- or a macro, which it takes for a function,
+      check (Empty ("class D : public B { void f (); };"),                      "D,");             -- even with a base, whose members it is given.
+   end Empty_Test;
+
+
+
    procedure Summary_Test
    is
       the_Content : Content;
@@ -1040,6 +1100,7 @@ is
       Framework.add_test_Routine (T, declared_Names_Test 'Access, "declared_Names Test");
       Framework.add_test_Routine (T, declaration_Text_Test'Access, "declaration_Text Test");
       Framework.add_test_Routine (T, Contents_Test        'Access, "Contents Test");
+      Framework.add_test_Routine (T, Empty_Test           'Access, "Empty Test");
       Framework.add_test_Routine (T, Summary_Test         'Access, "Summary Test");
    end initialize;
 

@@ -243,6 +243,7 @@ is
    type Content is
       record
          Names     : Kind_Names;              -- Of each kind, with their scopes, each once, in the order of the header.
+         Empty     : Filenames.Vector;        -- The structures which have no data members of their own, as a class of functions alone, which an '%include' binds with none too.
          by_Macros : Natural := 0;            -- How many declarations a macro makes, which may be of functions, as png's 'PNG_EXPORT (1, ...);',
          Macros    : Filenames.Vector;        -- and those macros.
       end record;

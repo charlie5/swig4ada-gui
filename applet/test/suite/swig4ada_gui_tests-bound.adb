@@ -365,6 +365,10 @@ is
       check ("shapes.Circle.unbound_virtual_2",     []);
       check ("shapes.Circle.""=""",                 []);
       check ("scale",                               []);
+
+      assert (cpp_Words ("colour")                      = ["colour"],                                                   "colour ... failed !");
+      assert (cpp_Words ("the_at")                      = ["the_at", "at"],                                             "the_at ... failed !");
+      assert (cpp_Words ("FLAC_a_Metadata_ChainStatus") = ["FLAC_a_Metadata_ChainStatus", "FLAC__Metadata_ChainStatus"], "FLAC ... failed !");
    end cpp_Names_Test;
 
 

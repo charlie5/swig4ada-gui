@@ -414,6 +414,59 @@ is
 
 
 
+   function unprefixed (Name : in String) return String
+   --
+   -- Without the 'the_' which swig4ada puts ahead of a reserved word of Ada, or of a name
+   -- which is another but for its case.
+   --
+   is (if begins_with (Name, "the_") and Name'Length > 4 then Name (Name'First + 4 .. Name'Last) else Name);
+
+
+
+   function underscored (Name : in String) return String
+   --
+   -- Without the 'a' which swig4ada puts beside an underscore where Ada allows none: at the
+   -- start ('a_lead'), at the end ('deflateInit_a') or after another ('FLAC_a_int32').
+   --
+   is
+      Result : unbounded_String := to_unbounded_String (Name);
+      Mark   : Natural;
+   begin
+      if begins_with (Name, "a_")
+      then
+         Delete (Result, 1, 1);
+      end if;
+
+      if         Length (Result) > 2
+        and then Slice (Result, Length (Result) - 1, Length (Result)) = "_a"
+      then
+         Delete (Result, Length (Result), Length (Result));
+      end if;
+
+      loop
+         Mark := Index (Result, "_a_");
+         exit when Mark = 0;
+         Delete (Result, Mark + 1, Mark + 1);
+      end loop;
+
+      return to_String (Result);
+   end underscored;
+
+
+
+   function cpp_Words (Name : in String) return Filenames.Vector
+   is
+      Result : Filenames.Vector;
+   begin
+      Filenames.add (Name,                            To => Result);
+      Filenames.add (unprefixed  (Name),              To => Result);
+      Filenames.add (underscored (Name),              To => Result);
+      Filenames.add (underscored (unprefixed (Name)), To => Result);
+      return Result;
+   end cpp_Words;
+
+
+
    function cpp_Names (Name : in String) return Filenames.Vector
    is
       Dot : constant Natural := Index (Name, ".", Going => ada.Strings.Backward);
@@ -430,42 +483,6 @@ is
          Result :          Filenames.Vector;
 
 
-         function unprefixed (Name : in String) return String
-         --
-         -- Without the 'the_' which swig4ada puts ahead of a reserved word of Ada, or of a name
-         -- which is another but for its case.
-         --
-         is (if begins_with (Name, "the_") and Name'Length > 4 then Name (Name'First + 4 .. Name'Last) else Name);
-
-
-         function underscored (Name : in String) return String
-         --
-         -- Without the 'a' which swig4ada puts beside an underscore where Ada allows none: at the
-         -- start ('a_lead'), at the end ('deflateInit_a') or after another ('FLAC_a_int32').
-         --
-         is
-            Result : unbounded_String := to_unbounded_String (Name);
-            Mark   : Natural;
-         begin
-            if begins_with (Name, "a_")
-            then
-               Delete (Result, 1, 1);
-            end if;
-
-            if         Length (Result) > 2
-              and then Slice (Result, Length (Result) - 1, Length (Result)) = "_a"
-            then
-               Delete (Result, Length (Result), Length (Result));
-            end if;
-
-            loop
-               Mark := Index (Result, "_a_");
-               exit when Mark = 0;
-               Delete (Result, Mark + 1, Mark + 1);
-            end loop;
-
-            return to_String (Result);
-         end underscored;
 
 
          Members : Filenames.Vector;     -- What C++ may name the Member, best first.
@@ -474,10 +491,10 @@ is
          procedure add_Members (Name : in String)
          is
          begin
-            Filenames.add (Name,                           To => Members);
-            Filenames.add (unprefixed  (Name),             To => Members);
-            Filenames.add (underscored (Name),             To => Members);
-            Filenames.add (underscored (unprefixed (Name)), To => Members);
+            for Each of cpp_Words (Name)
+            loop
+               Filenames.add (Each, To => Members);
+            end loop;
          end add_Members;
 
 
