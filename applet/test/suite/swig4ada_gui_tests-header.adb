@@ -31,7 +31,8 @@ is
 
    function Image (Includes : in Include_Vector) return String
    --
-   -- Each is as <foo.h> or "foo.h", with a '?' when it is doubtful and a '+' when it is late.
+   -- Each is as <foo.h> or "foo.h", with a '?' when it is doubtful, and the macro which it needs,
+   -- and a '+' when it is late.
    --
    is
       Result : unbounded_String;
@@ -39,7 +40,7 @@ is
       for Each of Includes
       loop
          append (Result,   (if Each.is_Quoted then '"' & Each.Name & '"' else '<' & Each.Name & '>')
-                         & (if Each.is_Doubtful then "?" else "")
+                         & (if Each.is_Doubtful then "?" & to_String (Each.needed_Macro) else "")
                          & (if Each.is_Late     then "+" else "")
                          & ' ');
       end loop;
@@ -88,8 +89,95 @@ is
                                & "#endif"              & LF
                                & "#ifdef __cplusplus"  & LF & "#include ""h.h""" & LF
                                & "#endif"              & LF).Includes),
-             """a.h""? ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""? ");
+             """a.h""?A ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""?A ");
    end doubtful_Includes_Test;
+
+
+
+   procedure needed_Macros_Test
+   --
+   -- The macro on whose definition alone a doubtful include turns.
+   --
+   is
+   begin
+      check (Image (to_Header (  "#ifndef LIB_INCLUDE"           & LF
+                               &    "#ifdef FIXED"               & LF & "#include ""fixed.h"""   & LF     -- As in fann.h.
+                               &    "#else"                      & LF & "#include ""float.h"""   & LF
+                               &    "#endif"                     & LF
+                               & "#else"                         & LF & "#include ""data.h"""    & LF
+                               &    "#ifdef A"                   & LF & "#include ""two.h"""     & LF     -- Within two doubtful parts.
+                               &    "#endif"                     & LF
+                               & "#endif"                        & LF
+                               & "#if defined A"                 & LF & "#include ""p.h"""       & LF
+                               & "#endif"                        & LF
+                               & "#if defined(B) && defined(C)"  & LF & "#include ""q.h"""       & LF
+                               & "#endif"                        & LF
+                               & "#if definedX"                  & LF & "#include ""r.h"""       & LF
+                               & "#endif"                        & LF
+                               & "#ifdef A B"                    & LF & "#include ""s.h"""       & LF
+                               & "#endif"                        & LF
+                               & "#ifdef __cplusplus"            & LF
+                               & "#else"                         & LF
+                               &    "#ifdef D"                   & LF & "#include ""t.h"""       & LF     -- Only for C, which is not doubtful.
+                               &    "#endif"                     & LF
+                               & "#endif"                        & LF
+                               & "#if ! defined ( E )"           & LF & "#include ""u.h"""       & LF
+                               & "#else"                         & LF & "#include ""v.h"""       & LF
+                               & "#endif"                        & LF
+                               & "#ifdef F"                      & LF & "#include ""w.h"""       & LF
+                               & "#elif defined G"               & LF & "#include ""x.h"""       & LF     -- Which tests another.
+                               & "#endif"                        & LF
+                               & "#if defined ()"                & LF & "#include ""y.h"""       & LF
+                               & "#endif"                        & LF).Includes),
+             """fixed.h""?FIXED ""float.h"" ""data.h""?LIB_INCLUDE ""two.h""? ""p.h""?A ""q.h""? ""r.h""? ""s.h""? "
+           & """t.h""?D ""u.h"" ""v.h""?E ""w.h""?F ""x.h""? ""y.h""? ");
+
+      check (Image (to_Header (  "#define M"                     & LF                                     -- One which the header has defined by then is not doubtful,
+                               & "#ifdef M"                      & LF & "#include ""a.h"""       & LF
+                               & "#endif"                        & LF
+                               & "#ifdef N"                      & LF & "#include ""b.h"""       & LF     -- but one which it defines after is,
+                               & "#endif"                        & LF
+                               & "#define N"                     & LF
+                               & "#define U"                     & LF
+                               & "#undef U"                      & LF
+                               & "#ifdef U"                      & LF & "#include ""c.h"""       & LF     -- and one which it has undefined,
+                               & "#endif"                        & LF
+                               & "#ifdef X"                      & LF & "#define V"              & LF     -- or defined in a doubtful part.
+                               & "#endif"                        & LF
+                               & "#ifdef V"                      & LF & "#include ""d.h"""       & LF
+                               & "#endif"                        & LF
+                               & "#define (x)"                   & LF                                     -- A define with no name defines none,
+                               & "#if V > 1"                     & LF & "#include ""e.h"""       & LF     -- so is not that which this needs.
+                               & "#endif"                        & LF).Includes),
+             """a.h"" ""b.h""?N ""c.h""?U ""d.h""?V ""e.h""? ");
+   end needed_Macros_Test;
+
+
+
+   procedure sure_Macros_Test
+   --
+   -- Those which are defined outside any doubtful part.
+   --
+   is
+      the_Header : constant Item := to_Header (  "#ifndef G_H"     & LF & "#define G_H"   & LF
+                                               & "#define ONE 1"   & LF
+                                               & "#ifdef X"        & LF & "#define TWO"   & LF & "#endif" & LF
+                                               & "#ifndef Y"       & LF & "#define THREE" & LF
+                                               & "#else"           & LF & "#define FOUR"  & LF & "#endif" & LF
+                                               & "#if __cplusplus >= 201402L" & LF & "#define CPP"   & LF     -- As in boost.
+                                               & "#elif defined (_MSC_VER)"   & LF & "#define MSC"   & LF
+                                               & "#endif"                     & LF
+                                               & "#endif");
+   begin
+      check (Image (the_Header.Macros),        "FOUR G_H MSC ONE THREE TWO ");
+      check (Image (the_Header.sure_Macros),   "G_H ONE THREE ");
+
+      check (Image (to_Header (  "#define A"   & LF & "#define B"   & LF & "#define C" & LF
+                               & "#undef A"    & LF                                           -- That which is undefined is not sure,
+                               & "#ifdef X"    & LF & "#undef B"    & LF & "#endif"   & LF   -- unless that is on some condition.
+                               & "#undef D").sure_Macros),
+             "B C ");
+   end sure_Macros_Test;
 
 
 
@@ -232,6 +320,8 @@ is
       Framework.add_test_Routine (T, CPP_Test              'Access, "C++ Test");
       Framework.add_test_Routine (T, Names_Test            'Access, "Names Test");
       Framework.add_test_Routine (T, Structures_Test       'Access, "Structures Test");
+      Framework.add_test_Routine (T, needed_Macros_Test    'Access, "needed Macros Test");
+      Framework.add_test_Routine (T, sure_Macros_Test      'Access, "sure Macros Test");
       Framework.add_test_Routine (T, bare_Test             'Access, "bare Test");
       Framework.add_test_Routine (T, Macros_Test           'Access, "Macros Test");
       Framework.add_test_Routine (T, Comments_Test         'Access, "Comments Test");

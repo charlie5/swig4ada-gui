@@ -268,12 +268,34 @@ is
       end load;
 
 
-      Visited : Filenames.Vector;
+      Visited : Filenames.Vector;     -- Those which 'visit' has begun on.
+
+
+      function is_Defined (Macro : in String;   Includer : in String) return Boolean
+      --
+      -- Whether a header which has been ordered defines the Macro, outside any part which is
+      -- doubtful, as floatfann.h does FANN_INCLUDE. One which is doubtful does not count, else
+      -- a header which defines the macro that it is included on would count itself in, as
+      -- fixedfann.h does with FIXEDFANN. Nor does one which is still being visited, which may
+      -- define it after its include of the Includer, nor the Includer itself, whose defines
+      -- before the include have been counted already (Header.Include.is_Doubtful), and whose
+      -- defines after it do not count: FL/math.h defines that on which it includes the math.h
+      -- of the system after it does so.
+      --
+      is
+      begin
+         return (for some Each of Ordered =>          Each /= Includer
+                                            and then the_Headers (Each).sure_Macros.contains (Macro));
+      end is_Defined;
 
 
       procedure visit (Filename : in String)
       --
-      -- Adds the header and those which it includes to 'Ordered'.
+      -- Adds the header and those which it includes to 'Ordered'. One which is included only on
+      -- some condition is not, unless it is chosen, or it is but whether a macro is defined and
+      -- a header visited defines it: fann.h has its declarations, and includes the others, only
+      -- where FANN_INCLUDE is defined, and else includes floatfann.h, which defines it and then
+      -- includes fann.h again.
       --
       is
          procedure visit_Includes (are_Late : in Boolean)
@@ -293,6 +315,7 @@ is
 
                      elsif         Each.is_Doubtful
                           and then not Chosen.contains (Found)
+                          and then not is_Defined (to_String (Each.needed_Macro), Includer => Filename)
                      then
                         add (Found, To => Doubtful);
 

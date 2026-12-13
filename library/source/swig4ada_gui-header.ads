@@ -14,9 +14,12 @@ is
       record
          Name        : ada.Strings.unbounded.unbounded_String;
          is_Quoted   : Boolean;     -- As "foo.h", rather than <foo.h>.
-         is_Doubtful : Boolean;     -- It is made only on some condition, which is likely to be False.
+         is_Doubtful : Boolean;     -- It is made only on some condition, which is likely to be False: not where it is but that a macro
+                                    -- is defined, which the header has defined by then.
          is_Late     : Boolean;     -- Most of the declarations of the header come before it.
-      end record;
+
+         needed_Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful but for whether a macro is defined, as within '#ifdef FOO',
+      end record;                                                    -- or after the '#else' of '#ifndef FOO', that macro, else "".
 
    package Include_Vectors is new ada.Containers.Vectors (Positive, Include);
    subtype Include_Vector  is     Include_Vectors.Vector;
@@ -33,7 +36,8 @@ is
          tested_Names    : Name_Set;             -- and those of the conditions, such as that of an '#if'.
          standard_Names  : Name_Set;             -- 'string' where the code has 'std::string'.
          Macros          : Name_Set;
-         empty_Macros    : Name_Set;             -- Those which are defined as nothing.
+         empty_Macros    : Name_Set;             -- Those which are defined as nothing,
+         sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
 
          is_CPP          : Boolean := False;     -- A C header may have parts for C++ alone, which do not count.
          is_Bare         : Boolean := False;     -- It declares nothing, so is there for what it includes.

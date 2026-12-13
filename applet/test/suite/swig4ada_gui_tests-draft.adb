@@ -129,6 +129,60 @@ is
 
 
 
+   procedure defined_Macro_Test
+   --
+   -- An include on some condition is followed where it is but whether a macro is defined, and a
+   -- header which is followed defines it outside any doubtful part. As fann.h, lib.h has all but
+   -- the include of float_lib.h only where LIB_INCLUDE is defined, which float_lib.h does before
+   -- it includes lib.h again. That FIXED is defined in a doubtful part does not count.
+   --
+   is
+   begin
+      make ("float_lib.h",   "#ifndef FLOAT_LIB_H" & LF & "#define FLOAT_LIB_H" & LF & "typedef float T;" & LF
+                           & "#define LIB_INCLUDE" & LF & "#include ""lib.h""" & LF & "#endif");
+      make ("fixed_lib.h",   "#define FIXED" & LF & "typedef int T;" & LF & "#define LIB_INCLUDE" & LF & "#include ""lib.h""");
+      make ("lib.h",         "#ifndef LIB_INCLUDE" & LF
+                           &    "#ifdef FIXED" & LF & "#include ""fixed_lib.h""" & LF
+                           &    "#else"        & LF & "#include ""float_lib.h""" & LF
+                           &    "#endif"       & LF
+                           & "#else" & LF
+                           &    "#ifdef _WIN32" & LF & "#define FIXED" & LF & "#endif" & LF
+                           &    "#include ""lib_data.h""" & LF & "#include ""lib_io.h""" & LF
+                           &    "T run (struct D *d);" & LF
+                           & "#endif");
+      make ("lib_data.h",    "struct D { T t; };");
+      make ("lib_io.h",      "int save (struct D *d);");
+
+      check (Lines (to_Draft ([full ("lib.h")])),
+             "%module lib_c|%{|#include ""lib.h""|%}|"
+           & "%import  ""float_lib.h""|%include ""lib_data.h""|%import  ""lib_io.h""|%include ""lib.h""|"
+           & "// %include ""fixed_lib.h""|");
+
+      check (Lines (to_Draft ([full ("float_lib.h")])),
+             "%module float_lib_c|%{|#include ""float_lib.h""|%}|"
+           & "%include ""float_lib.h""|%include ""lib_data.h""|%import  ""lib_io.h""|%include ""lib.h""|"
+           & "// %include ""fixed_lib.h""|");
+
+      make ("defines_after.h",   "#include ""uses_m.h""" & LF & "#define M" & LF & "int a (void);");     -- It defines M after it includes that which tests it,
+      make ("uses_m.h",          "#ifdef M" & LF & "#include ""m_part.h""" & LF & "#endif" & LF & "int b (void);");
+      make ("m_part.h",          "int c (void);");
+
+      check (Lines (to_Draft ([full ("defines_after.h")])),
+             "%module defines_after_c|%{|#include ""defines_after.h""|%}|"
+           & "%import  ""uses_m.h""|%include ""defines_after.h""|"
+           & "// %include ""m_part.h""|");
+
+      make ("own_after.h",   "int a (void);" & LF & "#ifdef OWN" & LF & "#include ""own_part.h""" & LF & "#endif" & LF & "#define OWN");     -- as does this, of its own, at its end.
+      make ("own_part.h",    "int d (void);");
+
+      check (Lines (to_Draft ([full ("own_after.h")])),
+             "%module own_after_c|%{|#include ""own_after.h""|%}|"
+           & "%include ""own_after.h""|"
+           & "// %include ""own_part.h""|");
+   end defined_Macro_Test;
+
+
+
    procedure gathered_Headers_Test
    --
    -- Those which a header is there to gather are bound, not imported.
@@ -348,6 +402,7 @@ is
       Framework.add_test_Routine (T, one_Header_Test         'Access, "one Header Test");
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
+      Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
       Framework.add_test_Routine (T, Folders_Test            'Access, "Folders Test");
       Framework.add_test_Routine (T, library_Files_Test      'Access, "library Files Test");

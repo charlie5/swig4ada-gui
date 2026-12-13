@@ -162,6 +162,13 @@ is
 
       the_Conditions : Condition_Vectors.Vector;
 
+      -- The macro which each part turns on, where it is but whether that is defined, as of
+      -- '#ifdef FOO', '#ifndef FOO' or '#if defined (FOO)', else "".
+      --
+      package Macro_Vectors is new ada.Containers.Vectors (Positive, unbounded_String);
+
+      the_Macros : Macro_Vectors.Vector;
+
       -- The latest pieces of the code.
       --
       Prior  : unbounded_String;
@@ -181,6 +188,92 @@ is
 
       function is_Within (the_Condition : in Condition) return Boolean
       is (for some Each of the_Conditions => Each = the_Condition);
+
+
+      function tested_Macro (Directive : in String;   Rest : in String) return String
+      --
+      -- The macro which the condition of an '#if', '#ifdef' or '#ifndef' turns on, where it is
+      -- but whether that is defined, else "".
+      --
+      is
+         function is_Name (Text : in String) return Boolean
+         is (Text /= "" and then (for all Each of Text => is_Word (Each)));
+
+      begin
+         if Directive in "ifdef" | "ifndef"
+         then
+            return (if is_Name (Rest) then Rest else "");
+         end if;
+
+         declare
+            Defined : constant String := trim ((if Rest /= "" and then Rest (Rest'First) = '!' then Rest (Rest'First + 1 .. Rest'Last)
+                                                                                               else Rest),
+                                               Blanks, Blanks);
+            Name    : constant String := (if         Defined'Length > 7
+                                            and then Defined (Defined'First .. Defined'First + 6) = "defined"
+                                            and then not is_Word (Defined (Defined'First + 7))
+                                          then trim (Defined (Defined'First + 7 .. Defined'Last), Blanks, Blanks)
+                                          else "");
+         begin
+            if         Name'Length > 2
+              and then Name (Name'First) = '('
+              and then Name (Name'Last)  = ')'
+            then
+               declare
+                  Inner : constant String := trim (Name (Name'First + 1 .. Name'Last - 1), Blanks, Blanks);
+               begin
+                  return (if is_Name (Inner) then Inner else "");
+               end;
+            end if;
+
+            return (if is_Name (Name) then Name else "");
+         end;
+      end tested_Macro;
+
+
+      function needed_Macro return String
+      --
+      -- That whose definition alone would make the line likely: where but one of the parts which
+      -- it is within is doubtful, and that turns on whether the macro is defined.
+      --
+      is
+         Count : Natural := 0;
+         Found : unbounded_String;
+      begin
+         for Each in the_Conditions.first_Index .. the_Conditions.last_Index
+         loop
+            if the_Conditions (Each) = Doubtful
+            then
+               Count := Count + 1;
+               Found := the_Macros (Each);
+            end if;
+         end loop;
+
+         return (if Count = 1 then to_String (Found) else "");
+      end needed_Macro;
+
+
+      procedure add_Macro (Name : in String)
+      --
+      -- A part for C alone is not sure either, as it is so taken where an '#elif' follows a part
+      -- for C++, which may test anything: '#if __cplusplus >= 201402L ... #elif defined (_MSC_VER)'.
+      -- A '#define' with no name, as '#define (x)', is passed over.
+      --
+      is
+      begin
+         if Name = ""
+         then
+            return;
+         end if;
+
+         Result.Macros.include (Name);
+
+         if         not is_Within (Doubtful)
+           and then not is_Within (for_C)
+         then
+            Result.sure_Macros.include (Name);
+         end if;
+      end add_Macro;
 
 
       procedure read_Code      (Line : in String);
@@ -219,6 +312,8 @@ is
                   else
                      the_Conditions.append (if is_Negative then Likely else Doubtful);
                   end if;
+
+                  the_Macros.append (to_unbounded_String (tested_Macro (Directive, Rest)));     -- Of use but where the part is doubtful.
                end;
 
             elsif         Directive in "else" | "elif"
@@ -232,10 +327,16 @@ is
                                                                  when Doubtful => (if Directive = "else" then Likely else Doubtful),
                                                                  when for_CPP  => for_C,
                                                                  when for_C    => for_CPP);
+               if Directive = "elif"     -- Which tests something else.
+               then
+                  the_Macros (the_Macros.last_Index) := null_unbounded_String;
+               end if;
+
             elsif         Directive = "endif"
                  and then not the_Conditions.is_Empty
             then
                the_Conditions.delete_last;
+               the_Macros    .delete_last;
 
             elsif is_Within (for_CPP)
             then
@@ -247,12 +348,12 @@ is
                loop
                   if not is_Word (Rest (Each))
                   then
-                     Result.Macros.include (Rest (Rest'First .. Each - 1));
+                     add_Macro (Rest (Rest'First .. Each - 1));
                      exit;
 
                   elsif Each = Rest'Last
                   then
-                     Result.Macros.include (Rest);
+                     add_Macro (Rest);
                   end if;
                end loop;
 
@@ -262,6 +363,14 @@ is
                   Result.empty_Macros.include (Rest);
                else
                   read_Code (Rest);
+               end if;
+
+            elsif Directive = "undef"
+            then
+               if         not is_Within (Doubtful)
+                 and then not is_Within (for_C)
+               then
+                  Result.sure_Macros.exclude (Rest);
                end if;
 
             elsif         Directive = "include"
@@ -277,10 +386,12 @@ is
                      declare
                         Name : constant String := Rest (Rest'First + 1 .. Last - 1);
                      begin
-                        Result.Includes.append (Include' (Name        => to_unbounded_String (Name),
-                                                          is_Quoted   => is_Quoted,
-                                                          is_Doubtful => is_Within (Doubtful),
-                                                          is_Late     => False));     -- Set when the declarations have been counted.
+                        Result.Includes.append (Include' (Name         => to_unbounded_String (Name),
+                                                          is_Quoted    => is_Quoted,
+                                                          is_Doubtful  =>          is_Within (Doubtful)
+                                                                          and then not Result.sure_Macros.contains (needed_Macro),
+                                                          is_Late      => False,     -- Set when the declarations have been counted.
+                                                          needed_Macro => to_unbounded_String (needed_Macro)));
                         prior_Counts.append (declaration_Count);
 
                         if         not is_Quoted
