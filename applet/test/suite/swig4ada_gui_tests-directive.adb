@@ -263,8 +263,8 @@ is
 
       assert (ada.Strings.fixed.Count (Own, [1 => LF]) = 29,   "the lines are not kept ... failed !");
 
-      check (Line_of (Own,  1), "%module foo");                         -- What is not read is kept,
-      check (Line_of (Own, 24), "int inlined (void);");                 -- as is code which is bound.
+      check (Line_of (Own, 24), "int inlined (void);");                 -- What is not read is kept, as is code which is bound,
+      check (Line_of (Own,  1), [1 .. 11 => ' ']);                      -- but not the name of the module,
       check (Line_of (Own,  4), [1 .. 26 => ' '] & ";");                -- What is read is not,
       check (Line_of (Own,  5), [1 .. 37 => ' '] & ";");
       check (Line_of (Own,  6), [1 .. 15 => ' '] & """quoted"";");      -- up to where its name would be,
@@ -272,6 +272,9 @@ is
       check (Line_of (Own, 22), [1 .. 15 => ' '] & ";" & [1 .. 23 => ' '] & ";");
       check (Line_of (Own, 16), [1 .. 16 => ' ']);                      -- nor code which is not bound,
       check (Line_of (Own,  3), [1 .. 31 => ' ']);                      -- nor a comment, though all else keeps its place.
+
+      check (own_Text ("%include ""extra.h""" & LF & "  %import(module=""m"") <a.h>" & LF & "%includes x;" & LF & "%" & LF & "int x;"),     -- Nor the file of an inclusion.
+             [1 .. 18 => ' '] & LF & [1 .. 27 => ' '] & LF & "%includes x;" & LF & "%" & LF & "int x;");
    end named_Test;
 
 
@@ -520,9 +523,27 @@ is
       check (undeclared_Name ("foo.i:12:  is declared in no header which this file binds."),    "");
       check (undeclared_Name (" is declared in no header which this file binds."),              "");
 
+      declare
+         Unseen : constant String := not_Seen ("foo.i", the_Named, Header => "plat.h", Line => 4, Part => "#ifdef _WIN32", Part_Line => 3);
+      begin
+         check  (Unseen, "foo.i:12: geo::Circle::spin is declared only where swig4ada does not see it: in plat.h, line 4, within '#ifdef _WIN32' of line 3.");
+         check  (unseen_Name (Unseen),  "geo::Circle::spin");
+         check  (undeclared_Name (Unseen), "");
+         check  (unseen_Name (Message), "");
+         assert (is_of_Check (Unseen),  "that of not_Seen is not of a check ... failed !");
+
+         check (unseen_Name ("foo.i:12: a b is declared only where swig4ada does not see it: in a.h, line 1, within '#if 0' of line 1."), "");
+         check (unseen_Name ("foo.i:12:  is declared only where swig4ada does not see it: in a.h, line 1, within '#if 0' of line 1."),  "");
+         check (unseen_Name ("geo is declared only where swig4ada does not see it: in a.h, line 1, within '#if 0' of line 1."),         "");
+      end;
+
       check (changed_Message ("foo.i", 7, "NAV_LIMT", "NAV_LIMIT"), "foo.i:7: NAV_LIMT is changed to NAV_LIMIT.");
 
       check (Summary (7, 2, 0, 0), "Checked 7 names of directives, in 2 headers: each is declared.");
+      check (Summary (7, 2, 0, 0, Unseen => 1), "Checked 7 names of directives, in 2 headers: each is declared."
+                                              & " 1 is declared only where swig4ada does not see it, so its directive does nothing.");
+      check (Summary (7, 2, 1, 0, Unseen => 2), "Checked 7 names of directives, in 2 headers: 1 is not, so its directive does nothing, unless a macro makes the name."
+                                              & " 2 are declared only where swig4ada does not see them, so their directives do nothing either.");
       check (Summary (1, 1, 1, 1), "Checked 1 name of directives, in 1 header: 1 is not, so its directive does nothing, unless a macro makes the name."
                                  & " It has but one near name, and the menu of its message changes it to that.");
       check (Summary (7, 2, 6, 1), "Checked 7 names of directives, in 2 headers: 6 are not, so their directives do nothing, unless a macro makes the name."

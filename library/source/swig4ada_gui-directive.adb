@@ -826,10 +826,42 @@ is
 
    function own_Text (Text : in String) return String
    is
+      use ada.Strings.fixed;
+
       Plain   : String := without_Comments (Text);
       Ignored : named_Vectors.Vector;
+      First   : Positive := Plain'First;
+      Last    : Natural;
    begin
       scan (Plain, Ignored);
+
+      while First <= Plain'Last
+      loop
+         Last := Index (Plain (First .. Plain'Last), [1 => LF]);
+         Last := (if Last = 0 then Plain'Last else Last - 1);
+
+         declare
+            Line : constant String := Trim (Plain (First .. Last), ada.Strings.Left);
+            Ends : Natural         := Line'First;     -- Of its first word.
+         begin
+            if Line /= ""
+            then
+               while         Ends < Line'Last
+                 and then ada.Characters.handling.is_Letter (Line (Ends + 1))
+               loop
+                  Ends := Ends + 1;
+               end loop;
+
+               if Line (Line'First .. Ends) in "%include" | "%import" | "%module"     -- Which declares nothing, though the name of its file is of words.
+               then
+                  Plain (First .. Last) := [others => ' '];
+               end if;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
       return Plain;
    end own_Text;
 
@@ -1049,6 +1081,42 @@ is
 
 
 
+   not_Seen_Text : constant String := " is declared only where swig4ada does not see it: in ";
+
+
+   function not_Seen (Filename : in String;   the_Named : in Named;
+                                              Header    : in String;
+                                              Line      : in Positive;
+                                              Part      : in String;
+                                              Part_Line : in Positive) return String
+   is
+   begin
+      return  Filename & ":" & ada.Strings.fixed.Trim (the_Named.Line'Image, ada.Strings.Left)
+            & ": " & to_String (the_Named.Name) & not_Seen_Text & Header & ", line" & Line'Image
+            & ", within '" & Part & "' of line" & Part_Line'Image & ".";
+   end not_Seen;
+
+
+
+   function unseen_Name (Message : in String) return String
+   is
+      use ada.Strings.fixed;
+
+      Marker : constant Natural := Index (Message, not_Seen_Text);
+      Rest   : String  renames Message (Message'First .. Marker - 1);     -- Empty, where it has none.
+      Colon  : constant Natural := Index (Rest, ": ", Going => ada.Strings.Backward);
+   begin
+      if        Colon = 0
+        or else Index (Rest (Colon + 2 .. Rest'Last), " ") /= 0
+      then
+         return "";
+      end if;
+
+      return Rest (Colon + 2 .. Rest'Last);
+   end unseen_Name;
+
+
+
    changed_To : constant String := " is changed to ";
 
 
@@ -1193,7 +1261,8 @@ is
 
    function Summary (Names   : in Natural;   Headers : in Natural;
                      Missing : in Natural;   Sure    : in Natural;
-                     Unfound : in Natural := 0) return String
+                     Unfound : in Natural := 0;
+                     Unseen  : in Natural := 0) return String
    is
       function Count_of (Number : in Natural;   Noun : in String) return String
       is (ada.Strings.fixed.Trim (Number'Image, ada.Strings.Left) & " " & Noun & (if Number = 1 then "" else "s"));
@@ -1213,6 +1282,9 @@ is
                elsif Missing = 1 then " It has but one near name, and the menu of its message changes it to that."
                elsif Sure    = 1 then " 1 of them has but one near name, and the menu of its message changes it to that."
                else                   Sure'Image & " of them have but one near name, and the menu of a message changes each to it.")
+            & (if    Unseen  = 0 then ""
+               elsif Unseen  = 1 then " 1 is declared only where swig4ada does not see it, so its directive does nothing" & (if Missing = 0 then "." else " either.")
+               else                   Unseen'Image & " are declared only where swig4ada does not see them, so their directives do nothing" & (if Missing = 0 then "." else " either."))
             & (if Unfound = 0 then ""
                else " " & Unfound_Files & ", so what " & (if Unfound = 1 then "it declares" else "they declare") & " is not looked in.");
    end Summary;
@@ -1239,6 +1311,7 @@ is
       end if;
 
       if        undeclared_Name (Message) /= ""
+        or else unseen_Name     (Message) /= ""
         or else (         Message'Length > not_Looked'Length                                     -- Of not_Found.
                  and then Message (Message'Last - not_Looked'Length + 1 .. Message'Last) = not_Looked
                  and then Index (Message, ", which %") /= 0)

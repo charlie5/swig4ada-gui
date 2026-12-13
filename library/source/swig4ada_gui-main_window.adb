@@ -2746,7 +2746,6 @@ is
 
    procedure mark_Soon;     -- Ahead of their bodies, which need what comes after show_Source.
    procedure warn_Soon;
-   procedure dim_Unseen;
 
 
 
@@ -3132,6 +3131,136 @@ is
          end;
       end if;
    end know;
+
+
+
+   type known_Names is
+      record
+         Time  : ada.Calendar.Time;            -- When the header had last been written, as it was read,
+         Names : Header.Name_Set;              -- and the macros which it defines.
+      end record;
+
+   package Names_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Names);
+
+   known_Macros : Names_Maps.Map;     -- By the absolute names of the headers which an interface file includes or imports.
+
+
+
+   function macros_In (Filename : in String) return Header.Name_Set
+   --
+   -- Those which the header of the Filename defines (Header.defined_Names), as it was last
+   -- written.
+   --
+   is
+      use type ada.Calendar.Time;
+
+      Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Filename);
+   begin
+      if        not known_Macros.contains (Filename)
+        or else known_Macros (Filename).Time /= Time
+      then
+         known_Macros.include (Filename, known_Names' (Time  => Time,
+                                                       Names => Header.defined_Names (text_File.load (Filename))));
+      end if;
+
+      return known_Macros (Filename).Names;
+   end macros_In;
+
+
+
+   function  Macros_ahead  is new Module.Macros_ahead  (Names_in => macros_In);
+   procedure Macros_before is new Module.Macros_before (Names_in => macros_In);
+
+
+
+   procedure dim_Unseen
+   --
+   -- Dims the lines of the source, a header, which swig4ada does not see as it reads it where
+   -- the interface file, as it is edited, first includes or imports it (Macros_before), and keeps
+   -- the part which each is within, for the source's tooltip. None is dimmed where the interface
+   -- file does not come to the header, and an interface file is not read so, as SWIG passes over
+   -- the code of its blocks. Anew only where the header, or the macros which may be defined ahead
+   -- of it, have changed.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint,
+               Header.Known_Macros;
+
+      Source  : constant String  := to_String (source_Filename);
+      Options : constant String  := options_Entry.Get_Text;
+      Folder  : constant String  := (if the_Filename = "" then ada.Directories.current_Directory
+                                                         else ada.Directories.containing_Directory (to_String (the_Filename)));
+      is_CPP  : constant Boolean := Compiler.is_CPP (Options);
+      Found   :          Boolean := False;
+      Ahead   :          Header.Known_Macros;
+      Start   :          Gtk_Text_Iter;
+      the_End :          Gtk_Text_Iter;
+   begin
+      if not Module.is_Interface (Source)
+      then
+         Macros_before (whole_Text (the_Text), Source, Folder, Options, swig_Library_Folder, Found, Ahead);
+      end if;
+
+      if         unseen_Done
+        and then Found  = unseen_Found
+        and then is_CPP = unseen_CPP
+        and then Ahead  = unseen_Ahead
+      then
+         return;
+      end if;
+
+      unseen_Done  := True;
+      unseen_Found := Found;
+      unseen_CPP   := is_CPP;
+      unseen_Ahead := Ahead;
+
+      the_Source.Get_Bounds (Start, the_End);
+      the_Source.Remove_Tag (unseen_Tag, Start, the_End);
+      source_Unseen.clear;
+
+      if not Found
+      then
+         return;
+      end if;
+
+      declare
+         Unseen : constant Header.Unseen_Lines := Header.unseen_Parts (text_File.load (Source), is_CPP, Ahead);
+         First  :          Natural             := 0;     -- Of the lines not seen which the latest is among.
+      begin
+         for Line in Unseen'Range
+         loop
+            if         Unseen (Line).Part /= 0
+              and then First = 0
+            then
+               First := Line;
+            end if;
+
+            if         First /= 0
+              and then (Line = Unseen'Last or else Unseen (Line + 1).Part = 0)     -- The last of them.
+            then
+               the_Source.Get_Iter_At_Line (Start, glib.Gint (First) - 1);
+
+               if Line < Natural (the_Source.Get_Line_Count)
+               then
+                  the_Source.Get_Iter_At_Line (the_End, glib.Gint (Line));
+               else
+                  the_Source.Get_End_Iter (the_End);
+               end if;
+
+               the_Source.Apply_Tag (unseen_Tag, Start, the_End);
+               First := 0;
+            end if;
+         end loop;
+
+         source_Unseen.replace_Element (Unseen);
+      end;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to dim the lines of the source which swig4ada does not see: " & ada.Exceptions.exception_Message (E));
+   end dim_Unseen;
 
 
 
@@ -4035,6 +4164,86 @@ is
 
 
 
+   package Unseen_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Unseen_Lines,
+                                                                      "<", Header."=");
+
+   type unseen_Site is
+      record
+         Line   : Natural := 0;              -- The first line of a header which has a name, where swig4ada sees none of them, else 0,
+         Within : Header.Unseen_Line;        -- the part which it is within,
+         Part   : unbounded_String;          -- and the directive which begins that, as the header has it.
+      end record;
+
+
+   function unseen_At (Name : in String;   the_Site : in     Site;
+                                           Parts    : in out Unseen_Maps.Map) return unseen_Site
+   --
+   -- Where the header of the_Site of the Name, as declaration_Site gives it, has the Name only
+   -- in parts which swig4ada does not see, as it reads the header where the interface file, as
+   -- it is edited, first comes to it (Macros_before): at each declaration, else at the line of
+   -- the_Site, as the marks of the source find it (source_Lines). The Parts of each header are
+   -- kept, for the other names of a check.
+   --
+   is
+      Filename : constant String                          := to_String (the_Site.Filename);
+      Lines    : constant Declaration.line_Vectors.Vector := source_Lines (Name, the_Site, Filename);
+   begin
+      if Lines.is_Empty
+      then
+         return (others => <>);
+      end if;
+
+      if not Parts.contains (Filename)
+      then
+         declare
+            Options : constant String := options_Entry.Get_Text;
+            Found   : Boolean;
+            Ahead   : Header.Known_Macros;
+         begin
+            Macros_before (whole_Text (the_Text), Filename, Folder  => ada.Directories.containing_Directory (to_String (the_Filename)),
+                                                            Options => Options,
+                                                            Library => swig_Library_Folder,
+                                                            Found   => Found,
+                                                            Result  => Ahead);
+            Parts.insert (Filename, (if Found then Header.unseen_Parts (to_String (known_Headers (Filename).Text), Compiler.is_CPP (Options), Ahead)
+                                              else Header.Unseen_Lines' (1 .. 0 => <>)));
+         end;
+      end if;
+
+      declare
+         Unseen : Header.Unseen_Lines renames Parts.constant_Reference (Filename);
+      begin
+         for Line of Lines
+         loop
+            if        Line not in Unseen'Range
+              or else Unseen (Line).Part = 0
+            then
+               return (others => <>);
+            end if;
+         end loop;
+
+         declare
+            Text  : constant String  := to_String (known_Headers (Filename).Text);
+            First : Positive         := Text'First;     -- Of the line of the directive of the part.
+            Last  : Natural;
+         begin
+            for Each in 2 .. Unseen (Lines.first_Element).Part
+            loop
+               First := ada.Strings.fixed.Index (Text, [1 => ada.Characters.latin_1.LF], From => First) + 1;
+            end loop;
+
+            Last := ada.Strings.fixed.Index (Text (First .. Text'Last), [1 => ada.Characters.latin_1.LF]);
+            Last := (if Last = 0 then Text'Last else Last - 1);
+
+            return (Line   => Lines.first_Element,
+                    Within => Unseen (Lines.first_Element),
+                    Part   => to_unbounded_String (ada.Strings.fixed.Trim (Text (First .. Last), ada.Strings.Both)));
+         end;
+      end;
+   end unseen_At;
+
+
+
    procedure check_Names (Before  : in     String;
                           Done    : in     String;
                           Quiet   : in     Boolean;
@@ -4043,7 +4252,8 @@ is
    -- Lists the names which the directives of the interface file act on, as it is edited, but
    -- which neither the headers which it binds nor the interface file itself declare, as where a
    -- name is misspelt or the library has changed it, so that the directive does nothing; and
-   -- tells how many are Missing. The files which it includes but which swig4ada would not find
+   -- tells how many are Missing. So too are those which a header declares only in parts which
+   -- swig4ada does not see (unseen_At), as of '#ifdef _WIN32'. The files which it includes but which swig4ada would not find
    -- are listed ahead, as what they declare is not looked in; meanwhile no directive is offered
    -- to be removed for want of a near name. The messages of an earlier check are replaced, but
    -- those of a run of swig4ada, or of a compiler, on the interface file are kept, ahead.
@@ -4068,6 +4278,8 @@ is
                                                                                 else Names);                                 -- is found.
       First   :          glib.Gint;                                                     -- The line of the messages which those of the check begin at.
       Unfound :          Module.inclusion_Vectors.Vector;                               -- The files which it includes, but which are not found.
+      Parts   :          Unseen_Maps.Map;                                               -- Of each header, those which swig4ada does not see,
+      Unseen  :          Natural := 0;                                                  -- and how many names are only in those.
 
 
       procedure tell (Status : in String)
@@ -4149,27 +4361,48 @@ is
          declare
             Name : constant String := to_String (Each.Name);
          begin
-            if         Declaration.named_At (last_Part (Name), Own) = 0     -- As far as can be told, the interface file does not declare it itself, as by '%inline',
-              and then declaration_Site (Name, Headers).Line = 0            -- nor does a header.
+            if Declaration.named_At (last_Part (Name), Own) = 0     -- As far as can be told, the interface file does not declare it itself, as by '%inline'.
             then
-               Missing := Missing + 1;
-               add_Message (Directive.not_Declared (ada.Directories.simple_Name (to_String (the_Filename)), Each) & LF);
-
                declare
-                  Near : constant Declaration.near_Vectors.Vector := near_Names (Name, Headers);
+                  the_Site : constant Site := declaration_Site (Name, Headers);
                begin
-                  if Natural (Near.Length) = 1
+                  if the_Site.Line = 0     -- Nor does a header.
                   then
-                     sure_Changes.append (Directive.Change' (Name => Each.Name,
-                                                             Line => Each.Line,
-                                                             To   => Near.first_Element.Name));
+                     Missing := Missing + 1;
+                     add_Message (Directive.not_Declared (ada.Directories.simple_Name (to_String (the_Filename)), Each) & LF);
 
-                  elsif      Near.is_Empty
-                    and then Unfound.is_Empty     -- Else what it names may be declared in a file which is not found.
-                  then
-                     gone_Changes.append (Directive.Change' (Name => Each.Name,
-                                                             Line => Each.Line,
-                                                             To   => null_unbounded_String));
+                     declare
+                        Near : constant Declaration.near_Vectors.Vector := near_Names (Name, Headers);
+                     begin
+                        if Natural (Near.Length) = 1
+                        then
+                           sure_Changes.append (Directive.Change' (Name => Each.Name,
+                                                                   Line => Each.Line,
+                                                                   To   => Near.first_Element.Name));
+
+                        elsif      Near.is_Empty
+                          and then Unfound.is_Empty     -- Else what it names may be declared in a file which is not found.
+                        then
+                           gone_Changes.append (Directive.Change' (Name => Each.Name,
+                                                                   Line => Each.Line,
+                                                                   To   => null_unbounded_String));
+                        end if;
+                     end;
+
+                  else
+                     declare
+                        the_Unseen : constant unseen_Site := unseen_At (Name, the_Site, Parts);
+                     begin
+                        if the_Unseen.Line /= 0
+                        then
+                           Unseen := Unseen + 1;
+                           add_Message (Directive.not_Seen (ada.Directories.simple_Name (to_String (the_Filename)), Each,
+                                                            Header    => ada.Directories.simple_Name (to_String (the_Site.Filename)),
+                                                            Line      => the_Unseen.Line,
+                                                            Part      => to_String (the_Unseen.Part),
+                                                            Part_Line => the_Unseen.Within.Part) & LF);
+                        end if;
+                     end;
                   end if;
                end;
             end if;
@@ -4181,13 +4414,15 @@ is
                                                          Headers => Natural (Headers.Length),
                                                          Missing => Missing,
                                                          Sure    => Natural (sure_Changes.Length),
-                                                         Unfound => Natural (Unfound.Length));
+                                                         Unfound => Natural (Unfound.Length),
+                                                         Unseen  => Unseen);
          Start   : Gtk_Text_Iter;
          the_End : Gtk_Text_Iter;
          Ignored : Boolean;
       begin
          if        not Quiet
            or else Missing > 0
+           or else Unseen  > 0
            or else not Unfound.is_Empty
          then
             add_Message (Summary & LF);
@@ -4196,7 +4431,7 @@ is
          tell (Summary);
 
          if         not Quiet
-           and then (Missing > 0 or not Unfound.is_Empty)     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
+           and then (Missing > 0 or Unseen > 0 or not Unfound.is_Empty)     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
          then
             the_Messages.Get_Iter_At_Line (Start, First);
             the_End := Start;
@@ -5329,136 +5564,6 @@ is
             null;
       end;
    end compare_Run;
-
-
-
-   type known_Names is
-      record
-         Time  : ada.Calendar.Time;            -- When the header had last been written, as it was read,
-         Names : Header.Name_Set;              -- and the macros which it defines.
-      end record;
-
-   package Names_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Names);
-
-   known_Macros : Names_Maps.Map;     -- By the absolute names of the headers which an interface file includes or imports.
-
-
-
-   function macros_In (Filename : in String) return Header.Name_Set
-   --
-   -- Those which the header of the Filename defines (Header.defined_Names), as it was last
-   -- written.
-   --
-   is
-      use type ada.Calendar.Time;
-
-      Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Filename);
-   begin
-      if        not known_Macros.contains (Filename)
-        or else known_Macros (Filename).Time /= Time
-      then
-         known_Macros.include (Filename, known_Names' (Time  => Time,
-                                                       Names => Header.defined_Names (text_File.load (Filename))));
-      end if;
-
-      return known_Macros (Filename).Names;
-   end macros_In;
-
-
-
-   function  Macros_ahead  is new Module.Macros_ahead  (Names_in => macros_In);
-   procedure Macros_before is new Module.Macros_before (Names_in => macros_In);
-
-
-
-   procedure dim_Unseen
-   --
-   -- Dims the lines of the source, a header, which swig4ada does not see as it reads it where
-   -- the interface file, as it is edited, first includes or imports it (Macros_before), and keeps
-   -- the part which each is within, for the source's tooltip. None is dimmed where the interface
-   -- file does not come to the header, and an interface file is not read so, as SWIG passes over
-   -- the code of its blocks. Anew only where the header, or the macros which may be defined ahead
-   -- of it, have changed.
-   --
-   is
-      use gtk.Text_Iter;
-
-      use type glib.Gint,
-               Header.Known_Macros;
-
-      Source  : constant String  := to_String (source_Filename);
-      Options : constant String  := options_Entry.Get_Text;
-      Folder  : constant String  := (if the_Filename = "" then ada.Directories.current_Directory
-                                                         else ada.Directories.containing_Directory (to_String (the_Filename)));
-      is_CPP  : constant Boolean := Compiler.is_CPP (Options);
-      Found   :          Boolean := False;
-      Ahead   :          Header.Known_Macros;
-      Start   :          Gtk_Text_Iter;
-      the_End :          Gtk_Text_Iter;
-   begin
-      if not Module.is_Interface (Source)
-      then
-         Macros_before (whole_Text (the_Text), Source, Folder, Options, swig_Library_Folder, Found, Ahead);
-      end if;
-
-      if         unseen_Done
-        and then Found  = unseen_Found
-        and then is_CPP = unseen_CPP
-        and then Ahead  = unseen_Ahead
-      then
-         return;
-      end if;
-
-      unseen_Done  := True;
-      unseen_Found := Found;
-      unseen_CPP   := is_CPP;
-      unseen_Ahead := Ahead;
-
-      the_Source.Get_Bounds (Start, the_End);
-      the_Source.Remove_Tag (unseen_Tag, Start, the_End);
-      source_Unseen.clear;
-
-      if not Found
-      then
-         return;
-      end if;
-
-      declare
-         Unseen : constant Header.Unseen_Lines := Header.unseen_Parts (text_File.load (Source), is_CPP, Ahead);
-         First  :          Natural             := 0;     -- Of the lines not seen which the latest is among.
-      begin
-         for Line in Unseen'Range
-         loop
-            if         Unseen (Line).Part /= 0
-              and then First = 0
-            then
-               First := Line;
-            end if;
-
-            if         First /= 0
-              and then (Line = Unseen'Last or else Unseen (Line + 1).Part = 0)     -- The last of them.
-            then
-               the_Source.Get_Iter_At_Line (Start, glib.Gint (First) - 1);
-
-               if Line < Natural (the_Source.Get_Line_Count)
-               then
-                  the_Source.Get_Iter_At_Line (the_End, glib.Gint (Line));
-               else
-                  the_Source.Get_End_Iter (the_End);
-               end if;
-
-               the_Source.Apply_Tag (unseen_Tag, Start, the_End);
-               First := 0;
-            end if;
-         end loop;
-
-         source_Unseen.replace_Element (Unseen);
-      end;
-
-   exception
-      when E : others =>
-         show_Status ("Unable to dim the lines of the source which swig4ada does not see: " & ada.Exceptions.exception_Message (E));
-   end dim_Unseen;
 
 
 
@@ -8349,10 +8454,12 @@ is
       procedure add_name_Fixes (the_Message : in String)
       --
       -- For a name which no header declares, as 'Check names' tells of: to change it to each name
-      -- near it which they do declare, and to remove its directive.
+      -- near it which they do declare, and to remove its directive. For one which a header
+      -- declares only where swig4ada does not see it: to show that, and to remove its directive.
       --
       is
-         Name      : constant String                         := Directive.undeclared_Name (the_Message);
+         Unseen    : constant String                         := Directive.unseen_Name (the_Message);
+         Name      : constant String                         := Directive.undeclared_Name (the_Message) & Unseen;     -- One of which is "".
          the_Place : constant Message.Place                  := Message.Place_of (the_Message);
          Text      : constant String                         := whole_Text (the_Text);
          Names     : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
@@ -8393,9 +8500,26 @@ is
             return;
          end if;
 
-         Near := near_Names (Name, bound_Headers);
-
          Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+         if Unseen /= ""
+         then
+            prepend_Item ("Remove the directive: " & directive_Label (Names (Index), Text),   To => "");
+
+            declare
+               the_Site : constant main_Window.Site := declaration_Site (Name, bound_Headers);     -- Not the place of the menu, which this name has here.
+            begin
+               if the_Site.Line /= 0
+               then
+                  Menu.Prepend (site_Item (Name, the_Site));
+               end if;
+            end;
+
+            Menu.Show_All;
+            return;
+         end if;
+
+         Near := near_Names (Name, bound_Headers);
 
          if Natural (gone_Changes.Length) > 1     -- One alone is offered by its own message.
          then
@@ -8733,7 +8857,8 @@ is
 
       menu_Offset := -1;
 
-      if Directive.undeclared_Name (message_At (Site)) /= ""     -- Of 'Check names', which swig4ada's fixes are not for.
+      if        Directive.undeclared_Name (message_At (Site)) /= ""     -- Of 'Check names', which swig4ada's fixes are not for.
+        or else Directive.unseen_Name     (message_At (Site)) /= ""
       then
          add_name_Fixes (message_At (Site));
 

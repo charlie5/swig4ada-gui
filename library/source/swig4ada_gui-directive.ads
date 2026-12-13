@@ -119,9 +119,10 @@ is
 
    function own_Text (Text : in String) return String;
    --
-   -- The Text of an interface file, less its comments, the directives which Names_in reads and
-   -- the code of its blocks, but for those of '%inline': what may declare a name in the interface
-   -- file itself, which SWIG binds. Each line keeps its end.
+   -- The Text of an interface file, less its comments, the directives which Names_in reads, the
+   -- lines of '%module', '%include' and '%import', and the code of its blocks, but for those of
+   -- '%inline': what may declare a name in the interface file itself, which SWIG binds. Each
+   -- line keeps its end.
 
    function nearest (Names : in named_Vectors.Vector;   Name : in String;
                                                          Line : in Positive) return Natural;
@@ -191,6 +192,22 @@ is
    --
    -- The name which a message of not_Declared tells of, or "" for any other message.
 
+   function not_Seen (Filename : in String;   the_Named : in Named;
+                                              Header    : in String;
+                                              Line      : in Positive;
+                                              Part      : in String;
+                                              Part_Line : in Positive) return String;
+   --
+   -- That a name which a directive of an interface file acts on is declared only in parts of
+   -- a header which swig4ada does not see, as 'foo.i:12: win_only is declared only where
+   -- swig4ada does not see it: in plat.h, line 4, within '#ifdef _WIN32' of line 3.'. The
+   -- Header is the simple name of the header, the Line that of the first declaration, and the
+   -- Part the directive which begins the part that it is within, on the Part_Line.
+
+   function unseen_Name (Message : in String) return String;
+   --
+   -- The name which a message of not_Seen tells of, or "" for any other message.
+
    function changed_Message (Filename : in String;   Line : in Positive;
                                                      From : in String;
                                                      To   : in String) return String;
@@ -235,12 +252,14 @@ is
 
    function Summary (Names   : in Natural;   Headers : in Natural;
                      Missing : in Natural;   Sure    : in Natural;
-                     Unfound : in Natural := 0) return String;
+                     Unfound : in Natural := 0;
+                     Unseen  : in Natural := 0) return String;
    --
    -- Of a check of the Names of the directives of an interface file, in its Headers, of which
-   -- Missing are declared in none, and Sure of those have but one near name. Unfound files
-   -- which the interface file includes are not found, so what they declare is not looked in.
-   -- Where no header is found, none is checked.
+   -- Missing are declared in none, and Sure of those have but one near name, and Unseen are
+   -- declared only where swig4ada does not see them. Unfound files which the interface file
+   -- includes are not found, so what they declare is not looked in. Where no header is found,
+   -- none is checked.
 
    function is_of_Check (Message : in String) return Boolean;
    --
