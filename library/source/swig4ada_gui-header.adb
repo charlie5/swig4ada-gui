@@ -410,6 +410,7 @@ is
       procedure read_Code      (Line  : in     String);
       procedure read_Condition (Line  : in     String;
                                 Names : in out unbounded_String);
+      function  body_First     (Definition : in String) return Positive;
 
 
       procedure read_Directive (Line : in String)
@@ -524,8 +525,8 @@ is
                then
                   Result.empty_Macros.include (Rest);
                else
-                  read_Code (Rest);
-               end if;
+                  read_Code (Rest (body_First (Rest) .. Rest'Last));     -- Its name and parameters are no use of them, as pyconfig.h's
+               end if;                                                     -- '#define HAVE_WCHAR_H 1' is not of HAVE_WCHAR_H.
 
             elsif Directive = "undef"
             then
@@ -659,6 +660,33 @@ is
          Prior  := Latest;
          Latest := to_unbounded_String (Piece);
       end read_Piece;
+
+
+      function body_First (Definition : in String) return Positive
+      --
+      -- Where the body of the Definition, the rest of a '#define', begins: after its name, and
+      -- the parameters which follow that without a blank between.
+      --
+      is
+         Cursor : Positive := Definition'First;
+      begin
+         while Cursor <= Definition'Last and then is_Word (Definition (Cursor))
+         loop
+            Cursor := Cursor + 1;
+         end loop;
+
+         if         Cursor <= Definition'Last
+           and then Definition (Cursor) = '('
+         then
+            declare
+               the_End : constant Natural := Index (Definition (Cursor .. Definition'Last), ")");
+            begin
+               Cursor := (if the_End = 0 then Definition'Last + 1 else the_End + 1);
+            end;
+         end if;
+
+         return Cursor;
+      end body_First;
 
 
       procedure read_Code (Line : in String)

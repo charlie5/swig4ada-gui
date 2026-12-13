@@ -444,6 +444,14 @@ is
       check (Lines (to_Draft ([full ("foo.h"), full ("too.h")])),
                "%module foo_c|%{|#include ""foo.h""|#include ""too.h""|%}|#define __attribute__(x)|#define FOO_API|"
              & "%import  ""parts.h""     // a function|%include ""foo.h""|%include ""too.h""|");
+
+      make ("cfg.h",     "#include ""cfg_val.h""" & LF & "#include ""cfg_mac.h""" & LF & "int cfg (void);");     -- Not one which a header
+      make ("cfg_val.h", "#define HAVE_X 1");                                                                    -- but defines, as Python's
+      make ("cfg_mac.h", "#ifdef __APPLE__" & LF & "#define HAVE_X" & LF & "#endif");                            -- pyconfig.h does.
+
+      check (Lines (to_Draft ([full ("cfg.h")])),
+             "%module cfg_c|%{|#include ""cfg.h""|%}|%import  ""cfg_val.h""     // a constant|%import  ""cfg_mac.h""     // nothing|"
+           & "%include ""cfg.h""|");
    end Macros_Test;
 
 

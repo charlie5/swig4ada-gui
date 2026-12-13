@@ -333,6 +333,7 @@ is
       the_Header : constant Item := to_Header (  "#if INT_MAX > 1"                           & LF
                                                & "#define FOO_API"                           & LF
                                                & "#define FOO_SIZE BUFSIZ"                   & LF
+                                               & "#define FOO_MAX(a, b, unused) ((a) > (b) ? FOO_A : b)" & LF
                                                & "#endif"                                    & LF
                                                & "FOO_API FILE *f (std::string s, ::std ::vector<int> v);");
    begin
@@ -343,6 +344,11 @@ is
       assert (the_Header.Names.contains ("FILE"),         "'FILE' is used ... failed !");
       assert (the_Header.Names.contains ("BUFSIZ"),       "'BUFSIZ' is used ... failed !");
       assert (not the_Header.Names.contains ("INT_MAX"),  "'INT_MAX' is not in the code ... failed !");
+
+      assert (    the_Header.Names.contains ("FOO_A"),         "'FOO_A' is used by a macro ... failed !");
+      assert (not the_Header.Names.contains ("FOO_SIZE"),      "a macro is not used by its own definition ... failed !");
+      assert (not the_Header.Names.contains ("FOO_MAX"),       "a macro of parameters is not used by its own definition ... failed !");
+      assert (not the_Header.Names.contains ("unused"),        "a parameter is not used by its declaration ... failed !");
    end Names_Test;
 
 
