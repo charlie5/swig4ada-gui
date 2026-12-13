@@ -690,9 +690,6 @@ is
 
 
    function is_Interface (Name : in String) return Boolean
-   --
-   -- Whether the Name is that of an interface file, rather than of a header.
-   --
    is
       Extension : constant String := ada.Directories.Extension (Name);
    begin
@@ -753,65 +750,126 @@ is
 
 
 
+   generic
+      with function Names_in (File : in String) return Header.Name_Set;
+   procedure add_Macros (Text    : in     String;
+                         Line    : in     Positive;
+                         Target  : in     String;
+                         Folder  : in     String;
+                         Options : in     String;
+                         Library : in     String;
+                         Read    : in out Filenames.Vector;
+                         Result  : in out Header.Known_Macros;
+                         Found   :    out Boolean);
+   --
+   -- Adds to the Result those which the Text of an interface file defines ahead of its Line,
+   -- and those of the files which it includes ahead of that, else, where the Target is not "",
+   -- ahead of the first inclusion of the Target, by the Text or by the interface files which it
+   -- includes, which is Found or not. The interface files Read so far are not read again.
+
+
+
+   procedure add_Macros (Text    : in     String;
+                         Line    : in     Positive;
+                         Target  : in     String;
+                         Folder  : in     String;
+                         Options : in     String;
+                         Library : in     String;
+                         Read    : in out Filenames.Vector;
+                         Result  : in out Header.Known_Macros;
+                         Found   :    out Boolean)
+   is
+      Last : Positive := Line;     -- The line ahead of which they are.
+   begin
+      Found := False;
+
+      for Each of Inclusions_in (Text)
+      loop
+         exit when Each.Line >= Last;
+
+         declare
+            Included : constant String := included_File (to_String (Each.Name), Folder, Options, Library);
+         begin
+            if Included = ""
+            then
+               Result.is_Whole := False;
+
+            elsif         Target   /= ""
+              and then Included = Target
+            then
+               Found := True;
+
+            elsif not is_Interface (Included)
+            then
+               Result.Names.union (Names_in (Included));
+
+            elsif not Read.contains (Included)
+            then
+               Read.append (Included);
+               add_Macros (text_File.load (Included), Positive'Last, Target, Folder, Options, Library, Read, Result, Found);
+            end if;
+
+            if Found
+            then
+               Last := Each.Line;
+               exit;
+            end if;
+         end;
+      end loop;
+
+      declare
+         Ahead : Natural := Text'First - 1;     -- The end of the Text ahead of the Last line.
+      begin
+         for Each in 2 .. Last
+         loop
+            Ahead := Index (Text (Ahead + 1 .. Text'Last), [1 => LF]);
+
+            if Ahead = 0
+            then
+               Ahead := Text'Last;
+               exit;
+            end if;
+         end loop;
+
+         Result.Names.union (Header.defined_Names (Text (Text'First .. Ahead)));
+      end;
+   end add_Macros;
+
+
+
    function Macros_ahead (Text    : in String;
                           Line    : in Positive;
                           Folder  : in String;
                           Options : in String;
                           Library : in String) return Header.Known_Macros
    is
-      Result : Header.Known_Macros := option_Macros (Options);
+      procedure add is new add_Macros (Names_in);
+
       Read   : Filenames.Vector;     -- The interface files read so far, so that none is read twice.
-
-
-
-      procedure add (Text : in String;   Line : in Positive)
-      --
-      -- Of the Text of an interface file, ahead of its Line.
-      --
-      is
-         Last : Natural := Text'First - 1;     -- Of the Text ahead of the Line.
-      begin
-         for Each in 2 .. Line
-         loop
-            Last := Index (Text (Last + 1 .. Text'Last), [1 => LF]);
-
-            if Last = 0
-            then
-               Last := Text'Last;
-               exit;
-            end if;
-         end loop;
-
-         Result.Names.union (Header.defined_Names (Text (Text'First .. Last)));
-
-         for Each of Inclusions_in (Text)
-         loop
-            exit when Each.Line >= Line;
-
-            declare
-               Found : constant String := included_File (to_String (Each.Name), Folder, Options, Library);
-            begin
-               if Found = ""
-               then
-                  Result.is_Whole := False;
-
-               elsif not is_Interface (Found)
-               then
-                  Result.Names.union (Names_in (Found));
-
-               elsif not Read.contains (Found)
-               then
-                  Read.append (Found);
-                  add (text_File.load (Found), Line => Positive'Last);
-               end if;
-            end;
-         end loop;
-      end add;
-
+      Result : Header.Known_Macros := option_Macros (Options);
+      Unused : Boolean;
    begin
-      add (Text, Line);
+      add (Text, Line, Target => "", Folder => Folder, Options => Options, Library => Library, Read => Read, Result => Result, Found => Unused);
       return Result;
    end Macros_ahead;
+
+
+
+   procedure Macros_before (Text    : in     String;
+                            File    : in     String;
+                            Folder  : in     String;
+                            Options : in     String;
+                            Library : in     String;
+                            Found   :    out Boolean;
+                            Result  :    out Header.Known_Macros)
+   is
+      procedure add is new add_Macros (Names_in);
+
+      Read : Filenames.Vector;
+   begin
+      Result := option_Macros (Options);
+      add (Text, Positive'Last, Target => File, Folder => Folder, Options => Options, Library => Library, Read => Read, Result => Result, Found => Found);
+   end Macros_before;
 
 
 end swig4ada_GUI.Module;

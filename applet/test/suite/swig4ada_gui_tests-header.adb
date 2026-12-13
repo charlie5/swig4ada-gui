@@ -479,6 +479,52 @@ is
 
 
 
+   procedure unseen_Parts_Test
+   --
+   -- Of each line, the part which swig4ada does not see that it is within.
+   --
+   is
+      Text   : constant String :=   "int a;"                    & LF     --  1
+                                  & "#ifdef _WIN32"             & LF
+                                  & "int w;"                    & LF
+                                  & "#  if X \"                 & LF
+                                  & "     || Y"                 & LF     --  5
+                                  & "int x;"                    & LF
+                                  & "#  endif"                  & LF
+                                  & "#elif defined (B) \" & CR  & LF     -- Which goes on to the next line, as does one of a CR too.
+                                  & "   && 1"                   & LF
+                                  & "int b;"                    & LF     -- 10
+                                  & "#else"                     & LF
+                                  & "int p;"                    & LF
+                                  & "#endif"                    & LF
+                                  & "/* a"                      & LF
+                                  & "   b */"                   & LF     -- 15
+                                  & "#if 0"                     & LF
+                                  & "/* c */ int c;"            & LF
+                                  & "#endif"                    & LF
+                                  & "#define V 2"               & LF
+                                  & "#if V > 1"                 & LF     -- 20
+                                  & "int v;"                    & LF
+                                  & "#endif"                    & LF;
+      Unseen : constant Unseen_Lines := unseen_Parts (Text, is_CPP => False, Ahead => (is_Whole => True, others => <>));
+      Image  : unbounded_String;
+   begin
+      for Each in Unseen'Range
+      loop
+         if Unseen (Each).Part /= 0
+         then
+            append (Image, ada.Strings.fixed.trim (Each'Image, ada.Strings.Left) & ":" & ada.Strings.fixed.trim (Unseen (Each).Part  'Image, ada.Strings.Left)
+                                                                         & "/" & ada.Strings.fixed.trim (Unseen (Each).Opened'Image, ada.Strings.Left) & " ");
+         end if;
+      end loop;
+
+      check (Unseen'Length'Image, " 23");
+      check (to_String (Image), "3:2/2 4:2/2 5:2/2 6:2/2 7:2/2 10:8/2 17:16/16 ");     -- Not the directives of the part, nor a line which goes on from one of them,
+                                                                                    -- nor a part which may be seen.
+   end unseen_Parts_Test;
+
+
+
    procedure defined_Names_Test
    is
    begin
@@ -519,6 +565,7 @@ is
       Framework.add_test_Routine (T, Comments_Test         'Access, "Comments Test");
       Framework.add_test_Routine (T, Seen_Test             'Access, "Seen Test");
       Framework.add_test_Routine (T, defined_Names_Test    'Access, "defined Names Test");
+      Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
    end initialize;
 
 

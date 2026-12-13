@@ -85,6 +85,7 @@ with
      ada.Calendar.Formatting,
      ada.Characters.handling,
      ada.Characters.latin_1,
+     ada.Containers.indefinite_Holders,
      ada.Containers.indefinite_ordered_Maps,
      ada.Containers.Vectors,
      ada.Directories,
@@ -177,6 +178,7 @@ is
    line_Start      : gtk.Text_Mark.Gtk_Text_Mark;   -- Of the line of the source's cursor, which it is scrolled to.
    ignored_Tag     : gtk.Text_Tag.Gtk_Text_Tag;     -- Marks a name of the source which an '%ignore' of the interface file leaves out,
    acted_Tag       : gtk.Text_Tag.Gtk_Text_Tag;     -- and one which another of its directives acts on.
+   unseen_Tag      : gtk.Text_Tag.Gtk_Text_Tag;     -- Dims the lines of the source which swig4ada does not see.
    swig_Library    : unbounded_String;    -- Where swig4ada has its library, empty when it can not tell,
    library_Asked   : Boolean := False;    -- once it has been asked.
 
@@ -358,6 +360,14 @@ is
    marks_Headers   : unbounded_String;               -- the headers which the interface file bound, for those lines,
    marks_Signature : unbounded_String;               -- and those with the names, as 'IGNORE foo|', so that the marks are made again only when they change.
    marks_Pending   : Boolean := False;               -- They are to be made once idle.
+
+   package Unseen_Holders is new ada.Containers.indefinite_Holders (Header.Unseen_Lines, Header."=");
+
+   source_Unseen : Unseen_Holders.Holder;     -- Of each line of the source, the part which swig4ada does not see that it is within, as it was dimmed,
+   unseen_Ahead  : Header.Known_Macros;       -- given the macros which may be defined ahead of it,
+   unseen_CPP    : Boolean := False;          -- in a module of C++ or not,
+   unseen_Found  : Boolean := False;          -- where the interface file comes to it,
+   unseen_Done   : Boolean := False;          -- since the source was shown, so that it is dimmed anew only when those change.
 
 
    type acted_Site is
@@ -1232,7 +1242,8 @@ is
    procedure set_Colours
    --
    -- Those of the syntax. They are quiet, and lighter where the theme's text is light, as it is
-   -- on a dark background. The code of a block is shaded faintly by the colour of the text.
+   -- on a dark background. The code of a block is shaded faintly by the colour of the text. The
+   -- lines of the source which swig4ada does not see are fainter than its comments.
    --
    is
       use gdk.RGBA;
@@ -1243,7 +1254,7 @@ is
       Dark : Boolean;
 
 
-      procedure set_Ink (Kind : in Syntax.Kind;   on_Light : in String;   on_Dark : in String)
+      procedure set_Ink (Tag : in gtk.Text_Tag.Gtk_Text_Tag;   on_Light : in String;   on_Dark : in String)
       is
          the_Colour : Gdk_RGBA;
          Parsed     : Boolean;
@@ -1252,7 +1263,7 @@ is
 
          if Parsed
          then
-            Set_Property (syntax_Tags (Kind), gtk.Text_Tag.Foreground_Rgba_Property, the_Colour);
+            Set_Property (Tag, gtk.Text_Tag.Foreground_Rgba_Property, the_Colour);
          end if;
       end set_Ink;
 
@@ -1260,10 +1271,11 @@ is
       gtk.Style_Context.Get_Style_Context (text_View).Get_Color (gtk.Enums.Gtk_State_Flag_Normal, Ink);
       Dark := 0.299 * Ink.Red + 0.587 * Ink.Green + 0.114 * Ink.Blue > 0.5;     -- How bright the text is, to the eye.
 
-      set_Ink (Syntax.Comment,      on_Light => "#6a737d",   on_Dark => "#9aa4ae");
-      set_Ink (Syntax.Directive,    on_Light => "#0550ae",   on_Dark => "#79b8ff");
-      set_Ink (Syntax.Preprocessor, on_Light => "#8250df",   on_Dark => "#d2a8ff");
-      set_Ink (Syntax.Literal,      on_Light => "#116329",   on_Dark => "#7ee787");
+      set_Ink (syntax_Tags (Syntax.Comment),      on_Light => "#6a737d",   on_Dark => "#9aa4ae");
+      set_Ink (syntax_Tags (Syntax.Directive),    on_Light => "#0550ae",   on_Dark => "#79b8ff");
+      set_Ink (syntax_Tags (Syntax.Preprocessor), on_Light => "#8250df",   on_Dark => "#d2a8ff");
+      set_Ink (syntax_Tags (Syntax.Literal),      on_Light => "#116329",   on_Dark => "#7ee787");
+      set_Ink (unseen_Tag,                        on_Light => "#a0a8b0",   on_Dark => "#6e7681");     -- Fainter than the comments.
 
       Set_Property (syntax_Tags (Syntax.Code),
                     gtk.Text_Tag.Paragraph_Background_Rgba_Property,
@@ -2734,6 +2746,7 @@ is
 
    procedure mark_Soon;     -- Ahead of their bodies, which need what comes after show_Source.
    procedure warn_Soon;
+   procedure dim_Unseen;
 
 
 
@@ -2748,6 +2761,8 @@ is
       derived_Classes.clear;
       marks_Headers   := null_unbounded_String;
       marks_Signature := null_unbounded_String;
+      source_Unseen.clear;
+      unseen_Done := False;
    end forget_Marks;
 
 
@@ -3413,7 +3428,8 @@ is
    -- a directive of their own names. Only where the source is a header which the interface file
    -- binds or imports, and anew only where those headers, or the names of the directives, have
    -- changed. The lines of each name, and the classes derived from each class, are kept until
-   -- another file is shown, or the headers change.
+   -- another file is shown, or the headers change. The lines which swig4ada does not see are
+   -- dimmed first (dim_Unseen).
    -- False is returned, so as to be called but once.
    --
    is
@@ -3439,6 +3455,8 @@ is
       then
          return False;
       end if;
+
+      dim_Unseen;
 
       for Each of Headers
       loop
@@ -5348,7 +5366,99 @@ is
 
 
 
-   function Macros_ahead is new Module.Macros_ahead (Names_in => macros_In);
+   function  Macros_ahead  is new Module.Macros_ahead  (Names_in => macros_In);
+   procedure Macros_before is new Module.Macros_before (Names_in => macros_In);
+
+
+
+   procedure dim_Unseen
+   --
+   -- Dims the lines of the source, a header, which swig4ada does not see as it reads it where
+   -- the interface file, as it is edited, first includes or imports it (Macros_before), and keeps
+   -- the part which each is within, for the source's tooltip. None is dimmed where the interface
+   -- file does not come to the header, and an interface file is not read so, as SWIG passes over
+   -- the code of its blocks. Anew only where the header, or the macros which may be defined ahead
+   -- of it, have changed.
+   --
+   is
+      use gtk.Text_Iter;
+
+      use type glib.Gint,
+               Header.Known_Macros;
+
+      Source  : constant String  := to_String (source_Filename);
+      Options : constant String  := options_Entry.Get_Text;
+      Folder  : constant String  := (if the_Filename = "" then ada.Directories.current_Directory
+                                                         else ada.Directories.containing_Directory (to_String (the_Filename)));
+      is_CPP  : constant Boolean := Compiler.is_CPP (Options);
+      Found   :          Boolean := False;
+      Ahead   :          Header.Known_Macros;
+      Start   :          Gtk_Text_Iter;
+      the_End :          Gtk_Text_Iter;
+   begin
+      if not Module.is_Interface (Source)
+      then
+         Macros_before (whole_Text (the_Text), Source, Folder, Options, swig_Library_Folder, Found, Ahead);
+      end if;
+
+      if         unseen_Done
+        and then Found  = unseen_Found
+        and then is_CPP = unseen_CPP
+        and then Ahead  = unseen_Ahead
+      then
+         return;
+      end if;
+
+      unseen_Done  := True;
+      unseen_Found := Found;
+      unseen_CPP   := is_CPP;
+      unseen_Ahead := Ahead;
+
+      the_Source.Get_Bounds (Start, the_End);
+      the_Source.Remove_Tag (unseen_Tag, Start, the_End);
+      source_Unseen.clear;
+
+      if not Found
+      then
+         return;
+      end if;
+
+      declare
+         Unseen : constant Header.Unseen_Lines := Header.unseen_Parts (text_File.load (Source), is_CPP, Ahead);
+         First  :          Natural             := 0;     -- Of the lines not seen which the latest is among.
+      begin
+         for Line in Unseen'Range
+         loop
+            if         Unseen (Line).Part /= 0
+              and then First = 0
+            then
+               First := Line;
+            end if;
+
+            if         First /= 0
+              and then (Line = Unseen'Last or else Unseen (Line + 1).Part = 0)     -- The last of them.
+            then
+               the_Source.Get_Iter_At_Line (Start, glib.Gint (First) - 1);
+
+               if Line < Natural (the_Source.Get_Line_Count)
+               then
+                  the_Source.Get_Iter_At_Line (the_End, glib.Gint (Line));
+               else
+                  the_Source.Get_End_Iter (the_End);
+               end if;
+
+               the_Source.Apply_Tag (unseen_Tag, Start, the_End);
+               First := 0;
+            end if;
+         end loop;
+
+         source_Unseen.replace_Element (Unseen);
+      end;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to dim the lines of the source which swig4ada does not see: " & ada.Exceptions.exception_Message (E));
+   end dim_Unseen;
 
 
 
@@ -7641,6 +7751,89 @@ is
          show_Status ("Unable to explain what is under the pointer: " & ada.Exceptions.exception_Message (E));
          return False;
    end on_text_Tooltip;
+
+
+
+   function on_source_Tooltip (Self          : access Gtk_Widget_Record'Class;
+                               X             : in     glib.Gint;
+                               Y             : in     glib.Gint;
+                               Keyboard_Mode : in     Boolean;
+                               Tooltip       : not null access glib.Object.GObject_Record'Class) return Boolean
+   --
+   -- Tells, of a line which is dimmed as swig4ada does not see it (dim_Unseen), the directive of
+   -- the part which it is within. True is returned where it is so, so that the tooltip shows.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      use gtk.Text_Iter;
+
+      use type glib.Gint;
+
+      Buffer_X : glib.Gint;
+      Buffer_Y : glib.Gint;
+      Site     : aliased Gtk_Text_Iter;
+
+
+      function Directive_at (Line : in Positive) return String
+      --
+      -- That of the Line of the source, as it has it, and the Line.
+      --
+      is
+         Start   : Gtk_Text_Iter;
+         the_End : Gtk_Text_Iter;
+         Ignored : Boolean;
+      begin
+         the_Source.Get_Iter_At_Line (Start, glib.Gint (Line) - 1);
+         the_End := Start;
+
+         if not Ends_Line (the_End)
+         then
+            Forward_To_Line_End (the_End, Ignored);
+         end if;
+
+         return "'" & ada.Strings.fixed.Trim (the_Source.Get_Text (Start, the_End, Include_Hidden_Chars => True), ada.Strings.Both)
+              & "' of line" & Line'Image;
+      end Directive_at;
+
+   begin
+      if        Keyboard_Mode
+        or else source_Unseen.is_Empty
+      then
+         return False;
+      end if;
+
+      source_View.Window_To_Buffer_Coords (gtk.Enums.Text_Window_Widget, X, Y, Buffer_X, Buffer_Y);
+
+      if        Buffer_X < 0     -- Over the numbers of the lines.
+        or else not source_View.Get_Iter_At_Location (Site'Access, Buffer_X, Buffer_Y)
+      then
+         return False;
+      end if;
+
+      declare
+         Unseen : Header.Unseen_Lines renames source_Unseen.constant_Reference;
+         Line   : constant Positive := Natural (Get_Line (Site)) + 1;
+      begin
+         if        Line not in Unseen'Range
+           or else Unseen (Line).Part = 0
+         then
+            return False;
+         end if;
+
+         gtk.Tooltip.Gtk_Tooltip (Tooltip).Set_Text (  "swig4ada does not see this line, as it reads the header where the interface file comes to it:"
+                                                     & " it is within the part of " & Directive_at (Unseen (Line).Part)
+                                                     & (if Unseen (Line).Opened = Unseen (Line).Part then ""
+                                                                                                     else ", after " & Directive_at (Unseen (Line).Opened))
+                                                     & ".");
+         return True;
+      end;
+
+   exception
+      when E : others =>
+         show_Status ("Unable to explain the line under the pointer: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end on_source_Tooltip;
 
 
 
@@ -10158,6 +10351,8 @@ is
                                 gtk.Text_Tag.Style_Property,
                                 pango.Enums.Pango_Style_Italic);
 
+      unseen_Tag := the_Text.Create_Tag;     -- After those of the syntax, so that its colour is drawn over theirs.
+
       same_Tag := the_Text.Create_Tag;     -- After those of the syntax, so as to be drawn over them, and before those of the matches, to be drawn under.
       gdk.RGBA.Set_Property (same_Tag,
                              gtk.Text_Tag.Background_Rgba_Property,
@@ -10287,6 +10482,8 @@ is
          the_Source .On_Mark_Set           (on_Mark_set    'Access);
          source_View.On_Button_Press_Event (on_source_Press'Access);
          source_View.On_Populate_Popup     (on_source_Menu 'Access);
+         source_View.On_Query_Tooltip      (on_source_Tooltip'Access);
+         source_View.Set_Has_Tooltip       (True);
 
          source_Box.Pack_Start (source_Bar,             Expand => False);
          source_Box.Pack_Start (scrolled (source_View), Expand => True);

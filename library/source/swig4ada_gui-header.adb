@@ -618,8 +618,18 @@ is
 
 
 
-   function as_Seen (Text : in String;   is_CPP : in Boolean;
-                                         Ahead  : in Known_Macros) return String
+   function line_Count (Text : in String) return Positive
+   is (ada.Strings.fixed.Count (Text, [1 => LF]) + 1);
+
+
+
+   function read_Seen (Text   : in     String;
+                       is_CPP : in     Boolean;
+                       Ahead  : in     Known_Macros;
+                       Unseen :    out Unseen_Lines) return String
+   --
+   -- That of as_Seen, with the Unseen of unseen_Parts, of each of the line_Count of the Text.
+   --
    is
       type Truth is (No, Yes, Maybe);
 
@@ -651,8 +661,10 @@ is
       --
       type Part is
          record
-            Seen  : Truth;     -- Whether the part of the '#if', or of its latest '#elif' or '#else', is seen,
-            Prior : Truth;     -- and whether one ahead of that is.
+            Seen   : Truth;        -- Whether the part of the '#if', or of its latest '#elif' or '#else', is seen,
+            Prior  : Truth;        -- and whether one ahead of that is.
+            Line   : Positive;     -- The line of the directive which begins the part,
+            Opened : Positive;     -- and that of its '#if'.
          end record;
 
       package Part_Vectors is new ada.Containers.Vectors (Positive, Part);
@@ -671,6 +683,24 @@ is
 
          return Result;
       end is_Seen;
+
+
+      function outer_Unseen (Last : in Natural) return Unseen_Line
+      --
+      -- That of the first of the Parts up to the Last which is not seen.
+      --
+      is
+      begin
+         for Each in 1 .. Last
+         loop
+            if Parts (Each).Seen = No
+            then
+               return (Parts (Each).Line, Parts (Each).Opened);
+            end if;
+         end loop;
+
+         return (others => 0);
+      end outer_Unseen;
 
 
       function is_Defined (Name : in String) return Truth
@@ -1088,9 +1118,11 @@ is
       end Truth_of;
 
 
-      procedure read_Directive (Line : in String;   Seen : in Truth)
+      procedure read_Directive (Line : in String;   Seen : in Truth;
+                                                    Number : in Positive)
       --
-      -- The Line is without its '#', and is Seen or not, as the parts which it is within are.
+      -- The Line, of that Number, is without its '#', and is Seen or not, as the parts which it
+      -- is within are.
       --
       is
          Trimmed   : constant String := trim (Line, Blanks, Blanks);
@@ -1100,10 +1132,12 @@ is
       begin
          if Directive in "if" | "ifdef" | "ifndef"
          then
-            Parts.append (Part' (Seen  => (if    Directive = "if"    then Truth_of   (Rest)
-                                           elsif Directive = "ifdef" then is_Defined (Name)
-                                           else                       not is_Defined (Name)),
-                                 Prior => No));
+            Parts.append (Part' (Seen   => (if    Directive = "if"    then Truth_of   (Rest)
+                                            elsif Directive = "ifdef" then is_Defined (Name)
+                                            else                       not is_Defined (Name)),
+                                 Prior  => No,
+                                 Line   => Number,
+                                 Opened => Number));
 
          elsif         Directive in "elif" | "elifdef" | "elifndef" | "else"
               and then not Parts.is_Empty
@@ -1117,7 +1151,9 @@ is
                                                  elsif Directive = "elif"    then (not Prior) and Truth_of   (Rest)
                                                  elsif Directive = "elifdef" then (not Prior) and is_Defined (Name)
                                                  else                             (not Prior) and not is_Defined (Name)),
-                                       Prior => Prior));
+                                       Prior  => Prior,
+                                       Line   => Number,
+                                       Opened => Latest.Opened));
             end;
 
          elsif         Directive = "endif"
@@ -1138,8 +1174,12 @@ is
       end read_Directive;
 
 
-      First : Positive := Result'First;
-      Last  : Natural;
+      First      : Positive := Result'First;
+      Last       : Natural;
+      text_First : Positive := Text'First;     -- Of the same line of the Text, as the Result keeps the lines where they were,
+      text_Last  : Natural;
+      Number     : Positive := 1;              -- whose number it is.
+      Joined     : Boolean  := False;          -- Whether it goes on from the line before, which ends in a backslash.
 
    begin
       while First <= Result'Last
@@ -1147,14 +1187,29 @@ is
          Last := Index (Result, [1 => LF], From => First);
          Last := (if Last = 0 then Result'Last else Last - 1);
 
+         text_Last := Index (Text, [1 => LF], From => text_First);
+         text_Last := (if text_Last = 0 then Text'Last else text_Last - 1);
+
          declare
-            Seen  : constant Truth   := is_Seen;     -- Ahead of the line, whose directive may change it.
-            Start : constant Natural := Index (Result (First .. Last), Blanks, Test => ada.Strings.Outside);
+            Seen      : constant Truth   := is_Seen;     -- Ahead of the line, whose directive may change it.
+            Start     : constant Natural := Index (Result (First .. Last), Blanks, Test => ada.Strings.Outside);
+            Directive : constant String  := (if         Start /= 0
+                                               and then Result (Start) = '#'
+                                             then first_Word (trim (Result (Start + 1 .. Last), Blanks, ada.Strings.maps.Null_Set))
+                                             else "");
          begin
-            if         Start /= 0
-              and then Result (Start) = '#'
+            if Number in Unseen'Range
             then
-               read_Directive (Result (Start + 1 .. Last), Seen);
+               Unseen (Number) := (if    Joined
+                                   then Unseen (Number - 1)
+                                   elsif Directive in "elif" | "elifdef" | "elifndef" | "else" | "endif"     -- Of those around its own '#if'.
+                                   then outer_Unseen (Natural'Max (Parts.last_Index - 1, 0))
+                                   else outer_Unseen (Parts.last_Index));
+            end if;
+
+            if Start /= 0 and then Result (Start) = '#'
+            then
+               read_Directive (Result (Start + 1 .. Last), Seen, Number);
             end if;
 
             if Seen = No
@@ -1163,11 +1218,41 @@ is
             end if;
          end;
 
-         First := Last + 2;
+         declare
+            Line : constant String := trim (Text (text_First .. text_Last), ada.Strings.maps.Null_Set, ada.Strings.maps.to_Set (CR));
+         begin
+            Joined := Line /= "" and then Line (Line'Last) = '\';
+         end;
+
+         First      := Last      + 2;
+         text_First := text_Last + 2;
+         Number     := Number    + 1;
       end loop;
 
       return Result;
+   end read_Seen;
+
+
+
+   function as_Seen (Text : in String;   is_CPP : in Boolean;
+                                         Ahead  : in Known_Macros) return String
+   is
+      Unseen : Unseen_Lines (1 .. line_Count (Text));
+   begin
+      return read_Seen (Text, is_CPP, Ahead, Unseen);
    end as_Seen;
+
+
+
+   function unseen_Parts (Text : in String;   is_CPP : in Boolean;
+                                              Ahead  : in Known_Macros) return Unseen_Lines
+   is
+      Result : Unseen_Lines (1 .. line_Count (Text));
+      Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Result);
+      pragma Unreferenced (Seen);
+   begin
+      return Result;
+   end unseen_Parts;
 
 
 

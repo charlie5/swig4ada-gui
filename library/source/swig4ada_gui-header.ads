@@ -77,6 +77,24 @@ is
    -- own ('SWIG...') may be defined in any case, as its library files, which are not read, define
    -- many.
 
+   type Unseen_Line is
+      record
+         Part   : Natural := 0;     -- The line of the directive which begins the part that swig4ada does not see, which a line is within, else 0,
+         Opened : Natural := 0;     -- and that of the '#if' of the part, which is another where the part is of an '#elif' or '#else'.
+      end record;
+
+   type Unseen_Lines is array (Positive range <>) of Unseen_Line;
+
+   function unseen_Parts (Text : in String;   is_CPP : in Boolean;
+                                              Ahead  : in Known_Macros) return Unseen_Lines;
+   --
+   -- Of each line of the Text, by its number, the part which swig4ada does not see, as as_Seen
+   -- has it, that the line is within: the outermost, where such parts are within each other,
+   -- but not one which it may see, as one which turns on a value which is not known. A
+   -- directive which begins or ends a part ('#if', '#elif', '#else', '#endif' and the like) is
+   -- within the parts around that, and a line which goes on from one which ends in a backslash
+   -- is within those which that one is.
+
    function defined_Names (Text : in String) return Name_Set;
    --
    -- The macros which a '#define' of the Text defines, or a '%define' of an interface file, in

@@ -86,6 +86,11 @@ is
    -- in a comment or in a block of code.
 
 
+   function is_Interface (Name : in String) return Boolean;
+   --
+   -- Whether the Name is that of an interface file ('.i', '.swg' or '.swig'), rather than of a
+   -- header.
+
    function option_Macros (Options : in String) return Header.Known_Macros;
    --
    -- Those which swig4ada defines, given the Options, ahead of an interface file: of each '-D'
@@ -108,6 +113,23 @@ is
    -- swig4ada finds it (included_File), with all of an interface file of those, and of each
    -- which that includes, and so on, as well as those of the Options (option_Macros). They are
    -- whole but where such a file is not found.
+
+
+   generic
+      -- As those of Macros_ahead.
+      --
+      with function Names_in (File : in String) return Header.Name_Set;
+   procedure Macros_before (Text    : in     String;
+                            File    : in     String;
+                            Folder  : in     String;
+                            Options : in     String;
+                            Library : in     String;
+                            Found   :    out Boolean;
+                            Result  :    out Header.Known_Macros);
+   --
+   -- Those of Macros_ahead, as swig4ada comes to the first '%include' or '%import' of the File
+   -- of a header, by the Text of an interface file or by an interface file which it includes,
+   -- and so on, which is Found or not, in which case they are those of the whole Text.
 
 
    function include_Name (Header : in String;   Folder  : in String;

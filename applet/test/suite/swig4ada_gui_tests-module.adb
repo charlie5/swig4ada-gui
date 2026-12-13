@@ -565,7 +565,8 @@ is
       function Names_in (File : in String) return Name_Set
       is (defined_Names (swig4ada_GUI.text_File.load (File)));
 
-      function ahead is new Macros_ahead (Names_in);
+      function  ahead  is new Macros_ahead  (Names_in);
+      procedure before is new Macros_before (Names_in);
 
 
       Text : constant String :=   "%module m"              & LF     -- 1
@@ -587,6 +588,24 @@ is
          assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
       end check;
 
+
+      procedure check_before (File : in String;   Expected : in String)
+      is
+         Found  : Boolean;
+         Macros : Known_Macros;
+      begin
+         before (Text, full ("macros/" & File), Folder  => full ("macros"),
+                                               Options => "-DOPT",
+                                               Library => full ("macros/lib"),
+                                               Found   => Found,
+                                               Result  => Macros);
+         declare
+            Actual : constant String := Found'Image & " " & Image (Macros);
+         begin
+            assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+         end;
+      end check_before;
+
    begin
       make ("macros/a.h",    "#define A_H");
       make ("macros/b.h",    "#define B_H");
@@ -607,6 +626,11 @@ is
       check (1, "-std=c11",   "__STDC_VERSION__ |whole|199711");
       check (1, "-std=c89",   "|whole|199711");
       check (1, "-std=c90",   "|whole|199711");
+
+      check_before ("a.h", "TRUE OPT OWN |whole|199711");                       -- Ahead of the first inclusion of a header,
+      check_before ("d.h", "TRUE A_H C_I OPT OWN |whole|199711");               -- by an interface file which is included,
+      check_before ("b.h", "TRUE A_H C_I D_H OPT OWN |whole|199711");
+      check_before ("e.h", "FALSE A_H B_H C_I D_H LATE OPT OWN |part|199711");  -- else of the whole text.
    end Macros_Test;
 
 
