@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Declaration,
      swig4ada_GUI.Generator,
      swig4ada_GUI.Header,
      swig4ada_GUI.text_File,
@@ -692,16 +693,44 @@ is
 
       if (for some Each of Ordered => is_Imported (Each))
       then
-         add_Line ("// An %import gives the simple types and macros of a header, but does not bind it. Change it to an");
-         add_Line ("// %include to bind the header too.");
+         add_Line ("// An %import gives the types and macros of a header, but none of its functions, variables or");
+         add_Line ("// constants, the members of its structures nor the literals of its enumerations, which the comment");
+         add_Line ("// after it counts. Change it to an %include to bind them too.");
       end if;
 
       add_Line ("//");
 
-      for Each of Ordered
-      loop
-         add_Line ((if is_Imported (Each) then "%import  " else "%include ") & included_Name (Each));
-      end loop;
+      declare
+         Width : Natural := 0;                         -- Of the longest line of an '%import', which their comments are put after.
+         CPP   : constant Boolean := is_CPP;
+      begin
+         for Each of Ordered
+         loop
+            if is_Imported (Each)
+            then
+               Width := Natural'Max (Width, included_Name (Each)'Length);
+            end if;
+         end loop;
+
+         for Each of Ordered
+         loop
+            if is_Imported (Each)
+            then
+               declare
+                  use ada.Strings.fixed;
+
+                  Name  : constant String := included_Name (Each);
+                  Bound : constant String := Declaration.Summary (Declaration.Contents (text_File.load (Each), is_CPP => CPP));
+               begin
+                  add_Line (  "%import  " & Name & (Width - Name'Length + 5) * ' '
+                            & "// " & (if Bound = "" then "nothing" else Bound));
+               end;
+
+            else
+               add_Line ("%include " & included_Name (Each));
+            end if;
+         end loop;
+      end;
 
       if (for some Each of Doubtful => not Ordered.contains (Each))
       then

@@ -101,7 +101,7 @@ is
    --
    is
       Expected : constant String :=   "%module foo_c|%{|#include ""foo.h""|#include ""zoo.h""|%}|"
-                                    & "%import  ""types.h""|%include ""shapes.h""|%include ""foo.h""|%include ""zoo.h""|"
+                                    & "%import  ""types.h""     // nothing|%include ""shapes.h""|%include ""foo.h""|%include ""zoo.h""|"
                                     & "// %include ""windows_parts.h""|";
    begin
       make ("types.h",           "typedef int T;");
@@ -155,12 +155,12 @@ is
 
       check (Lines (to_Draft ([full ("lib.h")])),
              "%module lib_c|%{|#include ""lib.h""|%}|"
-           & "%import  ""float_lib.h""|%include ""lib_data.h""|%import  ""lib_io.h""|%include ""lib.h""|"
+           & "%import  ""float_lib.h""     // nothing|%include ""lib_data.h""|%import  ""lib_io.h""        // a function|%include ""lib.h""|"
            & "// %include ""fixed_lib.h""|");
 
       check (Lines (to_Draft ([full ("float_lib.h")])),
              "%module float_lib_c|%{|#include ""float_lib.h""|%}|"
-           & "%include ""float_lib.h""|%include ""lib_data.h""|%import  ""lib_io.h""|%include ""lib.h""|"
+           & "%include ""float_lib.h""|%include ""lib_data.h""|%import  ""lib_io.h""     // a function|%include ""lib.h""|"
            & "// %include ""fixed_lib.h""|");
 
       make ("defines_after.h",   "#include ""uses_m.h""" & LF & "#define M" & LF & "int a (void);");     -- It defines M after it includes that which tests it,
@@ -169,7 +169,7 @@ is
 
       check (Lines (to_Draft ([full ("defines_after.h")])),
              "%module defines_after_c|%{|#include ""defines_after.h""|%}|"
-           & "%import  ""uses_m.h""|%include ""defines_after.h""|"
+           & "%import  ""uses_m.h""     // a function|%include ""defines_after.h""|"
            & "// %include ""m_part.h""|");
 
       make ("own_after.h",   "int a (void);" & LF & "#ifdef OWN" & LF & "#include ""own_part.h""" & LF & "#endif" & LF & "#define OWN");     -- as does this, of its own, at its end.
@@ -180,6 +180,36 @@ is
            & "%include ""own_after.h""|"
            & "// %include ""own_part.h""|");
    end defined_Macro_Test;
+
+
+
+   procedure import_Comments_Test
+   --
+   -- Each '%import' tells, in a comment after it, what an '%include' of its header would bind,
+   -- and their comments are in line. A 'const' variable with a value is a constant of C++.
+   --
+   is
+      the_Draft : Item;
+   begin
+      make ("main.h",      "#include ""many.h""" & LF & "#include ""const_v.h""" & LF & "int f (T t, U u);");
+      make ("many.h",      "typedef int T;" & LF & "int g (T t);" & LF & "int h (T t);" & LF & "extern T v;" & LF
+                         & "#define N 4" & LF & "enum e { A };");
+      make ("const_v.h",   "typedef int U;" & LF & "const U size = 3;");
+
+      the_Draft := to_Draft ([full ("main.h")]);
+
+      check (Lines (the_Draft),   "%module main_c|%{|#include ""main.h""|%}|"
+                                & "%import  ""many.h""        // 2 functions, a variable, a constant and an enumeration|"
+                                & "%import  ""const_v.h""     // a variable|"
+                                & "%include ""main.h""|");
+      assert (Index (the_Draft.Text, "which the comment" & LF & "// after it counts.") /= 0,
+              "the draft should tell what its comments count ... failed !");
+
+      make ("main.hpp",    "#include ""const_v.h""" & LF & "int f (U u);");
+
+      check (Lines (to_Draft ([full ("main.hpp")])),
+             "%module main_c|%{|#include ""main.hpp""|%}|%import  ""const_v.h""     // a constant|%include ""main.hpp""|");
+   end import_Comments_Test;
 
 
 
@@ -216,7 +246,7 @@ is
       check (to_String (the_Draft.Name),      "zed");     -- That of the folder, where several are chosen in one.
       check (to_String (the_Draft.Options),   """-I" & full ("my lib") & '"');
       check (Lines (the_Draft),                 "%module zed_c|%{|#include ""zed/base.h""|#include ""zed/core.h""|%}|"
-                                              & "%include ""zed/base.h""|%import  ""zed/types.h""|%include ""zed/core.h""|");
+                                              & "%include ""zed/base.h""|%import  ""zed/types.h""     // nothing|%include ""zed/core.h""|");
 
       make ("include/foo/bar.h", "int f (void);");
       the_Draft := to_Draft ([full ("include/foo/bar.h")]);
@@ -257,7 +287,7 @@ is
 
       check (Lines (to_Draft ([full ("foo.h"), full ("too.h")])),
                "%module foo_c|%{|#include ""foo.h""|#include ""too.h""|%}|#define __attribute__(x)|#define FOO_API|"
-             & "%import  ""parts.h""|%include ""foo.h""|%include ""too.h""|");
+             & "%import  ""parts.h""     // a function|%include ""foo.h""|%include ""too.h""|");
    end Macros_Test;
 
 
@@ -403,6 +433,7 @@ is
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
+      Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
       Framework.add_test_Routine (T, Folders_Test            'Access, "Folders Test");
       Framework.add_test_Routine (T, library_Files_Test      'Access, "library Files Test");
