@@ -38,6 +38,7 @@ with
      gtk.Menu_Item,
      gtk.Message_Dialog,
      gtk.Paned,
+     gtk.Popover,
      gtk.Scrolled_Window,
      gtk.Search_Entry,
      gtk.Separator_Menu_Item,
@@ -79,6 +80,7 @@ with
      ada.Strings.UTF_Encoding.Strings,
 
      ada.Calendar,
+     ada.Calendar.Formatting,
      ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Containers.indefinite_ordered_Maps,
@@ -5682,6 +5684,443 @@ is
 
 
 
+   --------------
+   --- Completion
+   --
+
+   completion_Popover : gtk.Popover.Gtk_Popover;           -- At the editor's cursor, while it is shown,
+   completion_Store   : gtk.List_Store.Gtk_List_Store;     -- with the names which may be what has been typed of one,
+   completion_List    : gtk.Tree_View.Gtk_Tree_View;       -- in a list.
+   completion_Start   : Natural := 0;                      -- Where what has been typed begins, by offset.
+   completion_Names   : Header.Name_Set;                   -- Those which the headers declare or define,
+   completion_Headers : unbounded_String;                  -- for these, each with when it was written,
+   completion_Pending : Boolean := False;                  -- and whether the list is to be made again once Gtk is idle.
+
+   most_Completions : constant := 500;
+
+
+
+   function completion_Shown return Boolean
+   is
+      use type gtk.Popover.Gtk_Popover;
+   begin
+      return completion_Popover /= null and then completion_Popover.Get_Visible;
+   end completion_Shown;
+
+
+
+   procedure hide_Completion
+   is
+   begin
+      if completion_Shown
+      then
+         completion_Popover.Hide;
+      end if;
+   end hide_Completion;
+
+
+
+   function know_Names return Boolean
+   --
+   -- Gathers the names which the headers that the interface file binds or imports declare or
+   -- define (Declaration.declared_Names), unless they are known already and no header has been
+   -- written since. False where there are no headers.
+   --
+   is
+      Headers : constant Filenames.Vector := bound_Headers;
+      Signed  :          unbounded_String;
+   begin
+      if Headers.is_Empty
+      then
+         return False;
+      end if;
+
+      for Each of Headers
+      loop
+         know (Each);
+         append (Signed, Each & " " & ada.Calendar.Formatting.Image (known_Headers (Each).Time, Include_Time_Fraction => True) & ada.Characters.latin_1.LF);
+      end loop;
+
+      if Signed /= completion_Headers
+      then
+         completion_Names.clear;
+
+         for Each of Headers
+         loop
+            completion_Names.union (Declaration.declared_Names (known_Headers (Each).the_Uses,
+                                                                Plain => to_String (known_Headers (Each).Plain)));
+         end loop;
+
+         completion_Headers := Signed;
+      end if;
+
+      return True;
+   end know_Names;
+
+
+
+   function typed_Name return String
+   --
+   -- What has been typed of a name at the editor's cursor (Directive.name_Start), which may be
+   -- nothing. It is of ASCII, as a name is, so its length is that in characters too.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Cursor     : Gtk_Text_Iter;
+      line_Start : Gtk_Text_Iter;
+   begin
+      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+      line_Start := Cursor;
+      Set_Line_Offset (line_Start, 0);
+
+      declare
+         Line : constant String := the_Text.Get_Text (line_Start, Cursor, Include_Hidden_Chars => True);
+      begin
+         return Line (Directive.name_Start (Line, Line'Last + 1) .. Line'Last);
+      end;
+   end typed_Name;
+
+
+
+   function cursor_Offset return Natural
+   is
+      Cursor : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      the_Text.Get_Iter_At_Mark (Cursor, the_Text.Get_Insert);
+      return Natural (gtk.Text_Iter.Get_Offset (Cursor));
+   end cursor_Offset;
+
+
+
+   procedure select_Completion (Row : in gtk.Tree_Model.Gtk_Tree_Iter)
+   --
+   -- Of the list, which is scrolled to it.
+   --
+   is
+      Path : constant gtk.Tree_Model.Gtk_Tree_Path := completion_Store.Get_Path (Row);
+   begin
+      completion_List.Get_Selection.Select_Iter (Row);
+      completion_List.Scroll_To_Cell (Path, null, Use_Align => False,
+                                                  Row_Align => 0.0,
+                                                  Col_Align => 0.0);
+      gtk.Tree_Model.Path_Free (Path);
+   end select_Completion;
+
+
+
+   procedure fill_Completion
+   --
+   -- With the names which may be what has been typed of one at the editor's cursor
+   -- (Directive.Completions), the first selected, and points the list at it; or hides the list
+   -- where the cursor is no longer at the end of what was typed, or no name may be it.
+   --
+   is
+      use gtk.Text_Iter;
+
+      Typed  : constant String := typed_Name;
+      Start  :          Gtk_Text_Iter;
+      Here   :          gdk.Rectangle.Gdk_Rectangle;
+      X, Y   :          glib.Gint;
+      Row    :          gtk.Tree_Model.Gtk_Tree_Iter;
+      Least  :          glib.Gint;
+      Wanted :          glib.Gint;
+   begin
+      if cursor_Offset - Typed'Length /= completion_Start     -- As a blank was typed, or the cursor was put elsewhere.
+      then
+         hide_Completion;
+         return;
+      end if;
+
+      declare
+         Found : constant Filenames.Vector := Directive.Completions (Typed, completion_Names, Most => most_Completions);
+      begin
+         if Found.is_Empty
+         then
+            hide_Completion;
+            show_Status ("No name which the headers declare or define may be '" & Typed & "'.");
+            return;
+         end if;
+
+         completion_Store.Clear;
+
+         for Each of Found
+         loop
+            completion_Store.Append (Row);
+            completion_Store.Set    (Row, 0, Each);
+         end loop;
+
+         completion_List.Get_Preferred_Width (Least, Wanted);     -- Gtk gives rows their height as it asks for this, not for that, so that else the
+         completion_Popover.Queue_Resize;                         -- list would be made as high as but the rows which it had known.
+         select_Completion (completion_Store.Get_Iter_First);
+
+         show_Status (  (if Natural (Found.Length) = most_Completions then "The first" else "")
+                      & Found.Length'Image & " names of the headers may be "
+                      & (if Typed = "" then "put in" else "'" & Typed & "'")
+                      & ". Return or Tab puts in that chosen, Escape closes the list.");
+      end;
+
+      the_Text.Get_Iter_At_Offset (Start, glib.Gint (completion_Start));
+      text_View.Get_Iter_Location (Start, Here);
+      text_View.Buffer_To_Window_Coords (gtk.Enums.Text_Window_Widget, Here.X, Here.Y, X, Y);
+      completion_Popover.Set_Pointing_To ((X => X, Y => Y, Width => 1, Height => Here.Height));
+
+      if not completion_Popover.Get_Visible
+      then
+         completion_Popover.Show;
+      end if;
+   end fill_Completion;
+
+
+
+   function on_complete_Idle (Unused : in Boolean) return Boolean
+   is
+   begin
+      completion_Pending := False;
+
+      if completion_Shown
+      then
+         fill_Completion;
+      end if;
+
+      return False;
+
+   exception
+      when E : others =>
+         hide_Completion;
+         show_Status ("Unable to list the names: " & ada.Exceptions.exception_Message (E));
+         return False;
+   end on_complete_Idle;
+
+
+
+   procedure complete_Soon
+   --
+   -- Lists again the names which may be what has been typed, while the list is shown, as the
+   -- text changes, the cursor moves or the editor is scrolled, once Gtk has done with these.
+   --
+   is
+      Completing : glib.Main.G_Source_Id;
+      pragma Unreferenced (Completing);
+   begin
+      if         completion_Shown
+        and then not completion_Pending
+      then
+         completion_Pending := True;
+         Completing         := Idle_Sources.Idle_Add (on_complete_Idle'Access,
+                                                      Data     => True,
+                                                      Priority => glib.Main.Priority_High_Idle);     -- Ahead of Gtk's drawing.
+      end if;
+   end complete_Soon;
+
+
+
+   procedure accept_Completion
+   --
+   -- Puts the name chosen in the list in place of what has been typed of it, as one edit.
+   --
+   is
+      use gtk.Text_Iter,
+          gtk.Tree_Model;
+
+      Model  : Gtk_Tree_Model;
+      Row    : Gtk_Tree_Iter;
+      Start  : Gtk_Text_Iter;
+      Cursor : Gtk_Text_Iter;
+   begin
+      completion_List.Get_Selection.Get_Selected (Model, Row);
+
+      if Row = Null_Iter
+      then
+         return;
+      end if;
+
+      declare
+         Name : constant String := Get_String (Model, Row, 0);
+      begin
+         hide_Completion;
+
+         the_Text.Begin_User_Action;
+         the_Text.Get_Iter_At_Mark   (Cursor, the_Text.Get_Insert);
+         the_Text.Get_Iter_At_Offset (Start,  glib.Gint (completion_Start));
+         the_Text.Delete (Start, Cursor);
+         the_Text.Insert (Start, Name);
+         the_Text.End_User_Action;
+
+         text_View.Scroll_Mark_Onscreen (the_Text.Get_Insert);
+         text_View.Grab_Focus;     -- From the list, where it was clicked.
+         show_Status ("Put in " & Name & ".");
+      end;
+   end accept_Completion;
+
+
+
+   procedure move_Completion (Up : in Boolean;   Rows : in Positive := 1)
+   --
+   -- The selection of the list, by as many Rows as there are, short of the first or the last.
+   --
+   is
+      use gtk.Tree_Model;
+
+      Model : Gtk_Tree_Model;
+      Row   : Gtk_Tree_Iter;
+      Next  : Gtk_Tree_Iter;
+   begin
+      completion_List.Get_Selection.Get_Selected (Model, Row);
+
+      if Row = Null_Iter
+      then
+         return;
+      end if;
+
+      for Each in 1 .. Rows
+      loop
+         Next := Row;
+
+         if Up
+         then   Previous (Model, Next);
+         else   gtk.Tree_Model.Next (Model, Next);
+         end if;
+
+         exit when Next = Null_Iter;
+         Row := Next;
+      end loop;
+
+      select_Completion (Row);
+   end move_Completion;
+
+
+
+   procedure on_completion_Row (Self   : access gtk.Tree_View.Gtk_Tree_View_Record'Class;
+                                Path   : gtk.Tree_Model.Gtk_Tree_Path;
+                                Column : not null access gtk.Tree_View_Column.Gtk_Tree_View_Column_Record'Class)
+   --
+   -- Of a click on a name.
+   --
+   is
+      pragma Unreferenced (Self, Column);
+      Row : constant gtk.Tree_Model.Gtk_Tree_Iter := completion_Store.Get_Iter (Path);
+   begin
+      select_Completion (Row);
+      accept_Completion;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to put in the name." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_completion_Row;
+
+
+
+   procedure make_Completion
+   --
+   -- The list, which the editor keeps the keys from, so that what is typed goes on into the text.
+   --
+   is
+      Scroller      : gtk.Scrolled_Window.Gtk_Scrolled_Window;
+      Column        : gtk.Tree_View_Column.Gtk_Tree_View_Column;
+      Render        : gtk.Cell_Renderer_Text.Gtk_Cell_Renderer_Text;
+      Ignored_Count : glib.Gint;
+   begin
+      gtk.List_Store.Gtk_New (completion_Store, [glib.GType_String]);
+      gtk.Tree_View.Gtk_New  (completion_List, gtk.List_Store."+" (completion_Store));
+      completion_List.Set_Headers_Visible          (False);
+      completion_List.Set_Enable_Search            (False);
+      completion_List.Set_Can_Focus                (False);
+      completion_List.Set_Activate_On_Single_Click (True);
+      completion_List.On_Row_Activated             (on_completion_Row'Access);
+
+      gtk.Tree_View_Column.Gtk_New   (Column);
+      gtk.Cell_Renderer_Text.Gtk_New (Render);
+      glib.Properties.Set_Property (Render, gtk.Cell_Renderer_Text.Family_Property, "Monospace");     -- As the editor's.
+      Column.Pack_Start    (Render, Expand => True);
+      Column.Add_Attribute (Render, "text", 0);
+      Ignored_Count := completion_List.Append_Column (Column);
+
+      gtk.Scrolled_Window.Gtk_New (Scroller);
+      Scroller.Set_Policy                  (gtk.Enums.Policy_Never, gtk.Enums.Policy_Automatic);
+      Scroller.Set_Propagate_Natural_Width  (True);
+      Scroller.Set_Propagate_Natural_Height (True);
+      Scroller.Set_Max_Content_Height       (300);
+      Scroller.Add (completion_List);
+      Scroller.Show_All;
+
+      gtk.Popover.Gtk_New (completion_Popover, Relative_To => text_View);
+      completion_Popover.Set_Modal    (False);     -- So that the editor keeps the focus.
+      completion_Popover.Set_Position (gtk.Enums.Pos_Bottom);
+      completion_Popover.Add (Scroller);
+   end make_Completion;
+
+
+
+   procedure show_Completion
+   --
+   -- Of Ctrl+Space: lists, at the editor's cursor, the names which the headers that the interface
+   -- file binds or imports declare or define, which may be what has been typed of one there,
+   -- for that chosen to be put in its place. The list keeps up with what is typed after.
+   --
+   is
+      use type gtk.Popover.Gtk_Popover;
+   begin
+      if not know_Names
+      then
+         show_Status ("The interface file binds no header, so there are no names to offer.");
+         return;
+      end if;
+
+      if completion_Popover = null
+      then
+         make_Completion;
+      end if;
+
+      completion_Start := cursor_Offset - typed_Name'Length;
+      fill_Completion;
+   end show_Completion;
+
+
+
+   complete_Place : Integer := -1;     -- Where in the text the editor's menu was asked for, or -1 when that is at its cursor.
+
+
+
+   procedure on_complete_Item (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Of the editor's menu: lists the names for the place where it was asked for, as Ctrl+Space
+   -- would for the cursor, which is put there.
+   --
+   is
+      pragma Unreferenced (Self);
+
+      Site : gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      if complete_Place >= 0
+      then
+         the_Text.Get_Iter_At_Offset (Site, glib.Gint (complete_Place));
+         the_Text.Place_Cursor (Site);
+      end if;
+
+      show_Completion;
+
+   exception
+      when E : others =>
+         show_Error ("Unable to list the names." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_complete_Item;
+
+
+
+   function on_text_Focus_out (Self  : access Gtk_Widget_Record'Class;
+                               Event : in     gdk.Event.Gdk_Event_Focus) return Boolean
+   --
+   -- Hides the list of names, as what is typed no longer goes to the editor.
+   --
+   is
+      pragma Unreferenced (Self, Event);
+   begin
+      hide_Completion;
+      return False;
+   end on_text_Focus_out;
+
+
+
    procedure on_Text_changed (Self : access Gtk_Text_Buffer_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -5694,6 +6133,7 @@ is
       mark_Soon;
       note_Soon;
       same_Soon;
+      complete_Soon;
       acted_Key := null_unbounded_String;     -- So that F12 finds the places anew.
    end on_Text_changed;
 
@@ -5798,6 +6238,7 @@ is
          then
             note_Soon;
             brackets_Soon;
+            complete_Soon;
          end if;
 
          if Name in "insert" | "selection_bound"
@@ -5949,6 +6390,11 @@ is
    is
       use type gtk.Adjustment.Gtk_Adjustment;
    begin
+      if gtk.Adjustment.Gtk_Adjustment (Self) = text_View.Get_Vadjustment     -- So that the list of names points at the name.
+      then
+         complete_Soon;
+      end if;
+
       if         find_Bar.Get_Visible
         and then gtk.Adjustment.Gtk_Adjustment (Self) = searched_View.Get_Vadjustment
       then
@@ -6605,11 +7051,16 @@ is
 
       Menu      : Gtk_Menu_Record'Class renames Gtk_Menu_Record'Class (Popup.all);
       the_Item  : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Insert");
+      Complete  : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Complete the name (Ctrl+Space)");
       Included  : constant String        := included_At (text_Offset);
       Name      : constant String        := Name_in (the_Text, text_Offset);
    begin
       the_Item.Set_Submenu (insert_Menu (text_Offset));
-      text_Offset := -1;
+      complete_Place := text_Offset;
+      text_Offset    := -1;
+
+      Complete.Set_Tooltip_Text ("List the names which the headers declare or define, which may be what has been typed of one there");
+      Complete.On_Activate      (on_complete_Item'Access);
 
       Menu.Prepend (Gtk_Separator_Menu_Item_New);
 
@@ -6640,6 +7091,7 @@ is
       Menu.Prepend (move_Item (Up => False));
       Menu.Prepend (move_Item (Up => True));
       Menu.Prepend (comment_Item);
+      Menu.Prepend (Complete);
       Menu.Prepend (the_Item);
       Menu.Show_All;
 
@@ -8254,17 +8706,19 @@ is
    function on_Key_pressed (Self  : access Gtk_Widget_Record'Class;
                             Event : in     gdk.Event.Gdk_Event_Key) return Boolean
    --
-   -- Of the window, before the widget which has the focus is given the key. F3 and Shift+F3 go
-   -- to the next match and to the one before, wherever the focus is, as F12 and Shift+F12 go to
-   -- what the directive at the editor's cursor acts on. Escape closes the find bar, else the
-   -- source, where that has the focus. Alt+Left goes back from the declaration which the source
-   -- was taken to. Ctrl+/ puts lines of the editor in a comment, or out of one, rather than
-   -- select all, as Gtk would. Ctrl+L goes to a line, Ctrl+R to one of the outline, and Ctrl+]
-   -- to the bracket which that at the cursor pairs with. Ctrl++ (or Ctrl+=) and Ctrl+- zoom in and out, and Ctrl+0
-   -- back to the size of the theme. Return in the editor keeps the indentation of the line,
-   -- once the input method has had the key, as it may be composing. Alt+Up and Alt+Down move
-   -- the lines of the editor's selection, or that of its cursor. True is returned when the key
-   -- is dealt with.
+   -- Of the window, before the widget which has the focus is given the key. While the list of
+   -- names is shown, its Up, Down, Page Up and Page Down move in it, Return and Tab put in that
+   -- chosen, and Escape closes it. F3 and Shift+F3 go to the next match and to the one before,
+   -- wherever the focus is, as F12 and Shift+F12 go to what the directive at the editor's cursor
+   -- acts on. Escape closes the find bar, else the source, where that has the focus. Alt+Left
+   -- goes back from the declaration which the source was taken to. Ctrl+/ puts lines of the
+   -- editor in a comment, or out of one, rather than select all, as Gtk would. Ctrl+Space lists
+   -- the names which may be what has been typed. Ctrl+L goes to a line, Ctrl+R to one of the
+   -- outline, and Ctrl+] to the bracket which that at the cursor pairs with. Ctrl++ (or Ctrl+=)
+   -- and Ctrl+- zoom in and out, and Ctrl+0 back to the size of the theme. Return in the editor
+   -- keeps the indentation of the line, once the input method has had the key, as it may be
+   -- composing. Alt+Up and Alt+Down move the lines of the editor's selection, or that of its
+   -- cursor. True is returned when the key is dealt with.
    --
    is
       pragma Unreferenced (Self);
@@ -8276,6 +8730,32 @@ is
       Shifted : constant Boolean := (Event.State and Shift_Mask) /= 0;
       Alt     : constant Boolean := (Event.State and Mod1_Mask)  /= 0;
    begin
+      if         completion_Shown
+        and then (Event.State and (Control_Mask or Mod1_Mask)) = 0
+      then
+         if Event.Keyval in GDK_Up | GDK_KP_Up | GDK_Down | GDK_KP_Down
+         then
+            move_Completion (Up => Event.Keyval in GDK_Up | GDK_KP_Up);
+            return True;
+
+         elsif Event.Keyval in GDK_Page_Up | GDK_KP_Page_Up | GDK_Page_Down | GDK_KP_Page_Down
+         then
+            move_Completion (Up   => Event.Keyval in GDK_Page_Up | GDK_KP_Page_Up,
+                             Rows => 10);
+            return True;
+
+         elsif Event.Keyval in GDK_Return | GDK_KP_Enter | GDK_Tab
+         then
+            accept_Completion;
+            return True;
+
+         elsif Event.Keyval = GDK_Escape
+         then
+            hide_Completion;
+            return True;
+         end if;
+      end if;
+
       if Event.Keyval = GDK_F3
       then
          find_Next (Forward => not Shifted);
@@ -8296,6 +8776,13 @@ is
         and then (Event.State and Control_Mask) /= 0
       then
          show_Outline;
+         return True;
+
+      elsif    Event.Keyval = GDK_space
+        and then (Event.State and Control_Mask) /= 0
+        and then text_View.Has_Focus
+      then
+         show_Completion;
          return True;
 
       elsif    Event.Keyval = GDK_bracketright
@@ -8684,6 +9171,7 @@ is
       text_View.On_Draw               (on_numbers_Draw'Access, After => True);
       text_View.On_Button_Press_Event (on_text_Press'Access);
       text_View.On_Focus_In_Event     (on_view_Focus'Access);
+      text_View.On_Focus_Out_Event    (on_text_Focus_out'Access);
       text_View.On_Populate_Popup     (on_text_Menu 'Access);
       text_View.On_Query_Tooltip      (on_text_Tooltip'Access);
       text_View.On_Style_Updated      (on_view_Style_updated'Access);

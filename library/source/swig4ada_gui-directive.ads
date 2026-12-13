@@ -1,4 +1,7 @@
 with
+     swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
+
      ada.Containers.Vectors,
      ada.Strings.unbounded;
 
@@ -37,6 +40,23 @@ is
    -- none. The Index is that of the character after the cursor, or one past the last. A word
    -- of a directive or of the preprocessor is no name, and nor is one of an '#include', an
    -- '%include' or an '%import', which names a file.
+
+
+   function name_Start (Line : in String;   Index : in Positive) return Positive;
+   --
+   -- That of the first character of the name which the cursor is at the end of, as for Name_at,
+   -- but for a scope which it begins with ('::foo'), or the Index where it is at the end of none:
+   -- so that of what has been typed of a name, for it to be completed.
+
+
+   function Completions (Typed : in String;   Names : in Header.Name_Set;
+                                                Most  : in Positive) return Filenames.Vector;
+   --
+   -- Those of the Names, each with its scopes, which may be what has been Typed of one: first
+   -- those which begin with it; then those whose last parts are it, as 'geo::Circle::scale' of
+   -- 'scale'; then those which begin with it less outer scopes, so that both 'sc' and
+   -- 'Circle::sc' are of 'geo::Circle::scale'; then those which do either as the case may be.
+   -- Each is in the order of the Names, and there are no more than Most.
 
 
    function Explanation_at (Line : in String;   Index : in Positive) return String;

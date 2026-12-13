@@ -1928,6 +1928,89 @@ is
 
 
 
+   procedure for_each_Macro (Plain : in String;   Act : not null access procedure (Name : in String))
+   --
+   -- Calls Act with the name of each macro which the Plain text of a header defines, by a
+   -- '#define', in turn.
+   --
+   is
+      use ada.Strings.fixed;
+
+      Cursor : Natural := Plain'First;
+   begin
+      loop     -- For each '#define'.
+         Cursor := (if Cursor > Plain'Last then 0 else Index (Plain, "#", From => Cursor));
+         exit when Cursor = 0;
+
+         declare
+            First : Positive := Cursor + 1;
+            Last  : Natural;
+         begin
+            while First <= Plain'Last and then Plain (First) in ' ' | HT
+            loop
+               First := First + 1;
+            end loop;
+
+            if         First + 6 <= Plain'Last
+              and then Plain (First .. First + 5) = "define"
+              and then Plain (First + 6) in ' ' | HT
+            then
+               First := First + 7;
+
+               while First <= Plain'Last and then Plain (First) in ' ' | HT
+               loop
+                  First := First + 1;
+               end loop;
+
+               Last := First - 1;
+
+               while Last < Plain'Last and then Header.is_Word (Plain (Last + 1))
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               if Last >= First
+               then
+                  Act (Plain (First .. Last));
+               end if;
+            end if;
+
+            Cursor := First;
+         end;
+      end loop;
+   end for_each_Macro;
+
+
+
+   function declared_Names (the_Uses : in Use_Vector;   Plain : in String) return Header.Name_Set
+   is
+      Result : Header.Name_Set;
+
+
+      procedure add (Name : in String)
+      is
+      begin
+         Result.include (Name);
+      end add;
+
+   begin
+      for Each of the_Uses
+      loop
+         for each_Name of Each.Names
+         loop
+            if not is_Keyword (each_Name)     -- As 'const' of 'int f () const;', which Uses takes for a name.
+            then
+               Result.include (to_String (Each.Scope) & each_Name);
+            end if;
+         end loop;
+      end loop;
+
+      for_each_Macro (Plain, add'Access);
+      return Result;
+   end declared_Names;
+
+
+
    procedure add_near_Names (Name : in     String;   the_Uses : in Use_Vector;
                                                       Plain    : in String;
                                                       To       : in out near_Vectors.Vector)
@@ -2046,8 +2129,6 @@ is
       end consider;
 
 
-      Cursor : Natural := Plain'First;
-
    begin
       if Part = ""
       then
@@ -2062,51 +2143,10 @@ is
          end loop;
       end loop;
 
-      if Scope /= ""     -- A macro has no scope.
+      if Scope = ""     -- A macro has no scope.
       then
-         return;
+         for_each_Macro (Plain, consider'Access);
       end if;
-
-      loop     -- For each '#define'.
-         Cursor := (if Cursor > Plain'Last then 0 else Index (Plain, "#", From => Cursor));
-         exit when Cursor = 0;
-
-         declare
-            First : Positive := Cursor + 1;
-            Last  : Natural;
-         begin
-            while First <= Plain'Last and then Plain (First) in ' ' | HT
-            loop
-               First := First + 1;
-            end loop;
-
-            if         First + 6 <= Plain'Last
-              and then Plain (First .. First + 5) = "define"
-              and then Plain (First + 6) in ' ' | HT
-            then
-               First := First + 7;
-
-               while First <= Plain'Last and then Plain (First) in ' ' | HT
-               loop
-                  First := First + 1;
-               end loop;
-
-               Last := First - 1;
-
-               while Last < Plain'Last and then Header.is_Word (Plain (Last + 1))
-               loop
-                  Last := Last + 1;
-               end loop;
-
-               if Last >= First
-               then
-                  consider (Plain (First .. Last));
-               end if;
-            end if;
-
-            Cursor := First;
-         end;
-      end loop;
    end add_near_Names;
 
 

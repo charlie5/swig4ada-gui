@@ -559,6 +559,40 @@ is
 
 
 
+   procedure declared_Names_Test
+   is
+      Text : constant String :=   "#define NAV_LIMIT 10"                   & LF
+                                & "#  define NAV_SPEED(x) (x)"             & LF
+                                & "// #define NAV_GONE 1"                  & LF
+                                & "namespace geo"                          & LF
+                                & "{"                                      & LF
+                                & "   class Circle"                        & LF
+                                & "   {"                                   & LF
+                                & "   public:"                             & LF
+                                & "      void scale (double factor);"      & LF
+                                & "      void scale (int    factor);"      & LF
+                                & "      int  area  () const override;"    & LF
+                                & "   };"                                  & LF
+                                & "   enum Colour { Red };"                & LF
+                                & "}"                                      & LF
+                                & "void xmlFreeDoc (void *);"              & LF;
+
+      Names : constant swig4ada_GUI.Header.Name_Set := declared_Names (Uses (Text), Plain => swig4ada_GUI.Header.without_Comments (Text));
+      Image :          unbounded_String;
+   begin
+      for Each of Names
+      loop
+         append (Image, Each & "|");
+      end loop;
+
+      check (to_String (Image), "NAV_LIMIT|NAV_SPEED|geo::Circle|geo::Circle::area|geo::Circle::scale|geo::Colour|geo::Red|xmlFreeDoc|");     -- Each once, with its
+                                                                                                                                          -- scopes, but no parameter,
+                                                                                                                                          -- keyword, nor macro of a
+                                                                                                                                          -- comment.
+   end declared_Names_Test;
+
+
+
    procedure near_Test
    is
       Text : constant String :=   "#define NAV_LIMIT 10"                       & LF
@@ -772,6 +806,7 @@ is
       Framework.add_test_Routine (T, declaring_Lines_Test'Access, "declaring_Lines Test");
       Framework.add_test_Routine (T, begun_At_Test       'Access, "begun_At Test");
       Framework.add_test_Routine (T, derived_From_Test   'Access, "derived_From Test");
+      Framework.add_test_Routine (T, declared_Names_Test 'Access, "declared_Names Test");
    end initialize;
 
 

@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Directive,
+     swig4ada_GUI.Header,
 
      ada.Characters.latin_1,
      ada.Strings.fixed,
@@ -565,6 +566,80 @@ is
 
 
 
+   procedure Completion_Test
+   is
+      Names : swig4ada_GUI.Header.Name_Set;
+
+
+      procedure check_Start (Line : in String;   Index : in Positive;   Expected : in Positive)
+      is
+         Found : constant Positive := name_Start (Line, Index);
+      begin
+         assert (Found = Expected,   "The name of '" & Line & "' at" & Index'Image & " starts at" & Found'Image
+                                   & ", not" & Expected'Image & " ... failed !");
+      end check_Start;
+
+
+      function Image (Typed : in String;   Most : in Positive := 10) return String
+      --
+      -- Those offered for what is Typed, each as 'name|'.
+      --
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Completions (Typed, Names, Most)
+         loop
+            append (Result, Each & "|");
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+
+      Line : constant String := "abc foo";
+
+   begin
+      check_Start ("%ignore geo::Ci",                  16,   9);
+      check_Start ("%rename (sc) geo::Circle::scale;", 32,  14);
+      check_Start ("%ignore ",                          9,   9);     -- None is typed.
+      check_Start ("%ignore ::geo",                    14,  11);     -- Less the outermost scope,
+      check_Start ("%ignore ::",                       11,  11);
+      check_Start ("%ignore ::",                       10,  10);     -- Between them.
+      check_Start ("foo",                               2,   1);     -- Within a name,
+      check_Start ("foo",                              10,   1);     -- or past the end.
+      check_Start ("",                                  1,   1);
+      check_Start (Line (5 .. 7),                       8,   5);     -- Of a slice.
+      check_Start (Line (5 .. 7),                       5,   5);
+
+      Names.include ("NAV_LIMIT");
+      Names.include ("Scale");
+      Names.include ("geo::Circle");
+      Names.include ("geo::Circle::scale");
+      Names.include ("geo::Circle::scales");
+      Names.include ("geo::scaled");
+      Names.include ("xmlFreeDoc");
+      Names.include ("xmlfree");
+
+      check (Image ("geo::Circle::sc"),  "geo::Circle::scale|geo::Circle::scales|");
+      check (Image ("sc"),               "geo::Circle::scale|geo::Circle::scales|geo::scaled|Scale|");     -- Less outer scopes, then the case aside.
+      check (Image ("Circle::"),         "geo::Circle::scale|geo::Circle::scales|");
+      check (Image ("Scale"),            "Scale|geo::Circle::scale|geo::Circle::scales|geo::scaled|");
+      check (Image ("xmlfree"),          "xmlfree|xmlFreeDoc|");
+      check (Image ("zz"),               "");
+      check (Image ("",    Most => 3),   "NAV_LIMIT|Scale|geo::Circle|");                                     -- All, but no more than Most,
+      check (Image ("sc",  Most => 2),   "geo::Circle::scale|geo::Circle::scales|");
+      check (Image ("geo", Most => 2),   "geo::Circle|geo::Circle::scale|");
+
+      Names.include ("a::Box::scale_by");
+      Names.include ("z::scale");
+
+      check (Image ("scale"),            "geo::Circle::scale|z::scale|a::Box::scale_by|geo::Circle::scales|geo::scaled|Scale|");     -- Those whose last parts are it,
+      check (Image ("Circle::scale"),    "geo::Circle::scale|geo::Circle::scales|");                                               -- with scopes too,
+      check (Image ("scale", Most => 1), "geo::Circle::scale|");                                                                   -- ahead of the rest.
+   end Completion_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -583,6 +658,7 @@ is
       Framework.add_test_Routine (T, Edits_Test   'Access, "Edits Test");
       Framework.add_test_Routine (T, Messages_Test'Access, "Messages Test");
       Framework.add_test_Routine (T, Explanation_Test'Access, "Explanation Test");
+      Framework.add_test_Routine (T, Completion_Test 'Access, "Completion Test");
    end initialize;
 
 

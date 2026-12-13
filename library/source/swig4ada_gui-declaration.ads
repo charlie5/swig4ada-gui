@@ -186,6 +186,13 @@ is
    -- none, or the Name has a scope.
 
 
+   function declared_Names (the_Uses : in Use_Vector;   Plain : in String) return Header.Name_Set;
+   --
+   -- Those of what a header declares, given its Uses, each with the scopes which it is in, as
+   -- 'geo::Circle::scale', and of the macros which it defines, given its Plain text (as for
+   -- named_At): what a directive may name.
+
+
    type Near is
       record
          Name     : ada.Strings.unbounded.unbounded_String;     -- With its scopes, as 'geo::Circle::scale'.

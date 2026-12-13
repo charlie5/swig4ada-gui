@@ -149,6 +149,111 @@ is
 
 
 
+   function name_Start (Line : in String;   Index : in Positive) return Positive
+   is
+      Last  : constant Positive := Integer'Min (Index, Line'Last + 1);
+      First :          Positive := Last;
+   begin
+      while First > Line'First and then is_of_Name (Line (First - 1))
+      loop
+         First := First - 1;
+      end loop;
+
+      while First < Last and then Line (First) = ':'     -- As '::foo', from the outermost scope.
+      loop
+         First := First + 1;
+      end loop;
+
+      return First;
+   end name_Start;
+
+
+
+   function Completions (Typed : in String;   Names : in Header.Name_Set;
+                                                Most  : in Positive) return Filenames.Vector
+   is
+      use ada.Characters.handling;
+
+      use type Filenames.Vector;
+
+      lower_Typed : constant String := to_Lower (Typed);
+
+      Whole : Filenames.Vector;     -- Those which begin with what has been Typed,
+      Ended : Filenames.Vector;     -- those whose last parts are it,
+      Inner : Filenames.Vector;     -- those which begin with it less outer scopes,
+      Cased : Filenames.Vector;     -- and those which do either as the case may be.
+
+
+      function begins_with (Name : in String;   Prefix : in String) return Boolean
+      is (Name'Length >= Prefix'Length and then Name (Name'First .. Name'First + Prefix'Length - 1) = Prefix);
+
+
+      function inner_begins_with (Name : in String;   Prefix : in String) return Boolean
+      --
+      -- What comes after a '::' of the Name begins with the Prefix.
+      --
+      is
+      begin
+         for Each in Name'First .. Name'Last - 1
+         loop
+            if         Name (Each .. Each + 1) = "::"
+              and then begins_with (Name (Each + 2 .. Name'Last), Prefix)
+            then
+               return True;
+            end if;
+         end loop;
+
+         return False;
+      end inner_begins_with;
+
+
+      function begins_with_Cased (Name : in String) return Boolean
+      --
+      -- The Name begins with what has been Typed, or does less outer scopes, as the case may be.
+      --
+      is
+         lower_Name : constant String := to_Lower (Name);
+      begin
+         return begins_with (lower_Name, lower_Typed) or else inner_begins_with (lower_Name, lower_Typed);
+      end begins_with_Cased;
+
+
+      Result : Filenames.Vector;
+
+   begin
+      for Name of Names
+      loop
+         exit when Natural (Whole.Length) = Most;     -- So the rest would not be offered.
+
+         if begins_with (Name, Typed)
+         then
+            Whole.append (Name);
+
+         elsif inner_begins_with (Name, Typed)
+         then
+            if Name (Name'Last - Typed'Length - 1 .. Name'Last) = "::" & Typed     -- Which is long enough, as it has '::' and Typed.
+            then   Ended.append (Name);
+            else   Inner.append (Name);
+            end if;
+
+         elsif begins_with_Cased (Name)
+         then
+            Cased.append (Name);
+         end if;
+      end loop;
+
+      Result := Whole & Ended & Inner & Cased;
+
+      if Natural (Result.Length) > Most
+      then
+         Result.set_Length (ada.Containers.Count_Type (Most));
+      end if;
+
+      return Result;
+   end Completions;
+
+
+
    function Explanation_at (Line : in String;   Index : in Positive) return String
    is
       function is_of_Word (Each : in Character) return Boolean
