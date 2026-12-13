@@ -371,6 +371,41 @@ is
 
 
 
+   procedure Switched_Test
+   is
+      procedure check (Line : in String;   Expected : in String)
+      is
+         Found : constant String := Switched (Line);
+      begin
+         assert (Found = Expected,   "'" & Line & "' is switched to '" & Found & "', not '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      check ("%include <a.h>",                              "%import  <a.h>");                                 -- The name is kept where it was,
+      check ("%import  <a.h>",                              "%include <a.h>");
+      check ("%include   ""a.h""",                          "%import    ""a.h""");
+      check ("%import <a.h>",                               "%include <a.h>");                                 -- as far as the blanks allow,
+      check ("%include<a.h>",                               "%import <a.h>");
+      check ("%import" & HT & "a.h",                        "%include a.h");
+      check ("   %include <foo/a.h>  // The types.",        "   %import  <foo/a.h>  // The types.");           -- with what is around it.
+      check ("%include <v1.0/a>",                           "%import  <v1.0/a>");                              -- A dot of a folder is not of an extension.
+
+      check ("%include <std_string.i>",                     "");                                               -- Not of an interface file,
+      check ("%import ""geo.i""",                           "");
+      check ("%include <ada.swg>",                          "");
+      check ("%include <x.swig>",                           "");
+      check ("%import(module=""geo"") ""geo.h""",           "");                                               -- nor with options,
+      check ("%import (module=""geo"") ""geo.h""",          "");
+      check ("#include <a.h>",                              "");                                               -- nor of another directive,
+      check ("// %include <a.h>",                           "");
+      check ("%includes <a.h>",                             "");
+      check ("%include",                                    "");                                               -- nor with no name.
+      check ("",                                            "");
+      check ("   ",                                         "");
+   end Switched_Test;
+
+
+
    procedure Inclusions_Test
    is
       function Image (Text : in String) return String
@@ -518,6 +553,7 @@ is
       Framework.add_test_Routine (T, with_Headers_Test    'Access, "with Headers Test");
       Framework.add_test_Routine (T, Inclusions_Test      'Access, "Inclusions Test");
       Framework.add_test_Routine (T, Name_in_Test         'Access, "Name_in Test");
+      Framework.add_test_Routine (T, Switched_Test        'Access, "Switched Test");
    end initialize;
 
 

@@ -3,6 +3,7 @@ with
      swig4ada_GUI.Header,
 
      ada.Characters.latin_1,
+     ada.Strings.fixed,
      ada.Strings.unbounded;
 
 
@@ -819,6 +820,201 @@ is
 
 
 
+   procedure Contents_Test
+   is
+      function Image (Text : in String;   is_CPP : in Boolean) return String
+      --
+      -- As 'F:f,g|V:x|M2:PNG_EXPORT|', of each kind which has names, by its first letter, and of
+      -- the declarations by macros, by their count.
+      --
+      is
+         the_Content : constant Content := Contents (Text, is_CPP);
+         Result      :          unbounded_String;
+      begin
+         for Each in Kind
+         loop
+            if not the_Content.Names (Each).is_Empty
+            then
+               append (Result, Kind'Image (Each) (1) & ":");
+
+               for Name of the_Content.Names (Each)
+               loop
+                  append (Result, Name & ",");
+               end loop;
+
+               Result := to_unbounded_String (Slice (Result, 1, Length (Result) - 1) & "|");
+            end if;
+         end loop;
+
+         if the_Content.by_Macros > 0
+         then
+            append (Result, "M" & ada.Strings.fixed.trim (the_Content.by_Macros'Image, ada.Strings.Left) & ":");
+
+            for Name of the_Content.Macros
+            loop
+               append (Result, Name & ",");
+            end loop;
+
+            Result := to_unbounded_String (Slice (Result, 1, Length (Result) - 1) & "|");
+         end if;
+
+         return to_String (Result);
+      end Image;
+
+
+      procedure expect (Text : in String;   Expected : in String;
+                                            is_CPP   : in Boolean := False)
+      is
+         Found : constant String := Image (Text, is_CPP);
+      begin
+         assert (Found = Expected,   "'" & Text & "' has '" & Found & "', not '" & Expected & "' ... failed !");
+      end expect;
+
+   begin
+      -- Functions.
+      --
+      expect ("int f (int a);",                                                           "F:f|");
+      expect ("FANN_EXTERNAL int FANN_API fann_save (struct fann *ann, const char *file);", "F:fann_save|");     -- Past the macros around its type,
+      expect ("G_DEPRECATED_FOR (g_new) void g_old (void);",                              "F:g_old|");          -- and those of parameters,
+      expect ("void f (void) __attribute__ ((pure));",                                    "F:f|");              -- and what the compiler keeps for itself,
+      expect ("__declspec (dllimport) int f (void);",                                     "F:f|");
+      expect ("static inline int square (int x) { return x * x; }",                       "F:square|");         -- with its body, even 'static', as the wrapper calls it,
+      expect ("struct S *next (struct S *s) { int i; return s; }",                        "F:next|");           -- as of a structure, which it is not,
+      expect ("int f (int);" & LF & "int f (double);",                                    "F:f|",               -- and once for its overloads.
+              is_CPP => True);
+      expect ("namespace geo { double area (double r); }",                                "F:geo::area|",       -- With its scopes,
+              is_CPP => True);
+      expect ("int Foo::f () { return 1; }" & LF & "Foo::Foo () { }",                     "",                   -- but not a member outside its class,
+              is_CPP => True);
+      expect ("Foo::Foo () : a (1), b (2) { }" & LF & "Foo::operator Bar () { return Bar (); }",
+              "",                                                                                                -- what it gives values to,
+              is_CPP => True);
+      expect ("bool operator== (const A &a, const A &b);",                                "",                   -- nor an operator,
+              is_CPP => True);
+      expect ("template <class T> T larger (T a, T b);",                                  "",                   -- nor a template,
+              is_CPP => True);
+      expect ("namespace std { int f (int); }",                                           "",                   -- nor one of the standard library.
+              is_CPP => True);
+
+      expect ("PNG_EXPORT (1, png_uint_32, png_access_version_number, (void));" & LF
+            & "PNG_EXPORT (2, void, png_set_sig_bytes, (png_structrp png_ptr, int num_bytes));" & LF
+            & "PNG_FP_EXPORT (3, double, png_get_x, (void));",
+              "M3:PNG_EXPORT,PNG_FP_EXPORT|");                                                                    -- What a macro declares,
+      expect ("PNG_DEPRECATED (x) PNG_EXPORT (1, int, png_f, (void));",                   "M1:PNG_EXPORT|");    -- the last, past one of an attribute,
+      expect ("ATTRIBUTE_ALIGNED16 (class) Box : public Shape { int a; };",              "M1:ATTRIBUTE_ALIGNED16|",
+              is_CPP => True);                                                                                  -- with digits, as bullet's, whose class is taken for what it declares,
+      expect ("FOO_DECLARE;",                                                             "");                  -- but not a macro alone.
+
+      -- Variables.
+      --
+      expect ("extern int level;",                                                        "V:level|");
+      expect ("extern const char *names[];",                                              "V:names|");          -- An array,
+      expect ("extern void (*hook) (int);",                                               "V:hook|");           -- a pointer to a function,
+      expect ("int a, *b, (*c) (int);",                                                   "V:a,b,c|");          -- several,
+      expect ("int a = 1, b = f (2);",                                                    "V:a,b|");            -- with values, which may call a function,
+      expect ("int a = MAX, b;",                                                          "V:a,b|");            -- or name another,
+      expect ("struct S origin;",                                                         "V:origin|");         -- of a structure, but not its name,
+      expect ("struct S;",                                                                "");                  -- nor that of one which is but declared,
+      expect ("struct { int a; } anon;",                                                  "V:anon|");           -- but of one with no name.
+      expect ("int Foo::count = 0;" & LF & "using Count = unsigned int;" & LF & "using namespace std;" & LF
+            & "namespace fs = std::filesystem;",
+              "",                                                                                                -- Not a member outside its class, nor a name of 'using'.
+              is_CPP => True);
+
+      expect ("static int counter = 0;",                                                  "");                  -- One with no symbol outside its file,
+      expect ("static const char *const NAMES[] = { ""a"", ""b"" };",                     "");                  -- even with a value, where it is an array,
+      expect ("static const int size = 6;",                                               "C:size|");           -- is bound as a constant, where it has a value.
+      expect ("const int size = 5;",                                                      "V:size|");           -- One of 'const' with a value is a variable of C,
+      expect ("const int size = 5;",                                                      "C:size|",            -- but a constant of C++,
+              is_CPP => True);
+      expect ("const int sizes[] = { 1, 2 };",                                            "C:sizes|",           -- an array too,
+              is_CPP => True);
+      expect ("constexpr int limit = 7;",                                                 "C:limit|",
+              is_CPP => True);
+      expect ("extern const int count;" & LF & "extern const int shared = 5;",            "V:count,shared|",    -- but not one which is 'extern'.
+              is_CPP => True);
+
+      -- Structures.
+      --
+      expect ("struct point { int x; int y; };",                                          "S:point|");          -- Not its members,
+      expect ("union value { int i; float f; };",                                         "S:value|");
+      expect ("class API Bar : public Base { public: int f (); int n; };",                "S:Bar|",
+              is_CPP => True);
+      expect ("typedef struct pair { int a; } pair_t;",                                   "S:pair_t|");         -- by the name of its typedef,
+      expect ("typedef struct { int a; } anon_t;",                                        "S:anon_t|");
+      expect ("typedef struct { int a; } item, *item_ptr;",                               "S:item|");           -- the first,
+      expect ("typedef struct { int a; } __attribute__ ((packed)) packed_t;",             "S:packed_t|");       -- past an attribute,
+      expect ("typedef struct point point_t;" & LF & "typedef int count_t;" & LF
+            & "typedef void (*callback) (int);",
+              "");                                                                                                -- but not another type.
+      expect ("template <class T> struct Box { T t; };" & LF & "template <> struct Box<int> { int t; };",
+              "",                                                                                                 -- Nor a template.
+              is_CPP => True);
+
+      -- Enumerations.
+      --
+      expect ("enum colour { RED, GREEN };",                                              "E:colour|");
+      expect ("typedef enum { A, B } letter_t;",                                          "E:letter_t|");
+      expect ("enum class Mode : int { On, Off };",                                       "E:Mode|",
+              is_CPP => True);
+      expect ("enum { ONE = 1, TWO = (1 << 1), THREE = MAKE (1, X) };",                   "C:ONE,TWO,THREE|");  -- The literals of one with no name.
+
+      -- The constants of macros.
+      --
+      expect ("#define SIZE 42" & LF & "#define NAME ""lib""" & LF & "#define CHAR 'x'" & LF & "#define F (1)",
+              "C:SIZE,NAME,CHAR,F|");                                                                             -- Of a literal,
+      expect ("#define NEG (-1)" & LF & "#define SUM (NEG + 2)" & LF & "#define ALIAS NEG" & LF & "#define CAST ((int) 4)",
+              "C:NEG,SUM,ALIAS,CAST|");                                                                           -- of an expression,
+      expect ("enum { ONE = 1 };" & LF & "#define TWO (ONE + 1)",
+              "C:ONE,TWO|");                                                                                      -- of the literals of an enumeration,
+      expect ("#define LATER (EARLY + 1)" & LF & "#define EARLY 1",
+              "C:EARLY|");                                                                                        -- but not of a macro defined after.
+      expect ("#define EMPTY" & LF & "#define G(x) (x + 1)" & LF & "#define K() 1" & LF & "#define OTHER foo" & LF & "#define TYPE (int)"
+              & LF & "#define BRACE { 1 }" & LF & "#define",
+              "");                                                                                                -- Nor of anything else,
+      expect ("  #  define  SPACED  3" & LF & "#define TAB" & HT & "4",
+              "C:SPACED,TAB|");                                                                                   -- but where there are blanks,
+      expect ("#defined 5" & LF & "#pragma pack 4" & LF & "x define Y 2",
+              "");                                                                                                -- and not of another word.
+   end Contents_Test;
+
+
+
+   procedure Summary_Test
+   is
+      the_Content : Content;
+   begin
+      check (Summary (the_Content),                 "");
+      check (Summary (the_Content, most_Names => 3), "");
+
+      the_Content.Names (Functions).append ("f");
+      check (Summary (the_Content),                 "a function");
+      check (Summary (the_Content, most_Names => 3), "a function (f)");
+
+      the_Content.Names (Functions)   .append ("g");
+      the_Content.Names (Functions)   .append ("h");
+      the_Content.Names (Variables)   .append ("x");
+      the_Content.Names (Enumerations).append ("e");
+      check (Summary (the_Content),                 "3 functions, a variable and an enumeration");
+      check (Summary (the_Content, most_Names => 2), "3 functions (f, g, ...), a variable (x) and an enumeration (e)");
+      check (Summary (the_Content, most_Names => 3), "3 functions (f, g, h), a variable (x) and an enumeration (e)");
+
+      the_Content := (Names => [Constants  => ["A", "B"],
+                                Structures => ["s"],
+                                others     => []],
+                      others => <>);
+      check (Summary (the_Content),                 "2 constants and a structure");
+
+      the_Content.by_Macros := 1;
+      the_Content.Macros.append ("PNG_EXPORT");
+      check (Summary (the_Content, most_Names => 1), "2 constants (A, ...), a structure (s) and a declaration by a macro (PNG_EXPORT)");
+
+      the_Content.by_Macros := 3;
+      check (Summary (the_Content),                 "2 constants, a structure and 3 declarations by macros");
+   end Summary_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -843,6 +1039,8 @@ is
       Framework.add_test_Routine (T, derived_From_Test   'Access, "derived_From Test");
       Framework.add_test_Routine (T, declared_Names_Test 'Access, "declared_Names Test");
       Framework.add_test_Routine (T, declaration_Text_Test'Access, "declaration_Text Test");
+      Framework.add_test_Routine (T, Contents_Test        'Access, "Contents Test");
+      Framework.add_test_Routine (T, Summary_Test         'Access, "Summary Test");
    end initialize;
 
 

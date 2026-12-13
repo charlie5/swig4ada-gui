@@ -2210,4 +2210,513 @@ is
    end add_near_Names;
 
 
+
+   ------------
+   --- Contents
+   --
+
+   function Contents (Text : in String;   is_CPP : in Boolean) return Content
+   is
+      Self   : constant Source := to_Source (Text);
+      Result :          Content;
+      Seen   :          array (Kind) of Header.Name_Set;     -- The names of the Result, so that each is added once.
+
+
+      procedure add (Name : in String;   To : in Kind)
+      is
+      begin
+         if not Seen (To).contains (Name)
+         then
+            Seen (To).insert (Name);
+            Result.Names (To).append (Name);
+         end if;
+      end add;
+
+
+      function is_Macro_Name (Word : in String) return Boolean
+      --
+      -- Of capitals, digits and '_' alone, as the name of a macro is by custom, rather than that
+      -- of a function, as 'G_DEPRECATED_FOR' and 'PNG_EXPORT' are.
+      --
+      is (for all Each of Word => Each in 'A' .. 'Z' | '0' .. '9' | '_');
+
+
+      function is_Reserved (Word : in String) return Boolean
+      --
+      -- A keyword, or a name which begins with '__', which the compiler and its library keep for
+      -- themselves, as '__attribute__' and '__declspec'.
+      --
+      is (        is_Keyword (Word)
+          or else (Word'Length > 2 and then Word (Word'First .. Word'First + 1) = "__"));
+
+
+      procedure read_Typedef (First, Last : in Positive;   Scope : in String)
+      --
+      -- Of a structure or an enumeration which the typedef defines, as 'typedef struct { ... }
+      -- Foo, *FooPtr;', by the first name which it gives, as swig4ada binds it by that, but one
+      -- of an attribute, as of '__attribute__ ((packed))'. Any other type an '%import' gives as
+      -- well.
+      --
+      is
+         Opening : constant Natural := Find (Self, "{", First, Last);
+         Key     :          Natural := 0;
+         Name    :          Natural := 0;
+         Depth   :          Natural := 0;     -- Of the parentheses which the token is within.
+      begin
+         if Opening = 0
+         then
+            return;
+         end if;
+
+         for Each in First .. Opening - 1
+         loop
+            if Image (Self, Each) in "struct" | "union" | "class" | "enum"
+            then
+               Key := Each;
+               exit;
+            end if;
+         end loop;
+
+         for Each in partner_of (Self, Opening) + 1 .. Last - 1
+         loop
+            if Image (Self, Each) = "("
+            then
+               Depth := Depth + 1;
+
+            elsif Image (Self, Each) = ")"
+            then
+               Depth := (if Depth = 0 then 0 else Depth - 1);
+
+            elsif      Depth = 0
+              and then is_Identifier (Self, Each)
+              and then not is_Reserved (Image (Self, Each))
+            then
+               Name := Each;
+               exit;
+            end if;
+         end loop;
+
+         if Key /= 0 and then Name /= 0
+         then
+            add (Scope & Image (Self, Name), To => (if Image (Self, Key) = "enum" then Enumerations else Structures));
+         end if;
+      end read_Typedef;
+
+
+      procedure read_Enumeration (Key, Last : in Positive;   Scope : in String)
+      --
+      -- Of 'enum E { ... };', or 'enum class E : int { ... };', whose 'enum' is at the Key. Where it
+      -- has no name, its literals are taken for constants, which an '%import' does not give.
+      --
+      is
+         Opening : constant Positive := Find (Self, "{", Key, Last);
+         Name    :          Natural  := 0;
+         Depth   :          Natural  := 0;     -- Of the parentheses which the value of a literal has.
+      begin
+         for Each in Key + 1 .. Opening - 1
+         loop
+            exit when Image (Self, Each) = ":";     -- The type which it is of.
+
+            if is_Identifier (Self, Each)     -- The last, past a 'class' or 'struct'.
+            then
+               Name := Each;
+            end if;
+         end loop;
+
+         if Name /= 0
+         then
+            add (Scope & Image (Self, Name), To => Enumerations);
+            return;
+         end if;
+
+         for Each in Opening + 1 .. partner_of (Self, Opening) - 1
+         loop
+            if Image (Self, Each) = "("
+            then
+               Depth := Depth + 1;
+
+            elsif Image (Self, Each) = ")"
+            then
+               Depth := (if Depth = 0 then 0 else Depth - 1);
+
+            elsif      Depth = 0
+              and then is_Identifier (Self, Each)
+              and then Image (Self, Each - 1) in "{" | ","     -- Not a name which a value has.
+            then
+               add (Scope & Image (Self, Each), To => Constants);
+            end if;
+         end loop;
+      end read_Enumeration;
+
+
+      procedure read_Declaration (First, Last : in Positive;   Scope : in String)
+      --
+      -- Of a function, by the first name which its parameters follow, but that of a macro, or
+      -- one which the compiler keeps for itself, as of 'G_DEPRECATED_FOR (f) int g (void)
+      -- __attribute__ ((pure));', or that of a member, or an operator, outside its class, as of
+      -- 'int Foo::f () { ... }', which is bound with the class, and not past a ':', after which
+      -- a constructor has the members which it gives values to. Where there is none, but there
+      -- is a macro, as of png's 'PNG_EXPORT (1, int, png_f, (void));', the last, as one ahead
+      -- of it may be of an attribute, it is taken to make a declaration. Else of variables, of
+      -- which there may be several, as of 'int a, *b, (*c) (int);'. One which is 'const' and has a value, but not 'extern', is a constant in C++,
+      -- which gives it no symbol outside its file, but a variable in C, but where it is 'static'
+      -- too, and not an array. Any other which is 'static' has no symbol, so is not bound.
+      --
+      is
+         is_Static : constant Boolean :=         Find (Self, "static",    First, Last) /= 0;
+         is_Extern : constant Boolean :=         Find (Self, "extern",    First, Last) /= 0;
+         is_Const  : constant Boolean :=         Find (Self, "const",     First, Last) /= 0
+                                         or else Find (Self, "constexpr", First, Last) /= 0;
+         has_Value : constant Boolean :=         Find (Self, "=",         First, Last) /= 0;
+
+         Depth     : Natural := 0;           -- Of the brackets which the token is within.
+         in_Value  : Boolean := False;       -- From an '=' to the ',' after it.
+         Macro     : Natural := 0;
+      begin
+         for Each in First .. Last - 1
+         loop
+            declare
+               Word : constant String := Image (Self, Each);
+            begin
+               if Word in "(" | "[" | "{"
+               then
+                  Depth := Depth + 1;
+
+               elsif Word in ")" | "]" | "}"
+               then
+                  Depth := (if Depth = 0 then 0 else Depth - 1);
+
+               elsif Depth = 0 and then Word in "=" | ":"     -- The value of a variable, which may call a function.
+               then
+                  exit;
+
+               elsif      Depth = 0
+                 and then is_Identifier (Self, Each)
+                 and then Image (Self, Each + 1) = "("
+                 and then not (Each > First and then Image (Self, Each - 1) in "::" | "operator")
+               then
+                  if is_Macro_Name (Word)
+                  then
+                     Macro := Each;
+
+                  elsif not is_Reserved (Word)
+                  then
+                     add (Scope & Word, To => Functions);
+                     return;
+                  end if;
+               end if;
+            end;
+         end loop;
+
+         if Macro /= 0
+         then
+            Result.by_Macros := Result.by_Macros + 1;
+            Filenames.add (Image (Self, Macro), To => Result.Macros);
+            return;
+         end if;
+
+         Depth := 0;
+
+         for Each in First .. Last - 1
+         loop
+            declare
+               Word : constant String := Image (Self, Each);
+            begin
+               if Word in "(" | "[" | "{"
+               then
+                  Depth := Depth + 1;
+
+               elsif Word in ")" | "]" | "}"
+               then
+                  Depth := (if Depth = 0 then 0 else Depth - 1);
+
+               elsif Depth = 0 and then Word = "="
+               then
+                  in_Value := True;
+
+               elsif Depth = 0 and then Word = ","
+               then
+                  in_Value := False;
+
+               elsif      not in_Value
+                 and then is_Identifier (Self, Each)
+                 and then not is_Reserved (Word)
+                 and then (        Each > First                                                    -- A variable has a type ahead of its name, so a macro alone,
+                           or else (First > 1 and then Image (Self, First - 1) = "}"))             -- as 'FOO_DECLARE;', is passed over, but where the type ends there.
+                 and then Image (Self, Each - 1) not in "struct" | "union" | "class" | "enum" | "::"     -- Not that of a type, as of 'struct Foo;'.
+                 and then (        (Depth = 0 and then Image (Self, Each + 1) in ";" | "," | "=" | "[")
+                           or else (         Depth = 1                                                       -- A pointer to a function, as '(*c)'.
+                                    and then Each > First + 1
+                                    and then Image (Self, Each - 1) = "*"
+                                    and then Image (Self, Each - 2) = "("
+                                    and then Image (Self, Each + 1) = ")"))
+               then
+                  if         is_Const
+                    and then has_Value
+                    and then not is_Extern
+                    and then (        is_CPP
+                              or else (is_Static and then Image (Self, Each + 1) /= "["))
+                  then
+                     add (Scope & Word, To => Constants);
+
+                  elsif not is_Static
+                  then
+                     add (Scope & Word, To => Variables);
+                  end if;
+               end if;
+            end;
+         end loop;
+      end read_Declaration;
+
+
+      procedure read (the_Statement : in Statement)
+      is
+         First : constant Positive := the_Statement.First;
+         Last  : constant Positive := the_Statement.Last;
+         Scope : constant String   := to_String (the_Statement.Scope);
+         Key   :          Natural;
+      begin
+         if        the_Statement.in_Class                            -- It is bound with its class.
+           or else Find (Self, "template", First, Last) /= 0         -- Only '%template' binds it.
+           or else Image (Self, First) in "using" | "namespace"          -- As 'namespace fs = std::filesystem;', which declares no variable.
+           or else ada.Strings.fixed.Head (Scope, 5) = "std::"       -- Of the standard library, which the library files of swig4ada bind.
+         then
+            return;
+         end if;
+
+         if Find (Self, "typedef", First, Last) /= 0
+         then
+            read_Typedef (First, Last, Scope);
+            return;
+         end if;
+
+         if Image (Self, Last) = "{"
+         then
+            Key := class_Key (Self, First, Last);
+
+            if         Key /= 0
+              and then Find (Self, "(", Key, Last - 1) = 0     -- Not 'struct S *f (int) {', whose 'struct' is that of what it returns.
+            then
+               declare
+                  Name : constant Natural := class_Name (Self, Key, Last);
+               begin
+                  if Name /= 0
+                  then
+                     add (Scope & Image (Self, Name), To => Structures);
+                  end if;
+               end;
+
+               return;
+            end if;
+
+         else
+            Key := Find (Self, "enum", First, Last);
+
+            if         Key /= 0
+              and then Find (Self, "{", Key, Last) /= 0
+            then
+               read_Enumeration (Key, Last, Scope);
+               return;
+            end if;
+         end if;
+
+         read_Declaration (First, Last, Scope);
+      end read;
+
+
+      function is_Constant (Value : in String) return Boolean
+      --
+      -- Whether the Value of a macro is an expression which swig4ada works out: of literals, of
+      -- constants found before, of the names of fundamental types, as in a cast, and of operators,
+      -- as '((int) A + 1)'. Not one which is empty, nor which has other names.
+      --
+      is
+         Cursor     : Positive := Value'First;
+         has_Number : Boolean  := False;     -- Or a literal, or a constant.
+      begin
+         while Cursor <= Value'Last
+         loop
+            if Value (Cursor) in '"' | '''
+            then
+               Cursor     := Header.literal_End (Value, From => Cursor) + 1;
+               has_Number := True;
+
+            elsif Header.is_Word (Value (Cursor))
+            then
+               declare
+                  Last : Positive := Cursor;
+               begin
+                  while Last < Value'Last and then Header.is_Word (Value (Last + 1))
+                  loop
+                     Last := Last + 1;
+                  end loop;
+
+                  if        Value (Cursor) in '0' .. '9'
+                    or else Seen (Constants).contains (Value (Cursor .. Last))
+                  then
+                     has_Number := True;
+
+                  elsif not is_Fundamental (Value (Cursor .. Last))
+                  then
+                     return False;
+                  end if;
+
+                  Cursor := Last + 1;
+               end;
+
+            elsif Value (Cursor) in ' ' | HT | CR | '(' | ')' | '+' | '-' | '*' | '/' | '%' | '<' | '>'
+                                  | '&' | '|' | '^' | '~' | '!' | '?' | ':' | '=' | '.'
+            then
+               Cursor := Cursor + 1;
+
+            else
+               return False;
+            end if;
+         end loop;
+
+         return has_Number;
+      end is_Constant;
+
+
+      procedure read_Macros
+      --
+      -- Those of a '#define' of a constant (is_Constant). Not one of parameters.
+      --
+      is
+         use ada.Strings.fixed;
+
+         Code   : String renames Self.Code;
+         Cursor : Positive := Code'First;
+      begin
+         while Cursor <= Code'Last
+         loop
+            declare
+               line_End : constant Natural := Index (Code, [1 => LF], From => Cursor);
+               Line     : constant String  := Code (Cursor .. (if line_End = 0 then Code'Last else line_End - 1));
+               Hash     : constant Natural := Index_Non_Blank (Line);
+               Next     :          Natural;
+               Last     :          Natural;
+            begin
+               if         Hash /= 0
+                 and then Line (Hash) = '#'
+               then
+                  Next := Index_Non_Blank (Line (Hash + 1 .. Line'Last));
+
+                  if         Next /= 0
+                    and then Next + 6 <= Line'Last
+                    and then Line (Next .. Next + 5) = "define"
+                    and then Line (Next + 6) in ' ' | HT
+                  then
+                     Next := Index_Non_Blank (Line (Next + 6 .. Line'Last));
+                     Last := (if Next = 0 then 0 else Next - 1);
+
+                     while Last /= 0 and then Last < Line'Last and then Header.is_Word (Line (Last + 1))
+                     loop
+                        Last := Last + 1;
+                     end loop;
+
+                     if         Last /= 0
+                       and then Last >= Next
+                       and then (Last = Line'Last or else Line (Last + 1) /= '(')     -- Not a macro of parameters.
+                       and then is_Constant (Line (Last + 1 .. Line'Last))
+                     then
+                        add (Line (Next .. Last), To => Constants);
+                     end if;
+                  end if;
+               end if;
+
+               exit when line_End = 0;
+               Cursor := line_End + 1;
+            end;
+         end loop;
+      end read_Macros;
+
+   begin
+      for Each of Self.the_Statements
+      loop
+         read (Each);
+      end loop;
+
+      read_Macros;
+      return Result;
+   end Contents;
+
+
+
+   function Summary (the_Content : in Content;   most_Names : in Natural := 0) return String
+   is
+      Parts  : Filenames.Vector;
+      Result : unbounded_String;
+
+
+      procedure add (Count : in Natural;   One   : in String;
+                                           Many  : in String;
+                                           Names : in Filenames.Vector)
+      is
+         Part : unbounded_String;
+      begin
+         if Count = 0
+         then
+            return;
+         end if;
+
+         Part := to_unbounded_String (if Count = 1 then One
+                                                   else ada.Strings.fixed.trim (Count'Image, ada.Strings.Left) & " " & Many);
+
+         if most_Names > 0
+         then
+            append (Part, " (");
+
+            for Each in Names.first_Index .. Names.last_Index
+            loop
+               if Each > most_Names
+               then
+                  append (Part, ", ...");
+                  exit;
+               end if;
+
+               append (Part, (if Each = Names.first_Index then "" else ", ") & Names (Each));
+            end loop;
+
+            append (Part, ")");
+         end if;
+
+         Parts.append (to_String (Part));
+      end add;
+
+   begin
+      for Each in Kind
+      loop
+         add (Natural (the_Content.Names (Each).Length),
+              One   => (case Each is
+                           when Functions    => "a function",
+                           when Variables    => "a variable",
+                           when Constants    => "a constant",
+                           when Structures   => "a structure",
+                           when Enumerations => "an enumeration"),
+              Many  => (case Each is
+                           when Functions    => "functions",
+                           when Variables    => "variables",
+                           when Constants    => "constants",
+                           when Structures   => "structures",
+                           when Enumerations => "enumerations"),
+              Names => the_Content.Names (Each));
+      end loop;
+
+      add (the_Content.by_Macros, One   => "a declaration by a macro",
+                                  Many  => "declarations by macros",
+                                  Names => the_Content.Macros);
+
+      for Each in Parts.first_Index .. Parts.last_Index
+      loop
+         append (Result, (if    Each = Parts.first_Index then ""
+                          elsif Each = Parts.last_Index  then " and "
+                          else                                ", ")
+                         & Parts (Each));
+      end loop;
+
+      return to_String (Result);
+   end Summary;
+
+
 end swig4ada_GUI.Declaration;

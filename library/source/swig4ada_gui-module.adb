@@ -123,6 +123,58 @@ is
 
 
 
+   function Switched (Line : in String) return String
+   is
+      First : constant Natural := Index (Line, Blanks, Test => ada.Strings.Outside);     -- That of the directive.
+
+
+      function switched_From (Directive : in String;   Other : in String) return String
+      is
+         Name : constant String := Name_in (Line, Directive);
+      begin
+         if Name = ""
+         then
+            return "";
+         end if;
+
+         declare
+            Dot       : constant Natural  := Index (Name, ".", Going => ada.Strings.Backward);
+            Extension : constant String   := (if Dot = 0 then "" else Name (Dot + 1 .. Name'Last));     -- A dot of a folder is followed by a '/'.
+            After     : constant Positive := First + Directive'Length;
+            Rest      :          Positive := After;     -- What follows the blanks after the directive.
+         begin
+            if Extension in "i" | "swg" | "swig"
+            then
+               return "";
+            end if;
+
+            while Line (Rest) in ' ' | HT
+            loop
+               Rest := Rest + 1;
+            end loop;
+
+            if Line (Rest) = '('
+            then
+               return "";
+            end if;
+
+            return   Line (Line'First .. First - 1)
+                   & Other
+                   & Natural'Max (1, Rest - After + Directive'Length - Other'Length) * ' '
+                   & Line (Rest .. Line'Last);
+         end;
+      end switched_From;
+
+
+      from_Include : constant String := switched_From ("%include", Other => "%import");
+
+   begin
+      return (if from_Include /= "" then from_Include
+                                    else switched_From ("%import", Other => "%include"));
+   end Switched;
+
+
+
    function included_File (Name : in String;   Folder  : in String;
                                                 Options : in String;
                                                 Library : in String) return String

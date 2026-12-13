@@ -6190,6 +6190,96 @@ is
 
 
 
+   type known_Content is
+      record
+         Time    : ada.Calendar.Time;            -- When the header had last been written, as it was read,
+         is_CPP  : Boolean;                      -- whether it was read for a module of C++,
+         Content : Declaration.Content;          -- and what an '%include' of it binds.
+      end record;
+
+   package Content_Maps is new ada.Containers.indefinite_ordered_Maps (String, known_Content);
+
+   known_Contents : Content_Maps.Map;     -- By the absolute names of the headers which a line includes or imports.
+
+
+
+   function inclusion_Tip (Line : in String) return String
+   --
+   -- What an '%include' of the header which the Line includes or imports binds, which an
+   -- '%import' does not (Declaration.Contents), with some of the names of each kind. "" where
+   -- the Line is of neither (Module.Switched), or the header is not found, or is not known yet
+   -- and is too large to read as the pointer goes over the line.
+   --
+   is
+      use type ada.Calendar.Time,
+               ada.Directories.File_Size;
+
+      is_Include : constant Boolean := Module.Name_in (Line, "%include") /= "";
+      Name       : constant String  := Module.Name_in (Line, (if is_Include then "%include" else "%import"));
+   begin
+      if Module.Switched (Line) = ""
+      then
+         return "";
+      end if;
+
+      declare
+         Options : constant String  := options_Entry.Get_Text;
+         Folder  : constant String  := (if the_Filename = "" then ada.Directories.current_Directory
+                                                            else ada.Directories.containing_Directory (to_String (the_Filename)));
+         Found   : constant String  := Module.included_File (Name, Folder  => Folder,
+                                                                   Options => Options,
+                                                                   Library => swig_Library_Folder);
+         is_CPP  : constant Boolean := Compiler.is_CPP (Options);
+      begin
+         if Found = ""
+         then
+            return "";
+         end if;
+
+         declare
+            Time : constant ada.Calendar.Time := ada.Directories.Modification_Time (Found);
+         begin
+            if        not known_Contents.contains (Found)
+              or else known_Contents (Found).Time   /= Time
+              or else known_Contents (Found).is_CPP /= is_CPP
+            then
+               if ada.Directories.Size (Found) > most_Unread_for_Tip
+               then
+                  return "";
+               end if;
+
+               known_Contents.include (Found, known_Content' (Time    => Time,
+                                                              is_CPP  => is_CPP,
+                                                              Content => Declaration.Contents (text_File.load (Found), is_CPP)));
+            end if;
+         end;
+
+         declare
+            use Declaration;
+
+            the_Content : constant Content := known_Contents (Found).Content;
+            Bound       : constant String  := Summary (the_Content, most_Names => 6);
+            None        : constant String  := "no function, variable or constant, nor any structure or enumeration";
+            has_Types   : constant Boolean :=        not the_Content.Names (Structures)  .is_Empty
+                                             or else not the_Content.Names (Enumerations).is_Empty;
+         begin
+            if Bound = ""
+            then
+               return (if is_Include then "This %include binds nothing which an %import would not: " & Name & " declares " & None & "."
+                                     else "An %include of " & Name & " would bind nothing more than this %import: it declares " & None & ".");
+            end if;
+
+            return   (if is_Include then "This %include binds " & Bound & ", which an %import would not."
+                                    else "An %include of " & Name & " would bind " & Bound & ", which this %import does not.")
+                   & (if has_Types then ada.Characters.latin_1.LF & ada.Characters.latin_1.LF
+                                      & "An %import gives each structure, but with no members, and each enumeration, but with no literals."
+                                   else "");
+         end;
+      end;
+   end inclusion_Tip;
+
+
+
    complete_Place : Integer := -1;     -- Where in the text the editor's menu was asked for, or -1 when that is at its cursor.
 
 
@@ -6985,9 +7075,11 @@ is
                              Tooltip       : not null access glib.Object.GObject_Record'Class) return Boolean
    --
    -- Explains the directive under the pointer, or the library file which an '%include' there
-   -- names, as the insert menu does (Directive.Explanation_at); else tells where the name there
-   -- is declared (name_Tip). True is returned where there is something to tell, so that the
-   -- tooltip shows. Gtk asks again as the pointer moves, so the latest name's is kept.
+   -- names, as the insert menu does (Directive.Explanation_at), and, on the line of an '%include'
+   -- or '%import' of a header, tells what an '%include' of it binds (inclusion_Tip); else tells
+   -- where the name there is declared (name_Tip). True is returned where there is something to
+   -- tell, so that the tooltip shows. Gtk asks again as the pointer moves, so the latest name's
+   -- is kept.
    --
    is
       pragma Unreferenced (Self);
@@ -7029,10 +7121,15 @@ is
          Line        : constant String  := the_Text.Get_Text (Start, the_End, Include_Hidden_Chars => True);
          Index       : constant Integer := Line'First + Integer (Get_Line_Index (Site));     -- In bytes, as Directive reads the Line.
          Explanation : constant String  := (if Index > Line'Last then "" else Directive.Explanation_at (Line, Index));
+         Included    : constant String  := (if Index > Line'Last then "" else inclusion_Tip (Line));
       begin
-         if Explanation /= ""
+         if Explanation /= "" or else Included /= ""
          then
-            gtk.Tooltip.Gtk_Tooltip (Tooltip).Set_Text (Explanation);
+            gtk.Tooltip.Gtk_Tooltip (Tooltip).Set_Text (  Explanation
+                                                        & (if Explanation /= "" and then Included /= "" then ada.Characters.latin_1.LF
+                                                                                                              & ada.Characters.latin_1.LF
+                                                                                                         else "")
+                                                        & Included);
             return True;
          end if;
 

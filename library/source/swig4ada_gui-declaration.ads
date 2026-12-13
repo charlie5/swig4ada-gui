@@ -227,4 +227,39 @@ is
    -- the order of their distance, then of their names, with each once, and no more than most_Near.
 
 
+   ------------
+   --- Contents
+   --
+
+   type Kind is (Functions, Variables, Constants, Structures, Enumerations);
+   --
+   -- Of what an '%include' of a header binds, and an '%import' of it does not: its functions,
+   -- its variables, the constants of its macros, the members of its structures, unions and
+   -- classes, and the literals of its enumerations. An '%import' gives its types, but each
+   -- structure with no members and each enumeration with no literals.
+
+   type Kind_Names is array (Kind) of Filenames.Vector;
+
+   type Content is
+      record
+         Names     : Kind_Names;              -- Of each kind, with their scopes, each once, in the order of the header.
+         by_Macros : Natural := 0;            -- How many declarations a macro makes, which may be of functions, as png's 'PNG_EXPORT (1, ...);',
+         Macros    : Filenames.Vector;        -- and those macros.
+      end record;
+
+
+   function Contents (Text : in String;   is_CPP : in Boolean) return Content;
+   --
+   -- That of a header, given its Text, in a module of C++ (swig4ada's '-c++') where is_CPP. The
+   -- members of a class are passed over, as they are bound with it, and so is a template, which
+   -- only '%template' binds, and a 'static' variable, which has no symbol outside its file, but
+   -- where it is a constant. Like the rest of this package, it only looks the header over, so
+   -- what a part on some condition declares counts too, as of '#ifdef _WIN32'.
+
+   function Summary (the_Content : in Content;   most_Names : in Natural := 0) return String;
+   --
+   -- As '3 functions (a, b, c), a structure (s) and 2 enumerations (e, ...)': how many there
+   -- are of each kind, with up to most_Names of their names. "" where there are none.
+
+
 end swig4ada_GUI.Declaration;

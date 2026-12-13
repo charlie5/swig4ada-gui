@@ -50,6 +50,14 @@ is
    -- the Line is not of the Directive, as of a word which but begins with it. The name may be
    -- within "", within <> or bare.
 
+   function Switched  (Line : in String) return String;
+   --
+   -- The Line of an '%include' of a header as an '%import' of it, or that of an '%import' as an
+   -- '%include', with the name of the header where it was, as far as the blanks after the
+   -- directive allow, as a draft aligns them: '%include <a.h>' and '%import  <a.h>'. "" where
+   -- the Line is of neither, or names an interface file (a module, or a file of swig4ada's
+   -- library), or has options, as '%import(module="geo") "geo.h"', which an '%include' has not.
+
 
    function included_File (Name : in String;   Folder  : in String;
                                                 Options : in String;

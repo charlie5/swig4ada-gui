@@ -56,6 +56,10 @@ is
    -- Raises the exceptions of ada.IO_Exceptions, when the interface file can not be read.
 
 
+   function is_CPP       (Options : in String) return Boolean;
+   --
+   -- Whether the Options are those of a module of C++ ('-c++').
+
    function wrapper_Name (Filename : in String;   Options : in String) return String;
    --
    -- The full name of the wrapper file which swig4ada writes for the interface file, as the

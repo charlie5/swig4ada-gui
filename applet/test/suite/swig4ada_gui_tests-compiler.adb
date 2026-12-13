@@ -48,6 +48,11 @@ is
    procedure Names_Test
    is
    begin
+      assert (    is_CPP ("-c++"),                 "'-c++' should be of C++ ... failed !");
+      assert (    is_CPP ("-I""a b"" -c++ -Dx"),   "'-c++' among others should be of C++ ... failed !");
+      assert (not is_CPP (""),                     "no options should not be of C++ ... failed !");
+      assert (not is_CPP ("-DWITH-c++ -c+"),       "'-DWITH-c++' should not be of C++ ... failed !");     -- A word of its own.
+
       check (wrapper_Name ("/a/foo.i", ""),                                "/a/foo_wrap.c");
       check (wrapper_Name ("/a/foo.i", "-c++"),                            "/a/foo_wrap.cxx");
       check (wrapper_Name ("/a/foo.i", "-c++ -outdir out"),                "/a/foo_wrap.cxx");     -- Not with the specs.
