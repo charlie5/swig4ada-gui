@@ -25,9 +25,10 @@ is
    --
    -- The other headers of the library which these include are put in too, and all are in the
    -- order which swig4ada needs them, each after those whose types it uses. Where one is
-   -- needed but for its simple types and macros, it is by an '%import', which does not bind
-   -- it, with a comment of what an '%include' would bind (Declaration.Summary). One which is
-   -- included only on some condition is put in as a comment.
+   -- needed but for its simple types and macros, and defines no structure nor enumeration,
+   -- whose members and literals an '%import' leaves out, it is by an '%import', which does
+   -- not bind it, with a comment of what an '%include' would bind (Declaration.Summary). One
+   -- which is included only on some condition is put in as a comment.
    --
    -- The Modules are imported, and the headers which they have are left out.
    --

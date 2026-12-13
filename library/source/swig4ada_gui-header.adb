@@ -175,8 +175,11 @@ is
       Latest : unbounded_String;
 
       in_Structure    : Boolean := False;     -- From the word 'struct', or the like, to what may be its members,
+      is_Enumeration  : Boolean := False;     -- which are literals where the word was 'enum',
+      is_Named        : Boolean := False;     -- of a type with a name, by its tag or a typedef,
       Depth           : Natural := 0;         -- of the parentheses which the latest piece is within,
       structure_Depth : Natural := 0;         -- and those which the word was within.
+      in_Typedef      : Boolean := False;     -- From the word 'typedef' to the end of its declaration.
 
       -- The declarations, by the semicolons which end them.
       --
@@ -419,10 +422,20 @@ is
          then
             Result.Names.include (Piece);
 
-            if Piece in "struct" | "union" | "class"     -- The latest, as in 'struct S *next (struct S *s) { ... }'.
+            if Piece in "struct" | "union" | "class" | "enum"     -- The latest, as in 'struct S *next (struct S *s) { ... }'.
             then
                in_Structure    := True;
+               is_Enumeration  := Piece = "enum" or else Latest = "enum";     -- As 'enum class E {'.
+               is_Named        := in_Typedef;
                structure_Depth := Depth;
+
+            elsif Piece = "typedef"
+            then
+               in_Typedef := True;
+
+            elsif to_String (Latest) in "struct" | "union" | "class" | "enum"
+            then
+               is_Named := True;     -- By its tag.
             end if;
 
          elsif Piece = "("
@@ -445,10 +458,17 @@ is
          then
             declaration_Count := declaration_Count + 1;
             in_Structure      := False;
+            in_Typedef        := False;
 
          elsif Piece = "{"
          then
-            Result.has_Structures := Result.has_Structures or else in_Structure;
+            -- An enumeration with no name is no type which a declaration may use, and its
+            -- literals are but constants, as those of macros are. One in the body of a macro
+            -- counts, as where the macro is used it defines one, as subversion's 'svn_errno_t'.
+            --
+            Result.has_Structures   := Result.has_Structures   or else (in_Structure and then not is_Enumeration);
+            Result.has_Enumerations := Result.has_Enumerations or else (in_Structure and then     is_Enumeration
+                                                                                     and then     is_Named);
          end if;
 
          if Prior = "std" and then Latest = "::" and then is_Identifier

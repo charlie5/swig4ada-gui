@@ -273,6 +273,33 @@ is
 
 
 
+   procedure Enumerations_Test
+   is
+      procedure check (Text : in String;   has_Enumerations : in Boolean)
+      is
+      begin
+         assert (to_Header (Text).has_Enumerations = has_Enumerations,   "'" & Text & "' has enumerations ? ... failed !");
+      end check;
+
+   begin
+      check ("enum E { a, b };",                                True);      -- One with a tag,
+      check ("typedef enum { a, b } E;",                        True);      -- or of a typedef,
+      check ("typedef" & LF & "enum" & LF & "{" & LF & "a",     True);
+      check ("enum class E : int { a, b };",                    True);      -- or of C++,
+      check ("enum struct E { a, b };",                         True);
+      check ("#define E_START typedef enum E { \" & LF & "a",   True);      -- or in the body of a macro, which may be used here,
+      check ("enum E;",                                         False);     -- but not one which is only declared,
+      check ("typedef enum E E;",                               False);
+      check ("struct S { int a; };",                            False);     -- nor a structure,
+      check ("enum { a, b };",                                  False);     -- nor one with no name, which is no type,
+      check ("enum : int { a, b };",                            False);
+      check ("typedef int T;" & LF & "enum { a, b };",          False);     -- after a typedef which has ended,
+      check ("#define CONSTANT(a) enum { a }",                  False);     -- as boost's BOOST_STATIC_CONSTANT has,
+      check ("void f (enum E e) { }",                           False);     -- nor the body of a function with one.
+   end Enumerations_Test;
+
+
+
    procedure bare_Test
    is
    begin
@@ -320,6 +347,7 @@ is
       Framework.add_test_Routine (T, CPP_Test              'Access, "C++ Test");
       Framework.add_test_Routine (T, Names_Test            'Access, "Names Test");
       Framework.add_test_Routine (T, Structures_Test       'Access, "Structures Test");
+      Framework.add_test_Routine (T, Enumerations_Test     'Access, "Enumerations Test");
       Framework.add_test_Routine (T, needed_Macros_Test    'Access, "needed Macros Test");
       Framework.add_test_Routine (T, sure_Macros_Test      'Access, "sure Macros Test");
       Framework.add_test_Routine (T, bare_Test             'Access, "bare Test");

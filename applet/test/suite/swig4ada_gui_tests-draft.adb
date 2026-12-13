@@ -117,6 +117,27 @@ is
 
 
 
+   procedure Enumerations_Test
+   --
+   -- An enumeration has no literal but 'nil' when its header is imported, so no value of it
+   -- fits a member or a result of its type, and the header is included, as one of a structure
+   -- is. One with no name is no type, and its literals are but constants.
+   --
+   is
+   begin
+      make ("colours.h",   "enum colour { RED, GREEN };");
+      make ("sizes.h",     "typedef enum { SMALL, LARGE } size;");
+      make ("flags.h",     "enum { FLAG_A = 1, FLAG_B = 2 };" & LF & "typedef int flags;");
+      make ("pen.h",       "#include ""colours.h""" & LF & "#include ""sizes.h""" & LF & "#include ""flags.h""" & LF
+                         & "struct pen { enum colour c; size s; flags f; };");
+
+      check (Lines (to_Draft ([full ("pen.h")])),
+             "%module pen_c|%{|#include ""pen.h""|%}|"
+           & "%include ""colours.h""|%include ""sizes.h""|%import  ""flags.h""     // 2 constants|%include ""pen.h""|");
+   end Enumerations_Test;
+
+
+
    procedure mutual_Includes_Test
    is
    begin
@@ -193,16 +214,16 @@ is
    begin
       make ("main.h",      "#include ""many.h""" & LF & "#include ""const_v.h""" & LF & "int f (T t, U u);");
       make ("many.h",      "typedef int T;" & LF & "int g (T t);" & LF & "int h (T t);" & LF & "extern T v;" & LF
-                         & "#define N 4" & LF & "enum e { A };");
+                         & "#define N 4" & LF & "enum { A };");
       make ("const_v.h",   "typedef int U;" & LF & "const U size = 3;");
 
       the_Draft := to_Draft ([full ("main.h")]);
 
       check (Lines (the_Draft),   "%module main_c|%{|#include ""main.h""|%}|"
-                                & "%import  ""many.h""        // 2 functions, a variable, a constant and an enumeration|"
+                                & "%import  ""many.h""        // 2 functions, a variable and 2 constants|"
                                 & "%import  ""const_v.h""     // a variable|"
                                 & "%include ""main.h""|");
-      assert (Index (the_Draft.Text, "which the comment" & LF & "// after it counts.") /= 0,
+      assert (Index (the_Draft.Text, "which the comment after it counts.") /= 0,
               "the draft should tell what its comments count ... failed !");
 
       make ("main.hpp",    "#include ""const_v.h""" & LF & "int f (U u);");
@@ -431,6 +452,7 @@ is
 
       Framework.add_test_Routine (T, one_Header_Test         'Access, "one Header Test");
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
+      Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");

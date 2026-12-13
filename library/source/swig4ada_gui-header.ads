@@ -41,7 +41,8 @@ is
 
          is_CPP          : Boolean := False;     -- A C header may have parts for C++ alone, which do not count.
          is_Bare         : Boolean := False;     -- It declares nothing, so is there for what it includes.
-         has_Structures  : Boolean := False;     -- It defines a structure, union or class.
+         has_Structures   : Boolean := False;     -- It defines a structure, union or class,
+         has_Enumerations : Boolean := False;     -- or an enumeration with a name, by its tag or a typedef.
       end record;
 
    function to_Header (Text : in String) return Item;

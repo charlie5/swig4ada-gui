@@ -374,11 +374,15 @@ is
       function is_Imported (Filename : in String) return Boolean
       --
       -- The record of a structure has no members when its header is imported, so is of the wrong
-      -- size for any other which has one within it. Its header must be bound, then.
+      -- size for any other which has one within it, and an enumeration has no literal but 'nil',
+      -- so that no value of it fits a member or a result of its type. Its header must be bound,
+      -- then.
       --
       is
       begin
-         return not (Bound.contains (Filename) or else the_Headers (Filename).has_Structures);
+         return not (        Bound.contains (Filename)
+                     or else the_Headers (Filename).has_Structures
+                     or else the_Headers (Filename).has_Enumerations);
       end is_Imported;
 
 
@@ -693,9 +697,8 @@ is
 
       if (for some Each of Ordered => is_Imported (Each))
       then
-         add_Line ("// An %import gives the types and macros of a header, but none of its functions, variables or");
-         add_Line ("// constants, the members of its structures nor the literals of its enumerations, which the comment");
-         add_Line ("// after it counts. Change it to an %include to bind them too.");
+         add_Line ("// An %import gives the types and macros of a header, but does not bind its functions, variables");
+         add_Line ("// or constants, which the comment after it counts. Change it to an %include to bind them too.");
       end if;
 
       add_Line ("//");
