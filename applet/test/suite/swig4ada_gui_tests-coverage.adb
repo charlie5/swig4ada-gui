@@ -3,6 +3,7 @@ with
      swig4ada_GUI.Declaration,
      swig4ada_GUI.Directive,
      swig4ada_GUI.Header,
+     swig4ada_GUI.Macro,
 
      ada.Characters.latin_1,
      ada.Strings.unbounded;
@@ -212,7 +213,7 @@ is
          Content : constant Declaration.Content := Declaration.Contents (Text, is_CPP => False, Ahead => Ahead);
       begin
          check (Image (Unbound_in ("m.h", Text, Content, Declaration.Uses (Text), Header.doubtful_Parts (Text, is_CPP => False, Ahead => Ahead),
-                                   Messages, Directive.Names_in (the_Interface), the_Binding)),
+                                   Messages, Directive.Names_in (the_Interface), Macro.Name_Maps.Empty_Map, the_Binding)),
                   "m.h:ignored_f: 5 BY_DIRECTIVE/m.h:warned_f: 6 BY_MESSAGE 7/m.h:silent_f: 8 UNTOLD/m.h:global_f: 12 BY_DIRECTIVE/"
                 & "m.h:other_f: 13 BY_DIRECTIVE/m.h:named_f: 14 BY_MESSAGE 14/m.h:hidden_f: 15 UNTOLD/"
                 & "m.h:maybe_f: 18 BY_CONDITION '#ifdef MAYBE' of line 17/"                                    -- Not that within a part which is not seen,
@@ -248,14 +249,65 @@ is
 
 
       function Unbound_of (the_Interface : in String) return String
-      is (Image (Unbound_in ("/usr/include/g.h", Text, Content, the_Uses, [1 .. 7 => (others => 0)], [], Directive.Names_in (the_Interface), Empty)));
+      is (Image (Unbound_in ("/usr/include/g.h", Text, Content, the_Uses, [1 .. 7 => (others => 0)], [], Directive.Names_in (the_Interface), Macro.Name_Maps.Empty_Map, Empty)));
+
+
+      Renamings : Macro.Name_Maps.Map;     -- As where a macro renames the last part of a name.
+
+      Renamed : constant Binding := to_Binding ("  result = geo::make_2(arg1);", []);
+
+
+      function renamed_Unbound_of (the_Interface : in String) return String
+      is (Image (Unbound_in ("g.h", Text, Content, the_Uses, [1 .. 7 => (others => 0)], [], Directive.Names_in (the_Interface), Renamings, Renamed)));
 
    begin
       check (Unbound_of ("%ignore make;"),               "/usr/include/g.h:geo::make: 3 BY_DIRECTIVE//usr/include/g.h:geo::keep: 4 UNTOLD/");     -- Of any scope,
       check (Unbound_of ("%ignore geo::make;"),          "/usr/include/g.h:geo::make: 3 BY_DIRECTIVE//usr/include/g.h:geo::keep: 4 UNTOLD/");
       check (Unbound_of ("%ignore other::make;"),        "/usr/include/g.h:geo::make: 3 UNTOLD//usr/include/g.h:geo::keep: 4 UNTOLD/");     -- not of another.
       check (Unbound_of ("%ignore x::geo::make;"),       "/usr/include/g.h:geo::make: 3 BY_DIRECTIVE//usr/include/g.h:geo::keep: 4 UNTOLD/");
+
+      Renamings.insert ("make", "make_2");
+      Renamings.insert ("keep", "keep_2");
+
+      check (renamed_Unbound_of (""),                    "g.h:geo::keep: 4 UNTOLD/");               -- By the name which swig4ada sees,
+      check (renamed_Unbound_of ("%ignore geo::keep;"),  "g.h:geo::keep: 4 UNTOLD/");               -- which a directive is to name,
+      check (renamed_Unbound_of ("%ignore geo::keep_2;"), "g.h:geo::keep: 4 BY_DIRECTIVE/");        -- but the declared name is told.
    end CPP_Test;
+
+
+
+   procedure Renamed_Test
+   --
+   -- Of the names which a macro renames, as ICU's 'u_errorName' is 'u_errorName_78'.
+   --
+   is
+      use swig4ada_GUI;
+
+      Text      : constant String :=   "#define LIMIT 10"       & LF     -- 1
+                                     & "int u_get (int a);"     & LF     -- 2
+                                     & "int u_put (int a);"     & LF     -- 3
+                                     & "int u_gone (int a);"    & LF     -- 4
+                                     & "extern int u_count;"    & LF     -- 5
+                                     & "extern int u_other;"    & LF;    -- 6
+
+      Content   : constant Declaration.Content := Declaration.Contents (Text, is_CPP => False);
+      Renamings :          Macro.Name_Maps.Map;
+
+      the_Binding : constant Binding := to_Binding ("  result = u_get_78(arg1);",
+                                                    ["package m is" & LF & "   LIMIT : constant := 10;" & LF & "   pragma import (C, u_count_78, ""u_count_78"");" & LF & "end m;"]);
+   begin
+      Renamings.insert ("u_get",   "u_get_78");
+      Renamings.insert ("u_put",   "u_put_78");
+      Renamings.insert ("u_gone",  "u_gone_78");
+      Renamings.insert ("u_count", "u_count_78");
+      Renamings.insert ("u_other", "u_other_78");
+      Renamings.insert ("LIMIT",   "MAX");     -- Which is not a constant's, as that is itself a macro.
+
+      check (Image (Unbound_in ("m.h", Text, Content, Declaration.Uses (Text), [1 .. 6 => (others => 0)], [],
+                                Directive.Names_in ("%ignore u_put_78;" & LF & "%ignore u_gone;" & LF & "%warnfilter(861) u_other_78;"),
+                                Renamings, the_Binding)),
+             "m.h:u_put: 3 BY_DIRECTIVE/m.h:u_gone: 4 UNTOLD/m.h:u_other: 6 BY_DIRECTIVE/");
+   end Renamed_Test;
 
 
 
@@ -341,6 +393,7 @@ is
       Framework.add_test_Routine (T, Binding_Test'Access, "Binding Test");
       Framework.add_test_Routine (T, Unbound_Test'Access, "Unbound Test");
       Framework.add_test_Routine (T, CPP_Test    'Access, "C++ Test");
+      Framework.add_test_Routine (T, Renamed_Test'Access, "Renamed Test");
       Framework.add_test_Routine (T, Report_Test 'Access, "Report Test");
    end initialize;
 

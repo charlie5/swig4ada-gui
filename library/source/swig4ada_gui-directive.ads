@@ -208,6 +208,24 @@ is
    --
    -- The name which a message of not_Seen tells of, or "" for any other message.
 
+   function renamed_Message (Filename : in String;   the_Named : in Named;
+                                                     Seen      : in String) return String;
+   --
+   -- That a name which a directive of an interface file acts on is one which a macro of a
+   -- header renames, but which swig4ada comes to only after the directive, so that it reads the
+   -- directive's name as it is, and the declaration by the name which the macro makes, the
+   -- Seen, as 'foo.i:12: u_errorName is renamed to u_errorName_78 by a macro which swig4ada
+   -- comes to only after this directive, so the directive does nothing.'.
+
+   function renamed_Name (Message : in String) return String;
+   --
+   -- The name which a message of renamed_Message tells of, or "" for any other message.
+
+   function renamed_To (Message : in String) return String;
+   --
+   -- The name which swig4ada sees in its place, which a message of renamed_Message tells of, or
+   -- "" for any other message.
+
    function changed_Message (Filename : in String;   Line : in Positive;
                                                      From : in String;
                                                      To   : in String) return String;
@@ -253,13 +271,15 @@ is
    function Summary (Names   : in Natural;   Headers : in Natural;
                      Missing : in Natural;   Sure    : in Natural;
                      Unfound : in Natural := 0;
-                     Unseen  : in Natural := 0) return String;
+                     Unseen  : in Natural := 0;
+                     Renamed : in Natural := 0) return String;
    --
    -- Of a check of the Names of the directives of an interface file, in its Headers, of which
-   -- Missing are declared in none, and Sure of those have but one near name, and Unseen are
-   -- declared only where swig4ada does not see them. Unfound files which the interface file
-   -- includes are not found, so what they declare is not looked in. Where no header is found,
-   -- none is checked.
+   -- Missing are declared in none, and Sure of those have but one near name, Unseen are
+   -- declared only where swig4ada does not see them, and Renamed are renamed by a macro which
+   -- it comes to only after the directive. Unfound files which the interface file includes are
+   -- not found, so what they declare is not looked in. Where no header is found, none is
+   -- checked.
 
    function is_of_Check (Message : in String) return Boolean;
    --

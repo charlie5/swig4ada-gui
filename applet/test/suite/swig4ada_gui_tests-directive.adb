@@ -537,11 +537,49 @@ is
          check (unseen_Name ("geo is declared only where swig4ada does not see it: in a.h, line 1, within '#if 0' of line 1."),         "");
       end;
 
+      declare
+         Renamed : constant String := renamed_Message ("foo.i", the_Named, Seen => "geo::Circle::spin_78");
+         Tail    : constant String := " by a macro which swig4ada comes to only after this directive, so the directive does nothing.";
+      begin
+         check  (Renamed, "foo.i:12: geo::Circle::spin is renamed to geo::Circle::spin_78" & Tail);
+         check  (renamed_Name (Renamed),  "geo::Circle::spin");
+         check  (renamed_To   (Renamed),  "geo::Circle::spin_78");
+         check  (unseen_Name  (Renamed),  "");
+         check  (renamed_Name (Message),  "");
+         check  (renamed_To   (Message),  "");
+         assert (is_of_Check (Renamed),   "that of renamed_Message is not of a check ... failed !");
+
+         check (renamed_Name ("foo.i:12: a b is renamed to c" & Tail),  "");     -- A name of two words,
+         check (renamed_Name ("foo.i:12: a is renamed to b c" & Tail),  "");
+         check (renamed_Name ("foo.i:12:  is renamed to c" & Tail),     "");     -- or none,
+         check (renamed_To   ("foo.i:12:  is renamed to c" & Tail),     "");
+         check (renamed_Name ("foo.i:12: a is renamed to " & Tail),     "");
+         check (renamed_Name ("foo.i:12: is renamed to c" & Tail),      "");
+         check (renamed_Name ("a is renamed to c" & Tail),              "");     -- no place,
+         check (renamed_Name ("foo.i:12: a is renamed to c."),          "");     -- or another end.
+         check (renamed_Name ("foo.i:12: a is renamed to c" & Tail (Tail'First .. Tail'Last - 1) & "!"),  "");
+         check (renamed_Name (Tail),                                    "");
+      end;
+
       check (changed_Message ("foo.i", 7, "NAV_LIMT", "NAV_LIMIT"), "foo.i:7: NAV_LIMT is changed to NAV_LIMIT.");
 
       check (Summary (7, 2, 0, 0), "Checked 7 names of directives, in 2 headers: each is declared.");
       check (Summary (7, 2, 0, 0, Unseen => 1), "Checked 7 names of directives, in 2 headers: each is declared."
                                               & " 1 is declared only where swig4ada does not see it, so its directive does nothing.");
+      check (Summary (7, 2, 0, 0, Renamed => 1), "Checked 7 names of directives, in 2 headers: each is declared."
+                                               & " 1 is renamed by a macro which swig4ada comes to only after its directive, so that does nothing."
+                                               & " The menu of its message changes it to the name which swig4ada sees.");
+      check (Summary (7, 2, 0, 0, Unseen => 1, Renamed => 2), "Checked 7 names of directives, in 2 headers: each is declared."
+                                                            & " 1 is declared only where swig4ada does not see it, so its directive does nothing."
+                                                            & " 2 are renamed by macros which swig4ada comes to only after their directives, so those do nothing either."
+                                                            & " The menu of a message changes each to the name which swig4ada sees.");
+      check (Summary (7, 2, 0, 0, Unseen => 1, Renamed => 1), "Checked 7 names of directives, in 2 headers: each is declared."
+                                                            & " 1 is declared only where swig4ada does not see it, so its directive does nothing."
+                                                            & " 1 is renamed by a macro which swig4ada comes to only after its directive, so that does nothing either."
+                                                            & " The menu of its message changes it to the name which swig4ada sees.");
+      check (Summary (7, 2, 1, 0, Renamed => 1), "Checked 7 names of directives, in 2 headers: 1 is not, so its directive does nothing, unless a macro makes the name."
+                                               & " 1 is renamed by a macro which swig4ada comes to only after its directive, so that does nothing either."
+                                               & " The menu of its message changes it to the name which swig4ada sees.");
       check (Summary (7, 2, 1, 0, Unseen => 2), "Checked 7 names of directives, in 2 headers: 1 is not, so its directive does nothing, unless a macro makes the name."
                                               & " 2 are declared only where swig4ada does not see them, so their directives do nothing either.");
       check (Summary (1, 1, 1, 1), "Checked 1 name of directives, in 1 header: 1 is not, so its directive does nothing, unless a macro makes the name."

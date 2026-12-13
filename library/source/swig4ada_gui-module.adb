@@ -893,4 +893,77 @@ is
    end Macros_before;
 
 
+
+   procedure for_each_Header (Text    : in String;
+                              Folder  : in String;
+                              Options : in String;
+                              Library : in String)
+   is
+      Read    : Filenames.Vector;     -- The interface files read so far, so that none is read twice,
+      Reached : Filenames.Vector;     -- and the headers taken.
+      Result  : Header.Known_Macros := option_Macros (Options);
+
+
+      procedure walk (Text : in String)
+      is
+         Done   : Natural  := Text'First - 1;     -- The end of the Text whose macros are in the Result,
+         Number : Positive := 1;                  -- and the line after it.
+
+
+         procedure add_ahead (Line : in Positive)
+         --
+         -- Adds the macros which the Text defines ahead of the Line, from those added so far.
+         --
+         is
+            Last : Natural := Done;
+         begin
+            while Number < Line and then Last < Text'Last
+            loop
+               Last   := Index (Text (Last + 1 .. Text'Last), [1 => LF]);
+               Last   := (if Last = 0 then Text'Last else Last);
+               Number := Number + 1;
+            end loop;
+
+            Result.Names.union (Header.defined_Names (Text (Done + 1 .. Last)));
+            Done := Last;
+         end add_ahead;
+
+      begin
+         for Each of Inclusions_in (Text)
+         loop
+            add_ahead (Each.Line);
+
+            declare
+               Included : constant String := included_File (to_String (Each.Name), Folder, Options, Library);
+            begin
+               if Included = ""
+               then
+                  Result.is_Whole := False;
+
+               elsif not is_Interface (Included)
+               then
+                  if not Reached.contains (Included)
+                  then
+                     Reached.append (Included);
+                     take (Included, Ahead => Result);
+                  end if;
+
+                  Result.Names.union (Names_in (Included));
+
+               elsif not Read.contains (Included)
+               then
+                  Read.append (Included);
+                  walk (text_File.load (Included));
+               end if;
+            end;
+         end loop;
+
+         add_ahead (Positive'Last);     -- As of an interface file which is included, ahead of the next header of the one which includes it.
+      end walk;
+
+   begin
+      walk (Text);
+   end for_each_Header;
+
+
 end swig4ada_GUI.Module;

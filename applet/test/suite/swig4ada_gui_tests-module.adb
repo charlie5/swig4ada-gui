@@ -600,6 +600,16 @@ is
       function  ahead  is new Macros_ahead  (Names_in);
       procedure before is new Macros_before (Names_in);
 
+      Taken : unbounded_String;     -- By for_each_Header.
+
+      procedure take (File : in String;   Ahead : in Known_Macros)
+      is
+      begin
+         append (Taken, ada.Directories.simple_Name (File) & ":" & Image (Ahead) & "/");
+      end take;
+
+      procedure walk is new for_each_Header (Names_in, take);
+
 
       Text : constant String :=   "%module m"              & LF     -- 1
                                 & "#define OWN"            & LF
@@ -658,6 +668,28 @@ is
       check (1, "-std=c11",   "__STDC_VERSION__ |whole|199711");
       check (1, "-std=c89",   "|whole|199711");
       check (1, "-std=c90",   "|whole|199711");
+
+      make ("walk/a.h",      "#define A_H");
+      make ("walk/b.h",      "#define B_H");
+      make ("walk/c.h",      "#define C_H");
+      make ("walk/late.h");
+      make ("walk/n.i",      "#define N_FIRST" & LF & "%include ""c.h""" & LF & "#define N_AFTER" & LF & "%import ""n.i""" & LF & "#define N_LAST" & LF);
+
+      walk (  "#define OWN"            & LF
+            & "%include ""a.h"""       & LF
+            & "%include ""n.i"""       & LF     -- Within which, ahead of c.h, and then after it, ahead of b.h.
+            & "%import  ""b.h"""       & LF
+            & "%include ""gone.h"""    & LF
+            & "#define LATE"           & LF
+            & "%include ""a.h"""       & LF     -- Once,
+            & "%include ""late.h""",
+            Folder  => full ("walk"),
+            Options => "-DOPT",
+            Library => full ("walk/lib"));
+
+      assert (Taken =   "a.h:OPT OWN |whole|199711/c.h:A_H N_FIRST OPT OWN |whole|199711/b.h:A_H C_H N_AFTER N_FIRST N_LAST OPT OWN |whole|199711/"
+                      & "late.h:A_H B_H C_H LATE N_AFTER N_FIRST N_LAST OPT OWN |part|199711/",
+              "'" & to_String (Taken) & "' were taken ... failed !");
 
       check_before ("a.h", "TRUE OPT OWN |whole|199711");                       -- Ahead of the first inclusion of a header,
       check_before ("d.h", "TRUE A_H C_I OPT OWN |whole|199711");               -- by an interface file which is included,

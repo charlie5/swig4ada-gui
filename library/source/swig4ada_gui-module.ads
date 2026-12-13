@@ -139,6 +139,24 @@ is
    -- and so on, which is Found or not, in which case they are those of the whole Text.
 
 
+   generic
+      -- As those of Macros_ahead.
+      --
+      with function Names_in (File : in String) return Header.Name_Set;
+
+      -- Takes the File of a header, with the macros which may be defined Ahead of it.
+      --
+      with procedure take (File : in String;   Ahead : in Header.Known_Macros);
+   procedure for_each_Header (Text    : in String;
+                              Folder  : in String;
+                              Options : in String;
+                              Library : in String);
+   --
+   -- Takes each header which the Text of an interface file includes or imports, directly or by
+   -- an interface file which it includes, and so on, once, in the order which swig4ada comes to
+   -- them, with the macros which may be defined ahead of it, as Macros_before gives them.
+
+
    function include_Name (Header : in String;   Folder  : in String;
                                                  Options : in String) return String;
    --

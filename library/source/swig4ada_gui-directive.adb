@@ -1117,6 +1117,67 @@ is
 
 
 
+   renamed_Text : constant String := " is renamed to ";
+   renamed_Tail : constant String := " by a macro which swig4ada comes to only after this directive, so the directive does nothing.";
+
+
+   function renamed_Message (Filename : in String;   the_Named : in Named;
+                                                     Seen      : in String) return String
+   is
+   begin
+      return  Filename & ":" & ada.Strings.fixed.Trim (the_Named.Line'Image, ada.Strings.Left)
+            & ": " & to_String (the_Named.Name) & renamed_Text & Seen & renamed_Tail;
+   end renamed_Message;
+
+
+
+   function renamed_Part (Message : in String;   is_Seen : in Boolean) return String
+   --
+   -- The name of the directive which a message of renamed_Message tells of, else that which
+   -- swig4ada sees in its place, where is_Seen; or "" for any other message.
+   --
+   is
+      use ada.Strings.fixed;
+
+      Marker : constant Natural := Index (Message, renamed_Text);
+   begin
+      if        Marker = 0
+        or else Message'Length < renamed_Tail'Length
+        or else Message (Message'Last - renamed_Tail'Length + 1 .. Message'Last) /= renamed_Tail
+      then
+         return "";
+      end if;
+
+      declare
+         Rest  : String  renames Message (Message'First .. Marker - 1);
+         Colon : constant Natural := Index (Rest, ": ", Going => ada.Strings.Backward);
+         Seen  : String  renames Message (Marker + renamed_Text'Length .. Message'Last - renamed_Tail'Length);
+      begin
+         if        Colon = 0
+           or else Colon + 2 > Rest'Last
+           or else Index (Rest (Colon + 2 .. Rest'Last), " ") /= 0
+           or else Seen = ""
+           or else Index (Seen, " ") /= 0
+         then
+            return "";
+         end if;
+
+         return (if is_Seen then Seen else Rest (Colon + 2 .. Rest'Last));
+      end;
+   end renamed_Part;
+
+
+
+   function renamed_Name (Message : in String) return String
+   is (renamed_Part (Message, is_Seen => False));
+
+
+
+   function renamed_To (Message : in String) return String
+   is (renamed_Part (Message, is_Seen => True));
+
+
+
    changed_To : constant String := " is changed to ";
 
 
@@ -1262,7 +1323,8 @@ is
    function Summary (Names   : in Natural;   Headers : in Natural;
                      Missing : in Natural;   Sure    : in Natural;
                      Unfound : in Natural := 0;
-                     Unseen  : in Natural := 0) return String
+                     Unseen  : in Natural := 0;
+                     Renamed : in Natural := 0) return String
    is
       function Count_of (Number : in Natural;   Noun : in String) return String
       is (ada.Strings.fixed.Trim (Number'Image, ada.Strings.Left) & " " & Noun & (if Number = 1 then "" else "s"));
@@ -1285,6 +1347,13 @@ is
             & (if    Unseen  = 0 then ""
                elsif Unseen  = 1 then " 1 is declared only where swig4ada does not see it, so its directive does nothing" & (if Missing = 0 then "." else " either.")
                else                   Unseen'Image & " are declared only where swig4ada does not see them, so their directives do nothing" & (if Missing = 0 then "." else " either."))
+            & (if    Renamed = 0 then ""
+               elsif Renamed = 1 then " 1 is renamed by a macro which swig4ada comes to only after its directive, so that does nothing"
+                                      & (if Missing = 0 and Unseen = 0 then "." else " either.")
+                                      & " The menu of its message changes it to the name which swig4ada sees."
+               else                   Renamed'Image & " are renamed by macros which swig4ada comes to only after their directives, so those do nothing"
+                                      & (if Missing = 0 and Unseen = 0 then "." else " either.")
+                                      & " The menu of a message changes each to the name which swig4ada sees.")
             & (if Unfound = 0 then ""
                else " " & Unfound_Files & ", so what " & (if Unfound = 1 then "it declares" else "they declare") & " is not looked in.");
    end Summary;
@@ -1312,6 +1381,7 @@ is
 
       if        undeclared_Name (Message) /= ""
         or else unseen_Name     (Message) /= ""
+        or else renamed_Name    (Message) /= ""
         or else (         Message'Length > not_Looked'Length                                     -- Of not_Found.
                  and then Message (Message'Last - not_Looked'Length + 1 .. Message'Last) = not_Looked
                  and then Index (Message, ", which %") /= 0)

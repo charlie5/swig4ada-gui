@@ -11,6 +11,7 @@ with
      swig4ada_GUI.Header,
      swig4ada_GUI.History,
      swig4ada_GUI.Hollow,
+     swig4ada_GUI.Macro,
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
      swig4ada_GUI.saved_Options,
@@ -241,7 +242,8 @@ is
    text_Offset     : Integer := -1;       -- Where in the text the menu is asked for, or -1 when that is at its cursor.
 
    sure_Changes    : Directive.change_Vectors.Vector;     -- Of the names which the latest check found no header to declare, those which have but one near name, to change them to,
-   gone_Changes    : Directive.change_Vectors.Vector;     -- and those which have none, whose directives may be removed.
+   gone_Changes    : Directive.change_Vectors.Vector;     -- and those which have none, whose directives may be removed,
+   renamed_Changes : Directive.change_Vectors.Vector;     -- and of those which it found declared, those which a macro renames after the directive, to the name which swig4ada sees.
 
 
    type fix_Item_Record is new gtk.Menu_Item.Gtk_Menu_Item_Record with
@@ -358,6 +360,7 @@ is
 
    source_Marks    : source_Mark_Vectors.Vector;     -- Of the names of the source which the directives act on,
    marked_Lines    : Line_Maps.Map;                  -- the lines of the source which have each of those names, as the lookup finds it,
+   marked_Names    : Macro.Name_Maps.Map;            -- the name which it finds, where a macro renames that to the directive's,
    derived_Classes : Class_Maps.Map;                 -- the classes which the headers derive from each class, for the names of its members,
    marks_Headers   : unbounded_String;               -- the headers which the interface file bound, for those lines,
    marks_Signature : unbounded_String;               -- and those with the names, as 'IGNORE foo|', so that the marks are made again only when they change.
@@ -2759,6 +2762,7 @@ is
    begin
       source_Marks   .clear;
       marked_Lines   .clear;
+      marked_Names   .clear;
       derived_Classes.clear;
       marks_Headers   := null_unbounded_String;
       marks_Signature := null_unbounded_String;
@@ -3274,6 +3278,7 @@ is
          Line        : Natural   := 0;            -- the line which has it,
          Kind        : site_Kind := Declared;     -- how,
          Found       : unbounded_String;          -- and the name as the header has it, with the scopes of its declaration.
+         Looked_up   : unbounded_String;          -- The name which was looked up: that asked for, or the one which a macro renames to it.
          has_Headers : Boolean   := False;        -- The interface file has headers to look in.
       end record;
 
@@ -3295,7 +3300,7 @@ is
 
 
 
-   function declaration_Site (Name : in String;   Headers : in Filenames.Vector) return Site
+   function plain_Site (Name : in String;   Headers : in Filenames.Vector) return Site
    --
    -- Where the Headers, as bound_Headers gives them, declare the Name, as the interface file
    -- names it; else where one of them defines the macro of the Name; else the first line of one
@@ -3329,7 +3334,8 @@ is
                  Line        => Best.Line,
                  Kind        => Declared,
                  Found       => Best.Name,
-                 has_Headers => True);
+                 has_Headers => True,
+                 others      => <>);
       end if;
 
       for Each of Headers
@@ -3338,7 +3344,7 @@ is
                                                Text => to_String (known_Headers (Each).Text));
          if Line /= 0
          then
-            return (to_unbounded_String (Each), Line, Defined, Found => to_unbounded_String (Name), has_Headers => True);
+            return (to_unbounded_String (Each), Line, Defined, Found => to_unbounded_String (Name), has_Headers => True, others => <>);
          end if;
       end loop;
 
@@ -3348,7 +3354,7 @@ is
 
          if Line /= 0
          then
-            return (to_unbounded_String (Each), Line, Named, Found => to_unbounded_String (Name), has_Headers => True);
+            return (to_unbounded_String (Each), Line, Named, Found => to_unbounded_String (Name), has_Headers => True, others => <>);
          end if;
       end loop;
 
@@ -3356,7 +3362,189 @@ is
               Line        => 0,
               Kind        => Declared,
               Found       => null_unbounded_String,
-              has_Headers => not Headers.is_Empty);
+              has_Headers => not Headers.is_Empty,
+              others      => <>);
+   end plain_Site;
+
+
+
+   -- The names which the macros of the headers rename, as swig4ada reads the headers, in the
+   -- order which an interface file comes to them, each with the macros which those before it
+   -- define (Macro), as learn_Renaming last read them.
+   --
+   type Renaming is
+      record
+         Key      : unbounded_String;        -- The options, and each header, by its name, its time and the macros which the interface file defines ahead of it.
+         Seen     : Macro.Name_Maps.Map;     -- Of each name which a macro renames, that which swig4ada sees in its place,
+         Declared : Macro.Name_Maps.Map;     -- and back, to the first of them.
+      end record;
+
+   the_Renaming : Renaming;
+
+   most_Renamed : constant := 2_000_000;     -- Bytes of a header, beyond which its macros are not read, as simdjson.h (11 MB) takes 0.75 s to read for what swig4ada sees of it in the debug mode.
+
+
+   function no_Names (File : in String) return Header.Name_Set
+   --
+   -- None, of a header, so that the macros which may be defined ahead of one are those of the
+   -- options and of the interface file alone, as those of the headers are read in order.
+   --
+   is
+      pragma Unreferenced (File);
+   begin
+      return Header.Name_Sets.Empty_Set;
+   end no_Names;
+
+
+
+   procedure learn_Renaming (Text : in String;   Folder  : in String;
+                                                 Options : in String)
+   --
+   -- Reads the macros of the headers which the Text of an interface file in the Folder,
+   -- generated with the Options, includes or imports, for the_Renaming, unless it has them
+   -- already. Each header is read as swig4ada sees it (Header.as_Seen), with the macros of the
+   -- options, of the interface file ahead of it, and of the headers before it, as ICU's
+   -- uvernum.h has three ways to rename a function, of which the macros which uconfig.h defines
+   -- leave one: a macro which may be defined, but only in a part which is not seen, is not. A
+   -- header larger than most_Renamed is passed over.
+   --
+   is
+      use ada.Characters.latin_1;
+      use type ada.Directories.File_Size;
+
+      type Reached is
+         record
+            File  : unbounded_String;
+            Ahead : Header.Known_Macros;
+         end record;
+
+      package Reached_Vectors is new ada.Containers.Vectors (Positive, Reached);
+
+      is_CPP  : constant Boolean := Compiler.is_CPP (Options);
+      Files   : Reached_Vectors.Vector;
+      Key     : unbounded_String := to_unbounded_String (Options);
+      Defined : Macro.Definitions;
+
+
+      procedure take (File : in String;   Ahead : in Header.Known_Macros)
+      is
+      begin
+         Files.append (Reached' (to_unbounded_String (File), Ahead));
+         append (Key,   LF & File & HT & ada.Calendar.Formatting.Image (ada.Directories.Modification_Time (File), Include_Time_Fraction => True)
+                      & HT & Ahead.is_Whole'Image & Ahead.CPP_Version'Image & HT);
+
+         for Each of Ahead.Names
+         loop
+            append (Key, Each & " ");
+         end loop;
+      end take;
+
+      procedure walk is new Module.for_each_Header (Names_in => no_Names,
+                                                    take     => take);
+   begin
+      walk (Text, Folder, Options, swig_Library_Folder);
+
+      if Key = the_Renaming.Key
+      then
+         return;
+      end if;
+
+      for Each of Files
+      loop
+         declare
+            File  : constant String              := to_String (Each.File);
+            Ahead :          Header.Known_Macros := Each.Ahead;
+         begin
+            if ada.Directories.Size (File) <= most_Renamed
+            then
+               Ahead.Names := Macro.defined_Names (Defined);     -- With the few of the options and the interface file, rather than these into those.
+               Ahead.Names.union (Each.Ahead.Names);
+               Macro.add (Header.as_Seen (text_File.load (File), is_CPP, Ahead), To => Defined);
+            end if;
+         end;
+      end loop;
+
+      the_Renaming := (Key      => Key,
+                       Seen     => Macro.Renamings (Defined),
+                       Declared => <>);
+
+      for Each in the_Renaming.Seen.Iterate
+      loop
+         if not the_Renaming.Declared.contains (Macro.Name_Maps.Element (Each))
+         then
+            the_Renaming.Declared.insert (Macro.Name_Maps.Element (Each), Macro.Name_Maps.Key (Each));
+         end if;
+      end loop;
+   end learn_Renaming;
+
+
+
+   procedure learn_Renaming
+   --
+   -- For the interface file, as it is edited.
+   --
+   is
+      use ada.Directories;
+
+      Filename : constant String := (if the_Filename = "" then compose (current_Directory, "untitled.i")     -- Where its files are looked for.
+                                                          else to_String (the_Filename));
+   begin
+      learn_Renaming (whole_Text (the_Text), Folder  => containing_Directory (Filename),
+                                             Options => options_Entry.Get_Text);
+   end learn_Renaming;
+
+
+
+   function last_Renamed (Name : in String;   Map : in Macro.Name_Maps.Map) return String
+   --
+   -- The Name, with its last part as the Map of the_Renaming has it, where it has it, else "".
+   --
+   is
+      Last : constant String := last_Part (Name);
+   begin
+      return (if Map.contains (Last) then Name (Name'First .. Name'Last - Last'Length) & Map (Last)
+                                     else "");
+   end last_Renamed;
+
+
+
+   function declaration_Site (Name : in String;   Headers : in Filenames.Vector) return Site
+   --
+   -- That of plain_Site, but where that finds no declaration of the Name, and a macro of the
+   -- headers renames another name to it, which swig4ada sees in its place (the_Renaming), as
+   -- ICU's 'u_errorName' to 'u_errorName_78', or gmp's 'mpz_add' to '__gmpz_add', that of the
+   -- declaration of the other, where it has one. Looked_up is the name which is found.
+   --
+   is
+      Result : Site := plain_Site (Name, Headers);
+   begin
+      Result.Looked_up := to_unbounded_String (Name);
+
+      if        Result.Line = 0
+        or else Result.Kind /= Declared
+      then
+         learn_Renaming;
+
+         declare
+            Declared_as : constant String := last_Renamed (Name, the_Renaming.Declared);
+         begin
+            if Declared_as /= ""
+            then
+               declare
+                  This : Site := plain_Site (Declared_as, Headers);
+               begin
+                  if         This.Line /= 0
+                    and then This.Kind = Declared
+                  then
+                     This.Looked_up := to_unbounded_String (Declared_as);
+                     return This;
+                  end if;
+               end;
+            end if;
+         end;
+      end if;
+
+      return Result;
    end declaration_Site;
 
 
@@ -3435,9 +3623,10 @@ is
    -- finds it, at the_Site of it which declaration_Site gives: each declaration of it where a
    -- header declares it, as of each overload of a function, else that of the '#define' of its
    -- macro, or of the first line which has it as a word, where the Source is the header which
-   -- has that.
+   -- has that. Of the name which a macro renames to the Name, where the_Site is of that.
    --
    is
+      Looked : constant String := (if the_Site.Looked_up = "" then Name else to_String (the_Site.Looked_up));
    begin
       if the_Site.Line = 0
       then
@@ -3448,8 +3637,8 @@ is
          declare
             use type Declaration.Fit;
 
-            Here : constant Declaration.Fit := Declaration.declared_In (Name, known_Headers (Source)                       .the_Uses).Fit;
-            Best : constant Declaration.Fit := Declaration.declared_In (Name, known_Headers (to_String (the_Site.Filename)).the_Uses).Fit;
+            Here : constant Declaration.Fit := Declaration.declared_In (Looked, known_Headers (Source)                       .the_Uses).Fit;
+            Best : constant Declaration.Fit := Declaration.declared_In (Looked, known_Headers (to_String (the_Site.Filename)).the_Uses).Fit;
          begin
             if         Here = Declaration.Partly     -- It leaves out outer scopes of the Name, which another header has whole, so it is not of the Name.
               and then Best > Declaration.Partly
@@ -3458,7 +3647,7 @@ is
             end if;
          end;
 
-         return Declaration.declaring_Lines (Name, known_Headers (Source).the_Uses);
+         return Declaration.declaring_Lines (Looked, known_Headers (Source).the_Uses);
 
       elsif to_String (the_Site.Filename) = Source
       then
@@ -3610,6 +3799,7 @@ is
       if Bound /= marks_Headers     -- So the names may be declared elsewhere.
       then
          marked_Lines   .clear;
+         marked_Names   .clear;
          derived_Classes.clear;
          marks_Headers := Bound;
       end if;
@@ -3632,15 +3822,25 @@ is
       loop
          declare
             Name : constant String := to_String (Each.Name);
-            Word : constant String := last_Part (Name);
          begin
             if not marked_Lines.contains (Name)
             then
-               marked_Lines.insert (Name, source_Lines (Name, declaration_Site (Name, Headers), Source));
+               declare
+                  the_Site : constant Site := declaration_Site (Name, Headers);
+               begin
+                  marked_Lines.insert (Name, source_Lines (Name, the_Site, Source));
+
+                  if the_Site.Looked_up /= Name
+                  then
+                     marked_Names.insert (Name, to_String (the_Site.Looked_up));
+                  end if;
+               end;
             end if;
 
             declare
-               Lines : Declaration.line_Vectors.Vector := marked_Lines (Name);
+               Looked : constant String := (if marked_Names.contains (Name) then marked_Names (Name) else Name);     -- As the header has it.
+               Word   : constant String := last_Part (Looked);
+               Lines  :          Declaration.line_Vectors.Vector := marked_Lines (Name);
             begin
                for Line of derived_Lines (Each, Names, Headers, Source)
                loop
@@ -3652,7 +3852,7 @@ is
 
                for Line of Lines
                loop
-                  Start   := name_Site (Name, Line);
+                  Start   := name_Site (Looked, Line);
                   the_End := Start;
                   Forward_Chars (the_End, Word'Length, Ignored);     -- A name is of ASCII.
 
@@ -4255,9 +4455,13 @@ is
    -- which neither the headers which it binds nor the interface file itself declare, as where a
    -- name is misspelt or the library has changed it, so that the directive does nothing; and
    -- tells how many are Missing. So too are those which a header declares only in parts which
-   -- swig4ada does not see (unseen_At), as of '#ifdef _WIN32'. The files which it includes but which swig4ada would not find
-   -- are listed ahead, as what they declare is not looked in; meanwhile no directive is offered
-   -- to be removed for want of a near name. The messages of an earlier check are replaced, but
+   -- swig4ada does not see (unseen_At), as of '#ifdef _WIN32', and those which a macro renames
+   -- (the_Renaming), where the macro is not defined ahead of the directive, so that swig4ada
+   -- reads the directive's name as it is, but the declaration by the name which the macro
+   -- makes: where it is, the directive is expanded too, and acts. The files which it includes
+   -- but which swig4ada would not find are listed ahead, as what they declare is not looked
+   -- in; meanwhile no directive is offered to be removed for want of a near name, nor is a
+   -- name told of as renamed. The messages of an earlier check are replaced, but
    -- those of a run of swig4ada, or of a compiler, on the interface file are kept, ahead.
    --
    -- Unless Quiet, as after such a run, what is found is told of in the status, as is why none
@@ -4282,6 +4486,7 @@ is
       Unfound :          Module.inclusion_Vectors.Vector;                               -- The files which it includes, but which are not found.
       Parts   :          Unseen_Maps.Map;                                               -- Of each header, those which swig4ada does not see,
       Unseen  :          Natural := 0;                                                  -- and how many names are only in those.
+      Renamed :          Natural := 0;                                                  -- How many a macro renames after their directives.
 
 
       procedure tell (Status : in String)
@@ -4341,8 +4546,10 @@ is
       First      := the_Messages.Get_Line_Count - 1 + glib.Gint (ada.Strings.fixed.Count (Done, [1 => LF]));
       run_Folder := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Filename)));     -- Which the messages name the file from.
       add_Message (Done);
-      sure_Changes.clear;
-      gone_Changes.clear;
+      sure_Changes   .clear;
+      gone_Changes   .clear;
+      renamed_Changes.clear;
+      learn_Renaming;
 
       for Each of Unfound
       loop
@@ -4394,8 +4601,32 @@ is
                   else
                      declare
                         the_Unseen : constant unseen_Site := unseen_At (Name, the_Site, Parts);
+                        Seen_as    : constant String      := (if         the_Site.Looked_up = Name     -- Not where it is the name which swig4ada sees,
+                                                                and then the_Site.Kind      = Declared     -- nor where it is but a macro, as of a constant ('#define CURLE_FTP_PARTIAL_FILE CURLE_PARTIAL_FILE'),
+                                                                and then the_Unseen.Line    = 0            -- nor where swig4ada does not see the declaration, as png's 'png_benign_error' without pnglibconf.h, which is told of below.
+                                                              then last_Renamed (Name, the_Renaming.Seen)
+                                                              else "");
+                        Ahead      :          Header.Known_Macros;
                      begin
-                        if the_Unseen.Line /= 0
+                        if Seen_as /= ""
+                        then
+                           Ahead := Macros_ahead (Text, Each.Line, Folder  => ada.Directories.containing_Directory (to_String (the_Filename)),
+                                                                   Options => options_Entry.Get_Text,
+                                                                   Library => swig_Library_Folder);
+                        end if;
+
+                        if         Seen_as /= ""
+                          and then Ahead.is_Whole
+                          and then not Ahead.Names.contains (last_Part (Name))     -- Else swig4ada expands the directive's name too.
+                        then
+                           Renamed := Renamed + 1;
+                           renamed_Changes.append (Directive.Change' (Name => Each.Name,
+                                                                      Line => Each.Line,
+                                                                      To   => to_unbounded_String (Seen_as)));
+                           add_Message (Directive.renamed_Message (ada.Directories.simple_Name (to_String (the_Filename)), Each,
+                                                                   Seen => Seen_as) & LF);
+
+                        elsif the_Unseen.Line /= 0
                         then
                            Unseen := Unseen + 1;
                            add_Message (Directive.not_Seen (ada.Directories.simple_Name (to_String (the_Filename)), Each,
@@ -4417,7 +4648,8 @@ is
                                                          Missing => Missing,
                                                          Sure    => Natural (sure_Changes.Length),
                                                          Unfound => Natural (Unfound.Length),
-                                                         Unseen  => Unseen);
+                                                         Unseen  => Unseen,
+                                                         Renamed => Renamed);
          Start   : Gtk_Text_Iter;
          the_End : Gtk_Text_Iter;
          Ignored : Boolean;
@@ -4425,6 +4657,7 @@ is
          if        not Quiet
            or else Missing > 0
            or else Unseen  > 0
+           or else Renamed > 0
            or else not Unfound.is_Empty
          then
             add_Message (Summary & LF);
@@ -4433,7 +4666,7 @@ is
          tell (Summary);
 
          if         not Quiet
-           and then (Missing > 0 or Unseen > 0 or not Unfound.is_Empty)     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
+           and then (Missing > 0 or Unseen > 0 or Renamed > 0 or not Unfound.is_Empty)     -- The first, which the messages are scrolled to, once idle, and which F8 goes on from.
          then
             the_Messages.Get_Iter_At_Line (Start, First);
             the_End := Start;
@@ -5803,7 +6036,9 @@ is
    -- as swig4ada sees them, that the binding lacks (Coverage), each at its declaration, with
    -- why, but for those which a directive leaves out, which are counted. The headers are read
    -- as for the tooltip of an '%include', but one larger than 2 MB is passed over, as simdjson.h
-   -- (11 MB) takes 2 s to read for its declarations in the debug mode.
+   -- (11 MB) takes 2 s to read for its declarations in the debug mode. A function or variable
+   -- which a macro renames is looked for by the name which swig4ada sees (the_Renaming), and so
+   -- is the name of a directive after the macro, as swig4ada expands that too.
    --
    is
       use ada.Characters.latin_1;
@@ -5821,7 +6056,7 @@ is
                                                                       Messages => whole_Text (the_Messages),
                                                                       Since    => run_Start);
       Wrapper  : constant String           := Compiler.wrapper_Name (Filename, Options);
-      Dirs     : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
+      Dirs     :          Directive.named_Vectors.Vector := Directive.Names_in (Text);
       Texts    :          Filenames.Vector;
       Unbounds :          Coverage.Unbound_Vectors.Vector;
       Checked  :          Natural := 0;
@@ -5867,6 +6102,29 @@ is
          Texts.append (text_File.load (Each));
       end loop;
 
+      learn_Renaming (Text, Folder, Options);
+
+      for Each of Dirs
+      loop
+         declare
+            Name    : constant String := to_String (Each.Name);
+            Seen_as : constant String := last_Renamed (Name, the_Renaming.Seen);
+         begin
+            if Seen_as /= ""
+            then
+               declare
+                  Ahead : constant Header.Known_Macros := Macros_ahead (Text, Each.Line, Folder, Options, swig_Library_Folder);
+               begin
+                  if        not Ahead.is_Whole
+                    or else Ahead.Names.contains (last_Part (Name))     -- So swig4ada expands it in the directive too.
+                  then
+                     Each.Name := to_unbounded_String (Seen_as);
+                  end if;
+               end;
+            end if;
+         end;
+      end loop;
+
       declare
          the_Binding : constant Coverage.Binding := Coverage.to_Binding (text_File.load (Wrapper), Texts);
       begin
@@ -5891,6 +6149,7 @@ is
                        := Coverage.Unbound_in (Shown (Each), Source, Content, the_Uses, Doubtful,
                                                Messages    => [],     -- As those of the run are read only where it lacks something.
                                                Directives  => Dirs,
+                                               Renamings   => the_Renaming.Seen,
                                                the_Binding => the_Binding);
                   begin
                      Checked := Checked + Coverage.checked_Count (Content);
@@ -5900,6 +6159,7 @@ is
                         Unbounds.append (Coverage.Unbound_in (Shown (Each), Source, Content, the_Uses, Doubtful,
                                                               Messages    => Told_about (Each),
                                                               Directives  => Dirs,
+                                                              Renamings   => the_Renaming.Seen,
                                                               the_Binding => the_Binding));
                      end if;
                   end;
@@ -6748,10 +7008,11 @@ is
             is
                when Declared =>
                   declare
-                     Others_Count : constant Integer := Integer (Declaration.declaring_Lines (Name, the_Uses).Length) - 1;     -- As of overloads.
+                     Others_Count : constant Integer := Integer (Declaration.declaring_Lines (to_String (the_Site.Looked_up), the_Uses).Length) - 1;     -- As of overloads.
                   begin
                      return glib.Convert.Escape_Text (  to_String (the_Site.Found) & " is declared in " & Place
-                                                      & (if Others_Count > 0 then " (and" & Others_Count'Image & " more)" else "") & ":")
+                                                      & (if Others_Count > 0 then " (and" & Others_Count'Image & " more)" else "")
+                                                      & (if the_Site.Looked_up = Name then "" else ", and a macro renames it to " & Name) & ":")
                             & ada.Characters.latin_1.LF & code (Declaration.declaration_Text (Text, the_Site.Line));
                   end;
 
@@ -7621,9 +7882,11 @@ is
       Filename : constant String           := to_String (the_Site.Filename);
       Header   : constant String           := ada.Directories.simple_Name (Filename);
       Found    : constant String           := to_String (the_Site.Found);
+      Looked   : constant String           := (if the_Site.Looked_up = "" then Name else to_String (the_Site.Looked_up));
+      Renamed  : constant String           := (if Looked = Name then "" else ", which a macro renames to " & Name);     -- Which swig4ada sees.
       Place    : constant String           := ", in " & Header & ", line" & the_Site.Line'Image;
-      Outer    : constant String           := (if Found'Length < Name'Length then Name (Name'First .. Name'Last - Found'Length - 2)     -- The scopes of the Name which the header leaves out.
-                                                                             else "");
+      Outer    : constant String           := (if Found'Length < Looked'Length then Looked (Looked'First .. Looked'Last - Found'Length - 2)     -- The scopes of the Name which the header leaves out.
+                                                                               else "");
       Scopes   : constant String           := (if ada.Strings.fixed.Index (Outer, "::") = 0 then "the scope " else "the scopes ") & Outer;
       the_Item : constant declaration_Item := new declaration_Item_Record;
    begin
@@ -7631,12 +7894,14 @@ is
       is
          when Declared =>
             gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the declaration of " & Found & Place);
-            the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the declaration of " & Found
+            the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the declaration of " & Found & Renamed
                                        & (if Outer = "" then ""
                                                         else ". The header leaves out " & Scopes & ", as it may where a macro opens a namespace. "
                                                            & "Else the name may be out of date"));
-            the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " declares " & Found
-                                                  & (if Outer = "" then "." else ", which leaves out " & Scopes & "."));
+            the_Item.Note := to_unbounded_String ("Line" & the_Site.Line'Image & " of " & Header & " declares " & Found & Renamed
+                                                  & (if    Outer   = "" then "."
+                                                     elsif Renamed = "" then ", which leaves out " & Scopes & "."
+                                                     else                    ", and leaves out " & Scopes & "."));
          when Defined =>
             gtk.Menu_Item.Initialize_With_Label (the_Item, "Show the macro " & Name & Place);
             the_Item.Set_Tooltip_Text ("Show " & Filename & " beside the editor, at the '#define' of " & Name);
@@ -8436,6 +8701,25 @@ is
 
 
 
+   procedure on_every_Rename (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   --
+   -- Of each name which a macro renames after its directive, as the latest check found them, to
+   -- the name which swig4ada sees.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      make_Every (renamed_Changes, Verb => "Changed",
+                                   Noun => "name",
+                                   How  => "each to the name which swig4ada sees");
+
+   exception
+      when E : others =>
+         show_Error ("Unable to change the names." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end on_every_Rename;
+
+
+
    procedure on_every_Removal (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
    --
    -- Of the directive of each name which has no near name, as the latest check found them.
@@ -8612,10 +8896,13 @@ is
       -- For a name which no header declares, as 'Check names' tells of: to change it to each name
       -- near it which they do declare, and to remove its directive. For one which a header
       -- declares only where swig4ada does not see it: to show that, and to remove its directive.
+      -- For one which a macro renames after the directive: to change it to the name which
+      -- swig4ada sees.
       --
       is
          Unseen    : constant String                         := Directive.unseen_Name (the_Message);
-         Name      : constant String                         := Directive.undeclared_Name (the_Message) & Unseen;     -- One of which is "".
+         Renamed   : constant String                         := Directive.renamed_Name (the_Message);
+         Name      : constant String                         := Directive.undeclared_Name (the_Message) & Unseen & Renamed;     -- Two of which are "".
          the_Place : constant Message.Place                  := Message.Place_of (the_Message);
          Text      : constant String                         := whole_Text (the_Text);
          Names     : constant Directive.named_Vectors.Vector := Directive.Names_in (Text);
@@ -8657,6 +8944,25 @@ is
          end if;
 
          Menu.Prepend (Gtk_Separator_Menu_Item_New);
+
+         if Renamed /= ""
+         then
+            if Natural (renamed_Changes.Length) > 1     -- One alone is offered by its own message.
+            then
+               declare
+                  the_Item : constant Gtk_Menu_Item := Gtk_Menu_Item_New_With_Label ("Change every name which a macro renames after its directive ("
+                                                                                     & ada.Strings.fixed.Trim (renamed_Changes.Length'Image, ada.Strings.Left)
+                                                                                     & " of them)");
+               begin
+                  the_Item.On_Activate (on_every_Rename'Access);
+                  Menu.Prepend (the_Item);
+               end;
+            end if;
+
+            prepend_Item ("Change the name to " & Directive.renamed_To (the_Message),   To => Directive.renamed_To (the_Message));
+            Menu.Show_All;
+            return;
+         end if;
 
          if Unseen /= ""
          then
@@ -9020,6 +9326,7 @@ is
 
       if        Directive.undeclared_Name (message_At (Site)) /= ""     -- Of 'Check names', which swig4ada's fixes are not for.
         or else Directive.unseen_Name     (message_At (Site)) /= ""
+        or else Directive.renamed_Name    (message_At (Site)) /= ""
       then
          add_name_Fixes (message_At (Site));
 

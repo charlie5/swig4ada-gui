@@ -3,6 +3,7 @@ with
      swig4ada_GUI.Directive,
      swig4ada_GUI.Filenames,
      swig4ada_GUI.Header,
+     swig4ada_GUI.Macro,
 
      ada.Containers.Vectors,
      ada.Strings.unbounded;
@@ -71,6 +72,7 @@ is
                         Doubtful    : in swig4ada_GUI.Header.Unseen_Lines;
                         Messages    : in told_Vectors.Vector;
                         Directives  : in Directive.named_Vectors.Vector;
+                        Renamings   : in Macro.Name_Maps.Map;
                         the_Binding : in Binding) return Unbound_Vectors.Vector;
    --
    -- The functions, variables and constants of the Content of a header, of the Text and with
@@ -82,7 +84,10 @@ is
    -- '%ignore', a '%rename' or a '%warnfilter' of it with all its scopes, or with the outer
    -- left out, or none ('%ignore f;' leaves out each 'f'), or with scopes outside them, as where
    -- a macro opens a namespace (Directive.Names_in gives that of '::f' as 'f'). A constant which
-   -- a '%rename' acts on is left out, as it is bound by another name.
+   -- a '%rename' acts on is left out, as it is bound by another name. A function or variable
+   -- whose last part a macro renames, as the Renamings of Macro.Renamings, is looked for by the
+   -- name which swig4ada sees in its place, and a directive acts on that alone ('%ignore
+   -- u_errorName_78;'), so the name of one after the macro is to be given renamed.
 
    function checked_Count (Content : in Declaration.Content) return Natural;
    --

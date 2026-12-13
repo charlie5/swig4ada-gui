@@ -323,81 +323,100 @@ is
                         Doubtful    : in swig4ada_GUI.Header.Unseen_Lines;
                         Messages    : in told_Vectors.Vector;
                         Directives  : in Directive.named_Vectors.Vector;
+                        Renamings   : in Macro.Name_Maps.Map;
                         the_Binding : in Binding) return Unbound_Vectors.Vector
    is
       use Declaration,
           Directive;
 
+
+      function Seen_as (Name : in String) return String
+      --
+      -- The name which swig4ada sees in place of the Name, where a macro renames its last part.
+      --
+      is
+         Last : constant String := last_Part (Name);
+      begin
+         return (if Renamings.contains (Last) then Name (Name'First .. Name'Last - Last'Length) & Renamings (Last)
+                                              else Name);
+      end Seen_as;
+
+
       Result : Unbound_Vectors.Vector;
    begin
       for Kind in Functions .. Constants
       loop
-         for Name of Content.Names (Kind)
+         for Declared of Content.Names (Kind)
          loop
-            if not is_Bound (the_Binding, Name, Kind)
-            then
-               declare
-                  Acted   : Boolean := False;     -- By a directive.
-                  Renamed : Boolean := False;
-               begin
-                  for Each of Directives
-                  loop
-                     if         Each.Kind in Ignore | Rename | Warnfilter
-                       and then names (to_String (Each.Name), Name)
-                     then
-                        Acted   := True;
-                        Renamed := Renamed or Each.Kind = Rename;
-                     end if;
-                  end loop;
-
-                  if not (Renamed and Kind = Constants)
-                  then
-                     declare
-                        Lines    : constant line_Vectors.Vector := declaring_Lines (Name, the_Uses);
-                        Defined  : constant Natural             := (if Lines.is_Empty then defined_At (Name, Positive'Last, Text) else 0);
-                        the_Line : constant Natural             := (if not Lines.is_Empty then Lines.first_Element else Defined);
-                        This     : Unbound := (Header => to_unbounded_String (Header),
-                                               Name   => to_unbounded_String (Name),
-                                               Line   => Natural'Max (the_Line, 1),
-                                               others => <>);
-                     begin
-                        if Acted
+            declare
+               Name : constant String := (if Kind = Constants then Declared     -- Which is itself a macro, as '#define LIMIT MAX', which is bound by its own name.
+                                                              else Seen_as (Declared));
+            begin
+               if not is_Bound (the_Binding, Name, Kind)
+               then
+                  declare
+                     Acted   : Boolean := False;     -- By a directive.
+                     Renamed : Boolean := False;
+                  begin
+                     for Each of Directives
+                     loop
+                        if         Each.Kind in Ignore | Rename | Warnfilter
+                          and then names (to_String (Each.Name), Name)
                         then
-                           This.Why := by_Directive;
-                        else
-                           for Each of Messages
-                           loop
-                              declare
-                                 Begun : constant Natural := begun_At (Each.Line, the_Uses);     -- As SWIG tells of a declaration at the line which it ends at.
-                              begin
-                                 if        (Begun /= 0 and then Lines.contains (Begun))
-                                   or else Each.Line = the_Line     -- Of a macro.
-                                 then
-                                    This.Why     := by_Message;
-                                    This.Message := Each;
-                                    exit;
-                                 end if;
-                              end;
-                           end loop;
+                           Acted   := True;
+                           Renamed := Renamed or Each.Kind = Rename;
+                        end if;
+                     end loop;
 
-                           if         This.Why = Untold
-                             and then Doubtful (This.Line).Part /= 0
+                     if not (Renamed and Kind = Constants)
+                     then
+                        declare
+                           Lines    : constant line_Vectors.Vector := declaring_Lines (Declared, the_Uses);
+                           Defined  : constant Natural             := (if Lines.is_Empty then defined_At (Declared, Positive'Last, Text) else 0);
+                           the_Line : constant Natural             := (if not Lines.is_Empty then Lines.first_Element else Defined);
+                           This     : Unbound := (Header => to_unbounded_String (Header),
+                                                  Name   => to_unbounded_String (Declared),
+                                                  Line   => Natural'Max (the_Line, 1),
+                                                  others => <>);
+                        begin
+                           if Acted
                            then
-                              This.Why  := by_Condition;
-                              This.Part := to_unbounded_String (Directive_at (Text, Doubtful (This.Line).Part));
+                              This.Why := by_Directive;
+                           else
+                              for Each of Messages
+                              loop
+                                 declare
+                                    Begun : constant Natural := begun_At (Each.Line, the_Uses);     -- As SWIG tells of a declaration at the line which it ends at.
+                                 begin
+                                    if        (Begun /= 0 and then Lines.contains (Begun))
+                                      or else Each.Line = the_Line     -- Of a macro.
+                                    then
+                                       This.Why     := by_Message;
+                                       This.Message := Each;
+                                       exit;
+                                    end if;
+                                 end;
+                              end loop;
 
-                              if Doubtful (This.Line).Opened /= Doubtful (This.Line).Part
+                              if         This.Why = Untold
+                                and then Doubtful (This.Line).Part /= 0
                               then
-                                 This.Opened := to_unbounded_String (Directive_at (Text, Doubtful (This.Line).Opened));
+                                 This.Why  := by_Condition;
+                                 This.Part := to_unbounded_String (Directive_at (Text, Doubtful (This.Line).Part));
+
+                                 if Doubtful (This.Line).Opened /= Doubtful (This.Line).Part
+                                 then
+                                    This.Opened := to_unbounded_String (Directive_at (Text, Doubtful (This.Line).Opened));
+                                 end if;
                               end if;
                            end if;
-                        end if;
 
-                        Result.append (This);
-                     end;
-                  end if;
-               end;
-            end if;
+                           Result.append (This);
+                        end;
+                     end if;
+                  end;
+               end if;
+            end;
          end loop;
       end loop;
 
