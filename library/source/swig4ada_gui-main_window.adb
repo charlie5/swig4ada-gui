@@ -8817,6 +8817,182 @@ is
 
 
 
+   ----------------------
+   --- Keyboard shortcuts
+   --
+
+   shortcuts_Dialog : gtk.Dialog.Gtk_Dialog;     -- That which lists them, while it is open.
+
+
+
+   procedure on_shortcuts_Response (Self        : access gtk.Dialog.Gtk_Dialog_Record'Class;
+                                    Response_Id : in     gtk.Dialog.Gtk_Response_Type)
+   --
+   -- Of Close, of Escape and of the window manager's close, each of which closes the list.
+   --
+   is
+      pragma Unreferenced (Response_Id);
+   begin
+      Self.Destroy;
+      shortcuts_Dialog := null;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_shortcuts_Response;
+
+
+
+   procedure show_Shortcuts
+   --
+   -- Of F1: lists the keys which do something here, by what they act on, with what each does.
+   -- It is not modal, so that it may be kept open beside the window while the user works, and
+   -- F1 brings it to the front again.
+   --
+   is
+      use gtk.Dialog;
+
+      Store         : gtk.List_Store.Gtk_List_Store;
+      List          : gtk.Tree_View.Gtk_Tree_View;
+      Scroller      : gtk.Scrolled_Window.Gtk_Scrolled_Window;
+      Column        : gtk.Tree_View_Column.Gtk_Tree_View_Column;
+      Render        : gtk.Cell_Renderer_Text.Gtk_Cell_Renderer_Text;
+      Ignored       : Gtk_Widget;
+      Ignored_Count : glib.Gint;
+      Headed        : Boolean := False;     -- Whether a heading has been added.
+
+
+      procedure add (Keys : in String;   Does : in String)
+      is
+         Row : gtk.Tree_Model.Gtk_Tree_Iter;
+      begin
+         Store.Append (Row);
+         Store.Set    (Row, 0, Keys);
+         Store.Set    (Row, 1, Does);
+      end add;
+
+
+      procedure heading (Text : in String)     -- In bold, and below a blank line, but for the first.
+      is
+      begin
+         add ((if Headed then [ada.Characters.latin_1.LF] else "") & "<b>" & glib.Convert.Escape_Text (Text) & "</b>", "");
+         Headed := True;
+      end heading;
+
+
+      procedure key (Keys : in String;   Does : in String)
+      is
+      begin
+         add (glib.Convert.Escape_Text (Keys), Does);
+      end key;
+
+   begin
+      if shortcuts_Dialog /= null
+      then
+         shortcuts_Dialog.Present;
+         return;
+      end if;
+
+      gtk.List_Store.Gtk_New (Store, [glib.GType_String, glib.GType_String]);     -- The keys, as markup, and what they do.
+
+      heading ("Files");
+      key ("Ctrl+N",                  "Start an interface file");
+      key ("Shift+Ctrl+N",            "Draft an interface file from the headers of a library");
+      key ("Ctrl+O",                  "Open an interface file");
+      key ("Shift+Ctrl+O",            "Open one which was opened or saved here before");
+      key ("Ctrl+S",                  "Write the interface file");
+      key ("Shift+Ctrl+S",            "Write it under another name");
+
+      heading ("The editor");
+      key ("Ctrl+Z",                  "Undo the latest edit");
+      key ("Shift+Ctrl+Z, Ctrl+Y",    "Redo the edit undone");
+      key ("Ctrl+I",                  "Put a directive in at the cursor, with the name which it is on");
+      key ("Ctrl+Space",              "List the names of the headers which may be what has been typed");
+      key ("Ctrl+/",                  "Put the lines of the selection, or of the cursor, in a comment, or out of one");
+      key ("Alt+Up, Alt+Down",        "Move those lines up or down");
+      key ("Return",                  "Begin the new line with the indentation of the one before");
+      key ("Ctrl+X, Ctrl+C, Ctrl+V",  "Cut, copy and paste");
+      key ("Ctrl+A",                  "Select all");
+      key ("Shift+F10, Menu",         "The menu of the editor, the source or the messages, at the cursor");
+
+      heading ("The list of names");
+      key ("Up, Down",                "Move in the list");
+      key ("Page Up, Page Down",      "Move ten names");
+      key ("Return, Tab",             "Put in the name chosen");
+      key ("Escape",                  "Close the list");
+
+      heading ("Finding");
+      key ("Ctrl+F",                  "Find, and replace, in the editor, the source or the messages, whichever had the focus last");
+      key ("F3",                      "Go to the next match, as Return does in the find bar");
+      key ("Shift+F3",                "Go to the match before");
+      key ("Escape",                  "Close the find bar");
+
+      heading ("Going");
+      key ("Ctrl+L",                  "Go to a line, or line:column, of the source where it had the focus last, else of the editor");
+      key ("Ctrl+R",                  "Go to a heading of the outline of the interface file");
+      key ("Ctrl+]",                  "Go to the bracket which pairs with that at the cursor");
+      key ("F8, Shift+F8",            "Go to the next warning, or to the one before");
+      key ("F12, Shift+F12",          "Show beside the editor the next place, or the one before, which the directive at the cursor acts on");
+      key ("Alt+Left",                "Go back from the declaration which the source was taken to");
+      key ("Escape",                  "Close the source, where it has the focus");
+
+      heading ("Running");
+      key ("F5",                      "Save the interface file and run swig4ada on it");
+      key ("F6",                      "Generate, then compile the binding and link it with the libraries");
+      key ("F7",                      "List the names of the directives which no header declares");
+
+      heading ("The view");
+      key ("Ctrl++, Ctrl+=",          "Zoom in");
+      key ("Ctrl+-",                  "Zoom out");
+      key ("Ctrl+0",                  "Back to the size of the theme's text");
+      key ("Ctrl+wheel",              "Zoom in or out");
+      key ("F1",                      "This list");
+
+      gtk.Tree_View.Gtk_New (List, gtk.List_Store."+" (Store));
+      List.Set_Headers_Visible (False);
+      List.Set_Enable_Search   (False);
+      List.Get_Selection.Set_Mode (gtk.Enums.Selection_None);
+
+      gtk.Tree_View_Column.Gtk_New   (Column);
+      gtk.Cell_Renderer_Text.Gtk_New (Render);
+      Column.Pack_Start    (Render, Expand => False);
+      Column.Add_Attribute (Render, "markup", 0);
+      Ignored_Count := List.Append_Column (Column);
+
+      gtk.Tree_View_Column.Gtk_New   (Column);
+      gtk.Cell_Renderer_Text.Gtk_New (Render);
+      Column.Pack_Start    (Render, Expand => True);
+      Column.Add_Attribute (Render, "text", 1);
+      Ignored_Count := List.Append_Column (Column);
+
+      gtk.Scrolled_Window.Gtk_New (Scroller);
+      Scroller.Set_Policy (gtk.Enums.Policy_Never, gtk.Enums.Policy_Automatic);
+      Scroller.Add (List);
+
+      Gtk_New (shortcuts_Dialog, "Keyboard shortcuts", front_Window, Destroy_With_Parent);
+      Ignored := shortcuts_Dialog.Add_Button ("Close", Gtk_Response_Close);
+      shortcuts_Dialog.Set_Default_Size (800, 760);
+      shortcuts_Dialog.On_Response (on_shortcuts_Response'Access);
+
+      shortcuts_Dialog.Get_Content_Area.Pack_Start (Scroller, Expand => True);
+      shortcuts_Dialog.Show_All;
+   end show_Shortcuts;
+
+
+
+   procedure on_Shortcuts (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      show_Shortcuts;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Shortcuts;
+
+
+
    procedure break_Line
    --
    -- Of Return in the editor: puts a line end in place of the selection, or at the cursor, as
@@ -9234,6 +9410,7 @@ is
          save_Button    : Gtk_Button;
          save_as_Button : Gtk_Button;
          find_Button    : Gtk_Button;
+         keys_Button    : Gtk_Button;
       begin
          add_Button (new_Button,      "New",              on_New     'Access, "Start an interface file (Ctrl+N)");
          add_Button (draft_Button,    "New from headers", on_Draft   'Access, "Draft an interface file from the headers of a library (Shift+Ctrl+N)");
@@ -9265,6 +9442,11 @@ is
          add_Button (compile_Button,  "Compile",          on_Compile 'Access, "Generate the binding, compile its wrapper and its specs, and link the wrapper with the libraries, to check that they build (F6)");
          add_Button (check_Button,    "Check names",      on_Check   'Access, "List the names of %ignore, %rename, %warnfilter, %feature and %newobject which no header that the interface file binds declares, as a directive for them does nothing (F7)");
 
+         Gtk_New_From_Icon_Name (keys_Button, "preferences-desktop-keyboard-shortcuts-symbolic", gtk.Enums.Icon_Size_Button);     -- As narrow as that of the recent files.
+         keys_Button.Set_Tooltip_Text ("List the keyboard shortcuts (F1)");
+         keys_Button.On_Clicked (on_Shortcuts'Access);
+         tool_Bar.Pack_Start (keys_Button, Expand => False);
+
          add_Key (new_Button,      GDK_LC_n, Control_Mask);
          add_Key (draft_Button,    GDK_LC_n, Control_Mask or Shift_Mask);
          add_Key (open_Button,     GDK_LC_o, Control_Mask);
@@ -9277,6 +9459,7 @@ is
          add_Key (generate_Button, GDK_F5,   0);
          add_Key (compile_Button,  GDK_F6,   0);
          add_Key (check_Button,    GDK_F7,   0);
+         add_Key (keys_Button,     GDK_F1,   0);
       end;
 
 
