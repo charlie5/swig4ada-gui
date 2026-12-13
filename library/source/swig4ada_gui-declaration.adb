@@ -1581,9 +1581,78 @@ is
       use ada.Strings.fixed;
 
 
+      function passed_Over (Index : in Positive;   Within : in String) return Boolean
+      --
+      -- Whether the word at the Index is that of a directive, or the operator 'defined' of an
+      -- '#if' or '#elif', or of the message of an '#error' or a '#warning', which need not be
+      -- quoted, as ICU's urename.h has '#error ... is not defined', or within a string or a
+      -- character literal, which ends with its line.
+      --
+      is
+         First  : constant Positive := Positive'Max (ada.Strings.fixed.Index (Within (Within'First .. Index), [1 => LF], Going => ada.Strings.Backward) + 1,
+                                                     Within'First);
+         Cursor : Positive := First;
+
+
+         procedure skip_Blanks
+         is
+         begin
+            while Cursor < Index and then Within (Cursor) in ' ' | HT
+            loop
+               Cursor := Cursor + 1;
+            end loop;
+         end skip_Blanks;
+
+      begin
+         skip_Blanks;
+
+         if Within (Cursor) = '#'
+         then
+            Cursor := Cursor + 1;
+            skip_Blanks;
+
+            declare
+               word_End : Positive := Cursor;     -- Of the directive.
+            begin
+               while word_End < Index and then Header.is_Word (Within (word_End))
+               loop
+                  word_End := word_End + 1;
+               end loop;
+
+               if        Cursor = Index
+                 or else Within (Cursor .. word_End - 1) in "error" | "warning"
+                 or else (         Within (Cursor .. word_End - 1) in "if" | "elif"
+                          and then Index + 6 <= Within'Last
+                          and then Within (Index .. Index + 6) = "defined"
+                          and then (Index + 7 > Within'Last or else not Header.is_Word (Within (Index + 7))))
+               then
+                  return True;
+               end if;
+            end;
+         end if;
+
+         while Cursor < Index
+         loop
+            if Within (Cursor) in '"' | '''
+            then
+               Cursor := Header.literal_End (Within, From => Cursor);
+
+               if Cursor >= Index
+               then
+                  return True;
+               end if;
+            end if;
+
+            Cursor := Cursor + 1;
+         end loop;
+
+         return False;
+      end passed_Over;
+
+
       function first_Word (Within : in String) return Natural
       --
-      -- Where the first of the Name as a word is Within, or zero.
+      -- Where the first of the Name as a word is Within, but where it is passed over, or zero.
       --
       is
          Found : Natural;
@@ -1596,6 +1665,7 @@ is
 
             if         (Found = Within'First                    or else not Header.is_Word (Within (Found - 1)))
               and then (Found + Name'Length - 1 = Within'Last   or else not Header.is_Word (Within (Found + Name'Length)))
+              and then not passed_Over (Found, Within)
             then
                return Found;
             end if;

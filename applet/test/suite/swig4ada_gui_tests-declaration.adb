@@ -511,7 +511,19 @@ is
                                 & "#define PNG_EXPORT(name, type) type name"                    & LF     --  4
                                 & "int png_foobar; /* A comment */ int png_foo_ (void);"        & LF     --  5
                                 & "PNG_EXPORT (png_foo, int);"                                  & LF     --  6
-                                & "int png_foo; int a::png_foo;";                                        --  7
+                                & "int png_foo; int a::png_foo;"                                & LF     --  7
+                                & "#error ""png_bar is not here, \""png_esc\"", nor 'png_bar'"""  & LF     --  8
+                                & "char *s = ""png_baz""; char c = 'x'; int png_baz;"           & LF     --  9
+                                & "#error don't use png_qux"                                    & LF     -- 10
+                                & "int png_bar, png_qux;"                                       & LF     -- 11
+                                & "#  error png_unq is not defined, nor png_unq2"               & LF     -- 12
+                                & "#warning png_unq2"                                           & LF     -- 13
+                                & "#include <png_inc.h>"                                        & LF     -- 14
+                                & "int png_unq, png_unq2, errors, include;"                     & LF     -- 15
+                                & "#elif defined (png_def) || defined_too"                      & LF     -- 16
+                                & "int defined_too;"                                            & LF     -- 17
+                                & HT & "#" & HT & "error png_tab"                               & LF     -- 18
+                                & "int png_tab;";                                                        -- 19
 
       procedure check (Name : in String;   Expected : in Natural)
       is
@@ -528,6 +540,22 @@ is
       check ("png",         Expected => 0);     -- Not a part of a word,
       check ("foobar",      Expected => 0);     -- at its start or its end.
       check ("a::png_foo",  Expected => 0);     -- A name with a scope is not looked for.
+      check ("png_bar",     Expected => 11);    -- Nor one in a string,
+      check ("png_esc",     Expected => 0);     -- after a quote which is escaped too,
+      check ("not",         Expected => 0);
+      check ("png_baz",     Expected => 9);     -- but after it,
+      check ("x",           Expected => 0);     -- nor in a character,
+      check ("png_qux",     Expected => 11);    -- nor after an apostrophe which no other ends,
+      check ("png_unq",     Expected => 15);    -- nor in the message of an '#error',
+      check ("png_unq2",    Expected => 15);    -- or a '#warning',
+      check ("error",       Expected => 0);     -- nor as the word of a directive,
+      check ("include",     Expected => 15);
+      check ("errors",      Expected => 15);
+      check ("png_inc",     Expected => 14);    -- but in another directive.
+      check ("png_def",     Expected => 16);
+      check ("defined",     Expected => 0);     -- Nor as the operator of a condition,
+      check ("defined_too", Expected => 16);    -- which is but a part of another word.
+      check ("png_tab",     Expected => 19);    -- With tabs.
       check ("",            Expected => 0);
 
       declare

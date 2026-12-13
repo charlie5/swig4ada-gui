@@ -180,10 +180,13 @@ is
    --
    -- The first line of the Plain text of a header, which is less its comments, as the function
    -- Header.without_Comments gives it, which has the Name as a word, as where a macro declares
-   -- it, as 'PNG_EXPORT (..., png_set_longjmp_fn, ...)' does. Else the first which pastes it
-   -- together, by a macro which joins a prefix or a suffix to its one parameter, as 'mpn_add
-   -- __MPN (add)' does '__gmpn_add', where '#define __MPN(x) __gmpn_##x'. Zero where there is
-   -- none, or the Name has a scope.
+   -- it, as 'PNG_EXPORT (..., png_set_longjmp_fn, ...)' does, but not in a literal, nor as the
+   -- word of a directive, or 'defined' of an '#if', nor in the message of an '#error' or a
+   -- '#warning', as a word of a comment of the interface file, which the editor's tooltip looks
+   -- up, may be in such a line ('not', in ICU's). Else the first which pastes it together, by a
+   -- macro which joins a prefix or a suffix to its one parameter, as 'mpn_add __MPN (add)' does
+   -- '__gmpn_add', where '#define __MPN(x) __gmpn_##x'. Zero where there is none, or the Name
+   -- has a scope.
 
 
    function declaration_Text (Text : in String;   Line : in Positive;
