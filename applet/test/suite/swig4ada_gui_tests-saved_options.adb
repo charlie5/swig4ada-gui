@@ -175,6 +175,41 @@ is
 
 
 
+   procedure layout_Test
+   is
+      layout_File : constant String := scratch_Folder & "/swig4ada_gui/layout";
+
+      procedure check_Layout (Saved : in String;   Expected : in Layout)
+      is
+      begin
+         swig4ada_GUI.text_File.save (layout_File, Saved);
+         assert (Window_Layout = Expected,   "'" & Saved & "' is the wrong layout ... failed !");
+      end check_Layout;
+
+   begin
+      assert (Window_Layout = (0, 0, False, 0.0, 0.0),   "a layout is known at first ... failed !");
+
+      Window_Layout_is ((1300, 800, False, 0.6512, 0.5));
+      Options_are      ("-DX", for_File => "/a/foo.i");
+
+      assert (Window_Layout = (1300, 800, False, 0.6512, 0.5),   "the layout is not as it was kept ... failed !");
+      assert (swig4ada_GUI.text_File.load (layout_File) = "width 1300" & LF & "height 800" & LF & "maximized false" & LF & "messages 0.6512" & LF & "source 0.5000" & LF,
+              "the layout is written as '" & swig4ada_GUI.text_File.load (layout_File) & "' ... failed !");
+      check ("/a/foo.i", "-DX");     -- Kept apart from the options.
+
+      Window_Layout_is ((1300, 800, True, 0.6512, 0.5));
+      assert (Window_Layout.Maximized,   "the window is not maximized ... failed !");
+
+      check_Layout ("width big" & LF & "height 700" & LF & "maximized true" & LF & "messages 1.5" & LF & "source",     -- Each part which is
+                    (0, 700, True, 0.0, 0.0));                                                                          -- damaged is not known,
+      check_Layout ("maximized yes" & LF & "width 99999999999" & LF & "source -0.2",  (0, 0, False, 0.0, 0.0));
+      check_Layout ("colour red" & LF & "width 900" & CR & LF & "height  600" & LF & "source 1" & LF & "maximized  true",     -- nor any other,
+                    (900, 600, True, 0.0, 1.0));                                                                          -- but the rest are.
+      check_Layout ("",  (0, 0, False, 0.0, 0.0));
+   end layout_Test;
+
+
+
    procedure zoom_Test
    is
       zoom_File : constant String := scratch_Folder & "/swig4ada_gui/zoom";
@@ -342,6 +377,7 @@ is
       Framework.add_test_Routine (T, zoom_Test        'Access, "zoom Test");
       Framework.add_test_Routine (T, recent_Test      'Access, "recent Test");
       Framework.add_test_Routine (T, place_Test       'Access, "place Test");
+      Framework.add_test_Routine (T, layout_Test      'Access, "layout Test");
    end initialize;
 
 

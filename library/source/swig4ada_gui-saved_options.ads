@@ -60,6 +60,26 @@ is
    procedure Zoom_is (Now : in Zoom_Percent);
 
 
+   type Fraction is delta 0.0001 digits 5 range 0.0 .. 1.0;
+
+   type Layout is
+      record
+         Width     : Natural  := 0;       -- Of the window, in pixels, or 0 where it is not remembered; as it was
+         Height    : Natural  := 0;       -- last, but for while it was maximized.
+         Maximized : Boolean  := False;
+         Messages  : Fraction := 0.0;     -- How far down its panes the divider is between the editor and the messages,
+         Source    : Fraction := 0.0;     -- and how far across between the editor and the source beside it, or 0.0
+      end record;                         -- where it is not remembered. A part of the panes, as the window may be
+                                          -- maximized only once they are given their size.
+
+   function  Window_Layout    return Layout;
+   procedure Window_Layout_is (Now : in Layout);
+   --
+   -- As the user last left the window. It is kept in 'swig4ada_gui/layout', a line for each part
+   -- of it, as 'width 1200' or 'source 0.5': a part which is not there, or is damaged, is not
+   -- remembered.
+
+
    max_Recent : constant := 10;
 
    function  recent_Files return Filenames.Vector;

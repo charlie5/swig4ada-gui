@@ -156,6 +156,7 @@ is
    replace_Button  : Gtk_Button;          -- Which, as what is replaced, are of no use but in the text.
    all_Button      : Gtk_Button;
 
+   messages_Panes  : gtk.Paned.Gtk_Paned;           -- The editor, and the messages under it.
    source_Panes    : gtk.Paned.Gtk_Paned;           -- The editor, and beside it,
    source_Box      : Gtk_Box;                       -- while a source file is shown,
    source_Label    : Gtk_Label;                     -- its name,
@@ -2738,6 +2739,24 @@ is
 
 
 
+   messages_Part : saved_Options.Fraction := 0.0;     -- How far down its panes to put the divider of the messages, as they are first mapped.
+   source_Part   : saved_Options.Fraction := 0.0;     -- How far across the divider of the source was when it was last shown.
+
+
+
+   function part_of (Position, Size : in glib.Gint) return saved_Options.Fraction
+   --
+   -- How far a divider at Position is along panes of Size, or 0.0 where they have none.
+   --
+   is
+      use type glib.Gint;
+   begin
+      return (if Size > 0 then saved_Options.Fraction (Float'Min (Float'Max (Float (Position) / Float (Size), 0.0), 1.0))
+                          else 0.0);
+   end part_of;
+
+
+
    procedure show_Source (Filename : in String;   Line : in Natural := 0)
    --
    -- Shows the file beside the editor, at the Line, which is marked. The Line is zero for none,
@@ -2747,7 +2766,8 @@ is
    is
       use gtk.Text_Iter;
 
-      use type glib.Gint;
+      use type glib.Gint,
+               saved_Options.Fraction;
 
       Start   : Gtk_Text_Iter;
       Scroll  : glib.Main.G_Source_Id;
@@ -2781,7 +2801,8 @@ is
       if not source_Box.Get_Visible
       then
          source_Box.Show;
-         source_Panes.Set_Position (source_Panes.Get_Allocated_Width / 2);     -- Half to each.
+         source_Panes.Set_Position (if source_Part > 0.0 then glib.Gint (Float (source_Part) * Float (source_Panes.Get_Allocated_Width))     -- As it was last,
+                                                         else source_Panes.Get_Allocated_Width / 2);                                    -- else half to each.
       end if;
 
       Scroll := glib.Main.Idle_Add (scroll_Source'Access);     -- Left until idle, as Gtk has yet to lay the text out.
@@ -2847,7 +2868,8 @@ is
 
    procedure close_Source
    --
-   -- Lets go of its text, too, which may be large.
+   -- Lets go of its text, too, which may be large, but keeps where its divider is, for the next
+   -- time that it is shown.
    --
    is
    begin
@@ -2856,6 +2878,7 @@ is
          search_in (in_Text);
       end if;
 
+      source_Part := part_of (source_Panes.Get_Position, source_Panes.Get_Allocated_Width);
       source_Box.Hide;
       the_Source.Set_Text ("");
       source_Uses .clear;
@@ -8357,6 +8380,92 @@ is
 
 
 
+   function recalled_Layout return saved_Options.Layout
+   --
+   -- That of the window when it was last closed, or none where it can not be read, so that the
+   -- window opens as it would at first.
+   --
+   is
+   begin
+      return saved_Options.Window_Layout;
+
+   exception
+      when others =>
+         return (others => <>);
+   end recalled_Layout;
+
+
+
+   normal_Width  : Natural := 0;     -- The size of the window while it was last not maximized, or 0 where it is not known.
+   normal_Height : Natural := 0;
+
+
+
+   procedure on_window_Size (Self       : access Gtk_Widget_Record'Class;
+                             Allocation : in     gtk.Widget.Gtk_Allocation)
+   --
+   -- Keeps the size of the window while it is not maximized, as that to come back to. It is
+   -- asked of the window, as the allocation may have room for the shadow of its border.
+   --
+   is
+      pragma Unreferenced (Self, Allocation);
+      Width  : glib.Gint;
+      Height : glib.Gint;
+   begin
+      if not the_Window.Is_Maximized
+      then
+         the_Window.Get_Size (Width, Height);
+         normal_Width  := Natural (Width);
+         normal_Height := Natural (Height);
+      end if;
+   end on_window_Size;
+
+
+
+   procedure remember_Layout
+   --
+   -- Keeps the size of the window, as it was while not maximized, whether it is maximized, and
+   -- where its dividers are, for the next time that it is opened.
+   --
+   is
+   begin
+      if source_Box.Get_Visible
+      then
+         source_Part := part_of (source_Panes.Get_Position, source_Panes.Get_Allocated_Width);
+      end if;
+
+      saved_Options.Window_Layout_is ((Width     => normal_Width,
+                                       Height    => normal_Height,
+                                       Maximized => the_Window.Is_Maximized,
+                                       Messages  => part_of (messages_Panes.Get_Position, messages_Panes.Get_Allocated_Height),
+                                       Source    => source_Part));
+
+   exception
+      when E : others =>
+         show_Error ("Unable to remember the size of the window." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end remember_Layout;
+
+
+
+   procedure on_messages_Map (Self : access Gtk_Widget_Record'Class)
+   --
+   -- Puts the divider of the messages where it was left, once, as the panes have their first
+   -- size by then. Should the window be maximized after, Gtk keeps it in proportion, as both
+   -- panes grow.
+   --
+   is
+      pragma Unreferenced (Self);
+      use type saved_Options.Fraction;
+   begin
+      if messages_Part > 0.0
+      then
+         messages_Panes.Set_Position (glib.Gint (Float (messages_Part) * Float (messages_Panes.Get_Allocated_Height)));
+         messages_Part := 0.0;
+      end if;
+   end on_messages_Map;
+
+
+
    function on_Delete_event (Self  : access Gtk_Widget_Record'Class;
                              Event : in     gdk.Event.Gdk_Event) return Boolean
    is
@@ -8368,6 +8477,7 @@ is
       end if;
 
       remember_Options;
+      remember_Layout;
       return False;
    end on_Delete_event;
 
@@ -8407,7 +8517,7 @@ is
       tool_Bar     : Gtk_Box;
       entry_Bar    : Gtk_Box;     -- Under the tool bar, for the options and the libraries.
       editor_Box   : Gtk_Box;     -- The find bar, over the editor and the source beside it.
-      Panes        : Gtk_Paned;
+      the_Layout   : constant saved_Options.Layout := recalled_Layout;
       Footer       : Gtk_Box;
       disk_Ticker  : glib.Main.G_Source_Id;
       pragma Unreferenced (disk_Ticker);
@@ -8454,19 +8564,32 @@ is
       Gtk_New (the_Window);
       front_Window := the_Window;
 
-      the_Window.Set_Default_Size (1200, 760);
+      the_Window.Set_Default_Size ((if the_Layout.Width  > 0 then glib.Gint (the_Layout.Width)  else 1200),     -- As it was left.
+                                   (if the_Layout.Height > 0 then glib.Gint (the_Layout.Height) else  760));
+
+      if the_Layout.Maximized
+      then
+         the_Window.Maximize;
+      end if;
+
+      normal_Width  := the_Layout.Width;      -- Until the window is given a size of its own.
+      normal_Height := the_Layout.Height;
+      messages_Part := the_Layout.Messages;
+      source_Part   := the_Layout.Source;
+
       the_Window.On_Delete_Event    (on_Delete_event'Access);
+      the_Window.On_Size_Allocate   (on_window_Size 'Access, After => True);
       the_Window.On_Destroy         (on_Destroy     'Access);
       the_Window.On_Key_Press_Event (on_Key_pressed 'Access);
 
       Gtk_New (Accelerators);
       the_Window.Add_Accel_Group (Accelerators);
 
-      Gtk_New (Column,    Orientation_Vertical,   Spacing =>  0);
-      Gtk_New (tool_Bar,  Orientation_Horizontal, Spacing =>  4);
-      Gtk_New (entry_Bar, Orientation_Horizontal, Spacing =>  4);
-      Gtk_New (Panes,     Orientation_Vertical);
-      Gtk_New (Footer,    Orientation_Horizontal, Spacing => 12);
+      Gtk_New (Column,         Orientation_Vertical,   Spacing =>  0);
+      Gtk_New (tool_Bar,       Orientation_Horizontal, Spacing =>  4);
+      Gtk_New (entry_Bar,      Orientation_Horizontal, Spacing =>  4);
+      Gtk_New (messages_Panes, Orientation_Vertical);
+      Gtk_New (Footer,         Orientation_Horizontal, Spacing => 12);
 
       tool_Bar .Set_Border_Width (4);
       entry_Bar.Set_Border_Width (4);
@@ -8816,9 +8939,10 @@ is
          messages_View.Get_Vadjustment.On_Value_Changed (on_view_Scrolled'Access);     -- Once it is in its scroller.
          messages_View.Get_Vadjustment.On_Changed       (on_view_Scrolled'Access);
 
-         Panes.Pack1 (editor_Box,   Resize => True,  Shrink => False);
-         Panes.Pack2 (messages_Box, Resize => True,  Shrink => False);
-         Panes.Set_Position (500);
+         messages_Panes.Pack1 (editor_Box,   Resize => True,  Shrink => False);
+         messages_Panes.Pack2 (messages_Box, Resize => True,  Shrink => False);
+         messages_Panes.Set_Position (500);     -- Until it is mapped, where it was left.
+         messages_Panes.On_Map       (on_messages_Map'Access);
       end;
 
 
@@ -8833,10 +8957,10 @@ is
       Footer.Pack_End   (cursor_Label, Expand => False);
 
 
-      Column.Pack_Start (tool_Bar,  Expand => False);
-      Column.Pack_Start (entry_Bar, Expand => False);
-      Column.Pack_Start (Panes,     Expand => True);
-      Column.Pack_Start (Footer,    Expand => False);
+      Column.Pack_Start (tool_Bar,       Expand => False);
+      Column.Pack_Start (entry_Bar,      Expand => False);
+      Column.Pack_Start (messages_Panes, Expand => True);
+      Column.Pack_Start (Footer,         Expand => False);
 
       the_Window.Add (Column);
 

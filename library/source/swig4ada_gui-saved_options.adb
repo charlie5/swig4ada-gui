@@ -257,6 +257,76 @@ is
 
 
 
+   function Window_Layout return Layout
+   is
+      use ada.Strings.fixed;
+
+      Result : Layout;
+   begin
+      if not exists (Filename ("layout"))
+      then
+         return Result;
+      end if;
+
+      declare
+         Text  : constant String   := text_File.load (Filename ("layout"));
+         First :          Positive := Text'First;
+         Last  :          Natural;
+      begin
+         while First <= Text'Last
+         loop
+            Last := Index (Text, [1 => LF], From => First);
+            Last := (if Last = 0 then Text'Last else Last - 1);
+
+            declare
+               Line  : constant String  := trim (Text (First .. Last), Separators, Separators);
+               Blank : constant Natural := Index (Line, " ");
+               Key   : constant String  := (if Blank = 0 then Line else Line (Line'First .. Blank - 1));
+               Value : constant String  := (if Blank = 0 then ""   else trim (Line (Blank + 1 .. Line'Last), ada.Strings.Both));
+            begin
+               if Key = "maximized"
+               then
+                  Result.Maximized := Value = "true";
+               elsif Key in "width" | "height" | "messages" | "source"
+               then
+                  begin
+                     if    Key = "width"    then   Result.Width    := Natural 'Value (Value);
+                     elsif Key = "height"   then   Result.Height   := Natural 'Value (Value);
+                     elsif Key = "messages" then   Result.Messages := Fraction'Value (Value);
+                     else                          Result.Source   := Fraction'Value (Value);
+                     end if;
+
+                  exception
+                     when constraint_Error =>     -- Not a number, or out of its range.
+                        null;
+                  end;
+               end if;
+            end;
+
+            First := Last + 2;
+         end loop;
+      end;
+
+      return Result;
+   end Window_Layout;
+
+
+
+   procedure Window_Layout_is (Now : in Layout)
+   is
+      function Image (Number : in Natural)  return String   is (ada.Strings.fixed.trim (Number'Image, ada.Strings.Left));
+      function Image (Part   : in Fraction) return String   is (ada.Strings.fixed.trim (Part  'Image, ada.Strings.Left));
+   begin
+      create_Path    (Folder);
+      text_File.save (Filename ("layout"),   "width "     & Image (Now.Width)    & LF
+                                           & "height "    & Image (Now.Height)   & LF
+                                           & "maximized " & (if Now.Maximized then "true" else "false") & LF
+                                           & "messages "  & Image (Now.Messages) & LF
+                                           & "source "    & Image (Now.Source)   & LF);
+   end Window_Layout_is;
+
+
+
    function recent_Files return Filenames.Vector
    is
       use ada.Strings.fixed;
