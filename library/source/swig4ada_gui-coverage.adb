@@ -146,7 +146,9 @@ is
    --
    -- The symbol of each 'pragma Import' of the Spec, which may take more than a line, and the
    -- names of the constants which it declares, a line each, as 'FANN_ERRSTR_MAX : constant
-   -- := 128;'.
+   -- := 128;', and the literals of each enumeration, as of one with no name, whose literals
+   -- are constants to the header: 'type anonymous_enum_1 is (   GMP_ERROR_NONE,', and those of
+   -- the lines after it, up to its ')'.
    --
    is
       Lower  : constant String := ada.Characters.handling.to_Lower (Spec);
@@ -187,6 +189,7 @@ is
             Line  : constant String  := Trim (Spec (First .. Last), ada.Strings.Both);
             Colon : constant Natural := Index (Line, " : ");
             Rest  : constant String  := (if Colon = 0 then "" else Line (Colon + 3 .. Line'Last));
+            Is_At : constant Natural := Index (Lower (First .. Last), " is (");     -- Of an enumeration.
          begin
             if         Colon > Line'First
               and then (begins_with (Rest, "constant") or else begins_with (Rest, "aliased constant"))
@@ -195,6 +198,29 @@ is
                loop
                   Result.Constants.include (Each);
                end loop;
+
+            elsif      Is_At /= 0
+              and then begins_with (ada.Characters.handling.to_Lower (Line), "type ")
+            then
+               declare
+                  Blanks  : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set (" " & HT & LF & ada.Characters.latin_1.CR);
+                  Closing : constant Natural                        := Index (Spec, ")", From => Is_At);
+                  Start   :          Positive                       := Is_At + 5;     -- After its '('.
+                  Comma   :          Natural;
+               begin
+                  while Start < Closing
+                  loop
+                     Comma := Index (Spec (Start .. Closing - 1), ",");
+
+                     for Each of Bound.cpp_Words (Trim (Spec (Start .. (if Comma = 0 then Closing - 1 else Comma - 1)), Blanks, Blanks))
+                     loop
+                        Result.Constants.include (Each);
+                     end loop;
+
+                     exit when Comma = 0;
+                     Start := Comma + 1;
+                  end loop;
+               end;
             end if;
          end;
 

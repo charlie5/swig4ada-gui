@@ -62,6 +62,15 @@ is
                                    & "   pragma import (C, cvar,"                                                           & LF
                                    & "                  ""cvar"");"                                                       & LF
                                    & "   pragma Import (C, nothing);"                                                       & LF
+                                   & "   type anonymous_enum_1 is (   GMP_ERROR_NONE,"                                      & LF     -- Of an enumeration with no name,
+                                   & "   GMP_ERROR_ONE," & ada.Characters.latin_1.HT                                       & LF
+                                   & "   the_end);"                                                                         & LF
+                                   & "   for anonymous_enum_1 use (   in_clause => 0);"                                     & LF
+                                   & "   type Item (union_Variant : Item_variant := Item_variant'First) is"                & LF
+                                   & "   type arr is array (1 .. 2) of element;"                                            & LF
+                                   & "   TYPE Upper IS (upper_literal);"                                                    & LF
+                                   & "   type none is ();"                                                                  & LF
+                                   & "   function one return Integer is (only_one);"                                        & LF
                                    & "end m;"                                                                               & LF;
 
       Other   : constant String :=   "package m.other is"                                                                   & LF
@@ -121,6 +130,15 @@ is
       check ("nothing",              Variables, False);
       check ("unended",              Variables, False);
       check ("plain",                Variables, False);
+
+      check ("GMP_ERROR_NONE",       Constants, True);      -- The literals of an enumeration,
+      check ("GMP_ERROR_ONE",        Constants, True);
+      check ("end",                  Constants, True);      -- as swig4ada names them,
+      check ("upper_literal",        Constants, True);      -- of any case,
+      check ("in_clause",            Constants, False);     -- but not of a representation clause,
+      check ("union_Variant",        Constants, False);     -- a discriminant,
+      check ("element",              Constants, False);     -- or an array,
+      check ("only_one",             Constants, False);     -- nor of an expression function.
 
       check ("anything",             Structures,   True);
       check ("anything",             Enumerations, True);
