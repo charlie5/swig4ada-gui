@@ -629,6 +629,47 @@ is
 
 
 
+   procedure Renames_Test
+   --
+   -- A function which has the name of a structure, which SWIG takes for a redefinition, is
+   -- renamed, so that both are bound.
+   --
+   is
+      function Redefined (Name : in String;   As : in String := "";   Line : in Positive := 2) return String
+      is (  "foo.h:" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ": Warning 302: Redefinition of identifier '" & Name & "'"
+          & (if As = "" then "" else " as " & As) & " ignored,");
+
+      function Prior (Name : in String;   As : in String := "";   Line : in Positive := 1) return String
+      is (  "foo.h:" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ": Warning 302: previous definition of '" & Name & "'"
+          & (if As = "" then "" else " as " & As) & ".");
+
+      Rename : constant String := "Add %rename (""%s_f"", %$isfunction) s;|";
+   begin
+      make ("foo.h", "struct s { int a; };" & LF & "int s (struct s *p);" & LF);
+
+      check (Labels (Fixes (Redefined ("s", "s(struct s *)"), Besides => Prior ("s"))),        Rename);     -- The function is left out,
+      check (Labels (Fixes (Prior ("s"), Besides => Redefined ("s", "s(struct s *)") & LF & Prior ("s"))),   Rename);
+      check (Labels (Fixes (Redefined ("s"), Besides => Prior ("s", "s(struct s *)"))),        Rename);     -- or the structure.
+      check (Labels (Fixes (Redefined ("s", "s(struct s *)"), Besides => Prior ("s"), Options => "-c++")), Rename);
+
+      check (Labels (Fixes (Redefined ("s"),                  Besides => Prior ("s"))),                 "");     -- Not where neither is a function,
+      check (Labels (Fixes (Redefined ("s", "s(int)"),        Besides => Prior ("s", "s(long)"))),      "");     -- nor where both are,
+      check (Labels (Fixes (Redefined ("s", "s(int)"),        Besides => Prior ("t"))),                 "");     -- nor of another name,
+      check (Labels (Fixes (Prior ("t"),   Besides => Redefined ("s", "s(int)") & LF & Prior ("t"))),   "");
+      check (Labels (Fixes (Redefined ("s"),                  Besides => "foo.h:3: Warning 861: other." & LF & Prior ("s", "s(int)"))), "");     -- nor on another line.
+
+      check (Labels (Fixes (Redefined ("s", "s(struct s *)"), Besides => Prior ("s"),
+                            Text    => Head & "%rename (""%s_f"", %$isfunction) s;" & LF & "%include ""foo.h""")),   "");     -- It is there.
+
+      declare
+         the_Fixes : constant Vector := Fixes (Redefined ("s", "s(struct s *)"), Besides => Prior ("s"));
+      begin
+         check (applied (the_Fixes (1), Plain),   Head & "%rename (""%s_f"", %$isfunction) s;" & LF & LF & "%include ""foo.h""" & LF);     -- Ahead of the headers.
+      end;
+   end Renames_Test;
+
+
+
    procedure Links_Test
    --
    -- A function which the linker tells that the libraries do not have is ignored, by the name
@@ -857,6 +898,7 @@ is
       Framework.add_test_Routine (T, Strings_Test         'Access, "Strings Test");
       Framework.add_test_Routine (T, Modules_Test         'Access, "Modules Test");
       Framework.add_test_Routine (T, Ignores_Test         'Access, "Ignores Test");
+      Framework.add_test_Routine (T, Renames_Test         'Access, "Renames Test");
       Framework.add_test_Routine (T, Links_Test           'Access, "Links Test");
       Framework.add_test_Routine (T, all_Links_Test       'Access, "all Links Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");

@@ -93,6 +93,7 @@ private
 
          unknown_Types : Filenames.Vector;       -- The names which the messages are about.
          missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, each once.
+         clashed_Names : Header.Name_Set;        -- Those which a function shares with what is not, which SWIG took for a redefinition.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
          the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,
