@@ -1,8 +1,10 @@
 with
      ada.Characters.handling,
      ada.Characters.latin_1,
+     ada.Containers.indefinite_hashed_Maps,
      ada.Containers.indefinite_Vectors,
      ada.Strings.fixed,
+     ada.Strings.Hash,
      ada.Strings.maps;
 
 
@@ -52,6 +54,34 @@ is
 
       return Text'Last;
    end literal_End;
+
+
+
+   function body_First (Definition : in String) return Positive
+   --
+   -- Where the body of the Definition, the rest of a '#define', begins: after its name, and
+   -- the parameters which follow that without a blank between.
+   --
+   is
+      Cursor : Positive := Definition'First;
+   begin
+      while Cursor <= Definition'Last and then is_Word (Definition (Cursor))
+      loop
+         Cursor := Cursor + 1;
+      end loop;
+
+      if         Cursor <= Definition'Last
+        and then Definition (Cursor) = '('
+      then
+         declare
+            the_End : constant Natural := Index (Definition (Cursor .. Definition'Last), ")");
+         begin
+            Cursor := (if the_End = 0 then Definition'Last + 1 else the_End + 1);
+         end;
+      end if;
+
+      return Cursor;
+   end body_First;
 
 
 
@@ -152,9 +182,6 @@ is
 
 
    function Names_of (Text : in String) return Name_Set
-   --
-   -- The words of the Text, as of 'A B C'.
-   --
    is
       Result : Name_Set;
       First  : Natural := 0;     -- Of the word being read, else 0.
@@ -179,6 +206,185 @@ is
 
       return Result;
    end Names_of;
+
+
+
+   procedure add_Odd (Name : in String;   Where : in String;   To : in out Definition_Map)
+   is
+   begin
+      if not To.contains (Name)
+      then
+         To.insert (Name, Where);
+
+      elsif To (Name) /= Where
+      then
+         To.replace (Name, "");
+      end if;
+   end add_Odd;
+
+
+
+   function may_See (Where : in String;   Ahead : in Name_Set;   Defined : in Name_Set) return Boolean
+   is
+      Bar  : Natural := Index (Where, "|");
+      Next : Natural;
+   begin
+      if (for some Each of Names_of (Where (Where'First .. (if Bar = 0 then Where'Last else Bar - 1))) => Ahead.contains (Each))
+      then
+         return False;
+      end if;
+
+      while Bar /= 0
+      loop
+         Next := Index (Where, "|", From => Bar + 1);
+
+         if (for all Each of Names_of (Where (Bar + 1 .. (if Next = 0 then Where'Last else Next - 1)))
+             => not (Ahead.contains (Each) or else Defined.contains (Each)))
+         then
+            return False;
+         end if;
+
+         Bar := Next;
+      end loop;
+
+      return True;
+   end may_See;
+
+
+
+   -- The kinds of the pieces of code, as the odd_Names of a header are read by them.
+   --
+   type Piece_Kind is (Name,            -- An identifier, but a keyword,
+                       Fundamental,     -- the keyword of a fundamental type ('int'),
+                       Tag,             -- 'struct', 'union', 'enum' or 'class',
+                       Declarer,        -- another which begins a declaration ('typedef', 'extern'),
+                       Specifier,       -- one which may follow a type too ('static', 'constexpr'),
+                       Typename,
+                       Attribute,       -- one whose parentheses may follow parameters ('__attribute__', 'noexcept'),
+                       Qualifier,       -- one which may follow them alone ('const', 'override'),
+                       Operator,
+                       Keyword,         -- any other of C, C++ or gcc,
+                       Star,            -- a '*' or '&',
+                       Scope,           -- a '::' or '~',
+                       Closing,         -- a ')',
+                       Ender,           -- a ';', '{' or '}',
+                       Other);
+
+
+
+   package Keywords
+   --
+   -- Those of C, C++ and gcc, by their kinds. The checks of the map are suppressed, as it is
+   -- only read, and is looked up for each piece of each header, which its locks made 8% slower.
+   --
+   is
+      function Kind_of (Word : in String) return Piece_Kind;     -- Name, of one which is none.
+   end Keywords;
+
+
+
+   package body Keywords
+   is
+      pragma Suppress (Container_Checks);
+
+      package Kind_Maps is new ada.Containers.indefinite_hashed_Maps (Key_Type        => String,
+                                                                      Element_Type    => Piece_Kind,
+                                                                      Hash            => ada.Strings.Hash,
+                                                                      equivalent_Keys => "=");
+
+
+      function to_Keywords return Kind_Maps.Map
+      is
+         Result : Kind_Maps.Map;
+
+
+         procedure add (Kind : in Piece_Kind;   Words : in String)
+         --
+         -- Those of the Words, between blanks.
+         --
+         is
+         begin
+            for Each of Names_of (Words)
+            loop
+               Result.insert (Each, Kind);
+            end loop;
+         end add;
+
+      begin
+         add (Fundamental, "void char short int long float double signed unsigned bool _Bool wchar_t char8_t char16_t char32_t");
+         add (Tag,         "struct union enum class");
+         add (Declarer,    "typedef extern template");
+         add (Specifier,   "static inline virtual explicit friend constexpr");
+         add (Typename,    "typename");
+         add (Attribute,   "__attribute__ __attribute __declspec __asm__ __asm asm alignas noexcept throw");
+         add (Qualifier,   "const volatile override final mutable");
+         add (Operator,    "operator");
+         add (Keyword,     "alignof auto break case catch concept consteval constinit const_cast continue co_await co_return co_yield"
+                         & " decltype default delete do dynamic_cast else export false for goto if namespace new nullptr private"
+                         & " protected public register reinterpret_cast requires restrict return sizeof static_assert static_cast"
+                         & " switch this thread_local true try typeid using while"
+                         & " __extension__ __inline __inline__ __restrict __restrict__ _Complex _Atomic _Noreturn _Thread_local"
+                         & " __thread _Alignas _Alignof _Static_assert __typeof__ __typeof typeof __int128 __signed__ __const"
+                         & " __volatile__ _Pragma __pragma");
+         return Result;
+      end to_Keywords;
+
+
+      the_Keywords : constant Kind_Maps.Map := to_Keywords;
+
+
+      function Kind_of (Word : in String) return Piece_Kind
+      is
+         Found : constant Kind_Maps.Cursor := the_Keywords.find (Word);
+      begin
+         return (if Kind_Maps.has_Element (Found) then Kind_Maps.Element (Found) else Name);
+      end Kind_of;
+
+   end Keywords;
+
+
+
+   name_Room : constant := 100;
+
+   type a_Name is     -- Kept so, rather than in a string of the heap, as one is kept of each piece.
+      record
+         Text   : String (1 .. name_Room);
+         Length : Natural := 0;
+      end record;
+
+
+   function Text_of (the_Name : in a_Name) return String
+   is (the_Name.Text (1 .. the_Name.Length));
+
+
+
+   body_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('2');     -- That of the body of a function, in Braces.
+
+
+
+   function Kind_of (Piece : in String) return Piece_Kind
+   is
+   begin
+      if is_Word (Piece (Piece'First))
+      then
+         if ada.Characters.handling.is_Digit (Piece (Piece'First))
+         then
+            return Other;
+
+         elsif Piece (Piece'First) in 'A' .. 'Z'     -- As no keyword is, and most names of a header are.
+         then
+            return Name;
+         end if;
+
+         return Keywords.Kind_of (Piece);
+
+      elsif Piece in "*" | "&"       then   return Star;
+      elsif Piece in "::" | "~"      then   return Scope;
+      elsif Piece = ")"              then   return Closing;
+      elsif Piece in ";" | "{" | "}" then   return Ender;
+      else                                  return Other;
+      end if;
+   end Kind_of;
 
 
 
@@ -341,16 +547,26 @@ is
       in_Typedef      : Boolean := False;     -- From the word 'typedef' to the end of its declaration.
 
       -- The braces which the latest piece is within, each as '1' where it is of a declaration,
-      -- else as '0', as of 'extern "C"' or a namespace. Those of the body of a '#define' are not
-      -- counted, as the macro may be used anywhere. Each part of an '#if' begins with the braces
-      -- which it began with, and they are those which its first part ended with after its
-      -- '#endif', as each part is but one way to write the same.
+      -- as '2' where it is of the body of a function, else as '0', as of 'extern "C"' or a
+      -- namespace. Those of the body of a '#define' are not counted, as the macro may be used
+      -- anywhere. Each part of an '#if' begins with the braces which it began with, and they are
+      -- those which its first part ended with after its '#endif', as each part is but one way to
+      -- write the same.
       --
       Braces          : unbounded_String;
       in_Namespace    : Boolean := False;     -- From the word 'namespace' to its '{' or ';'.
       in_Definition   : Boolean := False;     -- Where the body of a '#define' is read.
 
       package Braces_Vectors is new ada.Containers.Vectors (Positive, unbounded_String);
+
+      type Opener is     -- A parenthesis, for the odd_Names.
+         record
+            Kind      : Piece_Kind;     -- Of the piece ahead of it, or Attribute for a macro's which is no parameters,
+            was_After : Boolean;        -- whether it came after_Parameters,
+            of_Macro  : Boolean;        -- and whether it opens the arguments of a macro used at the start of a declaration, or after another.
+         end record;
+
+      package Opener_Vectors is new ada.Containers.Vectors (Positive, Opener);
 
       if_Braces    : Braces_Vectors.Vector;     -- Of each part which the latest line is within, those at its '#if',
       first_Braces : Braces_Vectors.Vector;     -- and those which its first part ended with, once that has.
@@ -495,6 +711,256 @@ is
       end hidden_By;
 
 
+      -- The latest pieces of the code, but those of the bodies of macros, for its odd_Names:
+      -- their kinds, and the names of the latest two.
+      --
+      code_Earlier     : Piece_Kind := Ender;
+      code_Prior       : Piece_Kind := Ender;
+      code_Latest      : Piece_Kind := Ender;
+      prior_Name       : a_Name;
+      latest_Name      : a_Name;
+      prior_Part       : Positive := 1;             -- Of part_Macros, those of the parts which they are within,
+      latest_Part      : Positive := 1;
+      pending_Part     : Positive := 1;             -- and that of the Pending.
+      Openers          : Opener_Vectors.Vector;     -- Of each parenthesis which the latest piece is within.
+      in_Arguments     : Natural := 0;              -- How many of them open the arguments of a macro.
+      in_Operator      : Boolean := False;          -- The latest pieces are the name of an operator, as 'operator ==' or 'operator ()'.
+      after_Parameters : Boolean := False;          -- The latest pieces are the ')' of parameters, and what may follow it,
+      Pending          : unbounded_String;          -- and the name of those which is odd where the declaration ends after it.
+      opens_Body       : Boolean := False;          -- The latest is the '{' of the body of a function.
+      Suspect          : a_Name;                    -- A name ahead of a specifier, as 'GPR_INLINE inline T f ()' or 'iterator constexpr f ()',
+      suspect_Part     : Positive := 1;
+      suspect_Names    : Natural  := 0;             -- and how many have followed it, which is odd where they are two.
+
+      part_Macros : Macro_Vectors.Vector := Macro_Vectors.to_Vector (null_unbounded_String, Length => 1);     -- Of each part begun, in turn (odd_Names),
+      the_Part    : Positive             := 1;                                                                 -- and the latest.
+
+
+      function needed_By return String
+      --
+      -- Of each doubtful part which the line is within, whose condition is but whether macros are
+      -- defined, those any of whose definition it needs, after a '|', each after a blank, as of
+      -- '#ifdef _MSC_VER' (" | _MSC_VER"), or of '#if defined (A) || defined (B)' (" | A B").
+      --
+      is
+         Result : unbounded_String;
+      begin
+         for Each in the_Conditions.first_Index .. the_Conditions.last_Index
+         loop
+            if         the_Conditions (Each) = Doubtful
+              and then the_Macros (Each)     /= ""
+            then
+               append (Result, " | " & the_Macros (Each));
+            end if;
+         end loop;
+
+         return to_String (Result);
+      end needed_By;
+
+
+      procedure begin_Part
+      --
+      -- Notes the macros which hide the part which the lines after a directive of a condition are
+      -- within (hidden_By), and those which it needs (needed_By), as a name is taken for odd at a
+      -- piece after it, which may be outside.
+      --
+      is
+      begin
+         part_Macros.append (to_unbounded_String (hidden_By & needed_By));
+         the_Part := part_Macros.last_Index;
+      end begin_Part;
+
+
+      function Macros_of (First, Last : in Positive) return String     -- Of names within the parts First and Last, but none where they differ.
+      is (if First = Last then to_String (part_Macros (First)) else "");
+
+
+      procedure note_Odd (Piece : in String)
+      --
+      -- Takes the Piece of code as the latest, with the odd_Names which it shows: a name where C or
+      -- C++ has none, as one which follows the ')' of parameters where the declaration ends after it
+      -- ('f (void) G_GNUC_PURE;', the last of 'f (void) A B;'), but not where more follows, as after
+      -- a macro which is used without a ';' ('M (x) Type f ();'), one which comes ahead of a keyword
+      -- which begins a declaration ('__BEGIN_DECLS struct', 'H5_DLLVAR bool'), or of 'static',
+      -- 'inline' and the like where a type and a name follow them ('GPR_INLINE inline T f', not
+      -- 'iterator constexpr operator-', as they may follow a type), or which follows 'class' and
+      -- comes ahead of another name and of the class's '{' or ':' ('class H5CPP_DLL D :'), or of a
+      -- '(' ('struct ABSL_DEPRECATED ("...") TimeConversion {'), whose parentheses are no parameters;
+      -- and the odd_Groups, of which one must be a macro: three names in a row ('UPB_INLINE size_t
+      -- f', 'size_t DNNL_API f', 'string_view s ABSL_ATTRIBUTE_LIFETIME_BOUND'), two which follow a
+      -- fundamental type, or a '*' or '&' ('int ZEXPORT f', 'T& arg ABSL_ATTRIBUTE_LIFETIME_BOUND'),
+      -- or two ahead of a '*' or '&' ('CURL_EXTERN CURL *f'). Not within the body of a function,
+      -- which has names in other places, nor within the arguments of a macro which is used at the
+      -- start of a declaration, or after another or a keyword which begins one ('EIGEN_STATIC_ASSERT
+      -- (X, YOU MADE A MISTAKE)', Eigen's 'M (sqrt, ...) M (exp, the exponential)', 'typedef M (x)
+      -- T;'), as only a constructor has parameters there, which are passed over too.
+      --
+      is
+         Kind : constant Piece_Kind := (if Piece'Length > name_Room then Other     -- As no macro is so long.
+                                                                     else Kind_of (Piece));
+      begin
+         opens_Body := False;
+
+         if Index (Braces, body_Brace) /= 0     -- Within the body of a function.
+         then
+            return;
+         end if;
+
+         if Pending /= ""
+         then
+            if Piece in ";" | "{" | "," | "="
+            then
+               add_Odd (to_String (Pending), Macros_of (pending_Part, pending_Part), To => Result.odd_Names);
+            end if;
+
+            Pending := null_unbounded_String;
+         end if;
+
+         if Suspect.Length > 0
+         then
+            if Kind in Name | Fundamental
+            then
+               suspect_Names := suspect_Names + (if code_Latest = Scope then 0 else 1);     -- Not again of a qualified name.
+
+            elsif Kind not in Specifier | Qualifier | Star | Scope
+            then
+               if suspect_Names >= 2
+               then
+                  add_Odd (Text_of (Suspect), Macros_of (suspect_Part, suspect_Part), To => Result.odd_Names);
+               end if;
+
+               Suspect.Length := 0;
+            end if;
+         end if;
+
+         if in_Arguments > 0
+         then
+            null;     -- As nothing within the arguments of a macro counts.
+
+         elsif Kind = Name
+         then
+            if after_Parameters
+            then
+               Pending      := to_unbounded_String (Piece);
+               pending_Part := the_Part;
+
+            elsif code_Latest = Name and then code_Prior = Name
+            then
+               add_Odd (Text_of (prior_Name) & " " & Text_of (latest_Name) & " " & Piece, Macros_of (prior_Part, the_Part), To => Result.odd_Groups);
+
+            elsif code_Latest = Name and then code_Prior in Fundamental | Star
+            then
+               add_Odd (Text_of (latest_Name) & " " & Piece, Macros_of (latest_Part, the_Part), To => Result.odd_Groups);
+            end if;
+
+         elsif         Kind        in     Fundamental | Tag | Declarer
+           and then code_Latest =      Name
+           and then code_Prior  not in Tag | Scope
+         then
+            add_Odd (Text_of (latest_Name), Macros_of (latest_Part, latest_Part), To => Result.odd_Names);
+
+         elsif         Kind        = Specifier
+           and then code_Latest = Name
+         then
+            Suspect       := latest_Name;
+            suspect_Part  := latest_Part;
+            suspect_Names := 0;
+
+         elsif         Kind        = Star
+           and then code_Latest = Name
+           and then code_Prior  = Name
+         then
+            add_Odd (Text_of (prior_Name) & " " & Text_of (latest_Name), Macros_of (prior_Part, latest_Part), To => Result.odd_Groups);
+
+         elsif         Piece        in "{" | ":"
+           and then code_Latest  =  Name
+           and then code_Prior   =  Name
+           and then code_Earlier =  Tag
+         then
+            add_Odd (Text_of (prior_Name), Macros_of (prior_Part, prior_Part), To => Result.odd_Names);
+
+         elsif         Piece       =  "("
+           and then code_Latest =  Name
+           and then code_Prior  =  Tag
+         then
+            add_Odd (Text_of (latest_Name), Macros_of (latest_Part, latest_Part), To => Result.odd_Names);
+         end if;
+
+         if Piece = "("
+         then
+            Openers.append (Opener' (Kind      => (if    in_Operator and then code_Latest /= Operator   then Operator     -- Its parameters, but
+                                                   elsif in_Operator                                  then Other        -- the '(' of '()'.
+                                                   elsif code_Latest = Name and then code_Prior = Tag then Attribute
+                                                   else                                                    code_Latest),
+                                     was_After => after_Parameters,
+                                     of_Macro  =>          code_Latest = Name
+                                                  and then code_Prior in Ender | Closing | Declarer | Specifier
+                                                  and then not after_Parameters));
+
+            in_Operator := in_Operator and then code_Latest = Operator;
+
+            if Openers.last_Element.of_Macro
+            then
+               in_Arguments := in_Arguments + 1;
+            end if;
+
+            after_Parameters := False;
+
+         elsif Kind = Closing
+         then
+            if Openers.is_Empty
+            then
+               after_Parameters := False;
+            else
+               declare
+                  the_Opener : constant Opener := Openers.last_Element;
+               begin
+                  Openers.delete_last;
+
+                  if the_Opener.of_Macro
+                  then
+                     in_Arguments := in_Arguments - 1;
+                  end if;
+
+                  after_Parameters := (if    the_Opener.Kind = Attribute then the_Opener.was_After     -- As 'f (void) __attribute__ ((pure)) G_GNUC_CONST;'.
+                                       elsif the_Opener.of_Macro         then False                    -- As 'M (x) Type f ();'.
+                                       else  Openers.is_Empty and then the_Opener.Kind in Name | Closing | Operator);
+               end;
+            end if;
+
+         elsif Kind = Ender
+         then
+            opens_Body       := Piece = "{" and then after_Parameters;
+            after_Parameters := False;
+            in_Arguments     := 0;
+            in_Operator      := False;
+            Openers.clear;     -- As where the parts of an '#if' open more than they close.
+
+         elsif Kind = Operator
+         then
+            in_Operator      := True;
+            after_Parameters := False;
+
+         elsif Kind not in Name | Qualifier | Attribute | Star
+         then
+            after_Parameters := False;
+         end if;
+
+         code_Earlier := code_Prior;
+         code_Prior   := code_Latest;
+         code_Latest  := Kind;
+         prior_Name   := latest_Name;
+         prior_Part   := latest_Part;
+
+         if Kind = Name
+         then
+            latest_Name.Length                          := Piece'Length;
+            latest_Name.Text (1 .. latest_Name.Length) := Piece;
+            latest_Part                                 := the_Part;
+         end if;
+      end note_Odd;
+
+
       procedure add_Macro (Name : in String)
       --
       -- A part for C alone is not sure either, as it is so taken where an '#elif' follows a part
@@ -537,7 +1003,6 @@ is
       procedure read_Code      (Line  : in     String);
       procedure read_Condition (Line  : in     String;
                                 Names : in out unbounded_String);
-      function  body_First     (Definition : in String) return Positive;
 
 
       procedure read_Directive (Line : in String)
@@ -602,6 +1067,8 @@ is
                   Defined_in.append (null_unbounded_String);
                end;
 
+               begin_Part;
+
             elsif         Directive in "else" | "elif"
                  and then not the_Conditions.is_Empty
             then
@@ -632,6 +1099,7 @@ is
                end if;
 
                Braces := if_Braces.last_Element;
+               begin_Part;
 
             elsif         Directive = "endif"
                  and then not the_Conditions.is_Empty
@@ -652,6 +1120,7 @@ is
                if_Braces   .delete_last;
                first_Braces.delete_last;
                has_Ended   .delete_last;
+               begin_Part;
 
             elsif is_Within (for_CPP)
             then
@@ -737,7 +1206,7 @@ is
                                                           is_Quoted      => is_Quoted,
                                                           is_Doubtful    => is_Within (Doubtful) and then not Sure,
                                                           is_Late        => False,     -- Set when the declarations have been counted.
-                                                          in_Declaration => Index (Braces, "1") /= 0,
+                                                          in_Declaration => Index (Braces, ada.Strings.maps.to_Set ("12")) /= 0,
                                                           needed_Macro   => to_unbounded_String (needed_Macro),
                                                           hiding_Macros  => (if Hiding = "" then Hiding else Hiding & " ")));
                         prior_Counts.append (declaration_Count);
@@ -763,6 +1232,11 @@ is
       is
          is_Identifier : constant Boolean := is_Word (Piece (Piece'First));
       begin
+         if not in_Definition
+         then
+            note_Odd (Piece);
+         end if;
+
          if is_Identifier
          then
             Result.Names.include (Piece);
@@ -831,7 +1305,9 @@ is
 
             if not in_Definition
             then
-               append (Braces, (if in_Namespace or else Latest = "extern" then '0' else '1'));     -- The "C" of 'extern "C"' is no piece.
+               append (Braces, (if    in_Namespace or else Latest = "extern" then '0'     -- The "C" of 'extern "C"' is no piece.
+                                elsif opens_Body                             then '2'
+                                else                                              '1'));
             end if;
 
             in_Namespace := False;
@@ -853,33 +1329,6 @@ is
          Prior  := Latest;
          Latest := to_unbounded_String (Piece);
       end read_Piece;
-
-
-      function body_First (Definition : in String) return Positive
-      --
-      -- Where the body of the Definition, the rest of a '#define', begins: after its name, and
-      -- the parameters which follow that without a blank between.
-      --
-      is
-         Cursor : Positive := Definition'First;
-      begin
-         while Cursor <= Definition'Last and then is_Word (Definition (Cursor))
-         loop
-            Cursor := Cursor + 1;
-         end loop;
-
-         if         Cursor <= Definition'Last
-           and then Definition (Cursor) = '('
-         then
-            declare
-               the_End : constant Natural := Index (Definition (Cursor .. Definition'Last), ")");
-            begin
-               Cursor := (if the_End = 0 then Definition'Last + 1 else the_End + 1);
-            end;
-         end if;
-
-         return Cursor;
-      end body_First;
 
 
       procedure read_Code (Line : in String)
@@ -1915,6 +2364,216 @@ is
 
       return Result;
    end with_Bodies;
+
+
+
+   function declaring_Definition (Definition : in String;   Macros : in Definition_Map) return String
+   is
+      Kept : unbounded_String;     -- The keywords of a declaration which the body has.
+
+
+      function closing (Text : in String;   From : in Positive) return Natural
+      --
+      -- Where the bracket at From in the Text is closed, else zero.
+      --
+      is
+         Opening : constant Character := Text (From);
+         Closing : constant Character := (if Opening = '(' then ')' else ']');
+         Depth   :          Natural   := 0;
+         Each    :          Positive  := From;
+      begin
+         while Each <= Text'Last
+         loop
+            if Text (Each) in '"' | '''
+            then
+               Each := literal_End (Text, From => Each);
+
+            elsif Text (Each) = Opening
+            then
+               Depth := Depth + 1;
+
+            elsif Text (Each) = Closing
+            then
+               Depth := Depth - 1;
+
+               if Depth = 0
+               then
+                  return Each;
+               end if;
+            end if;
+
+            Each := Each + 1;
+         end loop;
+
+         return 0;
+      end closing;
+
+
+      function is_of_Layout (Text : in String) return Boolean
+      --
+      -- Whether the Text, of an attribute, is of the layout of a structure.
+      --
+      is (for some Each of Names_of (Text) => Each in "packed" | "__packed__" | "aligned"     | "__aligned__"
+                                                     | "mode"   | "__mode__"   | "vector_size" | "__vector_size__");
+
+
+      function reduced (Text : in String;   Depth : in Natural) return Boolean
+      --
+      -- Whether the Text, of the body of a macro, is but what swig4ada may do without and the
+      -- keywords of a declaration, which are added to Kept. The Depth counts the macros which
+      -- have been expanded to it, as a body may name its own macro.
+      --
+      is
+         Cursor : Positive := Text'First;
+
+
+         function next_Opening return Natural
+         --
+         -- Where the next piece, after blanks, is a '(', else zero.
+         --
+         is
+            Each : Positive := Cursor;
+         begin
+            while Each <= Text'Last and then Text (Each) in ' ' | HT | CR | LF
+            loop
+               Each := Each + 1;
+            end loop;
+
+            return (if Each <= Text'Last and then Text (Each) = '(' then Each else 0);
+         end next_Opening;
+
+      begin
+         while Cursor <= Text'Last
+         loop
+            if Text (Cursor) in ' ' | HT | CR | LF
+            then
+               Cursor := Cursor + 1;
+
+            elsif is_Word (Text (Cursor))
+            then
+               declare
+                  Last : Positive := Cursor;
+               begin
+                  while Last < Text'Last and then is_Word (Text (Last + 1))
+                  loop
+                     Last := Last + 1;
+                  end loop;
+
+                  declare
+                     Word    : constant String := Text (Cursor .. Last);
+                     Opening :          Natural;
+                  begin
+                     Cursor  := Last + 1;
+                     Opening := next_Opening;
+
+                     if Word in "__attribute__" | "__attribute" | "__declspec" | "_Pragma" | "__pragma"
+                     then
+                        if        Opening = 0
+                          or else closing (Text, Opening) = 0
+                          or else is_of_Layout (Text (Opening .. closing (Text, Opening)))
+                        then
+                           return False;
+                        end if;
+
+                        Cursor := closing (Text, Opening) + 1;
+
+                     elsif Word in "extern" | "static" | "inline" | "__inline" | "__inline__"
+                     then
+                        append (Kept, " " & (if Word in "__inline" | "__inline__" then "inline" else Word));     -- Which swig4ada does not know.
+
+                     elsif Word in "noexcept" | "throw"     -- As 'noexcept (true)', 'throw ()'.
+                     then
+                        append (Kept, " " & Word);
+
+                        if Opening /= 0
+                        then
+                           if        closing (Text, Opening) = 0
+                             or else trim (Text (Opening + 1 .. closing (Text, Opening) - 1), Blanks, Blanks) not in "" | "true"
+                           then
+                              return False;
+                           end if;
+
+                           append (Kept, " " & Text (Opening .. closing (Text, Opening)));
+                           Cursor := closing (Text, Opening) + 1;
+                        end if;
+
+                     elsif         Macros.contains (Word)
+                       and then Depth < 10
+                     then
+                        declare
+                           its_Definition : constant String  := Macros (Word);
+                           has_Parameters : constant Boolean :=          its_Definition'Length > Word'Length
+                                                                 and then its_Definition (its_Definition'First + Word'Length) = '(';
+                        begin
+                           if has_Parameters
+                           then
+                              if Opening = 0 or else closing (Text, Opening) = 0
+                              then
+                                 return False;     -- As it is not expanded then.
+                              end if;
+
+                              Cursor := closing (Text, Opening) + 1;
+                           end if;
+
+                           if not reduced (its_Definition (body_First (its_Definition) .. its_Definition'Last), Depth + 1)
+                           then
+                              return False;
+                           end if;
+                        end;
+
+                     else
+                        return False;
+                     end if;
+                  end;
+               end;
+
+            elsif         Text (Cursor) = '['     -- An attribute of C++, as '[[nodiscard]]'.
+              and then Cursor < Text'Last
+              and then Text (Cursor + 1) = '['
+            then
+               if        closing (Text, Cursor) = 0
+                 or else is_of_Layout (Text (Cursor .. closing (Text, Cursor)))
+               then
+                  return False;
+               end if;
+
+               Cursor := closing (Text, Cursor) + 1;
+
+            elsif Text (Cursor) = '"'     -- The "C" of 'extern "C"'.
+            then
+               if not (         Length (Kept) >= 6
+                       and then Slice (Kept, Length (Kept) - 5, Length (Kept)) = "extern")
+               then
+                  return False;
+               end if;
+
+               append (Kept, " " & Text (Cursor .. literal_End (Text, From => Cursor)));
+               Cursor := literal_End (Text, From => Cursor) + 1;
+
+            elsif Text (Cursor) in '{' | '}'     -- Of 'extern "C" {', and its end.
+            then
+               append (Kept, " " & Text (Cursor));
+               Cursor := Cursor + 1;
+
+            else
+               return False;
+            end if;
+         end loop;
+
+         return True;
+      end reduced;
+
+
+      First : constant Positive := body_First (Definition);
+
+   begin
+      if not reduced (Definition (First .. Definition'Last), Depth => 0)
+      then
+         return "";
+      end if;
+
+      return trim (Definition (Definition'First .. First - 1), Blanks, Blanks) & to_String (Kept);
+   end declaring_Definition;
 
 
 

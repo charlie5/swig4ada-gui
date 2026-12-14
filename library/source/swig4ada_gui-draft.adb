@@ -1279,6 +1279,111 @@ is
          end;
       end add_Limits;
 
+
+
+      procedure add_Declaring
+      --
+      -- swig4ada reads no header of the system nor of another library, and defines no macro of
+      -- a compiler, so a macro which one of those defines as an attribute reads to it as a name
+      -- where only a macro may be (Header.Item.odd_Names), and stops it: glibmm's 'G_GNUC_PURE',
+      -- of glib, pipewire's 'SPA_SENTINEL', of spa, glibc's '__BEGIN_DECLS' and '__THROW', of
+      -- its sys/cdefs.h. Where the headers have such a name, which they do not define and may
+      -- not be defined ahead of them, gcc is asked (Compiler.included_Macros) of the includes
+      -- which the draft does not follow, of the system and of other libraries, and each macro
+      -- which the headers name (Header.Item.Names) that it defines as but attributes, pragmas
+      -- and the keywords of a declaration (Header.declaring_Definition), as gcc's 'extern' of
+      -- HDF5's 'H5_DLLVAR', and that they do not define, is defined ahead of them so, less what
+      -- swig4ada may do without: '#define G_GNUC_PURE', '%define H5_DLLVAR extern %enddef'. A
+      -- name in a part which swig4ada does not see (Header.may_See) is passed over: one which a
+      -- macro defined ahead hides, as upb's 'Error, UINTPTR_MAX is undefined', within '#ifndef
+      -- UINTPTR_MAX', which is a limit, or one which needs a macro that neither the draft nor the
+      -- headers define, as LLVM's '__int64' within '#ifdef _MSC_VER'.
+      --
+      is
+         Own      : Header.Name_Set;           -- Those which the headers define,
+         Used     : Header.Name_Set;           -- and those which they name,
+         Odd      : Header.Definition_Map;     -- and those where only a macro may be,
+         Groups   : Header.Definition_Map;     -- and the groups of which one must be, each to the macros of where it is.
+         Includes : Filenames.Vector;          -- The headers which they include that the draft does not follow.
+
+
+         function is_Known (Name : in String) return Boolean
+         is (Own.contains (Name) or else ahead_of_Headers.Names.contains (Name));
+
+         function any_Known (Group : in String) return Boolean     -- As "size_t DNNL_API f", where the library defines DNNL_API.
+         is (for some Each of Header.Names_of (Group) => is_Known (Each));
+
+         function is_Unseen (Where : in String) return Boolean
+         is (not Header.may_See (Where, Ahead => ahead_of_Headers.Names, Defined => Own));
+
+
+         procedure add (Odd : in Header.Definition_Map;   To : in out Header.Definition_Map)
+         is
+         begin
+            for Each in Odd.Iterate
+            loop
+               Header.add_Odd (Header.Definition_Maps.Key (Each), Where => Odd (Each), To => To);
+            end loop;
+         end add;
+
+      begin
+         for Each of Ordered
+         loop
+            Own .union (the_Headers (Each).Macros);
+            Used.union (the_Headers (Each).Names);
+            add (the_Headers (Each).odd_Names,  To => Odd);
+            add (the_Headers (Each).odd_Groups, To => Groups);
+         end loop;
+
+         if         (for all Each in Odd   .Iterate => is_Known  (Header.Definition_Maps.Key (Each)) or else is_Unseen (Odd    (Each)))
+           and then (for all Each in Groups.Iterate => any_Known (Header.Definition_Maps.Key (Each)) or else is_Unseen (Groups (Each)))
+         then
+            return;     -- As gcc need not be asked.
+         end if;
+
+         for Each of Ordered
+         loop
+            for the_Include of the_Headers (Each).Includes
+            loop
+               if         not (        the_Include.is_Doubtful
+                               or else the_Include.in_Declaration)
+                 and then found_Header (the_Include, Includer => Each) = ""
+               then
+                  Filenames.add (to_String (the_Include.Name), To => Includes);
+               end if;
+            end loop;
+         end loop;
+
+         declare
+            Elsewhere : constant Header.Definition_Map := Compiler.included_Macros (Includes, as_CPP, Options);
+            Defined   : Header.Name_Set;
+         begin
+            for Each of Used
+            loop
+               if         Elsewhere.contains (Each)
+                 and then not Own                   .contains (Each)
+                 and then not ahead_of_Headers.Names.contains (Each)
+                 and then Header.declaring_Definition (Elsewhere (Each), Elsewhere) /= ""
+               then
+                  if Defined.is_Empty
+                  then
+                     add_Line ("// swig4ada reads no header of the system nor of another library, and defines no macro of a");
+                     add_Line ("// compiler, so these, which the headers use, are defined as gcc defines them, less attributes.");
+                  end if;
+
+                  add_Line (Module.define_Line (Header.declaring_Definition (Elsewhere (Each), Elsewhere)));
+                  Defined.include (Each);
+               end if;
+            end loop;
+
+            if not Defined.is_Empty
+            then
+               add_Line;
+               ahead_of_Headers.Names.union (Defined);
+            end if;
+         end;
+      end add_Declaring;
+
    begin
       for Each of Headers
       loop
@@ -1386,6 +1491,7 @@ is
       end loop;
 
       add_Limits;     -- Ahead of the standard and the platform, as an '#error' which it hides does not count for them.
+      add_Declaring;
 
       if not (for some Each of Modules => ada.Strings.fixed.Index (Image (Each.Options), "-std=") /= 0)     -- Which the draft is given with the other options of its modules.
       then

@@ -30,6 +30,25 @@ is
 
 
 
+   function Image (Odd : in Definition_Map;   Between : in String := " ") return String
+   --
+   -- Each odd name, or group, with the macros which hide it between brackets, where any does.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each in Odd.Iterate
+      loop
+         append (Result,   Definition_Maps.Key (Each)
+                         & (if Odd (Each) = "" then "" else "[" & Odd (Each) & "]")
+                         & Between);
+      end loop;
+
+      return to_String (Result);
+   end Image;
+
+
+
    function Image (Includes : in Include_Vector) return String
    --
    -- Each is as <foo.h> or "foo.h", with a '?' when it is doubtful, and the macro which it needs,
@@ -525,6 +544,153 @@ is
 
 
 
+   procedure odd_Names_Test
+   --
+   -- The names where only a macro may be, as those which a library defines as attributes.
+   --
+   is
+      Odd : constant String :=   "int a (void) G_GNUC_PURE;"                                  & LF     -- After the ')' of parameters, where the
+                               & "int b (const char *k, ...) SENTINEL PRINTF (1, 2) LAST;"    & LF     -- declaration ends after it: the last of
+                               & "int c (void) __attribute__ ((pure)) CONST_F;"               & LF     -- several, after an attribute, or 'const',
+                               & "int w (void) const W_ATTR;"                                  & LF
+                               & "void (*d) (int) CB_ATTR;"                                    & LF     -- or the ')' of a pointer to a function.
+                               & "__BEGIN_DECLS"                                               & LF     -- Ahead of a keyword which begins a declaration,
+                               & "struct sgrp { char *n; };"                                   & LF
+                               & "H5_DLLVAR bool e;"                                           & LF
+                               & "GPR_INLINE inline uint8_t low (uint8_t x);"                  & LF     -- or of a specifier, where a type and a name follow,
+                               & "NS_API static ns::T g (void);"                               & LF
+                               & "S_API static int s (void);"                                  & LF
+                               & "UPB_INLINE size_t f (void);"                                 & LF     -- Of three names in a row, or two ahead
+                               & "CURL_EXTERN CURL *g (void);"                                 & LF     -- of a '*', or after a type or a '*', a
+                               & "int ZEXPORT h (void);"                                       & LF     -- group, of which one is,
+                               & "char * G_X i (void);"                                        & LF
+                               & "void j (string_view s S_ATTR, T& arg A_ATTR);"               & LF
+                               & "class H5CPP_DLL D : public B { };"                           & LF     -- and between 'class' and its name,
+                               & "struct DEPRECATED (""x"") TC { int y; };"                     & LF     -- or a '(' after it.
+                               & "#ifdef A"                                                    & LF     -- Where the parts of an '#if' open more
+                               & "int s (int a,"                                               & LF     -- than they close, from the next
+                               & "#else"                                                       & LF     -- declaration on.
+                               & "int s (long a,"                                              & LF
+                               & "#endif"                                                      & LF
+                               & "int b);"                                                     & LF
+                               & "int t (void) T_ATTR;";
+
+      Plain : constant String :=   "struct S s;"                                               & LF     -- None in a declaration of C,
+                                 & "unsigned long n;"                                          & LF
+                                 & "const T *p;"                                               & LF
+                                 & "typedef void (*fn) (int);"                                 & LF
+                                 & "static const int v = (int) W;"                             & LF     -- nor after a cast in a value,
+                                 & "int m (int a) { if (a) b = 1; return c; }"                 & LF     -- nor in the body of a function,
+                                 & "int m2 (void) { CHECK (x) done; }"                         & LF
+                                 & "M (x) Type f2 ();"                                         & LF     -- nor after a macro without a ';',
+                                 & "class P { OBJECT (P, base) P () : base () { } };"          & LF
+                                 & "class Q { ASSERT (X, YOU MADE A MISTAKE) };"                & LF     -- nor in a macro's arguments,
+                                 & "M (sqrt, the root) M (exp, the exponential)"               & LF
+                                 & "typedef M (x, y) R;"                                       & LF     -- nor after 'typedef', nor in the body
+                                 & "bool operator== (const S& o) const { return a.f (o) && d_ == o.d_; }"   & LF     -- of an operator,
+                                 & "T operator() (int i) { return g (i) && h_ == i; }"         & LF
+                                 & "iterator constexpr operator- (int d) const noexcept;"      & LF     -- nor ahead of a specifier, where but
+                                 & "Container constexpr Map::begin ();"                        & LF     -- a name follows it,
+                                 & "struct B { uint8_t flags : 3; Foo bar { 1 }; };"            & LF     -- nor ahead of a ':' or '{' but after a tag,
+                                 & "struct S2 typedef T2;"                                     & LF     -- nor ahead of a keyword after a type.
+                                 & "ns::T3 extern t3;"                                         & LF
+                                 & "int u (int a) const noexcept { if (a) x = 1; return y; }"  & LF
+                                 & "#define X(a) a b c"                                        & LF     -- nor of a macro,
+                                 & "class E final : public F { int o () const { if (p) q (); return 0; } };" & LF
+                                 & "enum G : unsigned int { H };"                              & LF
+                                 & "extern ""C"" { int r (void); }";
+
+      Hidden : constant String :=   "#ifndef H_H"                         & LF     -- Each with the macros which hide it where it is,
+                                  & "#define H_H"                         & LF
+                                  & "#ifndef UINTPTR_MAX"                 & LF
+                                  & "Error, UINTPTR_MAX is undefined"     & LF     -- though it is taken for odd only after its part,
+                                  & "#endif"                              & LF
+                                  & "typedef int k;"                      & LF
+                                  & "int q (void) Q_ATTR;"                & LF
+                                  & "#ifndef V"                           & LF     -- and with none where it is so in several parts
+                                  & "int r (void) R_ATTR;"                & LF     -- which others hide.
+                                  & "#endif"                              & LF
+                                  & "int r2 (void) R_ATTR;"               & LF
+                                  & "#ifdef _MSC_VER"                     & LF     -- With those which a doubtful part needs,
+                                  & "unsigned __int64 m;"                 & LF
+                                  & "#endif"                              & LF
+                                  & "#if defined (A) || defined (B)"      & LF     -- any of them.
+                                  & "int z (void) Z_ATTR;"                & LF
+                                  & "#else"                               & LF     -- Those of each part of an '#if',
+                                  & "int z (int) Y_ATTR;"                 & LF
+                                  & "#endif"                              & LF
+                                  & "#ifndef G1"                          & LF     -- and none of a group across parts.
+                                  & "GA GB"                               & LF
+                                  & "#endif"                              & LF
+                                  & "GC f10 (void);"                      & LF
+                                  & "#endif";
+   begin
+      check (Image (to_Header (Odd)   .odd_Names),               "CB_ATTR CONST_F DEPRECATED GPR_INLINE G_GNUC_PURE H5CPP_DLL H5_DLLVAR LAST NS_API S_API T_ATTR W_ATTR __BEGIN_DECLS ");
+      check (Image (to_Header (Odd)   .odd_Groups, Between => "; "),   "CURL_EXTERN CURL; G_X i; UPB_INLINE size_t f; ZEXPORT h; arg A_ATTR; string_view s S_ATTR; ");
+      check (Image (to_Header (Plain) .odd_Names),               "");
+      check (Image (to_Header (Plain) .odd_Groups),              "");
+
+      check (Image (to_Header (Hidden).odd_Names),               "Q_ATTR[ H_H] R_ATTR Y_ATTR[ H_H A B] Z_ATTR[ H_H | A B] undefined[ H_H UINTPTR_MAX] ");
+      check (Image (to_Header (Hidden).odd_Groups, Between => "; "),   "GA GB GC; GB GC f10; UINTPTR_MAX is undefined[ H_H UINTPTR_MAX]; __int64 m[ H_H | _MSC_VER]; ");
+
+      assert (    may_See ("",                    Ahead => Names_of (""),      Defined => Names_of (""))
+              and may_See (" H_H | A B | C",      Ahead => Names_of ("C"),     Defined => Names_of ("B"))
+              and not may_See (" H_H UINTPTR_MAX", Ahead => Names_of ("UINTPTR_MAX"), Defined => Names_of (""))
+              and not may_See (" H_H | A B | C",  Ahead => Names_of (""),      Defined => Names_of ("A B")),
+              "swig4ada sees a part where nothing hides it and it has what it needs ... failed !");
+
+      assert (to_Header ("int m (int a) {" & LF & "#include ""part.h""" & LF & "}").Includes (1).in_Declaration,     -- The body of a function is of a declaration.
+              "the include is within a declaration ... failed !");
+   end odd_Names_Test;
+
+
+
+   procedure declaring_Definition_Test
+   --
+   -- The definition of a macro of gcc's, less what swig4ada may do without, where that leaves
+   -- but the keywords of a declaration.
+   --
+   is
+      Macros : Definition_Map;
+   begin
+      Macros.insert ("__wur",                            "__wur __attribute_warn_unused_result__");
+      Macros.insert ("__attribute_warn_unused_result__", "__attribute_warn_unused_result__ __attribute__ ((__warn_unused_result__))");
+      Macros.insert ("__LEAF",                           "__LEAF , __leaf__");
+      Macros.insert ("_GLIB_EXTERN",                     "_GLIB_EXTERN __attribute__((visibility(""default""))) extern");
+      Macros.insert ("G_DEPRECATED_FOR",                 "G_DEPRECATED_FOR(f) __attribute__((__deprecated__(""Use '"" #f ""' instead"")))");
+      Macros.insert ("SELF",                             "SELF SELF");
+
+      check (declaring_Definition ("G_GNUC_PURE __attribute__((__pure__))", Macros),                    "G_GNUC_PURE");          -- An attribute,
+      check (declaring_Definition ("__THROW __attribute__ ((__nothrow__ __LEAF))", Macros),             "__THROW");
+      check (declaring_Definition ("__nonnull(params) __attribute__ ((__nonnull__ params))", Macros),  "__nonnull(params)");
+      check (declaring_Definition ("NODISCARD [[nodiscard]]", Macros),                                 "NODISCARD");
+      check (declaring_Definition ("G_GNUC_BEGIN_IGNORE_DEPRECATIONS _Pragma (""GCC diagnostic push"")", Macros),
+                                   "G_GNUC_BEGIN_IGNORE_DEPRECATIONS");                                                       -- a pragma,
+      check (declaring_Definition ("__BEGIN_DECLS", Macros),                                           "__BEGIN_DECLS");        -- nothing,
+      check (declaring_Definition ("WUR __wur", Macros),                                               "WUR");                  -- or a macro of such.
+      check (declaring_Definition ("GLIB_DEPRECATED_IN_2_26_FOR(f) G_DEPRECATED_FOR(f) _GLIB_EXTERN", Macros),
+                                   "GLIB_DEPRECATED_IN_2_26_FOR(f) extern");                                                  -- The keywords of a declaration
+      check (declaring_Definition ("H5_DLLVAR extern", Macros),                                        "H5_DLLVAR extern");     -- are kept,
+      check (declaring_Definition ("__extern_inline extern __inline __attribute__ ((__gnu_inline__))", Macros),
+                                   "__extern_inline extern inline");                                                          -- '__inline' as 'inline',
+      check (declaring_Definition ("__BEGIN_DECLS extern ""C"" {", Macros),                            "__BEGIN_DECLS extern ""C"" {");
+      check (declaring_Definition ("__END_DECLS }", Macros),                                           "__END_DECLS }");
+      check (declaring_Definition ("__THROW noexcept (true)", Macros),                                 "__THROW noexcept (true)");
+
+      check (declaring_Definition ("PACKED __attribute__ ((__packed__))", Macros),                     "");     -- But not one of the layout of a structure,
+      check (declaring_Definition ("ALIGNED(n) __attribute__ ((aligned (n)))", Macros),               "");
+      check (declaring_Definition ("TRUE 1", Macros),                                                   "");     -- nor one of a value,
+      check (declaring_Definition ("bool _Bool", Macros),                                               "");     -- nor of a type,
+      check (declaring_Definition ("G_STATIC_ASSERT(e) _Static_assert ((e), ""x"")", Macros),          "");     -- nor more,
+      check (declaring_Definition ("F(x) x", Macros),                                                   "");
+      check (declaring_Definition ("NOEXCEPT_IF(c) noexcept (c)", Macros),                              "");
+      check (declaring_Definition ("C_ONLY ""C""", Macros),                                             "");     -- as a string without 'extern',
+      check (declaring_Definition ("USES_F G_DEPRECATED_FOR", Macros),                                  "");     -- or a macro of parameters without them,
+      check (declaring_Definition ("LOOP SELF", Macros),                                                "");     -- or one which names itself.
+   end declaring_Definition_Test;
+
+
+
    procedure bare_Test
    is
    begin
@@ -945,6 +1111,8 @@ is
       Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
       Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");
+      Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
+      Framework.add_test_Routine (T, declaring_Definition_Test'Access, "declaring Definition Test");
    end initialize;
 
 

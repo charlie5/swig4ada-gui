@@ -90,6 +90,13 @@ is
          has_Enumerations : Boolean := False;     -- or an enumeration with a name, by its tag or a typedef.
          has_Errors       : Boolean := False;     -- It has an '#error', in any part.
          is_Undoing       : Boolean := False;     -- It but undefines macros, as upb's port/undef.inc does those of port/def.inc.
+         --
+         -- Each of the next two keeps each name, or group, with the macros of where it is (may_See): those whose definition hides it,
+         -- each after a blank, as of '#ifndef FOO' (hidden_By), and, of each doubtful part which it is within, after a '|', those any
+         -- of whose definition it needs (" FOO | A B"); or none, where it is in several places which differ.
+         --
+         odd_Names        : Definition_Map;       -- Those where only a macro may be, as glib's 'G_GNUC_PURE' after the ')' of parameters,
+         odd_Groups       : Definition_Map;       -- and two or three in a row, as "UPB_INLINE size_t f", one of which is one.
       end record;
 
    function to_Header (Text : in String) return Item;
@@ -104,6 +111,24 @@ is
    -- Whether nothing but whether macros are defined decides the definition of the Macro, one of
    -- the sure_Macros of the header: not where a part which it is within is taken as likely for
    -- a condition which begins with a '!', as '#if !defined (A) && B'.
+
+
+   function Names_of (Text : in String) return Name_Set;
+   --
+   -- The words of the Text, as of 'A B C'.
+
+   procedure add_Odd (Name : in String;   Where : in String;   To : in out Definition_Map);
+   --
+   -- Adds the odd Name (Item.odd_Names), or group, with the macros of Where it is, but none where
+   -- To has it with others, as it may then be seen where the one or the other is.
+
+   function may_See (Where : in String;   Ahead : in Name_Set;   Defined : in Name_Set) return Boolean;
+   --
+   -- Whether swig4ada may see an odd name (Item.odd_Names), or group, Where it is, as its macros
+   -- have it, where the Ahead macros may be defined ahead of its header, and the Defined in the
+   -- headers: not where one of the Ahead hides it, as upb's 'Error, UINTPTR_MAX is undefined'
+   -- within '#ifndef UINTPTR_MAX', nor where it needs some of which none is either, as LLVM's
+   -- '__int64' within '#ifdef _MSC_VER'.
 
 
    function given_Macros (the_Header : in Item;   Include : in Positive;
@@ -186,6 +211,20 @@ is
    --
    -- The Names, of the Macros, and those of the Macros which their bodies name, and theirs, as
    -- gcc's '__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__' names '__ORDER_LITTLE_ENDIAN__'.
+
+   function declaring_Definition (Definition : in String;   Macros : in Definition_Map) return String;
+   --
+   -- The Definition of a macro, as a Definition_Map has it ('G_GNUC_PURE __attribute__
+   -- ((__pure__))'), where its body is but what swig4ada may do without in a declaration, with
+   -- that taken out ('G_GNUC_PURE'), and the keywords of a declaration which it may also have:
+   -- 'extern', 'static' and 'inline' (HDF5's 'H5_DLLVAR extern'; gcc's '__inline' is given as
+   -- 'inline', as swig4ada does not know it), 'extern "C" {' and '}' (glibc's '__BEGIN_DECLS'
+   -- and '__END_DECLS' in C++), and 'noexcept (true)' and 'throw ()' (its '__THROW'). What it
+   -- may do without is an attribute ('__attribute__ (...)', '__declspec (...)', '[[...]]') or
+   -- a pragma ('_Pragma (...)'), but one of the layout of a structure ('packed', 'aligned'), as
+   -- it would be laid out otherwise; a macro of the Macros which the body names counts as its
+   -- own body does, so glibc's '__wur', whose body is '__attribute_warn_unused_result__', is
+   -- but an attribute. Else the result is "".
 
    function clearing_Macros (Text       : in String;
                              is_CPP     : in Boolean;

@@ -639,6 +639,131 @@ is
 
 
 
+   procedure Declaring_Test
+   --
+   -- A macro which a header uses where only a macro may be, and which the system's headers or
+   -- another library's define as attributes, is defined ahead of the headers as gcc defines it,
+   -- less those, as swig4ada reads neither: glibc's '__BEGIN_DECLS' and '__THROW'.
+   --
+   is
+      Text : unbounded_String;
+
+
+      function System (is_CPP : in Boolean) return swig4ada_GUI.Header.Definition_Map
+      is (swig4ada_GUI.Compiler.included_Macros (["sys/cdefs.h"], is_CPP, Options => ""));
+
+      function Line (Name : in String;   is_CPP : in Boolean := False) return String
+      is (swig4ada_GUI.Module.define_Line (swig4ada_GUI.Header.declaring_Definition (System (is_CPP) (Name), System (is_CPP))));
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function Comment return Natural
+      is (Index (Text, "// swig4ada reads no header of the system nor of another library, and defines no macro of a"));
+
+   begin
+      make ("dec/api.h",    "#include <sys/cdefs.h>"                                            & LF
+                          & "#define OWN_API"                                                   & LF
+                          & "#ifndef __attribute_pure__"                                        & LF     -- As gcc does, after sys/cdefs.h.
+                          & "#define __attribute_pure__"                                        & LF
+                          & "#endif"                                                            & LF
+                          & "int pure (void) __attribute_pure__;"                               & LF
+                          & "__BEGIN_DECLS"                                                     & LF
+                          & "OWN_API int own (void) __THROW;"                                   & LF
+                          & "extern int api (const char *s) __THROW __nonnull ((1)) __wur;"    & LF
+                          & "#if __GLIBC__ > 1"                                                 & LF
+                          & "int glibc (void);"                                                 & LF
+                          & "#endif"                                                            & LF
+                          & "__END_DECLS");
+
+      Text := to_Draft ([full ("dec/api.h")]).Text;
+
+      assert (Comment /= 0,                                        "the draft should tell why it defines them ... failed !");
+      assert (Line ("__THROW") = "#define __THROW",                "__THROW should be but attributes in C ... failed !");
+      assert (has (Line ("__BEGIN_DECLS")),                        "__BEGIN_DECLS should be defined ... failed !");
+      assert (has (Line ("__END_DECLS")),                          "__END_DECLS should be defined ... failed !");     -- Though it is not odd.
+      assert (has (Line ("__THROW")),                              "__THROW should be defined ... failed !");
+      assert (has (Line ("__nonnull")),                            "__nonnull should be defined ... failed !");
+      assert (has (Line ("__wur")),                                "__wur should be defined ... failed !");
+      assert (Index (Text, "__GLIBC__") = 0,                       "a macro of a value should not ... failed !");
+      assert (Index (Text, "define OWN_API") = 0,                  "one which the header defines should not ... failed !");
+      assert (Index (Text, "define __attribute_pure__") = 0,       "nor one which gcc does too ... failed !");
+      assert (Comment < Index (Text, "%include ""api.h"""),        "they should be ahead of the headers ... failed !");
+
+      make ("dec/api.i",    "%module api_c");
+
+      Text := to_Draft (Headers => [full ("dec/api.h")],
+                        Modules => [module_From ("dec/api.i", "-D__wur=")]).Text;
+      assert (Index (Text, "define __wur") = 0,                    "one of the options should not ... failed !");
+      assert (has (Line ("__THROW")),                              "the others should be ... failed !");
+
+      make ("dec/cpp.h",    "#include <sys/cdefs.h>"            & LF
+                          & "__BEGIN_DECLS"                     & LF
+                          & "class C { public: int f (); };"    & LF
+                          & "__END_DECLS");
+
+      Text := to_Draft ([full ("dec/cpp.h")]).Text;
+      assert (Line ("__BEGIN_DECLS", is_CPP => True) = "%define __BEGIN_DECLS extern ""C"" { %enddef",   "it should be extern ""C"" in C++ ... failed !");
+      assert (has (Line ("__BEGIN_DECLS", is_CPP => True)),                                             "and be defined so ... failed !");
+
+      make ("dec/plain.h",  "#include <sys/cdefs.h>"     & LF                    -- Where the header defines each which is odd, or none
+                          & "#define __THROW"            & LF                    -- is, gcc is not asked, so __END_DECLS, which is not
+                          & "int plain (void) __THROW;"  & LF                    -- odd, is left.
+                          & "__END_DECLS");
+      make ("dec/none.h",   "#include <sys/cdefs.h>" & LF & "int none (void);");
+      make ("dec/known.h",  "#include <sys/cdefs.h>" & LF & "#define MY_API" & LF & "size_t MY_API known (void);" & LF & "__END_DECLS");     -- Nor where it
+      make ("dec/pair.h",   "#include <sys/cdefs.h>" & LF & "__wur size_t pair (void);");                                                       -- defines one of a
+                                                                                                                                                -- pair, but else.
+      assert (Index (to_Draft ([full ("dec/known.h")]).Text, "define __") = 0,   "where the header defines one of the pair, none should be ... failed !");
+      assert (Index (to_Draft ([full ("dec/pair.h")]) .Text, "define __wur") /= 0,   "where it does not, __wur should be ... failed !");
+
+      make ("dec/top.h",    "#include <sys/cdefs.h>" & LF & "#include ""part.h""" & LF & "__BEGIN_DECLS" & LF & "int top (void);" & LF & "__END_DECLS");
+      make ("dec/part.h",   "#ifdef __BEGIN_DECLS" & LF & "int part (void);" & LF & "#endif");
+
+      assert (Index (to_Draft ([full ("dec/top.h")]).Text, "%import  ""part.h""     // a function") /= 0,     -- Which swig4ada now sees.
+              "the comment of an %import should count with them ... failed !");
+
+      make ("dec/hid.h",    "#include <sys/cdefs.h>" & LF & "#ifndef HID_OFF" & LF & "__wur int hid (void);" & LF & "#endif" & LF & "int vis (void);");
+      make ("dec/hid.i",    "%module hid_c");
+
+      assert (Index (to_Draft ([full ("dec/hid.h")]).Text, "define __wur") /= 0,     -- Where the part is seen,
+              "__wur should be defined where its part may be seen ... failed !");
+      assert (Index (to_Draft (Headers => [full ("dec/hid.h")],                      -- but not where a macro which hides it
+                               Modules => [module_From ("dec/hid.i", "-DHID_OFF")]).Text,     -- is defined ahead.
+                     "define __wur") = 0,
+              "nor where a macro defined ahead hides it ... failed !");
+
+      make ("dec/opt.h",    "#include <sys/cdefs.h>" & LF & "int opt (void) OPT_ATTR;" & LF & "__END_DECLS");
+      make ("dec/opt.i",    "%module opt_c");
+
+      assert (Index (to_Draft (Headers => [full ("dec/opt.h")],                      -- Nor where the options define the name,
+                               Modules => [module_From ("dec/opt.i", "-DOPT_ATTR=")]).Text,
+                     "define __") = 0,
+              "nor where the options define it ... failed !");
+
+      make ("dec/m1.h",     "#include <sys/cdefs.h>" & LF & "int m1 (void) __wur;");
+      make ("dec/m2.h",     "#include <sys/cdefs.h>" & LF & "#ifndef M_OFF" & LF & "int m2 (void) __wur;" & LF & "#endif");
+      make ("dec/m.i",      "%module m_c");
+
+      assert (Index (to_Draft (Headers => [full ("dec/m1.h"), full ("dec/m2.h")],   -- but where one header has it in a part
+                               Modules => [module_From ("dec/m.i", "-DM_OFF")]).Text,     -- which is not seen and another in
+                     "define __wur") /= 0,                                                -- one which is, it is.
+              "where one header has it where it is seen, it should be ... failed !");
+
+      make ("dec/msc.h",    "#include <sys/cdefs.h>" & LF & "#ifdef _MSC_VER" & LF & "__wur int msc (void);" & LF & "#endif");
+      make ("dec/on.h",     "#include <sys/cdefs.h>" & LF & "#define ON" & LF & "#ifdef ON" & LF & "__wur int on (void);" & LF & "#endif");
+
+      assert (Index (to_Draft ([full ("dec/msc.h")]).Text, "define __wur") = 0,     -- Nor where its part needs a macro which nothing defines,
+              "nor where its part needs what nothing defines ... failed !");
+      assert (Index (to_Draft ([full ("dec/on.h")]) .Text, "define __wur") /= 0,    -- but where a header does.
+              "but where a header defines it ... failed !");
+
+      assert (Index (to_Draft ([full ("dec/plain.h")]).Text, "define __") = 0,   "where none is odd, none should be ... failed !");
+      assert (Index (to_Draft ([full ("dec/none.h")]) .Text, "gcc defines") = 0,  "none should be where none is odd ... failed !");
+   end Declaring_Test;
+
+
+
    procedure Limits_Test
    --
    -- The limits of C which a header tests are defined ahead of the headers, as the headers of
@@ -1077,6 +1202,7 @@ is
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
+      Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
