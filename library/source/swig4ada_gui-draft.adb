@@ -379,7 +379,7 @@ is
                      declare
                         Found : constant String := found_Header (Each, Includer => Filename);
                      begin
-                        if Found = "" or else is_Undoing (Found)
+                        if Found = ""
                         then
                            null;
 
@@ -389,6 +389,10 @@ is
                                                                                   or else is_Defined (Name, Includer => Filename))
                         then
                            add (Found, To => Doubtful);
+
+                        elsif is_Undoing (Found)     -- After the doubtful, as a header which is not followed need not be read.
+                        then
+                           null;
 
                         else
                            declare
