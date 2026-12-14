@@ -4,6 +4,7 @@ with
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
 
+     GNAT.Expect,
      GNAT.OS_Lib,
 
      ada.Characters.latin_1,
@@ -859,6 +860,110 @@ is
    begin
       return ada.environment_Variables.Value ("TMPDIR", Default => "/tmp") & "/swig4ada_gui-" & Process;
    end check_Folder;
+
+
+
+   the_Platform : Header.Definition_Map;     -- As gcc told them (platform_Macros),
+   is_Asked     : Boolean := False;          -- once it has been asked.
+
+
+   function platform_Macros return Header.Definition_Map
+   is
+      use GNAT.OS_Lib;
+
+      function begins (Name : in String;   Part : in String) return Boolean
+      is (Name'Length >= Part'Length and then Name (Name'First .. Name'First + Part'Length - 1) = Part);
+
+      function ends (Name : in String;   Part : in String) return Boolean
+      is (Name'Length >= Part'Length and then Name (Name'Last - Part'Length + 1 .. Name'Last) = Part);
+
+
+      function is_of_Platform (Name : in String) return Boolean
+      is (        begins (Name, "__SIZEOF_")       -- Of its data,
+          or else begins (Name, "__ORDER_")
+          or else ends   (Name, "_MAX__")
+          or else ends   (Name, "_MIN__")
+          or else ends   (Name, "_WIDTH__")
+          or else Name in "__BYTE_ORDER__" | "__FLOAT_WORD_ORDER__" | "__CHAR_BIT__" | "__CHAR_UNSIGNED__"
+                        | "__LP64__"       | "_LP64"                | "__ILP32__"    | "_ILP32"
+                        | "__linux__"      | "__linux"              | "__gnu_linux__" | "__unix__" | "__unix" | "__ELF__"     -- of its system,
+                        | "__APPLE__"      | "__MACH__"             | "__FreeBSD__"   | "__NetBSD__" | "__OpenBSD__"
+                        | "_WIN32"         | "_WIN64"               | "__CYGWIN__"    | "__ANDROID__"
+                        | "__x86_64__"     | "__x86_64"             | "__amd64__"     | "__amd64"    | "__i386__" | "__i386"     -- and of its processor.
+                        | "__aarch64__"    | "__arm__"              | "__powerpc__"   | "__powerpc64__" | "__s390x__" | "__riscv" | "__loongarch64");
+
+      Program   :         GNAT.OS_Lib.String_Access;
+      Arguments :         Argument_List (1 .. 5);
+      Status    : aliased Integer := 1;
+      Output    :         unbounded_String;
+   begin
+      if is_Asked
+      then
+         return the_Platform;
+      end if;
+
+      Program   := Locate_Exec_On_Path ("gcc");
+      Arguments := [new String'("-dM"), new String'("-E"), new String'("-x"), new String'("c"), new String'("-")];
+
+      if Program /= null
+      then
+         begin
+            Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
+                                                                           Input  => "",
+                                                                           Status => Status'Access));
+         exception
+            when GNAT.Expect.Invalid_Process =>
+               Status := 1;
+         end;
+      end if;
+
+      free (Program);
+
+      for Each of Arguments
+      loop
+         free (Each);
+      end loop;
+
+      is_Asked := True;
+
+      if Status = 0
+      then
+         declare
+            Marker : constant String := "#define ";
+            Lines  : constant String := to_String (Output);
+            First  : Positive        := Lines'First;
+            Last   : Natural;
+         begin
+            while First <= Lines'Last
+            loop
+               Last := Index (Lines, [1 => LF], From => First);
+               Last := (if Last = 0 then Lines'Last else Last - 1);
+
+               declare
+                  Line : constant String := Lines (First .. Last);
+               begin
+                  if begins (Line, Marker)
+                  then
+                     declare
+                        Definition : constant String  := Line (Line'First + Marker'Length .. Line'Last);
+                        Blank      : constant Natural := Index (Definition, " ");     -- After its name, as one of parameters has none there.
+                     begin
+                        if         Blank /= 0
+                          and then is_of_Platform (Definition (Definition'First .. Blank - 1))
+                        then
+                           the_Platform.include (Definition (Definition'First .. Blank - 1), Definition);
+                        end if;
+                     end;
+                  end if;
+               end;
+
+               First := Last + 2;
+            end loop;
+         end;
+      end if;
+
+      return the_Platform;
+   end platform_Macros;
 
 
 end swig4ada_GUI.Compiler;

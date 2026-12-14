@@ -685,6 +685,64 @@ is
 
 
 
+   procedure clearing_Macros_Test
+   --
+   -- The fewest of the macros which clear an '#error', as those of the platform which gcc
+   -- defines clear Qt's "Unable to determine byte order!", with those which their bodies name.
+   --
+   is
+      Macros      : Definition_Map;
+      Ahead       : constant Known_Macros := (is_Whole => True, others => <>);
+
+      Text        : constant String :=   "#if defined (__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__" & LF & "#define LITTLE" & LF
+                                       & "#elif defined (__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__"  & LF & "#define BIG"    & LF
+                                       & "#else"                                                                      & LF & "#error ""Unable to determine byte order!""" & LF
+                                       & "#endif"                                                                     & LF
+                                       & "#ifdef __linux__"                                                           & LF & "int f (void);" & LF & "#endif" & LF
+                                       & "#ifndef __GNUC__"                                                           & LF & "#error ""not gcc""" & LF & "#endif";
+
+      every_Macro : Name_Set;
+
+
+      function Image (Names : in Name_Set) return String
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Names
+         loop
+            append (Result, Each & "|");
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+   begin
+      Macros.include ("__BYTE_ORDER__",          "__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__");
+      Macros.include ("__ORDER_LITTLE_ENDIAN__", "__ORDER_LITTLE_ENDIAN__ 1234");
+      Macros.include ("__ORDER_BIG_ENDIAN__",    "__ORDER_BIG_ENDIAN__ 4321");
+      Macros.include ("__linux__",               "__linux__ 1");
+
+      for Each in Macros.iterate
+      loop
+         every_Macro.include (Definition_Maps.Key (Each));
+      end loop;
+
+      check (Image (with_Bodies (Name_Sets.to_Set ("__BYTE_ORDER__"), Macros)),   "__BYTE_ORDER__|__ORDER_LITTLE_ENDIAN__|");     -- With what its body names,
+      check (Image (with_Bodies (Name_Sets.to_Set ("__linux__"),      Macros)),   "__linux__|");                                  -- where it names any.
+
+      check (Image (clearing_Macros (Text, False, Ahead, Macros, Candidates => every_Macro, Given => Name_Sets.empty_Set)),
+             "__BYTE_ORDER__|");                                                    -- Not those which it needs not, nor one which is not of the Macros.
+      check (Image (clearing_Macros (Text, False, Ahead, Macros, Candidates => every_Macro, Given => Name_Sets.to_Set ("__BYTE_ORDER__"))),
+             "");                                                                   -- None where the Given clear it already,
+      check (Image (clearing_Macros (Text, False, Ahead, Macros, Candidates => Name_Sets.to_Set ("__linux__"), Given => Name_Sets.empty_Set)),
+             "");                                                                   -- nor where they do not.
+      check (Image (clearing_Macros ("#if !defined (__BYTE_ORDER__) || !defined (__linux__)" & LF & "#error ""both""" & LF & "#endif", False, Ahead, Macros,
+                                     Candidates => Name_Sets.to_Set ("__linux__"), Given => Name_Sets.to_Set ("__BYTE_ORDER__"))),
+             "__linux__|");                                                         -- Where they do with the Given.
+   end clearing_Macros_Test;
+
+
+
    procedure unseen_Parts_Test
    --
    -- Of each line, the part which swig4ada does not see that it is within, or may not see.
@@ -786,6 +844,7 @@ is
       Framework.add_test_Routine (T, defined_Names_Test    'Access, "defined Names Test");
       Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
       Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
+      Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");
    end initialize;
 
 

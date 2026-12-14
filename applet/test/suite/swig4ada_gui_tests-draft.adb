@@ -1,5 +1,8 @@
 with
+     swig4ada_GUI.Compiler,
      swig4ada_GUI.Draft,
+     swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
      swig4ada_GUI.Module,
      swig4ada_GUI.text_File,
 
@@ -420,6 +423,10 @@ is
 
       check (Options_of ("uses.h"),     "");
 
+      make ("std/later.h",      "#if !defined (LATER) && __STDC_VERSION__ < 201112L" & LF & "#error ""C11 is needed""" & LF & "#endif" & LF & "#define LATER 1");
+
+      check (Options_of ("later.h"),    "-std=c11");     -- But not one which it defines after.
+
       make ("std/old.h",        "int old (void);");     -- Not where a module has one, with which the draft is read as the module is.
       make ("std/old.i",        "%module old_c" & LF & "%include ""old.h""");
 
@@ -427,6 +434,56 @@ is
                                   Modules => [module_From ("std/old.i", "-std=c99")]).Options),
              "-I" & full ("std") & " -std=c99");
    end Standard_Test;
+
+
+
+   procedure Platform_Test
+   --
+   -- The macros of the platform which clear an '#error', as gcc defines them, are defined ahead
+   -- of the headers, as swig4ada defines no macro of a compiler.
+   --
+   is
+      Platform : constant swig4ada_GUI.Header.Definition_Map := swig4ada_GUI.Compiler.platform_Macros;
+      Order    : constant String  := Platform ("__BYTE_ORDER__");                 -- '__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__', or as the platform has it.
+      Named    : constant String  := Order (Order'First + 15 .. Order'Last);       -- The macro which its body names.
+      Other    : constant String  := (if Named = "__ORDER_LITTLE_ENDIAN__" then "__ORDER_BIG_ENDIAN__" else "__ORDER_LITTLE_ENDIAN__");
+
+      Text     : unbounded_String;
+
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+   begin
+      make ("plat/order.h",   "#if defined (__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__" & LF & "#define LITTLE 1" & LF     -- As Qt's qprocessordetection.h,
+                            & "#elif defined (__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__"  & LF & "#define BIG 1"    & LF
+                            & "#else" & LF & "#error ""Unable to determine byte order!""" & LF & "#endif" & LF
+                            & "#ifdef __linux__"  & LF & "int on_linux (void);" & LF & "#endif" & LF                                      -- but not one which no '#error' needs,
+                            & "#ifndef __GNUC__"  & LF & "#error ""not gcc"""   & LF & "#endif" & LF                                      -- nor one of the compiler.
+                            & "int order (void);");
+      make ("plat/again.h",   "#if !defined (__BYTE_ORDER__)" & LF & "#error ""no order""" & LF & "#endif" & LF & "int again (void);" & LF
+                            & "#ifdef __BYTE_ORDER__" & LF & "int ordered (void);" & LF & "#endif");     -- The comments count with them too.
+      make ("plat/top.h",     "#include ""order.h""" & LF & "#include ""again.h""" & LF & "int top (void);");
+
+      Text := to_Draft ([full ("plat/top.h")]).Text;
+
+      assert (Index (Text, "// these of the platform, as gcc defines them.") /= 0,   "the draft should tell why it defines them ... failed !");
+      assert (has ("#define " & Order),                                              "'#define " & Order & "' should be in the draft ... failed !");
+      assert (has ("#define " & Platform (Named)),                                   "'#define " & Platform (Named) & "' should be in the draft ... failed !");     -- With what its body names,
+      assert (Count (Text, "#define __BYTE_ORDER__") = 1,                            "it should be defined once ... failed !");                                     -- once.
+      assert (Index (Text, """again.h""     // 2 functions") /= 0,                    "the comment of again.h should count 2 functions ... failed !");
+
+      for Each of swig4ada_GUI.Filenames.Vector' (["__linux__", "__GNUC__", Other])
+      loop
+         assert (Index (Text, "#define " & Each) = 0,   Each & " should not be defined ... failed !");
+      end loop;
+
+      make ("plat/gnu.h",     "#ifndef __GNUC__" & LF & "#error ""not gcc""" & LF & "#endif" & LF & "#ifdef __linux__" & LF & "int on_linux (void);" & LF & "#endif");
+
+      Text := to_Draft ([full ("plat/gnu.h")]).Text;
+
+      assert (Index (Text, "#define") = 0,   "none should be defined where none clears an #error ... failed !");
+   end Platform_Test;
 
 
 
@@ -727,6 +784,7 @@ is
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
+      Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");

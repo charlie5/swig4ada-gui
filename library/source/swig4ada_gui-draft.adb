@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Compiler,
      swig4ada_GUI.Declaration,
      swig4ada_GUI.Generator,
      swig4ada_GUI.Header,
@@ -451,6 +452,26 @@ is
       the_Standard     : unbounded_String;        -- The option of the standard of the language which swig4ada is to be given (choose_Standard), or "".
 
 
+      package Name_Set_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
+
+      Defined_In : Name_Set_Maps.Map;     -- The macros which each header defines (Header.defined_Names), as the draft reads them more than once.
+
+
+      procedure add_defined (Filename : in String;   To : in out Header.Name_Set)
+      --
+      -- Adds those which the header defines.
+      --
+      is
+      begin
+         if not Defined_In.contains (Filename)
+         then
+            Defined_In.insert (Filename, Header.defined_Names (text_File.load (Filename)));
+         end if;
+
+         To.union (Defined_In (Filename));
+      end add_defined;
+
+
       function Defines (Filename : in String) return Header.Definition_Map
       --
       -- Those of the macros given to the header (visit) which the draft is to define around it:
@@ -503,6 +524,13 @@ is
          return (for some Each of Ordered =>        the_Headers (Each).is_CPP
                                             or else ada.Directories.Extension (Each) in "hh" | "hpp" | "hxx" | "h++" | "H");
       end is_CPP;
+
+
+      function as_CPP return Boolean
+      --
+      -- Whether swig4ada is to read the draft as C++ ('-c++'), as it does a module of C++ too.
+      --
+      is (is_CPP or else (for some Each of Modules => Each.is_CPP));
 
 
       function library_Name return String
@@ -680,8 +708,7 @@ is
          Given       : Filenames.Vector;
          Result      : unbounded_String;
       begin
-         if        is_CPP
-           or else (for some Each of Modules => Each.is_CPP)
+         if as_CPP
          then
             append (Result, "-c++ ");
          end if;
@@ -724,6 +751,45 @@ is
       end Options;
 
 
+      procedure read_Ahead (Last    : in Natural;
+                            Process : not null access procedure (Filename : in String;
+                                                                 Ahead    : in Header.Known_Macros))
+      --
+      -- Gives each of the Ordered up to the Last to the Process, with the macros which may be
+      -- defined ahead of it: those ahead of the headers, those which the draft defines around it
+      -- (Defines), and those which the headers before it define.
+      --
+      is
+         Ahead   : Header.Known_Macros := ahead_of_Headers;
+         Defined : Header.Definition_Map;     -- As the draft defines them around the latest headers.
+      begin
+         for Each in Ordered.first_Index .. Last
+         loop
+            declare
+               the_Defines : constant Header.Definition_Map := Defines (Ordered (Each));
+            begin
+               if not Header.Definition_Maps."=" (the_Defines, Defined)
+               then
+                  for Name in Defined.iterate
+                  loop
+                     Ahead.Names.exclude (Header.Definition_Maps.Key (Name));
+                  end loop;
+
+                  Defined := the_Defines;
+
+                  for Name in Defined.iterate
+                  loop
+                     Ahead.Names.include (Header.Definition_Maps.Key (Name));
+                  end loop;
+               end if;
+
+               Process (Ordered (Each), Ahead);
+               add_defined (Ordered (Each), To => Ahead.Names);
+            end;
+         end loop;
+      end read_Ahead;
+
+
       procedure choose_Standard
       --
       -- The least standard of the language, of those which swig4ada knows, under which it sees
@@ -737,7 +803,7 @@ is
       -- to count those of the others, as protobuf's '.pb.h' files, half as long again.
       --
       is
-         in_CPP  : constant Boolean := is_CPP or else (for some Each of Modules => Each.is_CPP);     -- As the Options have it.
+         in_CPP  : constant Boolean := as_CPP;
          Version : constant String  := (if in_CPP then "__cplusplus" else "__STDC_VERSION__");
 
          type Standard is
@@ -789,9 +855,18 @@ is
          -- Gathers the Varying.
          --
          is
-            Ahead   : Header.Known_Macros := with_Version (ahead_of_Headers, Known (Known'First).Version);
-            Defined : Header.Definition_Map;     -- As the draft defines them around the latest headers.
-            Last    : Natural             := 0;  -- The last of the Ordered which may vary, which none after it changes.
+            Last : Natural := 0;     -- The last of the Ordered which may vary, which none after it changes.
+
+
+            procedure gather (Filename : in String;   Ahead : in Header.Known_Macros)
+            is
+            begin
+               if may_Vary (Filename)
+               then
+                  Varying.append (Reading' (to_unbounded_String (Filename), Ahead));
+               end if;
+            end gather;
+
          begin
             for Each in Ordered.first_Index .. Ordered.last_Index
             loop
@@ -801,35 +876,7 @@ is
                end if;
             end loop;
 
-            for Each in Ordered.first_Index .. Last
-            loop
-               declare
-                  the_Text    : constant String                := text_File.load (Ordered (Each));
-                  the_Defines : constant Header.Definition_Map := Defines (Ordered (Each));
-               begin
-                  if not Header.Definition_Maps."=" (the_Defines, Defined)
-                  then
-                     for Name in Defined.iterate
-                     loop
-                        Ahead.Names.exclude (Header.Definition_Maps.Key (Name));
-                     end loop;
-
-                     Defined := the_Defines;
-
-                     for Name in Defined.iterate
-                     loop
-                        Ahead.Names.include (Header.Definition_Maps.Key (Name));
-                     end loop;
-                  end if;
-
-                  if may_Vary (Ordered (Each))
-                  then
-                     Varying.append (Reading' (to_unbounded_String (Ordered (Each)), Ahead));
-                  end if;
-
-                  Ahead.Names.union (Header.defined_Names (the_Text));
-               end;
-            end loop;
+            read_Ahead (Last, gather'Access);
          end read_Headers;
 
 
@@ -882,6 +929,90 @@ is
             end if;
          end;
       end choose_Standard;
+
+
+      procedure add_Platform
+      --
+      -- swig4ada defines no macro of a compiler, so a header which tells the order of the bytes
+      -- by gcc's '__BYTE_ORDER__', as abseil's config.h and rapidjson.h do, or wants a system or
+      -- a processor which it knows, as Qt's qprocessordetection.h and node's v8config.h do,
+      -- stops it at an '#error' ("Unable to determine byte order!"). The macros of the platform
+      -- (Compiler.platform_Macros) which clear such an '#error' are given it ahead of the headers,
+      -- as gcc, which compiles the wrapper, defines them: of those which the header tests, the
+      -- fewest under which it sees the fewest '#error's of it, with those which their bodies
+      -- name, as '__BYTE_ORDER__' does '__ORDER_LITTLE_ENDIAN__', else a condition on its value
+      -- would compare 0 with 0. Only a header which has an '#error' and tests one of them is
+      -- read for it, under the standard which is chosen.
+      --
+      is
+         Platform : Header.Definition_Map;
+         Names    : Header.Name_Set;     -- Those of the Platform.
+         Chosen   : Header.Name_Set;
+
+
+         procedure clear (Filename : in String;   Ahead : in Header.Known_Macros)
+         --
+         -- Chooses those which clear an '#error' of the header, where they do.
+         --
+         is
+         begin
+            if the_Headers (Filename).has_Errors
+            then
+               declare
+                  Tested : constant Header.Name_Set := the_Headers (Filename).tested_Names.intersection (Names);     -- Of the Platform.
+               begin
+                  if not Tested.is_subset (Chosen)
+                  then
+                     Chosen.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, Ahead,
+                                                           Macros     => Platform,
+                                                           Candidates => Tested,
+                                                           Given      => Chosen));
+                  end if;
+               end;
+            end if;
+         end clear;
+
+
+         Last : Natural := 0;     -- The last of the Ordered which may need them.
+
+      begin
+         if not (for some Each of Ordered => the_Headers (Each).has_Errors)     -- As gcc need not be asked.
+         then
+            return;
+         end if;
+
+         Platform := Compiler.platform_Macros;
+
+         for Name in Platform.iterate
+         loop
+            Names.include (Header.Definition_Maps.Key (Name));
+         end loop;
+
+         for Each in Ordered.first_Index .. Ordered.last_Index
+         loop
+            if         the_Headers (Ordered (Each)).has_Errors
+              and then the_Headers (Ordered (Each)).tested_Names.overlap (Names)
+            then
+               Last := Each;
+            end if;
+         end loop;
+
+         read_Ahead (Last, clear'Access);
+
+         if not Chosen.is_Empty
+         then
+            add_Line ("// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without");
+            add_Line ("// these of the platform, as gcc defines them.");
+
+            for Each of Header.with_Bodies (Chosen, Platform)
+            loop
+               add_Line ("#define " & Platform (Each));
+            end loop;
+
+            add_Line;
+            ahead_of_Headers.Names.union (Header.with_Bodies (Chosen, Platform));
+         end if;
+      end add_Platform;
 
    begin
       for Each of Headers
@@ -992,6 +1123,8 @@ is
          choose_Standard;
       end if;
 
+      add_Platform;     -- Under the standard which is chosen.
+
       add_Line ("// SWIG does not follow an #include, so each header is named here, after those whose types it uses.");
 
       if (for some Each of Ordered => is_Imported (Each))
@@ -1078,7 +1211,7 @@ is
                   add_Line ("%include " & included_Name (Each));
                end if;
 
-               Ahead.Names.union (Header.defined_Names (the_Text));
+               add_defined (Each, To => Ahead.Names);
             end;
          end loop;
 

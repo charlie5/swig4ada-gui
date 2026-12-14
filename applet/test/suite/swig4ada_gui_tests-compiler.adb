@@ -2,6 +2,7 @@ with
      swig4ada_GUI.Compiler,
      swig4ada_GUI.Filenames,
      swig4ada_GUI.Generator,
+     swig4ada_GUI.Header,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
 
@@ -349,6 +350,37 @@ is
 
 
 
+   procedure Platform_Test
+   --
+   -- Those which gcc defines of the platform, not those of the compiler, the language or its
+   -- options, which turn on syntax, nor a word which may be a name.
+   --
+   is
+      Platform : constant swig4ada_GUI.Header.Definition_Map := platform_Macros;
+   begin
+      assert (Platform.contains ("__CHAR_BIT__") and then Platform ("__CHAR_BIT__") = "__CHAR_BIT__ 8",
+              "'__CHAR_BIT__' should be defined as 8 ... failed !");
+
+      for Each of swig4ada_GUI.Filenames.Vector' (["__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__", "__ORDER_BIG_ENDIAN__", "__SIZEOF_POINTER__", "__INT_MAX__",
+                                                    "__LONG_WIDTH__", "__DBL_MIN__"])
+      loop
+         assert (Platform.contains (Each),   Each & " should be of the platform ... failed !");
+      end loop;
+
+      assert ((for some Each of swig4ada_GUI.Filenames.Vector' (["__linux__", "__APPLE__", "__FreeBSD__", "_WIN32"]) => Platform.contains (Each)),
+              "its system should be told ... failed !");
+      assert ((for some Each of swig4ada_GUI.Filenames.Vector' (["__x86_64__", "__i386__", "__aarch64__", "__arm__", "__riscv"]) => Platform.contains (Each)),
+              "its processor should be told ... failed !");
+
+      for Each of swig4ada_GUI.Filenames.Vector' (["__GNUC__", "__GNUC_MINOR__", "__STDC__", "__STDC_VERSION__", "__VERSION__", "__OPTIMIZE__",
+                                                    "__GCC_ATOMIC_INT_LOCK_FREE", "__SSE2__", "__FLT_EVAL_METHOD__", "linux", "unix"])
+      loop
+         assert (not Platform.contains (Each),   Each & " should not be of the platform ... failed !");
+      end loop;
+   end Platform_Test;
+
+
+
    procedure finish (the_Generator : in out swig4ada_GUI.Generator.Item;   Output : in out unbounded_String)
    is
       Part : unbounded_String;
@@ -557,6 +589,7 @@ is
       Framework.add_test_Routine (T, Errors_Test  'Access, "Errors Test");
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
       Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
+      Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, compile_Test 'Access, "compile Test");
    end initialize;
 

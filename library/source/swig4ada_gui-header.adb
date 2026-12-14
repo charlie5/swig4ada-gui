@@ -1689,6 +1689,115 @@ is
 
 
 
+   function with_Bodies (Names : in Name_Set;   Macros : in Definition_Map) return Name_Set
+   is
+      Result : Name_Set := Names;
+      Count  : Natural;
+
+
+      procedure add_Words (Text : in String)
+      --
+      -- Those of the Macros which the Text names.
+      --
+      is
+         First : Natural := 0;     -- Of the word being read, else 0.
+      begin
+         for Each in Text'Range
+         loop
+            if is_Word (Text (Each))
+            then
+               First := (if First = 0 then Each else First);
+
+               if         Each = Text'Last
+                 and then Macros.contains (Text (First .. Each))
+               then
+                  Result.include (Text (First .. Each));
+               end if;
+
+            elsif First /= 0
+            then
+               if Macros.contains (Text (First .. Each - 1))
+               then
+                  Result.include (Text (First .. Each - 1));
+               end if;
+
+               First := 0;
+            end if;
+         end loop;
+      end add_Words;
+
+   begin
+      loop
+         Count := Natural (Result.Length);
+
+         declare
+            So_Far : constant Name_Set := Result;
+         begin
+            for Each of So_Far
+            loop
+               if Macros.contains (Each)
+               then
+                  add_Words (Macros (Each));
+               end if;
+            end loop;
+         end;
+
+         exit when Natural (Result.Length) = Count;
+      end loop;
+
+      return Result;
+   end with_Bodies;
+
+
+
+   function clearing_Macros (Text       : in String;
+                             is_CPP     : in Boolean;
+                             Ahead      : in Known_Macros;
+                             Macros     : in Definition_Map;
+                             Candidates : in Name_Set;
+                             Given      : in Name_Set) return Name_Set
+   is
+      Result : Name_Set := Candidates.difference (Given);
+
+
+      function Errors (Names : in Name_Set) return Natural
+      --
+      -- Those which swig4ada sees with the Names and the Given defined ahead of the Text.
+      --
+      is
+         Definitions : unbounded_String;
+      begin
+         for Each of with_Bodies (Names.union (Given), Macros)
+         loop
+            append (Definitions, "#define " & Macros (Each) & LF);
+         end loop;
+
+         return seen_Errors (to_String (Definitions) & Text, is_CPP, Ahead);
+      end Errors;
+
+
+      Seen   : constant Natural  := Errors (Name_Sets.empty_Set);
+      Least  : constant Natural  := (if Seen = 0 or else Result.is_Empty then Seen else Errors (Result));     -- As most see none.
+      All_of : constant Name_Set := Result;
+   begin
+      if Least = Seen
+      then
+         return Name_Sets.empty_Set;
+      end if;
+
+      for Each of All_of     -- Each which is not needed is taken out.
+      loop
+         if Errors (Result.difference (Name_Sets.to_Set (Each))) <= Least
+         then
+            Result.exclude (Each);
+         end if;
+      end loop;
+
+      return Result;
+   end clearing_Macros;
+
+
+
 
    function defined_Names (Text : in String) return Name_Set
    is

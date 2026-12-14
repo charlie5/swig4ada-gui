@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
 
      ada.Calendar,
      ada.Strings.unbounded;
@@ -140,6 +141,17 @@ is
    function check_Folder return String;
    --
    -- A folder for the project and what the compilers write, of this process alone.
+
+   function platform_Macros return Header.Definition_Map;
+   --
+   -- Those which gcc, which compiles the wrapper, defines of the platform, each to its
+   -- definition ('__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__'): of its data, as the order of its
+   -- bytes, the size of a type ('__SIZEOF_POINTER__') or the largest of one ('__INT_MAX__'), of
+   -- its system ('__linux__') and of its processor ('__x86_64__'). Not those of the compiler
+   -- ('__GNUC__'), of the language ('__cplusplus', '__cpp_exceptions') or of its options
+   -- ('__OPTIMIZE__'), which turn on syntax that swig4ada may not parse, nor one which does not
+   -- begin with '_' ('linux'), which would take the place of any word so spelled. gcc is asked
+   -- once, as they are the same in C and C++; there are none where it can not be run.
 
 
 end swig4ada_GUI.Compiler;

@@ -155,6 +155,24 @@ is
    -- How many '#error's of the Text swig4ada is sure to see, as as_Seen has it, each of which
    -- stops it, as abseil's "C++ versions less than C++17 are not supported".
 
+   function with_Bodies (Names : in Name_Set;   Macros : in Definition_Map) return Name_Set;
+   --
+   -- The Names, of the Macros, and those of the Macros which their bodies name, and theirs, as
+   -- gcc's '__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__' names '__ORDER_LITTLE_ENDIAN__'.
+
+   function clearing_Macros (Text       : in String;
+                             is_CPP     : in Boolean;
+                             Ahead      : in Known_Macros;
+                             Macros     : in Definition_Map;
+                             Candidates : in Name_Set;
+                             Given      : in Name_Set) return Name_Set;
+   --
+   -- The fewest of the Candidates, of the Macros, under which swig4ada sees the fewest of the
+   -- '#error's of the Text, as each is defined as the Macros have it, with its body's
+   -- (with_Bodies), ahead of the Text, and the Given too; none where they see no fewer than
+   -- the Given alone. So of those which gcc defines of the platform, as swig4ada defines none,
+   -- '__BYTE_ORDER__' clears Qt's "Unable to determine byte order!".
+
    function defined_Names (Text : in String) return Name_Set;
    --
    -- The macros which a '#define' of the Text defines, or a '%define' of an interface file, in
