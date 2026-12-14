@@ -467,11 +467,39 @@ is
       end needed_Macro;
 
 
+      function hidden_By (but_Of : in String := "") return String
+      --
+      -- The macros of the likely parts which the line is within, whose definition hides it, as
+      -- that of '#ifndef FOO', or of the '#else' of '#ifdef FOO', each after a blank, but that of
+      -- a part which tests but_Of alone, as a guard does the macro which it defines; and a '?'
+      -- for each whose condition is more than whether macros are defined (is_Plain), as boost's
+      -- '#if !defined (BOOST_MPL_CFG_NO_FULL_LAMBDA_SUPPORT) && (defined (...) || ...)'.
+      --
+      is
+         Result : unbounded_String;
+      begin
+         for Each in the_Conditions.first_Index .. the_Conditions.last_Index
+         loop
+            if         the_Conditions (Each) = Likely
+              and then the_Macros (Each)     /= but_Of
+            then
+               append (Result, " " & (if the_Macros (Each) = "" then to_unbounded_String ("?")     -- As the part is seen only where it is not defined.
+                                                                else the_Macros (Each)));
+            end if;
+         end loop;
+
+         return to_String (Result);
+      end hidden_By;
+
+
       procedure add_Macro (Name : in String)
       --
       -- A part for C alone is not sure either, as it is so taken where an '#elif' follows a part
       -- for C++, which may test anything: '#if __cplusplus >= 201402L ... #elif defined (_MSC_VER)'.
-      -- A '#define' with no name, as '#define (x)', is passed over.
+      -- A '#define' with no name, as '#define (x)', is passed over. Of one which is sure, the
+      -- macros which hide it are kept, as those of '#if !defined (MBEDTLS_AES_C)' in mbedtls's
+      -- ctr_drbg.h, which its configuration defines, but not where it is defined so ahead with
+      -- none.
       --
       is
       begin
@@ -485,6 +513,19 @@ is
          if         not is_Within (Doubtful)
            and then not is_Within (for_C)
          then
+            declare
+               its_Hiding : constant String := hidden_By (but_Of => Name);
+            begin
+               if its_Hiding = ""
+               then
+                  Result.sure_Hiding.exclude (Name);
+
+               elsif not Result.sure_Macros.contains (Name)
+               then
+                  Result.sure_Hiding.include (Name, its_Hiding);
+               end if;
+            end;
+
             Result.sure_Macros.include (Name);
          end if;
       end add_Macro;
@@ -647,6 +688,7 @@ is
                  and then not is_Within (for_C)
                then
                   Result.sure_Macros.exclude (Rest);
+                  Result.sure_Hiding.exclude (Rest);
                end if;
 
             elsif         Directive = "include"
@@ -660,22 +702,28 @@ is
                   if Last /= 0
                   then
                      declare
-                        Name   : constant String := Rest (Rest'First + 1 .. Last - 1);
-                        Hiding : unbounded_String;
+                        Name   : constant String  := Rest (Rest'First + 1 .. Last - 1);
+                        Needed : constant Name_Set := Names_of (needed_Macro);
+                        Sure   : constant Boolean  := (for some Each of Needed => Result.sure_Macros.contains (Each));
+                        Hiding : unbounded_String  := to_unbounded_String (hidden_By);
                      begin
-                        for Each in the_Conditions.first_Index .. the_Conditions.last_Index
-                        loop
-                           if         the_Conditions (Each) = Likely
-                             and then the_Macros (Each)     /= ""
-                           then
-                              append (Hiding, " " & the_Macros (Each));     -- As the part is seen only where it is not defined.
-                           end if;
-                        end loop;
+                        if         is_Within (Doubtful)
+                          and then Sure
+                          and then (for all Each of Needed => not Result.sure_Macros.contains (Each)     -- It is likely by a macro which the
+                                                              or else Result.sure_Hiding.contains (Each))     -- header defines, which may be hidden.
+                        then
+                           for Each of Needed
+                           loop
+                              if Result.sure_Hiding.contains (Each)
+                              then
+                                 append (Hiding, Result.sure_Hiding (Each));
+                              end if;
+                           end loop;
+                        end if;
 
                         Result.Includes.append (Include' (Name           => to_unbounded_String (Name),
                                                           is_Quoted      => is_Quoted,
-                                                          is_Doubtful    =>          is_Within (Doubtful)
-                                                                            and then not (for some Name of Names_of (needed_Macro) => Result.sure_Macros.contains (Name)),
+                                                          is_Doubtful    => is_Within (Doubtful) and then not Sure,
                                                           is_Late        => False,     -- Set when the declarations have been counted.
                                                           in_Declaration => Index (Braces, "1") /= 0,
                                                           needed_Macro   => to_unbounded_String (needed_Macro),
@@ -944,6 +992,32 @@ is
    begin
       return Names_of (to_String (the_Include.needed_Macro));
    end needed_Names;
+
+
+
+   function hiding_Names (the_Include : in Include) return Name_Set
+   is
+   begin
+      return Names_of (to_String (the_Include.hiding_Macros));
+   end hiding_Names;
+
+
+
+   function hiding_Names (the_Header : in Item;   Macro : in String) return Name_Set
+   is
+   begin
+      return (if the_Header.sure_Hiding.contains (Macro) then Names_of (the_Header.sure_Hiding (Macro))
+                                                         else Name_Sets.empty_Set);
+   end hiding_Names;
+
+
+
+   function is_Plain (the_Header : in Item;   Macro : in String) return Boolean
+   is
+   begin
+      return not (        the_Header.sure_Hiding.contains (Macro)
+                  and then Index (the_Header.sure_Hiding (Macro), "?") /= 0);
+   end is_Plain;
 
 
 

@@ -200,6 +200,58 @@ is
                                & "#ifdef X"    & LF & "#undef B"    & LF & "#endif"   & LF   -- unless that is on some condition.
                                & "#undef D").sure_Macros),
              "B C ");
+
+      declare
+         function Image (Names : in Name_Set) return String
+         is
+            Result : unbounded_String;
+         begin
+            for Each of Names
+            loop
+               append (Result, Each & " ");
+            end loop;
+
+            return to_String (Result);
+         end Image;
+
+         Hidden : constant Item := to_Header (  "#ifndef G"                      & LF & "#define G"   & LF & "#endif"   & LF     -- Its own guard does not hide it,
+                                              & "#if !defined (A)"               & LF & "#define B"   & LF & "#endif"   & LF     -- but A hides B, as in mbedtls's ctr_drbg.h,
+                                              & "#define C"                      & LF
+                                              & "#ifndef D"                      & LF & "#define C"   & LF                       -- though not C, defined ahead with none,
+                                              &                                         "#define E"   & LF & "#endif"   & LF
+                                              & "#define E"                      & LF                                            -- nor E, defined after with none.
+                                              & "#ifdef X"                       & LF & "#else"       & LF                       -- X hides Y,
+                                              &                                         "#define Y"   & LF & "#endif"   & LF
+                                              & "#ifndef Z"                      & LF & "#define W"   & LF & "#endif"   & LF     -- and W is undefined.
+                                              & "#undef W"                       & LF
+                                              & "#if defined (B)"                & LF & "#include ""b.h"""   & LF & "#endif" & LF     -- That which B makes
+                                              & "#if defined (C)"                & LF & "#include ""c.h"""   & LF & "#endif" & LF     -- likely, A hides, but
+                                              & "#if defined (B) || defined (C)" & LF & "#include ""bc.h"""  & LF & "#endif" & LF     -- not where another
+                                              & "#if defined (B) || defined (Q)" & LF & "#include ""bq.h"""  & LF & "#endif" & LF     -- does so with none.
+                                              & "#if !defined (A) && K"          & LF & "#define V"   & LF & "#endif");                -- V is not plain.
+      begin
+         check (Image (Hidden.sure_Macros),   "B C E G V Y ");
+
+         check (Image (hiding_Names (Hidden, "G")),   "");
+         check (Image (hiding_Names (Hidden, "B")),   "A ");
+         check (Image (hiding_Names (Hidden, "C")),   "");
+         check (Image (hiding_Names (Hidden, "E")),   "");
+         check (Image (hiding_Names (Hidden, "Y")),   "X ");
+         check (Image (hiding_Names (Hidden, "W")),   "");
+         check (Image (hiding_Names (Hidden, "V")),   "");
+
+         assert (    is_Plain (Hidden, "B")
+                 and is_Plain (Hidden, "C")
+                 and is_Plain (Hidden, "Y")
+                 and not is_Plain (Hidden, "V"),   "only V should not be plain ... failed !");
+
+         check (Image (Hidden.Includes),   """b.h"" ""c.h"" ""bc.h"" ""bq.h"" ");
+
+         check (Image (hiding_Names (Hidden.Includes (1))),   "A ");
+         check (Image (hiding_Names (Hidden.Includes (2))),   "");
+         check (Image (hiding_Names (Hidden.Includes (3))),   "");
+         check (Image (hiding_Names (Hidden.Includes (4))),   "A ");
+      end;
    end sure_Macros_Test;
 
 

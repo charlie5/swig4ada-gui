@@ -50,6 +50,10 @@ is
    --
    -- The macros of its needed_Macro, any of which makes the Include likely.
 
+   function hiding_Names (the_Include : in Include) return Name_Set;
+   --
+   -- The macros of its hiding_Macros, any of whose definition hides the Include.
+
 
    -- A definition of a macro which a header has ahead of some of its includes (given_Macros).
    --
@@ -75,6 +79,7 @@ is
          Macros          : Name_Set;
          empty_Macros    : Name_Set;             -- Those which are defined as nothing,
          sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
+         sure_Hiding     : Definition_Map;       -- Of each defined in a part which a macro hides (not its guard), those, and a '?' for more (hiding_Names, is_Plain).
 
          deciding_Names    : Name_Set;                      -- Those of the tested_Names which decide whether more than includes are seen.
          given_Definitions : given_Definition_Maps.Map;     -- Of each macro which is defined ahead of an include, its definitions (given_Macros).
@@ -87,6 +92,17 @@ is
       end record;
 
    function to_Header (Text : in String) return Item;
+
+   function hiding_Names (the_Header : in Item;   Macro : in String) return Name_Set;
+   --
+   -- The macros whose definition hides that of the Macro, one of the sure_Macros of the header,
+   -- as 'A' does that of 'B' in '#if !defined (A)' / '#define B' / '#endif' (sure_Hiding).
+
+   function is_Plain (the_Header : in Item;   Macro : in String) return Boolean;
+   --
+   -- Whether nothing but whether macros are defined decides the definition of the Macro, one of
+   -- the sure_Macros of the header: not where a part which it is within is taken as likely for
+   -- a condition which begins with a '!', as '#if !defined (A) && B'.
 
 
    function given_Macros (the_Header : in Item;   Include : in Positive;

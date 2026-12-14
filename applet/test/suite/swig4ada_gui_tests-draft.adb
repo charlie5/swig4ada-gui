@@ -219,6 +219,63 @@ is
              "%module build_c|%{|#include ""build.h""|%}|"
            & "%import  ""config.h""     // nothing|%import  ""psa.h""        // a function|%include ""build.h""|"
            & "// %include ""xy.h""|");
+
+      make ("drbg.h",       "#include ""conf.h""" & LF                                                        -- A macro which a header defines only where another is
+                          & "#if !defined (AES_C)" & LF & "#define USE_PSA" & LF & "#endif" & LF              -- not defined, as mbedtls's ctr_drbg.h does, is not
+                          & "#if defined (USE_PSA)" & LF & "#include ""psa_api.h""" & LF                     -- defined where a header ahead defines that,
+                          & "#else" & LF & "#include ""aes.h""" & LF & "#endif" & LF
+                          & "int r (void);");
+      make ("conf.h",       "#define AES_C");
+      make ("psa_api.h",    "int p (void);");
+      make ("aes.h",        "int a (void);");
+
+      check (Lines (to_Draft ([full ("drbg.h")])),
+             "%module drbg_c|%{|#include ""drbg.h""|%}|"
+           & "%import  ""conf.h""     // nothing|%import  ""aes.h""      // a function|%include ""drbg.h""|");
+
+      make ("top.h",        "#include ""has_m.h""" & LF                                                       -- nor is an include which such a macro hides,
+                          & "#ifndef HAVE_M" & LF & "#include ""fallback.h""" & LF & "#endif" & LF
+                          & "int t (void);");
+      make ("has_m.h",      "#ifndef HAS_M_H" & LF & "#define HAS_M_H" & LF & "#define HAVE_M" & LF & "int m (void);" & LF & "#endif");     -- Not hidden by its guard.
+      make ("fallback.h",   "int f (void);");
+
+      check (Lines (to_Draft ([full ("top.h")])),
+             "%module top_c|%{|#include ""top.h""|%}|"
+           & "%import  ""has_m.h""     // a function|%include ""top.h""|");
+
+      make ("user.h",       "#include ""no_feature.h""" & LF & "#include ""mid.h""" & LF                     -- and a macro which another header defines so does not
+                          & "#if defined (FEATURE)" & LF & "#include ""feature.h""" & LF & "#endif" & LF     -- make an include likely.
+                          & "int u (void);");
+      make ("no_feature.h", "#define NO_FEATURE");
+      make ("mid.h",        "#ifndef NO_FEATURE" & LF & "#define FEATURE" & LF & "#endif" & LF & "int m2 (void);");
+      make ("feature.h",    "int g2 (void);");
+
+      check (Lines (to_Draft ([full ("user.h")])),
+             "%module user_c|%{|#include ""user.h""|%}|"
+           & "%import  ""no_feature.h""     // nothing|%import  ""mid.h""            // a function|%include ""user.h""|"
+           & "// %include ""feature.h""|");
+
+      make ("lambda.h",     "#include ""lambda_cfg.h""" & LF                                                  -- Only a plain definition hides an include: boost's
+                          & "#if !defined (NO_FULL)" & LF & "#include ""full.h""" & LF & "#endif" & LF       -- config/lambda.hpp defines its macro within more.
+                          & "int l (void);");
+      make ("lambda_cfg.h", "#if !defined (NO_FULL) && defined (OLD_COMPILER)" & LF & "#define NO_FULL" & LF & "#endif");
+      make ("full.h",       "int f3 (void);");
+
+      check (Lines (to_Draft ([full ("lambda.h")])),
+             "%module lambda_c|%{|#include ""lambda.h""|%}|"
+           & "%import  ""lambda_cfg.h""     // nothing|%import  ""full.h""           // a function|%include ""lambda.h""|");
+
+      make ("user2.h",      "#include ""no_feature2.h""" & LF & "#include ""mid2.h""" & LF                   -- Nor does it hide a macro.
+                          & "#if defined (FEATURE2)" & LF & "#include ""feature2.h""" & LF & "#endif" & LF
+                          & "int u2 (void);");
+      make ("no_feature2.h", "#if !defined (NO_FEATURE2) && defined (OLD_COMPILER)" & LF & "#define NO_FEATURE2" & LF & "#endif");
+      make ("mid2.h",       "#ifndef NO_FEATURE2" & LF & "#define FEATURE2" & LF & "#endif" & LF & "int m3 (void);");
+      make ("feature2.h",   "int g3 (void);");
+
+      check (Lines (to_Draft ([full ("user2.h")])),
+             "%module user2_c|%{|#include ""user2.h""|%}|"
+           & "%import  ""no_feature2.h""     // nothing|%import  ""mid2.h""            // a function|%import  ""feature2.h""        // a function|"
+           & "%include ""user2.h""|");
    end defined_Macro_Test;
 
 

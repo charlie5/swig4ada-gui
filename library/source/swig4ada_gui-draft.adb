@@ -135,6 +135,7 @@ is
    is
       package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.item, "=" => Header."=");
       package Given_Maps  is new ada.Containers.indefinite_ordered_Maps (String, Header.Definition_Map, "=" => Header.Definition_Maps."=");
+      package Sure_Maps   is new ada.Containers.indefinite_ordered_Maps (String, Filenames.Vector,      "=" => Filenames.Vectors."=");
 
       package Sorting     is new Filenames.Vectors.generic_Sorting;
 
@@ -149,6 +150,7 @@ is
       Bound       : Filenames.Vector;     -- Those which the binding is to be of.
       Doubtful    : Filenames.Vector;     -- Those which are included only on some condition.
       Given       : Given_Maps.Map;       -- Of each which is ordered, the macros which the header that includes it gives it (visit).
+      Sure_In     : Sure_Maps.Map;        -- Of each macro which one that is ordered defines surely (Header.sure_Macros), those which do.
 
 
       function Root_of (Filename : in String) return String
@@ -277,7 +279,8 @@ is
       Revisited : Filenames.Vector;     -- and those which it has begun on again, with the macros which an include gives them.
 
 
-      function is_Defined (Macro : in String;   Includer : in String) return Boolean
+      function is_Defined (Macro : in String;   Includer : in String;
+                                                Plainly  : in Boolean := False) return Boolean
       --
       -- Whether a header which has been ordered defines the Macro, outside any part which is
       -- doubtful, as floatfann.h does FANN_INCLUDE. One which is doubtful does not count, else
@@ -286,12 +289,25 @@ is
       -- define it after its include of the Includer, nor the Includer itself, whose defines
       -- before the include have been counted already (Header.Include.is_Doubtful), and whose
       -- defines after it do not count: FL/math.h defines that on which it includes the math.h
-      -- of the system after it does so.
+      -- of the system after it does so. Nor does one which a macro hides that another header
+      -- which has been ordered defines (Header.hiding_Names, one deep): mbedtls's ctr_drbg.h
+      -- defines MBEDTLS_CTR_DRBG_USE_PSA_CRYPTO only where MBEDTLS_AES_C is not, which its
+      -- configuration defines. A macro which hides is but one defined Plainly (Header.is_Plain),
+      -- as a header may be left out for it, where one which makes an include likely may be
+      -- defined in a part which the condition of is taken as likely for a '!' ahead of more:
+      -- boost's config/lambda.hpp defines BOOST_MPL_CFG_NO_FULL_LAMBDA_SUPPORT within '#if
+      -- !defined (BOOST_MPL_CFG_NO_FULL_LAMBDA_SUPPORT) && (defined (...) || ...)', which
+      -- gcc does not see, and the include of full_lambda.hpp which it would hide, gcc follows.
       --
       is
       begin
-         return (for some Each of Ordered =>          Each /= Includer
-                                            and then the_Headers (Each).sure_Macros.contains (Macro));
+         return         Sure_In.contains (Macro)
+                and then (for some Each of Sure_In (Macro) =>          Each /= Includer
+                                                              and then (not Plainly or else Header.is_Plain (the_Headers (Each), Macro))
+                                                              and then not (for some Name of Header.hiding_Names (the_Headers (Each), Macro)
+                                                                              =>         Sure_In.contains (Name)
+                                                                                 and then (for some Other of Sure_In (Name) =>          Other /= Each
+                                                                                                                              and then Header.is_Plain (the_Headers (Other), Name))));
       end is_Defined;
 
 
@@ -340,6 +356,8 @@ is
                   if         Each.is_Late = are_Late
                     and then not Each.in_Declaration     -- As it is a part of that, not a header of its own.
                     and then not (for some Macro in Macros.iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
+                    and then not (for some Name of Header.hiding_Names (Each) => is_Defined (Name, Includer => Filename,     -- As one ordered has.
+                                                                                                         Plainly  => True))
                   then
                      declare
                         Found : constant String := found_Header (Each, Includer => Filename);
@@ -385,6 +403,16 @@ is
             then
                Ordered.append (Filename);
                Given  .insert (Filename, Macros);
+
+               for Macro of the_Headers (Filename).sure_Macros
+               loop
+                  if not Sure_In.contains (Macro)
+                  then
+                     Sure_In.insert (Macro, Filenames.Vectors.empty_Vector);
+                  end if;
+
+                  Sure_In (Macro).append (Filename);
+               end loop;
             end if;
 
             visit_Includes (are_Late => True);
