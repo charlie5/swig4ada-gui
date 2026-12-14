@@ -122,6 +122,12 @@ is
    -- That which the Line, of the linker, tells that the libraries do not have, as it names it
    -- (C++ names are demangled), or "" when it tells of none.
 
+   function undeclared_Name (Line : in String) return String;
+   --
+   -- That which the Line, of the compiler of the wrapper, tells that the wrapper uses though it
+   -- is not declared there, with its scopes, as the compiler does not see its declaration, or
+   -- "" when it tells of none, or of one in a header, or in namespace 'std'.
+
    function missing_Count  (Errors : in String) return Natural;
    --
    -- Of the symbols which the Errors tell are missing, each once.

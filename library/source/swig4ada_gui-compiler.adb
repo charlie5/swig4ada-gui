@@ -691,6 +691,124 @@ is
 
 
 
+   function undeclared_Name (Line : in String) return String
+   is
+      Marker  : constant String  := ": error: ";
+      Error   : constant Natural := Index (Line, Marker);
+      Message : constant String  := (if Error = 0 then "" else Line (Error + Marker'Length .. Line'Last));
+
+
+      function Quoted (After : in Positive) return String
+      --
+      -- That of the first quotes from After in the Message, or "" where there are none.
+      --
+      is
+         First : constant Natural := Index (Message, "'", From => After);
+         Last  : constant Natural := (if First = 0 then 0 else Index (Message, "'", From => First + 1));
+      begin
+         return (if Last = 0 then "" else Message (First + 1 .. Last - 1));
+      end Quoted;
+
+
+      function is_of_Wrapper return Boolean
+      --
+      -- Whether the file of the Line, ahead of its line and column, is of C or C++ rather than a
+      -- header: the wrapper, which alone is compiled.
+      --
+      is
+         Last : Natural := Error - 1;
+      begin
+         for Each in 1 .. 2     -- Its column and its line.
+         loop
+            declare
+               Colon : constant Natural := Index (Line (Line'First .. Last), ":", Going => ada.Strings.Backward);
+            begin
+               if        Colon = 0
+                 or else Colon = Last
+                 or else (for some Each of Line (Colon + 1 .. Last) => Each not in '0' .. '9')
+               then
+                  return False;
+               end if;
+
+               Last := Colon - 1;
+            end;
+         end loop;
+
+         return Extension (Line (Line'First .. Last)) in "c" | "cxx" | "cpp" | "cc" | "C" | "c++";
+      end is_of_Wrapper;
+
+
+      function Name return String
+      is
+         First : constant String  := Quoted (Message'First);
+         Rest  : constant Natural := Message'First + First'Length + 2;     -- After its quotes.
+
+
+         function has (Words : in String) return Boolean
+         is (Index (Message, Words, From => Rest) = Rest);
+
+
+         function Unqualified (Class : in String) return String
+         is
+         begin
+            for Each of Filenames.Vector' (["struct ", "class ", "union "])
+            loop
+               if Index (Class, Each) = Class'First
+               then
+                  return Class (Class'First + Each'Length .. Class'Last);
+               end if;
+            end loop;
+
+            return Class;
+         end Unqualified;
+
+      begin
+         if Index (Message, "implicit declaration of function '") = Message'First     -- Of gcc,
+         then
+            return Quoted (Message'First);
+
+         elsif First = "" or else Message (Message'First) /= '''
+         then
+            return "";
+
+         elsif has (" undeclared")     -- as of a variable,
+           or else has (" was not declared in this scope")     -- and of g++.
+         then
+            return First;
+
+         elsif has (" is not a member of '")
+         then
+            return Quoted (Rest) & "::" & First;
+
+         elsif     has (" has not been declared")
+           and then Index (First, "::") = First'First
+         then
+            return First (First'First + 2 .. First'Last);
+
+         elsif Index (Message, " has no member named '", From => Rest) /= 0     -- Of a class, which may be told by another name too: 'T' {aka 'struct S'}.
+         then
+            return Unqualified (First) & "::" & Quoted (Index (Message, " has no member named '", From => Rest) + 1);
+         end if;
+
+         return "";
+      end Name;
+
+   begin
+      if        Error = 0
+        or else not is_of_Wrapper
+      then
+         return "";
+      end if;
+
+      declare
+         Result : constant String := Name;
+      begin
+         return (if Index (Result, "std::") = Result'First then "" else Result);
+      end;
+   end undeclared_Name;
+
+
+
    function missing_Count (Errors : in String) return Natural
    is
       Symbols : Filenames.Vector;

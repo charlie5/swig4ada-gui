@@ -311,6 +311,44 @@ is
 
 
 
+   procedure Undeclared_Test
+   --
+   -- Of what the wrapper uses which the compiler tells is not declared, as gcc and g++ 16 word it.
+   --
+   is
+   begin
+      check (undeclared_Name ("foo_wrap.c:12:28: error: implicit declaration of function 'f' [-Wimplicit-function-declaration]"),  "f");
+      check (undeclared_Name ("/a/foo_wrap.c:12:28: error: implicit declaration of function 'f'; did you mean 'Ada_f'? [-Wimplicit-function-declaration]"), "f");
+      check (undeclared_Name ("foo_wrap.c:2:33: error: 'count' undeclared (first use in this function)"),                       "count");     -- A variable,
+      check (undeclared_Name ("foo_wrap.c:2:33: error: 'count' undeclared here (not in a function)"),                           "count");
+      check (undeclared_Name ("foo_wrap.cxx:2:39: error: 'f' was not declared in this scope"),                                   "f");         -- and of g++.
+      check (undeclared_Name ("foo_wrap.cxx:2:39: error: 'f' was not declared in this scope; did you mean 'Ada_f'?"),            "f");
+      check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'g' is not a member of 'geo'"),                                         "geo::g");
+      check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'g' is not a member of 'geo::Circle'; did you mean 'h'?"),              "geo::Circle::g");
+      check (undeclared_Name ("foo_wrap.cxx:5:30: error: '::k' has not been declared"),                                          "k");
+      check (undeclared_Name ("foo_wrap.cxx:4:35: error: 'struct geo::C' has no member named 'h'"),                              "geo::C::h");
+      check (undeclared_Name ("foo_wrap.cxx:4:35: error: 'class geo::C' has no member named 'h'; did you mean 'g'?"),            "geo::C::h");
+      check (undeclared_Name ("foo_wrap.c:4:35: error: 'Shape' {aka 'struct shape'} has no member named 'h'"),                   "Shape::h");
+      check (undeclared_Name ("foo_wrap.cpp:3:33: error: 'g' is not a member of 'geo'"),                                         "geo::g");
+
+      check (undeclared_Name ("foo_wrap.cxx:5:30: error: 'geo' has not been declared"),                                          "");     -- Not a namespace,
+      check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'string_view' is not a member of 'std'"),                               "");     -- nor one of the library,
+      check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'g' is not a member of 'std::vector<int>'"),                           "");
+      check (undeclared_Name ("/usr/include/foo.h:12:28: error: implicit declaration of function 'f'"),                          "");     -- nor of a header,
+      check (undeclared_Name ("foo_wrap.c:12: error: implicit declaration of function 'f'"),                                     "");     -- nor what does not give a line and a column,
+      check (undeclared_Name ("foo_wrap.c:in:28: error: implicit declaration of function 'f'"),                                  "");
+      check (undeclared_Name ("foo_wrap.c:12:28: warning: implicit declaration of function 'f'"),                                "");     -- nor what is not an error,
+      check (undeclared_Name ("foo_wrap.c:2:5: error: expected expression before ';' token"),                                    "");     -- or of another kind,
+      check (undeclared_Name ("foo_wrap.cxx:2:5: error: 'T' does not name a type"),                                              "");
+      check (undeclared_Name ("foo_wrap.cxx:4:35: error: invalid use of 'c', which has no member named 'h'"),                    "");     -- nor one which does not begin with the name,
+      check (undeclared_Name ("foo_wrap.c:(.text+0xc3): undefined reference to `f'"),                                            "");
+      check (undeclared_Name ("foo_wrap.c:2:5: error: 'f'"),                                                                    "");
+      check (undeclared_Name ("foo_wrap.c:2:5: error: "),                                                                        "");
+      check (undeclared_Name (""),                                                                                               "");
+   end Undeclared_Test;
+
+
+
    procedure finish (the_Generator : in out swig4ada_GUI.Generator.Item;   Output : in out unbounded_String)
    is
       Part : unbounded_String;
@@ -453,6 +491,25 @@ is
 
       assert (not Failed,    "the binding should link, with '" & to_String (Errors) & "' ... failed !");
       assert (Errors = "",   "there should be no errors, not '" & to_String (Errors) & "' ... failed !");
+
+      -- A function which the header declares only where a compiler does not see it, as gc's
+      -- GC_noop1, where '__GNUC__' is not defined.
+      --
+      save (Folder & "/include/foo.h",  "#ifndef __GNUC__" & LF & "void hidden (int a);" & LF & "#endif" & LF);
+      save (Folder & "/foo_wrap.c",     "#include ""foo.h""" & LF & "void Ada_hidden (int a) { hidden (a); }" & LF);
+
+      compile (Errors, Failed, Libraries => "");
+
+      assert (Failed,   "the wrapper should not compile ... failed !");
+
+      declare
+         First : constant Natural := Index (Errors, ": error: ");
+         Error : constant String  := (if First = 0 then ""
+                                                   else Slice (Errors, Index (Errors, [1 => LF], From => First, Going => ada.Strings.Backward) + 1,
+                                                                       Index (Errors, [1 => LF], From => First) - 1));
+      begin
+         assert (undeclared_Name (Error) = "hidden",   "'hidden' should be told of in '" & to_String (Errors) & "' ... failed !");
+      end;
    end compile_Test;
 
 
@@ -499,6 +556,7 @@ is
       Framework.add_test_Routine (T, Commands_Test'Access, "Commands Test");
       Framework.add_test_Routine (T, Errors_Test  'Access, "Errors Test");
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
+      Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
       Framework.add_test_Routine (T, compile_Test 'Access, "compile Test");
    end initialize;
 

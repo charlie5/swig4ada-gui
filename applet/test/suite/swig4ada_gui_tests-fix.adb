@@ -785,6 +785,45 @@ is
 
 
 
+   procedure Hidden_Test
+   --
+   -- What the wrapper uses but the compiler does not see declared, as swig4ada sees a part of
+   -- a header which the compiler does not, is ignored, as is each such, by one fix too.
+   --
+   is
+      function Implicit (Name : in String;   Line : in Positive := 12) return String
+      is (  "foo_wrap.c:" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ":28: error: implicit declaration of function '"
+          & Name & "'; did you mean 'Ada_" & Name & "'? [-Wimplicit-function-declaration]");
+
+      the_Others : constant String :=   Implicit ("g")                                                              & LF
+                                      & Implicit ("g", Line => 40)                                                  & LF     -- Again, from another function,
+                                      & "foo_wrap.c:50:3: error: 'count' undeclared (first use in this function)"   & LF     -- and a variable.
+                                      & "foo.h:3:3: error: implicit declaration of function 'h'"                    & LF;    -- Not one of a header.
+
+      function with_Ignores (Lines : in String) return String
+      is (Head & Lines & LF & "%include ""foo.h""" & LF);
+
+      the_Fixes : Vector;
+   begin
+      make ("foo.h", "#ifndef __GNUC__" & LF & "void f (int);" & LF & "void g (int);" & LF & "extern int count;" & LF & "#endif" & LF);
+
+      check (Labels (Fixes (Implicit ("f"))),   "Add %ignore f;|");
+      check (Labels (Fixes ("foo_wrap.cxx:3:33: error: 'add' is not a member of 'shop::Shop'", Options => "-c++")),   "Add %ignore shop::Shop::add;|");
+      check (Labels (Fixes (Implicit ("f"), Text => with_Ignores ("%ignore f;" & LF))),   "");     -- It is there.
+      check (Labels (Fixes ("foo.h:3:3: error: implicit declaration of function 'h'")),     "");
+
+      the_Fixes := Fixes (Implicit ("f"), Besides => the_Others);
+      check (Labels (the_Fixes),   "Add %ignore f;|Leave out all 3 declarations which the compiler of the wrapper does not see|");
+      check (applied (the_Fixes (2), Plain),   with_Ignores (  "%ignore f;"     & LF
+                                                             & "%ignore g;"     & LF
+                                                             & "%ignore count;" & LF));
+
+      check (Labels (Fixes (Implicit ("f"), Besides => the_Others, Text => with_Ignores ("%ignore f;" & LF))),
+             "Leave out 2 of the 3 declarations which the compiler of the wrapper does not see|");
+   end Hidden_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -901,6 +940,7 @@ is
       Framework.add_test_Routine (T, Renames_Test         'Access, "Renames Test");
       Framework.add_test_Routine (T, Links_Test           'Access, "Links Test");
       Framework.add_test_Routine (T, all_Links_Test       'Access, "all Links Test");
+      Framework.add_test_Routine (T, Hidden_Test          'Access, "Hidden Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

@@ -272,6 +272,7 @@ is
                                          else Quoted (Line, "which is not known.", After => " declares it"));
             Symbol : constant String := Compiler.missing_Symbol (Line);
             Linked : constant String := (if Symbol = "" then "" else linked_Name (Symbol));
+            Hidden : constant String := Compiler.undeclared_Name (Line);
             Again  : constant String := Quoted (Line, "Warning 302: Redefinition of identifier");
             Prior  : constant String := Quoted (Line, "Warning 302: previous definition of");     -- Which the line after the redefinition tells of.
          begin
@@ -288,6 +289,11 @@ is
             if Linked /= ""     -- The linker tells of a symbol again for each object which refers to it, and of each overload of a function.
             then
                add (Linked, To => Context.missing_Names);
+            end if;
+
+            if Hidden /= ""     -- The compiler tells of a name again for each function which uses it.
+            then
+               add (Hidden, To => Context.hidden_Names);
             end if;
 
             if Name /= ""
@@ -1989,12 +1995,16 @@ is
       end add_all_Instances;
 
 
-      procedure add_Missing (Symbol : in String)
+      procedure add_Missing (Name : in String)
       is
          -- What a library does not have must be left out, so it is ignored, even when it is a
          -- function of a class: to turn its message off would leave the binding unable to link.
+         -- So must what the wrapper uses but the compiler does not see declared, as swig4ada
+         -- sees a part of a header which the compiler does not: it defines no macro of a
+         -- compiler, so reads gc's GC_noop1, declared where '__GNUC__' is not defined, and does
+         -- not follow an include, so reads glx.h's glXSwapIntervalMESA, declared where its
+         -- include of glxext.h has not defined GLX_MESA_swap_control.
          --
-         Name : constant String := linked_Name (Symbol);
          Line : constant String := "%ignore " & Name & ';';
       begin
          if         Name /= ""
@@ -2006,18 +2016,19 @@ is
       end add_Missing;
 
 
-      procedure add_all_Missing
+      procedure add_all_Missing (Names : in Filenames.Vector;   Kind : in String)
       --
-      -- An '%ignore' of each which the libraries lack, as one fix, so as one edit, which one
-      -- undo takes back, where there is more of them than the fix of the Message adds.
+      -- An '%ignore' of each of the Names, as one fix, so as one edit, which one undo takes
+      -- back, where there is more of them than the fix of the Message adds. The Kind tells what
+      -- they are, as 'functions and variables which the libraries lack'.
       --
       is
          Present : constant Filenames.Vector := Lines_of (Header.without_Comments (Text));
-         Total   : constant Natural          := Natural (Within.missing_Names.Length);
+         Total   : constant Natural          := Natural (Names.Length);
          Ignores :          unbounded_String;
          Count   :          Natural          := 0;
       begin
-         for Each of Within.missing_Names
+         for Each of Names
          loop
             declare
                Line : constant String := "%ignore " & Each & ';';
@@ -2035,7 +2046,7 @@ is
             add (Label   =>   "Leave out "
                             & (if Count = Total then "all" & Total'Image
                                                 else trim (Count'Image, ada.Strings.Left) & " of the" & Total'Image)
-                            & " functions and variables which the libraries lack",
+                            & " " & Kind,
                  Ignores => to_String (Ignores));
          end if;
       end add_all_Missing;
@@ -2062,13 +2073,21 @@ is
       Clashed   : constant String  :=   Quoted (Message, "Warning 302: Redefinition of identifier")
                                       & Quoted (Message, "Warning 302: previous definition of");
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
-      Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have.
+      Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have,
+      Hidden    : constant String  := Compiler.undeclared_Name (Message);        -- or which the compiler does not see declared.
 
    begin
       if Missing /= ""
       then
-         add_Missing (Missing);
-         add_all_Missing;
+         add_Missing     (linked_Name (Missing));
+         add_all_Missing (Within.missing_Names, "functions and variables which the libraries lack");
+         return Result;
+      end if;
+
+      if Hidden /= ""
+      then
+         add_Missing     (Hidden);
+         add_all_Missing (Within.hidden_Names, "declarations which the compiler of the wrapper does not see");
          return Result;
       end if;
 

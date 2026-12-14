@@ -12,8 +12,9 @@ with
 package swig4ada_GUI.Fix
 --
 -- Finds what may be added to an interface file to deal with a message of swig4ada, when the
--- message is that something could not be bound, or with one of the linker which checks the
--- binding, when the message is that a library does not have what the binding calls.
+-- message is that something could not be bound, or with one of the compiler or the linker
+-- which check the binding, when the message is that the compiler does not see a declaration
+-- which the wrapper uses, or that a library does not have what the binding calls.
 --
 -- A type which is not known is often declared in a header after it is used, or in one which
 -- the interface does not include. To declare it ahead of the headers lets what uses it be bound.
@@ -92,7 +93,8 @@ private
          Macros        : Header.Name_Set;        -- Of the same headers.
 
          unknown_Types : Filenames.Vector;       -- The names which the messages are about.
-         missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, each once.
+         missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, each once,
+         hidden_Names  : Filenames.Vector;       -- and what the compiler does not see declared, as it tells.
          clashed_Names : Header.Name_Set;        -- Those which a function shares with what is not, which SWIG took for a redefinition.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
