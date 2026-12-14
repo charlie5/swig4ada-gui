@@ -153,5 +153,23 @@ is
    -- begin with '_' ('linux'), which would take the place of any word so spelled. gcc is asked
    -- once, as they are the same in C and C++; there are none where it can not be run.
 
+   function limit_Names return Header.Name_Set;
+   --
+   -- The names of the macros which C's <stdint.h> and <limits.h> define, as gcc and the C
+   -- library define them under a standard of C, so not those of POSIX ('PATH_MAX'), nor those
+   -- which their bodies name ('__INT64_C'): the largest and least values of the types
+   -- ('UINT32_MAX', 'CHAR_BIT'), and the macros of their constants ('UINT32_C'). gcc is asked
+   -- once, as they are the same in C and C++; there are none where it can not be run.
+
+   function included_Macros (Includes : in Filenames.Vector;
+                             is_CPP   : in Boolean;
+                             Options  : in String) return Header.Definition_Map;
+   --
+   -- Those which gcc, or g++ where is_CPP, defines after the Includes, each of a header which
+   -- an '#include' names between '<' and '>' ('stdint.h'), which it looks for in the '-I'
+   -- folders of the Options, with their '-D' macros, and then in its own, each to its
+   -- definition. One which it does not find is passed over; there are none where it can not be
+   -- run, or where it stops, as at an include which one of them makes and it does not find.
+
 
 end swig4ada_GUI.Compiler;

@@ -611,6 +611,13 @@ is
       end add_Line;
 
 
+      file_Limits : constant Header.Name_Set := ["CHAR_BIT",  "SCHAR_MIN", "SCHAR_MAX", "UCHAR_MAX",     -- Those which swig4ada's limits.i defines.
+                                                 "SHRT_MIN",  "SHRT_MAX",  "USHRT_MAX",
+                                                 "INT_MIN",   "INT_MAX",   "UINT_MAX",
+                                                 "LONG_MIN",  "LONG_MAX",  "ULONG_MAX",
+                                                 "LLONG_MIN", "LLONG_MAX", "ULLONG_MAX"];
+
+
       procedure add_library_Files
       --
       -- Those of swig4ada, for the types of the system and of the C++ library which the headers use.
@@ -618,12 +625,6 @@ is
       is
          system_Types : constant Header.Name_Set := ["blkcnt_t", "clock_t", "clockid_t", "dev_t",   "gid_t",  "ino_t",
                                                      "mode_t",   "off_t",   "pid_t",     "ssize_t", "time_t", "uid_t"];
-
-         Limits       : constant Header.Name_Set := ["CHAR_BIT",  "SCHAR_MIN", "SCHAR_MAX", "UCHAR_MAX",
-                                                     "SHRT_MIN",  "SHRT_MAX",  "USHRT_MAX",
-                                                     "INT_MIN",   "INT_MAX",   "UINT_MAX",
-                                                     "LONG_MIN",  "LONG_MAX",  "ULONG_MAX",
-                                                     "LLONG_MIN", "LLONG_MAX", "ULLONG_MAX"];
 
          Exceptions   : constant Header.Name_Set := ["bad_cast",     "bad_exception", "domain_error", "exception",
                                                      "invalid_argument",              "length_error", "logic_error",
@@ -659,7 +660,7 @@ is
          end loop;
 
          add ("file",           when_Needed => are_Used (["FILE"]));
-         add ("limits",         when_Needed => are_Used (Limits));
+         add ("limits",         when_Needed => are_Used (file_Limits));
          add ("sys_types",      when_Needed => are_Used (system_Types));
 
          add ("std_except",     when_Needed => standard_Names.overlap (Exceptions));
@@ -1036,6 +1037,111 @@ is
          end if;
       end add_Platform;
 
+
+
+      procedure add_Limits
+      --
+      -- swig4ada does not follow an include, so it has none of the limits of C which the
+      -- system's <stdint.h> and <limits.h> define ('UINT32_MAX', 'CHAR_BIT'), which a compiler
+      -- has from them. A header which tests one is read otherwise: LLVM's DataTypes.h stops it at
+      -- an '#error' where 'UINT32_MAX' is not defined, protobuf's upb at a line which is an error
+      -- on purpose where 'UINTPTR_MAX' is not, and boost's integer_traits.hpp at an '#error'
+      -- where 'WCHAR_MIN' and 'WCHAR_MAX' are not. Each which a header tests is defined ahead of
+      -- the headers, as the headers of the C and C++ libraries which they include define it
+      -- (Compiler.included_Macros: those named without a folder, or in 'sys/', as gcc would
+      -- else read whole the other libraries which a library uses, as boost's geometry does the
+      -- rest of boost, for the same drafts, and one which is quoted, where the library does not
+      -- have it, as the compiler then looks for it where it does for those between '<' and '>'),
+      -- with those which its body names; but not one which
+      -- they do not define, as 'UINTPTR_MAX' of rhash.h, which tests it but includes only
+      -- <stdio.h>, so the compiler does not see its 'uintptr_t'; nor one which a header defines,
+      -- as one which has its own where the system has none; nor one which may be defined ahead of
+      -- them already, as by the options; nor one of swig4ada's limits.i, where the draft includes
+      -- it, as where a header uses or tests one (file_Limits), whose wrapper checks that the
+      -- compiler agrees, though one may be named by the body of another, as 'SCHAR_MAX' is by
+      -- 'CHAR_MAX', which limits.i does not define. It comes ahead of the standard and the macros
+      -- of the platform, as an '#error' which it hides does not count for them.
+      --
+      is
+         Limits   : constant Header.Name_Set := Compiler.limit_Names;
+         of_File  : constant Header.Name_Set := (if are_Used (file_Limits) then file_Limits else Header.Name_Sets.empty_Set);     -- As limits.i is included.
+         Own      : Header.Name_Set;      -- Those which the headers define,
+         Tested   : Header.Name_Set;      -- and those of the Limits which they test,
+         Includes : Filenames.Vector;     -- and the headers of the system which they include ('stdint.h'),
+         Chosen   : Header.Name_Set;      -- and the Tested which those define, with what their bodies name.
+      begin
+         for Each of Ordered
+         loop
+            Own.union (the_Headers (Each).Macros);
+            Tested.union (the_Headers (Each).tested_Names.intersection (Limits));
+         end loop;
+
+         Tested.difference (Own);
+         Tested.difference (ahead_of_Headers.Names);
+         Tested.difference (of_File);
+
+         if Tested.is_Empty     -- As gcc need not be asked.
+         then
+            return;
+         end if;
+
+         for Each of Ordered
+         loop
+            for the_Include of the_Headers (Each).Includes
+            loop
+               declare
+                  Name : constant String := to_String (the_Include.Name);
+               begin
+                  if not (        the_Include.is_Doubtful
+                          or else the_Include.in_Declaration)
+                    and then (        ada.Strings.fixed.Index (Name, "/") = 0     -- Of the C and C++ libraries ('stdint.h', 'cstdint'),
+                              or else (Name'Length > 4 and then Name (Name'First .. Name'First + 3) = "sys/"))
+                    and then found_Header (the_Include, Includer => Each) = ""     -- not of the library, quoted or not.
+                  then
+                     Filenames.add (Name, To => Includes);
+                  end if;
+               end;
+            end loop;
+         end loop;
+
+         declare
+            System  : constant Header.Definition_Map := Compiler.included_Macros (Includes, as_CPP, Options);
+            Defined : Header.Name_Set;     -- Of the Tested, those which the System defines.
+         begin
+            for Each of Tested
+            loop
+               if System.contains (Each)
+               then
+                  Defined.include (Each);
+               end if;
+            end loop;
+
+            for Each of Header.with_Bodies (Defined, System)
+            loop
+               if not (        Own                   .contains (Each)
+                       or else ahead_of_Headers.Names.contains (Each)
+                       or else of_File               .contains (Each))
+               then
+                  Chosen.include (Each);
+               end if;
+            end loop;
+
+            if not Chosen.is_Empty
+            then
+               add_Line ("// swig4ada does not read the system's headers, so these limits of C, which the headers test, are");
+               add_Line ("// defined as the system's headers which they include define them.");
+
+               for Each of Chosen
+               loop
+                  add_Line (Module.define_Line (System (Each)));
+               end loop;
+
+               add_Line;
+               ahead_of_Headers.Names.union (Chosen);
+            end if;
+         end;
+      end add_Limits;
+
    begin
       for Each of Headers
       loop
@@ -1139,6 +1245,8 @@ is
             ahead_of_Headers.Names.union (Header.defined_Names (text_File.load (Filename)));
          end loop;
       end loop;
+
+      add_Limits;     -- Ahead of the standard and the platform, as an '#error' which it hides does not count for them.
 
       if not (for some Each of Modules => ada.Strings.fixed.Index (Image (Each.Options), "-std=") /= 0)     -- Which the draft is given with the other options of its modules.
       then

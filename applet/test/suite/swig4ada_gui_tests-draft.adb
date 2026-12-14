@@ -538,6 +538,116 @@ is
 
 
 
+   procedure Limits_Test
+   --
+   -- The limits of C which a header tests are defined ahead of the headers, as the headers of
+   -- the system which they include define them, as swig4ada does not read those.
+   --
+   is
+      System : constant swig4ada_GUI.Header.Definition_Map := swig4ada_GUI.Compiler.included_Macros (["stdint.h", "limits.h"], is_CPP => False, Options => "");
+      Text   : unbounded_String;
+
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function Comment return Natural
+      is (Index (Text, "// swig4ada does not read the system's headers, so these limits of C"));
+
+   begin
+      make ("lim/types.h",    "#include <stdint.h>" & LF & "#include <limits.h>" & LF
+                            & "#ifndef UINT32_MAX"  & LF & "#error ""no UINT32_MAX"""        & LF & "#endif" & LF     -- As LLVM's DataTypes.h,
+                            & "#if INT64_MAX > 0"   & LF & "int big (void);"                 & LF & "#endif" & LF     -- with what its body names,
+                            & "#if CHAR_BIT == 8"   & LF & "int bytes (void);"               & LF & "#endif" & LF     -- but not one of limits.i,
+                            & "#ifndef SIZE_MAX"    & LF & "#define SIZE_MAX ((size_t) -1)"  & LF & "#endif" & LF     -- nor one which it defines.
+                            & "int types (void);");
+
+      Text := to_Draft ([full ("lim/types.h")]).Text;
+
+      assert (Comment /= 0,                                                      "the draft should tell why it defines them ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (System ("UINT32_MAX"))),     "UINT32_MAX should be defined ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (System ("INT64_MAX"))),      "INT64_MAX should be defined ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (System ("__INT64_C"))),      "__INT64_C should be defined ... failed !");
+      assert (has ("%include <limits.i>"),                                       "limits.i should be included ... failed !");
+      assert (Index (Text, "define CHAR_BIT") = 0,                               "CHAR_BIT should be left to limits.i ... failed !");
+      assert (Index (Text, "__CHAR_BIT__") = 0,                                  "nor what its body names ... failed !");
+      assert (Index (Text, "define SIZE_MAX") = 0,                               "SIZE_MAX should be left to the header ... failed !");
+      assert (Comment < Index (Text, "%include ""types.h"""),                    "they should be ahead of the headers ... failed !");
+
+      make ("lim/lone.h",     "#include <stdio.h>"           & LF                                                              -- As rhash.h, which includes no header
+                            & "#if defined (UINTPTR_MAX)"    & LF & "typedef uintptr_t uptr;" & LF & "#endif" & LF             -- which defines it, so neither does
+                            & "#ifdef HAVE_STDINT"           & LF & "#include <stdint.h>"      & LF & "#endif" & LF             -- the compiler, but where it is
+                            & "#ifdef UINT32_MAX"            & LF & "int u32 (void);"          & LF & "#endif" & LF             -- likely not to,
+                            & "int lone (void);");
+
+      Text := to_Draft ([full ("lim/lone.h")]).Text;
+      assert (Comment = 0 and then Index (Text, "UINT") = 0,   "none should be defined where the system's headers do not ... failed !");
+
+      make ("lim/own.h",      "#include <stdint.h>" & LF & "#ifndef UINT64_MAX" & LF & "#define UINT64_MAX 0xffffffffffffffffULL" & LF & "#endif" & LF     -- Nor one which
+                            & "int own (void);");                                                                                               -- it defines, nor
+
+      Text := to_Draft ([full ("lim/own.h")]).Text;                                                                                             -- what its body
+      assert (Comment = 0 and then Index (Text, "__UINT64_C") = 0,   "UINT64_MAX should be left to the header ... failed !");                   -- names.
+
+      make ("lim/u64.h",      "#include <stdint.h>" & LF & "#if UINT64_MAX > 0" & LF & "int u64 (void);" & LF & "#endif");
+      make ("lim/u64.i",      "%module u64_c");
+
+      Text := to_Draft (Headers => [full ("lim/u64.h")],
+                        Modules => [module_From ("lim/u64.i", "-DUINT64_MAX=1")]).Text;                                                         -- Nor one of the
+      assert (Comment = 0 and then Index (Text, "__UINT64_C") = 0,   "UINT64_MAX should be left to the options ... failed !");                  -- options.
+
+      make ("lim/decl.h",     "struct S {" & LF & "#include <stdint.h>" & LF & "};" & LF                                                        -- Nor of an include
+                            & "#ifdef UINT32_MAX" & LF & "int u32 (void);" & LF & "#endif");                                                    -- in a declaration,
+
+      Text := to_Draft ([full ("lim/decl.h")]).Text;
+      assert (Comment = 0,   "an include in a declaration should not count ... failed !");
+
+      make ("lim/quoted.h",   "#include ""stdint.h""" & LF & "#ifdef UINT32_MAX" & LF & "int u32 (void);" & LF & "#endif");                     -- but of one which is
+                                                                                                                                                -- quoted, which the
+      Text := to_Draft ([full ("lim/quoted.h")]).Text;                                                                                          -- library has not.
+      assert (has (swig4ada_GUI.Module.define_Line (System ("UINT32_MAX"))),   "a quoted include which the library has not should count ... failed !");
+
+      make ("lim/needs.h",    "#include <missing_dependency.h>" & LF & "int needs (void);");                                                    -- Not one of the
+      make ("lim/top.h",      "#include <stdint.h>" & LF & "#include <needs.h>" & LF & "#ifdef UINT32_MAX" & LF & "int u32 (void);" & LF & "#endif");     -- library, which
+
+      Text := to_Draft ([full ("lim/top.h")]).Text;                                                                                             -- may not be found
+      assert (has (swig4ada_GUI.Module.define_Line (System ("UINT32_MAX"))),   "an include of the library should not be asked of gcc ... failed !");     -- by gcc.
+
+      make ("lim/chr.h",      "#include <limits.h>" & LF & "#if CHAR_MAX == 127" & LF & "int signed_char (void);" & LF & "#endif");     -- Which names 'SCHAR_MAX'
+                                                                                                                                       -- of limits.i, which is not
+      Text := to_Draft ([full ("lim/chr.h")]).Text;                                                                                   -- included.
+
+      for Each of swig4ada_GUI.Header.with_Bodies (["CHAR_MAX"], System)
+      loop
+         assert (has (swig4ada_GUI.Module.define_Line (System (Each))),   Each & " should be defined ... failed !");
+      end loop;
+
+      assert (System ("CHAR_MAX") = "CHAR_MAX SCHAR_MAX" or else System ("CHAR_MAX") = "CHAR_MAX UCHAR_MAX",   "CHAR_MAX should name another ... failed !");
+      assert (Index (Text, "%include <limits.i>") = 0,                                                       "limits.i should not be included ... failed !");
+
+      make ("lim/imp.h",      "#include <stdint.h>" & LF & "#ifdef UINT32_MAX" & LF & "int u32 (void);" & LF & "#endif" & LF & "int imp (void);");
+      make ("lim/user.h",     "#include ""imp.h"""  & LF & "int user (void);");
+
+      Text := to_Draft ([full ("lim/user.h")]).Text;
+      assert (Index (Text, """imp.h""     // 2 functions") /= 0,   "the comment of imp.h should count 2 functions ... failed !");     -- They count for the comments.
+
+      make ("lim/std.hpp",    "#include <cstdint>"                                    & LF                                      -- Ahead of the standard, which
+                            & "#if __cplusplus < 201103L || !defined (UINT32_MAX)"    & LF & "#error ""C++11 is needed"""      -- then clears the '#error'.
+                                                                                      & LF & "#endif" & LF
+                            & "int std (void);");
+
+      declare
+         the_Draft : constant Item := to_Draft ([full ("lim/std.hpp")]);
+      begin
+         Text := the_Draft.Text;
+         assert (Comment /= 0,                                           "UINT32_MAX should be defined in C++ ... failed !");
+         assert (Index (the_Draft.Options, "-std=c++11") /= 0,           "C++11 should be chosen ... failed !");
+         assert (Index (Text, "__cplusplus") = 0,                        "a name which is not a limit should not be defined ... failed !");
+      end;
+   end Limits_Test;
+
+
+
    procedure import_Comments_Test
    --
    -- Each '%import' tells, in a comment after it, what an '%include' of its header would bind,
@@ -836,6 +946,7 @@ is
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
+      Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");

@@ -863,14 +863,96 @@ is
 
 
 
+   function asked_Macros (Switches : in Filenames.Vector;
+                          Language : in String;
+                          Input    : in String) return Header.Definition_Map
+   --
+   -- Those which gcc defines in the Language ('c', 'c++') with the Switches ('-std=c11'), after
+   -- the Input, each to its definition, by its name, as gcc tells them ('-dM'), though it tells
+   -- of an error ('#error'); none where it can not be run, or stops.
+   --
+   is
+      use GNAT.OS_Lib;
+
+      Program   :         GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
+      Arguments :         Argument_List (1 .. Natural (Switches.Length) + 5);
+      Status    : aliased Integer := 1;
+      Output    :         unbounded_String;
+      Result    :         Header.Definition_Map;
+   begin
+      for Each in 1 .. Natural (Switches.Length)
+      loop
+         Arguments (Each) := new String'(Switches (Each));
+      end loop;
+
+      Arguments (Arguments'Last - 4 .. Arguments'Last) := [new String'("-dM"), new String'("-E"), new String'("-x"), new String'(Language), new String'("-")];
+
+      if Program /= null
+      then
+         begin
+            Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
+                                                                           Input  => Input,
+                                                                           Status => Status'Access));
+         exception
+            when GNAT.Expect.Invalid_Process =>
+               null;     -- So there are none.
+         end;
+      end if;
+
+      free (Program);
+
+      for Each of Arguments
+      loop
+         free (Each);
+      end loop;
+
+      declare
+         Marker : constant String := "#define ";
+         Lines  : constant String := to_String (Output);
+         First  : Positive        := Lines'First;
+         Last   : Natural;
+      begin
+         while First <= Lines'Last
+         loop
+            Last := Index (Lines, [1 => LF], From => First);
+            Last := (if Last = 0 then Lines'Last else Last - 1);
+
+            declare
+               Line : constant String := Lines (First .. Last);
+            begin
+               if         Line'Length > Marker'Length
+                 and then Line (Line'First .. Line'First + Marker'Length - 1) = Marker
+               then
+                  declare
+                     Definition : constant String  := Line (Line'First + Marker'Length .. Line'Last);
+                     Name_Last  : Natural          := Definition'First - 1;
+                  begin
+                     while         Name_Last < Definition'Last
+                          and then Definition (Name_Last + 1) not in ' ' | '('     -- As one of parameters has no blank ahead of them.
+                     loop
+                        Name_Last := Name_Last + 1;
+                     end loop;
+
+                     Result.include (Definition (Definition'First .. Name_Last), Definition);
+                  end;
+               end if;
+            end;
+
+            First := Last + 2;
+         end loop;
+      end;
+
+      return Result;
+   end asked_Macros;
+
+
+
    the_Platform : Header.Definition_Map;     -- As gcc told them (platform_Macros),
    is_Asked     : Boolean := False;          -- once it has been asked.
 
 
    function platform_Macros return Header.Definition_Map
    is
-      use GNAT.OS_Lib;
-
       function begins (Name : in String;   Part : in String) return Boolean
       is (Name'Length >= Part'Length and then Name (Name'First .. Name'First + Part'Length - 1) = Part);
 
@@ -891,79 +973,86 @@ is
                         | "_WIN32"         | "_WIN64"               | "__CYGWIN__"    | "__ANDROID__"
                         | "__x86_64__"     | "__x86_64"             | "__amd64__"     | "__amd64"    | "__i386__" | "__i386"     -- and of its processor.
                         | "__aarch64__"    | "__arm__"              | "__powerpc__"   | "__powerpc64__" | "__s390x__" | "__riscv" | "__loongarch64");
-
-      Program   :         GNAT.OS_Lib.String_Access;
-      Arguments :         Argument_List (1 .. 5);
-      Status    : aliased Integer := 1;
-      Output    :         unbounded_String;
    begin
-      if is_Asked
+      if not is_Asked
       then
-         return the_Platform;
-      end if;
+         for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector, Language => "c", Input => "").iterate
+         loop
+            if is_of_Platform (Header.Definition_Maps.Key (Each))
+            then
+               the_Platform.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+            end if;
+         end loop;
 
-      Program   := Locate_Exec_On_Path ("gcc");
-      Arguments := [new String'("-dM"), new String'("-E"), new String'("-x"), new String'("c"), new String'("-")];
-
-      if Program /= null
-      then
-         begin
-            Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
-                                                                           Input  => "",
-                                                                           Status => Status'Access));
-         exception
-            when GNAT.Expect.Invalid_Process =>
-               Status := 1;
-         end;
-      end if;
-
-      free (Program);
-
-      for Each of Arguments
-      loop
-         free (Each);
-      end loop;
-
-      is_Asked := True;
-
-      if Status = 0
-      then
-         declare
-            Marker : constant String := "#define ";
-            Lines  : constant String := to_String (Output);
-            First  : Positive        := Lines'First;
-            Last   : Natural;
-         begin
-            while First <= Lines'Last
-            loop
-               Last := Index (Lines, [1 => LF], From => First);
-               Last := (if Last = 0 then Lines'Last else Last - 1);
-
-               declare
-                  Line : constant String := Lines (First .. Last);
-               begin
-                  if begins (Line, Marker)
-                  then
-                     declare
-                        Definition : constant String  := Line (Line'First + Marker'Length .. Line'Last);
-                        Blank      : constant Natural := Index (Definition, " ");     -- After its name, as one of parameters has none there.
-                     begin
-                        if         Blank /= 0
-                          and then is_of_Platform (Definition (Definition'First .. Blank - 1))
-                        then
-                           the_Platform.include (Definition (Definition'First .. Blank - 1), Definition);
-                        end if;
-                     end;
-                  end if;
-               end;
-
-               First := Last + 2;
-            end loop;
-         end;
+         is_Asked := True;
       end if;
 
       return the_Platform;
    end platform_Macros;
+
+
+
+   the_Limits       : Header.Name_Set;     -- As gcc told them (limit_Names),
+   are_Limits_Asked : Boolean := False;    -- once it has been asked.
+
+
+   function limit_Names return Header.Name_Set
+   is
+   begin
+      if not are_Limits_Asked
+      then
+         for Each in asked_Macros (Switches => ["-std=c11"],     -- So that those of POSIX are not defined, as 'PATH_MAX'.
+                                   Language => "c",
+                                   Input    => "#include <stdint.h>" & LF & "#include <limits.h>" & LF).iterate
+         loop
+            declare
+               Name : constant String := Header.Definition_Maps.Key (Each);
+            begin
+               if Name (Name'First) /= '_'     -- Not one of gcc's own, nor of the library's, as '__INT64_C'.
+               then
+                  the_Limits.include (Name);
+               end if;
+            end;
+         end loop;
+
+         are_Limits_Asked := True;
+      end if;
+
+      return the_Limits;
+   end limit_Names;
+
+
+
+   function included_Macros (Includes : in Filenames.Vector;
+                             is_CPP   : in Boolean;
+                             Options  : in String) return Header.Definition_Map
+   is
+      Switches : Filenames.Vector;
+      Input    : unbounded_String;
+   begin
+      if Includes.is_Empty
+      then
+         return Header.Definition_Maps.empty_Map;
+      end if;
+
+      for Each of Words_of (Options)
+      loop
+         if         Each'Length > 2
+           and then Each (Each'First .. Each'First + 1) in "-I" | "-D"
+         then
+            Switches.append (Each);
+         end if;
+      end loop;
+
+      for Each of Includes
+      loop
+         append (Input,   "#if __has_include (<" & Each & ">)" & LF     -- As one which is not found would stop gcc.
+                        & "#include <"          & Each & ">"  & LF
+                        & "#endif"                             & LF);
+      end loop;
+
+      return asked_Macros (Switches, Language => (if is_CPP then "c++" else "c"), Input => to_String (Input));
+   end included_Macros;
 
 
 end swig4ada_GUI.Compiler;

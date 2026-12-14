@@ -12,6 +12,7 @@ with
      ada.Characters.latin_1,
      ada.Directories,
      ada.environment_Variables,
+     ada.Strings.fixed,
      ada.Strings.unbounded;
 
 
@@ -381,6 +382,57 @@ is
 
 
 
+   procedure Limits_Test
+   --
+   -- The names of the limits of C, and the macros which the headers of the system define.
+   --
+   is
+      Limits : constant swig4ada_GUI.Header.Name_Set := limit_Names;
+      Folder : constant String                       := scratch_Folder & "/system";
+   begin
+      for Each of swig4ada_GUI.Filenames.Vector' (["UINT32_MAX", "UINTPTR_MAX", "INT64_MIN", "SIZE_MAX", "WCHAR_MAX",     -- Of <stdint.h>,
+                                                    "CHAR_BIT",   "CHAR_MAX",    "LLONG_MIN", "MB_LEN_MAX",                -- of <limits.h>,
+                                                    "UINT32_C",   "INTMAX_C"])                                              -- and of their constants.
+      loop
+         assert (Limits.contains (Each),   Each & " should be a limit ... failed !");
+      end loop;
+
+      for Each of swig4ada_GUI.Filenames.Vector' (["PATH_MAX", "NAME_MAX",     -- Not of POSIX,
+                                                    "__INT64_C", "__INT_MAX__", "_STDINT_H", "__GLIBC__"])     -- nor those of the library and gcc.
+      loop
+         assert (not Limits.contains (Each),   Each & " should not be a limit ... failed !");
+      end loop;
+
+      declare
+         Defined : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["stdint.h"], is_CPP => False, Options => "");
+      begin
+         assert (Defined.contains ("UINT32_MAX"),   "<stdint.h> should define UINT32_MAX ... failed !");
+         assert (Defined.contains ("UINT32_C") and then ada.Strings.fixed.Head (Defined ("UINT32_C"), 12) = "UINT32_C(c) ",     -- By its name, with its parameters.
+                 "UINT32_C should be given with its parameters ... failed !");
+         assert (Defined.contains ("__INT_MAX__"),   "gcc's own should be given too ... failed !");
+      end;
+
+      assert (not included_Macros (["stdio.h"],               is_CPP => False, Options => "").contains ("UINTPTR_MAX"),   "<stdio.h> should not define UINTPTR_MAX ... failed !");
+      assert (    included_Macros (["no/such.h", "stdint.h"], is_CPP => False, Options => "").contains ("UINT32_MAX"),    "a header which is not found should be passed over ... failed !");
+      assert (    included_Macros (["cstdint"],               is_CPP => True,  Options => "").contains ("UINT32_MAX"),    "<cstdint> should define it in C++ ... failed !");
+      assert (not included_Macros (["cstdint"],               is_CPP => False, Options => "").contains ("UINT32_MAX"),    "<cstdint> should not be found in C ... failed !");
+      assert (    included_Macros (swig4ada_GUI.Filenames.Vectors.empty_Vector, is_CPP => False, Options => "").is_Empty,   "none should be asked for nothing ... failed !");
+
+      save (Folder & "/own.h",     "#define OWN_LIMIT 7");
+      save (Folder & "/wrong.h",   "#error ""wrong""" & LF & "#define AFTER_ERROR 1");
+
+      declare
+         Defined : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["own.h", "wrong.h"], is_CPP => False,
+                                                                                    Options => "-c++ -I" & Folder & " -DGIVEN=2 -std=c++17 -outdir out");
+      begin
+         assert (Defined.contains ("OWN_LIMIT"),     "one of a '-I' folder should be found ... failed !");      -- With the '-I' and '-D' of the options alone,
+         assert (Defined.contains ("GIVEN"),         "a '-D' of the options should be defined ... failed !");
+         assert (Defined.contains ("AFTER_ERROR"),   "they should be given though gcc tells of an '#error' ... failed !");
+      end;
+   end Limits_Test;
+
+
+
    procedure finish (the_Generator : in out swig4ada_GUI.Generator.Item;   Output : in out unbounded_String)
    is
       Part : unbounded_String;
@@ -590,6 +642,7 @@ is
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
       Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
+      Framework.add_test_Routine (T, Limits_Test    'Access, "Limits Test");
       Framework.add_test_Routine (T, compile_Test 'Access, "compile Test");
    end initialize;
 
