@@ -984,6 +984,13 @@ is
 
       States : Truth_Maps.Map;
 
+      -- The body of each macro without parameters which the header defines where it is sure to
+      -- be seen, and has not undefined since, whose value a condition has.
+      --
+      package Body_Maps is new ada.Containers.indefinite_ordered_Maps (String, String);
+
+      Bodies : Body_Maps.Map;
+
       -- Of each '#if' which the line is within, the innermost last.
       --
       type Part is
@@ -1038,6 +1045,10 @@ is
          if Name = "__cplusplus"
          then
             return (if is_CPP then Yes else No);
+
+         elsif Name = "__STDC_VERSION__"
+         then
+            return (if not is_CPP and then Ahead.C_Version /= 0 then Yes else No);
 
          elsif States.contains (Name)
          then
@@ -1248,6 +1259,11 @@ is
                then
                   return (True, Long_Long_Integer (Ahead.CPP_Version));
 
+               elsif     Token = "__STDC_VERSION__"
+                 and then is_Defined (Token) = Yes
+               then
+                  return (True, Long_Long_Integer (Ahead.C_Version));
+
                elsif     Token = "true"     -- Which only C++ knows, as a name of its own.
                  and then is_CPP
                then
@@ -1388,42 +1404,67 @@ is
             return Result;
          end parse_Conditional;
 
-      begin
-         declare
-            Each : Positive := Condition'First;
+
+         procedure add_Tokens (Text : in String;   Expanding : in Name_Set)
+         --
+         -- Those of the Text, where a macro of the Bodies is replaced by those of its body, as the
+         -- preprocessor expands it, but not one which is being Expanded, nor the name after a
+         -- 'defined'.
+         --
+         is
+            Each : Positive := Text'First;
          begin
-            while Each <= Condition'Last
+            while Each <= Text'Last
             loop
-               if Condition (Each) in ' ' | HT | CR | LF
+               if Text (Each) in ' ' | HT | CR | LF
                then
                   Each := Each + 1;
 
-               elsif is_Word (Condition (Each))
+               elsif is_Word (Text (Each))
                then
                   declare
-                     Word : constant String := first_Word (Condition (Each .. Condition'Last));
+                     Word : constant String  := first_Word (Text (Each .. Text'Last));
+                     Last : constant Natural := Tokens.last_Index;
                   begin
-                     Tokens.append (Word);
+                     if         Bodies.contains (Word)
+                       and then not Expanding.contains (Word)
+                       and then not (         Last >= 1
+                                     and then (        Tokens (Last) = "defined"
+                                               or else (Last >= 2 and then Tokens (Last) = "(" and then Tokens (Last - 1) = "defined")))
+                     then
+                        declare
+                           Inner : Name_Set := Expanding;
+                        begin
+                           Inner.insert (Word);
+                           add_Tokens (Bodies (Word), Inner);
+                        end;
+                     else
+                        Tokens.append (Word);
+                     end if;
+
                      Each := Each + Word'Length;
                   end;
 
-               elsif Condition (Each) in ''' | '"'     -- A literal, whose quote alone is kept.
+               elsif Text (Each) in ''' | '"'     -- A literal, whose quote alone is kept.
                then
-                  Tokens.append (String' [1 => Condition (Each)]);
-                  Each := literal_End (Condition, From => Each) + 1;
+                  Tokens.append (String' [1 => Text (Each)]);
+                  Each := literal_End (Text, From => Each) + 1;
 
-               elsif     Each < Condition'Last
-                 and then Condition (Each .. Each + 1) in "&&" | "||" | "==" | "!=" | "<=" | ">=" | "<<" | ">>"
+               elsif     Each < Text'Last
+                 and then Text (Each .. Each + 1) in "&&" | "||" | "==" | "!=" | "<=" | ">=" | "<<" | ">>"
                then
-                  Tokens.append (Condition (Each .. Each + 1));
+                  Tokens.append (Text (Each .. Each + 1));
                   Each := Each + 2;
 
                else
-                  Tokens.append (String' [1 => Condition (Each)]);
+                  Tokens.append (String' [1 => Text (Each)]);
                   Each := Each + 1;
                end if;
             end loop;
-         end;
+         end add_Tokens;
+
+      begin
+         add_Tokens (Condition, Expanding => Name_Sets.empty_Set);
 
          declare
             Result : constant Value := parse_Conditional;
@@ -1495,10 +1536,20 @@ is
          then
             States.include (Name, (if Seen = Yes or else is_Defined (Name) = Yes then Yes else Maybe));
 
+            if         Seen = Yes
+              and then Name /= ""
+              and then not (Rest'Length > Name'Length and then Rest (Rest'First + Name'Length) = '(')
+            then
+               Bodies.include (Name, Rest (Rest'First + Name'Length .. Rest'Last));
+            else
+               Bodies.exclude (Name);
+            end if;
+
          elsif         Directive = "undef"
               and then Seen /= No
          then
             States.include (Name, (if Seen = Yes or else is_Defined (Name) = No then No else Maybe));
+            Bodies.exclude (Name);
          end if;
       end read_Directive;
 

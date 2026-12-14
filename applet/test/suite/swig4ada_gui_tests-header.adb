@@ -496,9 +496,10 @@ is
                      is_CPP  : in Boolean  := False;
                      Names   : in String   := "";     -- Those which may be defined ahead, each followed by a blank.
                      Whole   : in Boolean  := True;
-                     Version : in Positive := 199711) return String
+                     Version : in Positive := 199711;
+                     C       : in Natural  := 0) return String
       is
-         Ahead  : Known_Macros := (is_Whole => Whole, CPP_Version => Version, others => <>);
+         Ahead  : Known_Macros := (is_Whole => Whole, CPP_Version => Version, C_Version => C, others => <>);
          Lines  : String       := Text;
          Result : unbounded_String;
          First  : Positive     := Names'First;
@@ -566,6 +567,11 @@ is
       check (Seen ("#if __cplusplus >= 201103L$e$#endif", is_CPP => True),  "");           -- of their values,
       check (Seen ("#if __cplusplus >= 201103L$e$#endif", is_CPP => True,
                                                           Version => 201103), "e");
+      check (Seen ("#if __STDC_VERSION__ >= 201112L$c$#endif$#ifdef __STDC_VERSION__$d$#endif"),           "");
+      check (Seen ("#if __STDC_VERSION__ >= 201112L$c$#endif$#ifdef __STDC_VERSION__$d$#endif", C => 201112), "c d");
+      check (Seen ("#if __STDC_VERSION__ >= 199901L$c$#endif$#ifdef __STDC_VERSION__$d$#endif", C => 199409), "d");
+      check (Seen ("#if __STDC_VERSION__ >= 199901L$c$#endif$#ifdef __STDC_VERSION__$d$#endif", C => 199901,
+                                                                                                is_CPP => True), "");
       check (Seen ("#if true$t$#endif", is_CPP => True),                    "t");
       check (Seen ("#if true$t$#endif"),                                    "");
       check (Seen ("#ifndef SWIG$h$#endif$#if SWIG && __STDC__ == 1$s$#endif$#ifdef SWIGADA$a$#endif"), "s a");
@@ -585,6 +591,21 @@ is
       check (Seen ("#define D$#ifdef M$#undef D$#endif$#ifdef D$d$#endif", Names => "M "),  "d");
       check (Seen ("#define D$#ifdef M$#define D 2$#endif$#ifndef D$n$#endif", Names => "M "), "");
       check (Seen ("#ifdef M$#undef D$#endif$#ifdef D$d$#endif", Names => "M "),            "");
+
+      check (Seen ("#define V 2$#if V > 1$v$#endif$#if V > 2$w$#endif"),   "v");          -- Their values, where they are sure to be seen,
+      check (Seen ("#define L __cplusplus$#if L < 201703L$e$#endif", is_CPP => True),        "e");
+      check (Seen ("#define L __cplusplus$#if L < 201703L$e$#endif", is_CPP => True,
+                                                                     Version => 201703),     "");
+      check (Seen ("#if defined (_MSVC_LANG)$#define G _MSVC_LANG$#elif defined (__cplusplus)$#define G __cplusplus$#endif"
+                 & "$#if !defined (G) || G < 201402L$e$#endif", is_CPP => True, Version => 201402), "");
+      check (Seen ("#define A B + 1$#define B 2 * C$#define C 3$#if 0 || (A) == 7$a$#else$b$#endif"), "a");     -- within each other,
+      check (Seen ("#define A B$#define B A$#if A$a$#else$b$#endif"),       "a b");        -- but for one being expanded,
+      check (Seen ("#define D E$#if defined (D) && defined D$d$#endif"),   "d");          -- or after 'defined'.
+      check (Seen ("#ifdef M$#define V 1$#endif$#if V > 0$v$#else$n$#endif", Names => "M "), "v n");     -- Not where they may not be seen,
+      check (Seen ("#define V 0$#ifdef M$#define V 2$#endif$#if V$v$#else$n$#endif", Names => "M "), "v n");
+      check (Seen ("#define V 1$#undef V$#if V$v$#else$n$#endif"),         "n");          -- or have been undefined,
+      check (Seen ("#define V 1$#ifdef M$#undef V$#endif$#if V$v$#else$n$#endif", Names => "M "), "v n");
+      check (Seen ("#define F(x) 1$#if F$f$#else$n$#endif"),               "f n");        -- nor of a macro of parameters.
 
       check (Seen ("#ifdef X$#ifdef Y$a$#else$b$#endif$c$#else$e$#endif"),  "e");          -- Within a part which is not seen, none is,
       check (Seen ("#ifdef M$#if 0$a$#else$b$#endif$#endif", Names => "M "), "b");         -- and within one which may be, the rest are read.
@@ -652,7 +673,7 @@ is
                                   & "#if 0"                     & LF
                                   & "/* c */ int c;"            & LF
                                   & "#endif"                    & LF
-                                  & "#define V 2"               & LF
+                                  & "#define V (4 & 6)"         & LF     -- Whose value is not worked out.
                                   & "#if V > 1"                 & LF     -- 20
                                   & "int v;"                    & LF
                                   & "#endif"                    & LF;

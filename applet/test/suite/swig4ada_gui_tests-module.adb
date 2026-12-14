@@ -590,7 +590,8 @@ is
             append (Result, Each & " ");
          end loop;
 
-         return to_String (Result) & "|" & (if Macros.is_Whole then "whole" else "part") & "|" & ada.Strings.fixed.trim (Macros.CPP_Version'Image, ada.Strings.Left);
+         return   to_String (Result) & "|" & (if Macros.is_Whole then "whole" else "part") & "|" & ada.Strings.fixed.trim (Macros.CPP_Version'Image, ada.Strings.Left)
+                & (if Macros.C_Version = 0 then "" else "|" & ada.Strings.fixed.trim (Macros.C_Version'Image, ada.Strings.Left));
       end Image;
 
 
@@ -665,7 +666,12 @@ is
       check (1, "-std=c++17", "|whole|201703");
       check (1, "-std=c++20", "|whole|202002");
       check (1, "-std=c++23", "|whole|202302");
-      check (1, "-std=c11",   "__STDC_VERSION__ |whole|199711");
+      check (1, "-std=c95",   "|whole|199711|199409");
+      check (1, "-std=c99",   "|whole|199711|199901");
+      check (1, "-std=c11",   "|whole|199711|201112");
+      check (1, "-std=c17",   "|whole|199711|201710");
+      check (1, "-std=c18",   "|whole|199711|201710");
+      check (1, "-std=c23",   "|whole|199711|202311");
       check (1, "-std=c89",   "|whole|199711");
       check (1, "-std=c90",   "|whole|199711");
 

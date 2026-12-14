@@ -101,8 +101,9 @@ is
    function option_Macros (Options : in String) return Header.Known_Macros;
    --
    -- Those which swig4ada defines, given the Options, ahead of an interface file: of each '-D'
-   -- option, '__cplusplus' of the value of a '-std=c++11' option, or the like, and '__STDC_VERSION__'
-   -- of '-std=c11', or the like. They are whole, as swig4ada defines no other but its own.
+   -- option, and the values of '__cplusplus' and '__STDC_VERSION__' which a '-std=c++11' or a
+   -- '-std=c11' option, or the like, gives. They are whole, as swig4ada defines no other but its
+   -- own.
 
    generic
       -- The macros which the File of a header defines (Header.defined_Names), as the caller may keep them.

@@ -754,9 +754,14 @@ is
                                       elsif after ("-std=c++") = "20"         then 202002
                                       else                                         202302);
 
-            elsif after ("-std=c") not in "" | "89" | "90"
+            elsif after ("-std=c") /= ""
             then
-               Result.Names.include ("__STDC_VERSION__");
+               Result.C_Version := (if    after ("-std=c") in "89" | "90" then 0
+                                    elsif after ("-std=c") = "95"         then 199409
+                                    elsif after ("-std=c") = "99"         then 199901
+                                    elsif after ("-std=c") = "11"         then 201112
+                                    elsif after ("-std=c") in "17" | "18" then 201710
+                                    else                                       202311);
             end if;
          end;
       end loop;

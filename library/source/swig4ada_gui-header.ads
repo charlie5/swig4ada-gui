@@ -100,7 +100,8 @@ is
       record
          Names       : Name_Set;                -- Those which may be defined ahead of a header, as swig4ada reads it,
          is_Whole    : Boolean  := False;       -- and whether they are all of them, so that no other is.
-         CPP_Version : Positive := 199711;      -- The value of '__cplusplus' in a module of C++, which '-std=c++11' and the like change.
+         CPP_Version : Positive := 199711;      -- The value of '__cplusplus' in a module of C++, which '-std=c++11' and the like change,
+         C_Version   : Natural  := 0;           -- and that of '__STDC_VERSION__' in one of C, which '-std=c99' and the like define, else 0.
       end record;
 
    function as_Seen (Text : in String;   is_CPP : in Boolean;
@@ -111,15 +112,17 @@ is
    -- part whose condition is false, as of '#ifdef _WIN32', or of an '#elif' or '#else' after a
    -- part which is seen, which is made blank, so that the lines keep their places.
    --
-   -- A macro is defined where swig4ada defines it ('SWIG', '__STDC__' and '__cplusplus', each
-   -- of its value), or the header does ahead of the condition, and is not where the header has
-   -- undefined it, or where the Ahead are whole and have it not, as swig4ada takes a name which
-   -- it does not know for 0. Else it may be, and its value is not known, so a part which turns
-   -- on that is kept, as is one whose condition is not read. A condition which swig4ada can not
-   -- work out is false, as it is to swig4ada (its warning 202): one with '?:', a literal, or a
-   -- macro of parameters which is not defined, as '__has_include (<a.h>)'. A name of swig4ada's
-   -- own ('SWIG...') may be defined in any case, as its library files, which are not read, define
-   -- many.
+   -- A macro is defined where swig4ada defines it ('SWIG', '__STDC__', '__cplusplus' and
+   -- '__STDC_VERSION__', each of its value), or the header does ahead of the condition, and is
+   -- not where the header has undefined it, or where the Ahead are whole and have it not, as
+   -- swig4ada takes a name which it does not know for 0. Else it may be, and its value is not
+   -- known, so a part which turns on that is kept, as is one whose condition is not read. One
+   -- without parameters which the header defines where swig4ada is sure to see it has the
+   -- value of its body, as gtest's '#define GTEST_INTERNAL_CPLUSPLUS_LANG __cplusplus'. A
+   -- condition which swig4ada can not work out is false, as it is to swig4ada (its warning
+   -- 202): one with '?:', a literal, or a macro of parameters which is not defined, as
+   -- '__has_include (<a.h>)'. A name of swig4ada's own ('SWIG...') may be defined in any case,
+   -- as its library files, which are not read, define many.
 
    type Unseen_Line is
       record

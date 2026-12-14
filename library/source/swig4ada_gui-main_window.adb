@@ -3431,7 +3431,7 @@ is
       begin
          Files.append (Reached' (to_unbounded_String (File), Ahead));
          append (Key,   LF & File & HT & ada.Calendar.Formatting.Image (ada.Directories.Modification_Time (File), Include_Time_Fraction => True)
-                      & HT & Ahead.is_Whole'Image & Ahead.CPP_Version'Image & HT);
+                      & HT & Ahead.is_Whole'Image & Ahead.CPP_Version'Image & Ahead.C_Version'Image & HT);
 
          for Each of Ahead.Names
          loop
