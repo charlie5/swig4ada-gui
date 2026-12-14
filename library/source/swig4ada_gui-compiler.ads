@@ -177,5 +177,16 @@ is
    -- definition. One which it does not find is passed over; there are none where it can not be
    -- run, or where it stops, as at an include which one of them makes and it does not find.
 
+   function unknown_Names (Headers : in     Filenames.Vector;
+                           Options : in     String;
+                           Stops   :    out Header.Name_Set) return Header.Name_Set;
+   --
+   -- Those which gcc tells that it does not know, as it compiles in C the Headers, each by its
+   -- absolute name, in turn, with the '-I' folders and the '-D' macros of the Options: of a type
+   -- ("unknown type name 'CARD8'"), or of a value in a declaration ("'N' undeclared here"), as
+   -- a header may use what another declares without including it. The Stops are its fatal
+   -- errors ("php.h: No such file or directory"), after which it tells of nothing. There are
+   -- none of either where it can not be run.
+
 
 end swig4ada_GUI.Compiler;

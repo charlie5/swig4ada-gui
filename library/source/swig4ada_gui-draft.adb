@@ -6,10 +6,12 @@ with
      swig4ada_GUI.pkg_Config,
      swig4ada_GUI.text_File,
 
+     ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Containers.indefinite_ordered_Maps,
      ada.Containers.Vectors,
      ada.Directories,
+     ada.IO_Exceptions,
      ada.Strings.equal_case_insensitive,
      ada.Strings.fixed,
      ada.Strings.maps;
@@ -146,7 +148,8 @@ is
       Chosen      : Filenames.Vector;     -- Less any which the modules bind.
       Roots       : Filenames.Vector;     -- Of the chosen.
 
-      Outer       : Filenames.Vector;     -- The chosen ones which no other includes, before them.
+      Outer       : Filenames.Vector;     -- The Added, and the chosen ones which no other includes, before them.
+      Added       : Filenames.Vector;     -- Those whose types the chosen use without including them, which are included ahead of them (find_Missing).
       Ordered     : Filenames.Vector;     -- All, each after those whose types it uses.
       Bound       : Filenames.Vector;     -- Those which the binding is to be of.
       Doubtful    : Filenames.Vector;     -- Those which are included only on some condition.
@@ -535,6 +538,7 @@ is
       package Name_Set_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
 
       Defined_In : Name_Set_Maps.Map;     -- The macros which each header defines (Header.defined_Names), as the draft reads them more than once.
+      Used_Of    : Name_Set_Maps.Map;     -- Of each of the Added, the names of its which the others use (find_Missing).
 
 
       procedure add_defined (Filename : in String;   To : in out Header.Name_Set)
@@ -1176,6 +1180,412 @@ is
 
 
 
+      procedure order
+      --
+      -- Visits the headers, those which are Added first, as they are included ahead of the others,
+      -- binds the chosen, and finds the folders of their includes.
+      --
+      is
+         function is_Known (Filename : in String) return Boolean     -- By a module which the draft imports.
+         is (for some Each of Modules => Each.Bound.contains (Filename) or else Each.Known.contains (Filename));
+
+      begin
+         Outer      .clear;
+         Ordered    .clear;
+         Bound      .clear;
+         Doubtful   .clear;
+         Given      .clear;
+         Sure_In    .clear;
+         pkg_Folders.clear;
+         Visited    .clear;
+         Revisited  .clear;
+
+         for Each of Added
+         loop
+            if is_Known (Each)
+            then
+               Outer.append (Each);     -- As the compiler needs it, though the module has its types.
+
+            elsif not Visited.contains (Each)
+            then
+               Outer.append (Each);
+               visit (Each);
+            end if;
+         end loop;
+
+         for Each of All_Chosen
+         loop
+            if not Chosen.contains (Each)
+            then
+               Outer.append (Each);     -- As others may need it, though it is not to be bound here.
+
+            elsif not Visited.contains (Each)
+            then
+               Outer.append (Each);
+               visit (Each);
+            end if;
+         end loop;
+
+         for Each of Chosen
+         loop
+            bind (Each);
+         end loop;
+
+         find_Folders;
+      end order;
+
+
+
+      procedure find_Missing
+      --
+      -- A header may use the types of another of the library without including it, as its users
+      -- include that first: X11's protocol headers (shmproto.h) use the CARD8 of X11/Xmd.h, its
+      -- client headers (XShm.h) the Display of X11/Xlib.h, and libdrm's nouveau/nvif/*.h the
+      -- __u8 of the Linux headers which libdrm/drm.h includes. So gcc stops at them, and the
+      -- wrapper does not compile; nor does swig4ada know them. Where gcc tells of names which
+      -- it does not know in the chosen (Compiler.unknown_Names), the headers of the folders
+      -- from each up to its root (but one of the system's, which has those of many libraries)
+      -- are looked in, and that which declares the most of them, as a type or a macro, is
+      -- Added: XShm.h uses Display, Bool, XImage, Visual and GC, of X11/Xlib.h, rather than the
+      -- Display alone of the server's X11/extensions/XKBsrv.h, beside it. Of those which
+      -- declare as many, it is that which more of the headers of the folders include, as the
+      -- library's own headers show where a type is to be had (Xdbe.h uses Display and Status,
+      -- which both declare, and 16 include X11/Xlib.h, none XKBsrv.h), else that of the nearest
+      -- folder. It is kept where gcc then knows any of those names, and stops at no fatal error
+      -- which it did not before, else passed over, as it may declare them only on some
+      -- condition, or include what gcc does not find (php's session/php_session.h, its
+      -- "php.h"). So on, while gcc tells of names which another declares. The headers are then
+      -- visited again, the Added first, so that the draft includes them ahead of the others, in
+      -- its code and for swig4ada.
+      --
+      -- Only a draft of C is looked over, as g++ takes some 0.6 s a draft of C++, which would
+      -- nearly double drafting, where gcc takes 0.014 s a draft of C.
+      --
+      is
+         package Folder_Maps is new ada.Containers.indefinite_ordered_Maps (String, Filenames.Vector, "=" => Filenames.Vectors."=");
+         package Count_Maps  is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+
+         most_Asks : constant := 8;     -- Of gcc, as each header which is tried asks again.
+
+         First_Outer : constant Filenames.Vector := Outer;
+
+         Unknown  : Header.Name_Set;
+         Stops    : Header.Name_Set;       -- Where gcc stops, at a fatal error, as at an include which it does not find.
+         Folders  : Filenames.Vector;      -- Those to look in, the nearest first,
+         Listed   : Folder_Maps.Map;       -- and the headers in each.
+         Tried    : Filenames.Vector;
+         Declares : Name_Set_Maps.Map;     -- Of each header which has been read for them, the types and macros which it declares.
+         Included : Count_Maps.Map;        -- Of each name which the headers of the Folders include, as it is written, how many do,
+         Counted  : Boolean := False;      -- once they have been counted.
+
+
+         function is_Deeper (Left, Right : in String) return Boolean
+         is (Left'Length > Right'Length or else (Left'Length = Right'Length and then Left < Right));
+
+         package by_Depth is new Filenames.Vectors.generic_Sorting ("<" => is_Deeper);
+
+
+         function has_Word (Text : in String;   Word : in String) return Boolean
+         is
+            function is_Word (Each : in Character) return Boolean
+            is (ada.Characters.handling.is_Alphanumeric (Each) or else Each = '_');
+
+            First : Natural := ada.Strings.fixed.Index (Text, Word);
+         begin
+            while First /= 0
+            loop
+               if         (First = Text'First or else not is_Word (Text (First - 1)))
+                 and then (First + Word'Length > Text'Last or else not is_Word (Text (First + Word'Length)))
+               then
+                  return True;
+               end if;
+
+               First := ada.Strings.fixed.Index (Text, Word, From => First + 1);
+            end loop;
+
+            return False;
+         end has_Word;
+
+
+         function Declared (Filename : in String) return Header.Name_Set
+         --
+         -- Of the Unknown, those which the header declares, as a type, or as a macro which it
+         -- surely defines. It is read only where it has any of them as a word.
+         --
+         is
+         begin
+            if not Declares.contains (Filename)
+            then
+               declare
+                  Text  : constant String := text_File.load (Filename);
+                  Names : Header.Name_Set;
+               begin
+                  if not (for some Each of Unknown => has_Word (Text, Each))
+                  then
+                     return Header.Name_Sets.empty_Set;     -- And it is read again for those which are Unknown later.
+                  end if;
+
+                  for Each of Declaration.Names (Text)
+                  loop
+                     Names.include (to_String (Each.Name));
+                  end loop;
+
+                  load (Filename);
+                  Names.union (the_Headers (Filename).sure_Macros);     -- Not those which it undefines after, as X11's randrproto.h does its Atom.
+                  Declares.insert (Filename, Names);
+               end;
+            end if;
+
+            return Header.Name_Sets.intersection (Declares (Filename), Unknown);
+         end Declared;
+
+
+         function Listing (Folder : in String) return Filenames.Vector
+         --
+         -- The headers of the Folder, by their names.
+         --
+         is
+            use ada.Directories;
+
+            the_Search : Search_Type;
+            the_Entry  : Directory_Entry_Type;
+         begin
+            if not Listed.contains (Folder)
+            then
+               declare
+                  Result : Filenames.Vector;
+               begin
+                  start_Search (the_Search, Folder, "*.h", [Ordinary_File => True, others => False]);
+
+                  while more_Entries (the_Search)
+                  loop
+                     get_next_Entry (the_Search, the_Entry);
+                     Result.append (Folder & "/" & simple_Name (the_Entry));
+                  end loop;
+
+                  end_Search (the_Search);
+                  Sorting.sort (Result);
+                  Listed.insert (Folder, Result);
+
+               exception
+                  when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                     Listed.insert (Folder, Filenames.Vectors.empty_Vector);
+               end;
+            end if;
+
+            return Listed (Folder);
+         end Listing;
+
+
+         function Headers_in (Folder : in String) return Filenames.Vector
+         --
+         -- Those of its which have not been tried, nor are chosen or ordered.
+         --
+         is
+         begin
+            return Result : Filenames.Vector
+            do
+               for Each of Listing (Folder)
+               loop
+                  if not (Tried.contains (Each) or else All_Chosen.contains (Each) or else Ordered.contains (Each))
+                  then
+                     Result.append (Each);
+                  end if;
+               end loop;
+            end return;
+         end Headers_in;
+
+
+         function Includers_of (Filename : in String) return Natural
+         --
+         -- How many of the headers of the Folders include the header, as its name ends with what
+         -- they include ('X11/Xlib.h', or 'Xlib.h' beside it). They are counted the first time.
+         --
+         is
+            Result : Natural := 0;
+         begin
+            if not Counted
+            then
+               Counted := True;
+
+               for Folder of Folders
+               loop
+                  for Each of Listing (Folder)
+                  loop
+                     declare
+                        use ada.Strings.fixed;
+
+                        Word  : constant String := "include";
+                        Text  : constant String := text_File.load (Each);
+                        First :          Natural := Index (Text, Word);
+                     begin
+                        while First /= 0
+                        loop
+                           declare
+                              Hash : constant Natural := Index_non_Blank (Text (Text'First .. First - 1), Going => ada.Strings.Backward);
+                              Name : constant Natural := Index_non_Blank (Text, From => First + Word'Length);
+                              Last :          Natural;
+                           begin
+                              if         Hash /= 0 and then Text (Hash) = '#'
+                                and then Name /= 0 and then Text (Name) in '<' | '"'
+                              then
+                                 Last := Index (Text, (if Text (Name) = '<' then ">" else """"), From => Name + 1);
+
+                                 if Last > Name + 1
+                                 then
+                                    declare
+                                       the_Name : constant String := Text (Name + 1 .. Last - 1);
+                                    begin
+                                       if Included.contains (the_Name)
+                                       then   Included.replace (the_Name, Included (the_Name) + 1);
+                                       else   Included.insert  (the_Name, 1);
+                                       end if;
+                                    end;
+                                 end if;
+                              end if;
+                           end;
+
+                           First := Index (Text, Word, From => First + Word'Length);
+                        end loop;
+                     end;
+                  end loop;
+               end loop;
+            end if;
+
+            for Each in Included.iterate
+            loop
+               declare
+                  Name : constant String := Count_Maps.Key (Each);
+               begin
+                  if         Filename'Length > Name'Length
+                    and then Filename (Filename'Last - Name'Length .. Filename'Last) = '/' & Name
+                  then
+                     Result := Result + Count_Maps.Element (Each);
+                  end if;
+               end;
+            end loop;
+
+            return Result;
+         end Includers_of;
+
+
+         function best_Header return String
+         --
+         -- That which declares the most of the Unknown, else, of those which declare as many, that
+         -- which the most of the headers of the Folders include, else that of the nearest folder,
+         -- else "".
+         --
+         is
+            Best : unbounded_String;
+            Most : Natural := 0;
+         begin
+            for Folder of Folders
+            loop
+               for Each of Headers_in (Folder)
+               loop
+                  declare
+                     Count : constant Natural := Natural (Declared (Each).Length);
+                  begin
+                     if        Count > Most
+                       or else (         Count > 0
+                                and then Count = Most
+                                and then Includers_of (Each) > Includers_of (to_String (Best)))
+                     then
+                        Best := to_unbounded_String (Each);
+                        Most := Count;
+                     end if;
+                  end;
+               end loop;
+            end loop;
+
+            return to_String (Best);
+         end best_Header;
+
+      begin
+         if is_CPP
+         then
+            return;
+         end if;
+
+         Unknown := Compiler.unknown_Names (First_Outer, Options, Stops);
+
+         if Unknown.is_Empty
+         then
+            return;
+         end if;
+
+         for Each of Chosen
+         loop
+            declare
+               use ada.Directories;
+
+               Root   : constant String := Root_of (Each);
+               Folder :          unbounded_String := to_unbounded_String (containing_Directory (Each));
+            begin
+               while is_Within (to_String (Folder), Folder => Root)
+               loop
+                  add (to_String (Folder), To => Folders);
+                  Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
+               end loop;
+
+               if not system_Folders.contains (Root)
+               then
+                  add (Root, To => Folders);
+               end if;
+            end;
+         end loop;
+
+         by_Depth.sort (Folders);
+
+         for Ask in 2 .. most_Asks
+         loop
+            declare
+               Best : constant String := best_Header;
+            begin
+               exit when Best = "";
+
+               Tried.append (Best);
+
+               declare
+                  Asked : Filenames.Vector := Added;     -- The headers which gcc is given, each after those whose types it uses.
+                  Used  : Header.Name_Set  := Declared (Best);
+               begin
+                  Asked.append (Best);
+                  Asked.append (First_Outer);
+
+                  declare
+                     new_Stops : Header.Name_Set;
+                     Left      : constant Header.Name_Set := Compiler.unknown_Names (Asked, Options, new_Stops);
+                  begin
+                     if new_Stops.is_Subset (of_Set => Stops)
+                     then
+                        Used.difference (Left);
+                     else
+                        Used.clear;     -- As gcc stops in it, so tells of nothing after.
+                     end if;
+
+                     if not Used.is_Empty
+                     then
+                        Added  .append (Best);
+                        Used_Of.insert (Best, Used);
+                        Unknown := Left;
+                        Stops   := new_Stops;
+                     end if;
+                  end;
+               end;
+            end;
+
+            exit when Unknown.is_Empty;
+         end loop;
+
+         if not Added.is_Empty
+         then
+            order;
+         end if;
+      end find_Missing;
+
+
+
       procedure add_Limits
       --
       -- swig4ada does not follow an include, so it has none of the limits of C which the
@@ -1427,34 +1837,61 @@ is
          end if;
       end loop;
 
-      for Each of All_Chosen
-      loop
-         if not Chosen.contains (Each)
-         then
-            Outer.append (Each);     -- As others may need it, though it is not to be bound here.
-
-         elsif not Visited.contains (Each)
-         then
-            Outer.append (Each);
-            visit (Each);
-         end if;
-      end loop;
-
-      for Each of Chosen
-      loop
-         bind (Each);
-      end loop;
-
-      find_Folders;
+      order;
+      find_Missing;
 
       add_Line ("%module " & library_Name & "_c");     -- As a class of the library may well have the name itself.
       add_Line;
       add_Line ("%{");
 
-      for Each of Outer
-      loop
-         add_Line ("#include " & included_Name (Each));
-      end loop;
+      declare
+         use ada.Strings.fixed;
+
+         Width : Natural := 0;     -- Of the longest line of the Added, which their comments are put after.
+
+
+         function Listed (Names : in Header.Name_Set) return String     -- As 'A, B and C', or 'A, B, C, D and 2 more'.
+         is
+            Result : unbounded_String;
+            Count  : Natural := 0;
+         begin
+            for Each of Names
+            loop
+               Count := Count + 1;
+
+               if Count = 5 and then Natural (Names.Length) > 5
+               then
+                  return to_String (Result) & " and" & Natural'Image (Natural (Names.Length) - 4) & " more";
+               end if;
+
+               append (Result, (if    Count = 1                      then ""
+                                elsif Count = Natural (Names.Length) then " and "
+                                else                                      ", ") & Each);
+            end loop;
+
+            return to_String (Result);
+         end Listed;
+
+      begin
+         for Each of Outer
+         loop
+            if Used_Of.contains (Each)
+            then
+               Width := Natural'Max (Width, included_Name (Each)'Length);
+            end if;
+         end loop;
+
+         for Each of Outer
+         loop
+            if Used_Of.contains (Each)
+            then
+               add_Line (  "#include " & included_Name (Each) & (Width - included_Name (Each)'Length + 5) * ' '
+                         & "// The others use its " & Listed (Used_Of (Each)) & " without including it.");
+            else
+               add_Line ("#include " & included_Name (Each));
+            end if;
+         end loop;
+      end;
 
       add_Line ("%}");
       add_Line;

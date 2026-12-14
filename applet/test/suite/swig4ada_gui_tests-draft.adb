@@ -764,6 +764,100 @@ is
 
 
 
+   procedure missing_Types_Test
+   --
+   -- A header which another of the library declares the types of, which it uses without
+   -- including it, is included ahead of it, as gcc and swig4ada would not know them else.
+   --
+   is
+      Text : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function at_Line (Part : in String) return Natural     -- Where a line begins with the Part, else 0.
+      is (Index (Text, LF & Part));
+
+   begin
+      make ("mt/include/mt/types.h",    "typedef unsigned char M8;"  & LF & "typedef unsigned short M16;");
+      make ("mt/include/mt/ext/fwd.h",  "typedef unsigned char M8;");                                           -- Nearer, but of fewer.
+      make ("mt/include/mt/ext/use.h",  "struct R { M8 a; M16 b; };" & LF & "int use (M8 x);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/use.h")]).Text;
+
+      assert (has ("#include ""mt/types.h""     // The others use its M16 and M8 without including it."),
+              "the header of their types should be included, with why ... failed !");
+      assert (at_Line ("#include ""mt/types.h""") < at_Line ("#include ""mt/ext/use.h"""),   "it should be ahead of the code's ... failed !");
+      assert (at_Line ("%import  ""mt/types.h""") < at_Line ("%include ""mt/ext/use.h"""),   "and of swig4ada's ... failed !");
+      assert (Index (Text, "fwd.h") = 0,                                                      "the header of fewer should not be ... failed !");
+
+      make ("mt/include/mt/ext/win.h",  "#ifdef _WIN32" & LF & "typedef int Flag;" & LF & "#endif");     -- Nearer, but not seen by gcc.
+      make ("mt/include/mt/flag.h",     "#define Flag int");
+      make ("mt/include/mt/ext/flg.h",  "int flg (Flag f);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/flg.h")]).Text;
+
+      assert (has ("#include ""mt/flag.h""     // The others use its Flag without including it."),   "a macro should count ... failed !");
+      assert (Index (Text, "win.h") = 0,                                                             "one which gcc does not see should not ... failed !");
+
+      make ("mt/include/mt/u32.h",      "typedef unsigned int U32;");
+      make ("mt/include/mt/ext/wire.h", "#include ""mt/u32.h""" & LF & "#define U32 unsigned" & LF & "struct W { U32 w; };" & LF & "#undef U32");
+      make ("mt/include/mt/ext/w2.h",   "#include ""wire.h""");                                                -- More include it.
+      make ("mt/include/mt/ext/w3.h",   "#include ""wire.h""");
+      make ("mt/include/mt/ext/u.h",    "U32 u (void);");     -- As X11's randrproto.h, whose macro is gone, though gcc then knows it.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/u.h")]).Text;
+
+      assert (has ("#include ""mt/u32.h""     // The others use its U32 without including it."),   "the header which declares it should be ... failed !");
+      assert (Index (Text, "wire.h") = 0,                                                           "not one which undefines it ... failed !");
+
+      make ("mt/include/mt/disp.h",     "typedef struct D_ D;");
+      make ("mt/include/mt/ext/srv.h",  "typedef struct D_ D;");     -- Nearer, as X11's XKBsrv.h, but which none includes,
+      make ("mt/include/mt/ext/c1.h",   "#include ""mt/disp.h""");   -- where others include that of the library.
+      make ("mt/include/mt/ext/c2.h",   "#include <mt/disp.h>");
+      make ("mt/include/mt/ext/cl.h",   "int cl (D *d);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/cl.h")]).Text;
+
+      assert (has ("#include ""mt/disp.h""     // The others use its D without including it."),   "that which more include should be ... failed !");
+      assert (Index (Text, "srv.h") = 0,                                                            "not the nearer one ... failed !");
+
+      make ("mt/include/mt/ext/use.hpp", "struct R { M8 a; };");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/use.hpp")]).Text;
+      assert (Index (Text, "without including") = 0,   "a draft of C++ should not be looked over ... failed !");
+
+      make ("mt/include/base.h",        "typedef int BASE_T;");                           -- At the root, which is not of the system,
+      make ("mt/include/mt/size.h",     "#define PAD_N 4");                               -- or a value.
+      make ("mt/include/mt/ext/b.h",    "struct B { BASE_T b; char pad [PAD_N]; };");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/b.h")]).Text;
+
+      assert (has ("#include ""base.h""        // The others use its BASE_T without including it."),   "one at the root should be ... failed !");
+      assert (has ("#include ""mt/size.h""     // The others use its PAD_N without including it."),    "and that of a value ... failed !");
+
+      make ("mt/include/mt/types.i",    "%module types_c" & LF & "%include ""mt/types.h""");
+
+      Text := to_Draft (Headers => [full ("mt/include/mt/ext/use.h")],
+                        Modules => [module_From ("mt/include/mt/types.i", "-I" & full ("mt/include"))]).Text;
+
+      assert (has ("#include ""mt/types.h""     // The others use its M16 and M8 without including it."),   "the code should include that of a module ... failed !");
+      assert (Index (Text, "%import  ""mt/types.h""") = 0,                                                    "but not swig4ada, which has the module's ... failed !");
+
+      make ("mt/include/mt/sess.h",     "#include ""missing.h""" & LF & "typedef int PS;");     -- As php's session/php_session.h, which
+      make ("mt/include/mt/ext/ps.h",   "int ps (PS p);");                                         -- gcc stops in, so tells of nothing.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/ps.h")]).Text;
+      assert (Index (Text, "sess.h") = 0,   "a header which gcc stops in should not be included ... failed !");
+
+      make ("mt/include/mt/ext/none.h", "int none (Nothing n);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/none.h")]).Text;
+      assert (Index (Text, "without including") = 0,   "nothing should be included where no header declares it ... failed !");
+   end missing_Types_Test;
+
+
+
    procedure Limits_Test
    --
    -- The limits of C which a header tests are defined ahead of the headers, as the headers of
@@ -1203,6 +1297,7 @@ is
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
+      Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");

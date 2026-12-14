@@ -1125,4 +1125,129 @@ is
    end included_Macros;
 
 
+
+   function unknown_Names (Headers : in     Filenames.Vector;
+                           Options : in     String;
+                           Stops   :    out Header.Name_Set) return Header.Name_Set
+   is
+      use GNAT.OS_Lib;
+
+      Switches :         Filenames.Vector;
+      Input    :         unbounded_String;
+      Program  :         GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("env");     -- As gcc is given 'LC_ALL=C', so that its quotes are plain.
+      Status   : aliased Integer := 1;
+      Output   :         unbounded_String;
+      Result   :         Header.Name_Set;
+   begin
+      Stops.clear;
+      Switches.append ("LC_ALL=C");
+      Switches.append ("gcc");
+      Switches.append ("-fsyntax-only");
+
+      for Each of Words_of (Options)
+      loop
+         if         Each'Length > 2
+           and then Each (Each'First .. Each'First + 1) in "-I" | "-D"
+         then
+            Switches.append (Each);
+         end if;
+      end loop;
+
+      Switches.append ("-x");
+      Switches.append ("c");
+      Switches.append ("-");
+
+      for Each of Headers
+      loop
+         append (Input, "#include """ & Each & '"' & LF);
+      end loop;
+
+      declare
+         Arguments : Argument_List (1 .. Natural (Switches.Length));
+      begin
+         for Each in Arguments'Range
+         loop
+            Arguments (Each) := new String'(Switches (Each));
+         end loop;
+
+         if Program /= null
+         then
+            begin
+               Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
+                                                                              Input      => to_String (Input),
+                                                                              Status     => Status'Access,
+                                                                              Err_To_Out => True));
+            exception
+               when GNAT.Expect.Invalid_Process =>
+                  null;     -- So there are none.
+            end;
+         end if;
+
+         for Each of Arguments
+         loop
+            free (Each);
+         end loop;
+      end;
+
+      free (Program);
+
+      declare
+         Lines : constant String := to_String (Output);
+         First : Positive        := Lines'First;
+         Last  : Natural;
+
+
+         procedure add_Quoted (Message : in String;   Ahead : in String;   After : in String)
+         --
+         -- Adds the name between the quotes of the Message, where it begins with Ahead, and they
+         -- are followed by After.
+         --
+         is
+            Close : Natural;
+         begin
+            if         Message'Length > Ahead'Length
+              and then Message (Message'First .. Message'First + Ahead'Length - 1) = Ahead
+            then
+               Close := Index (Message, "'", From => Message'First + Ahead'Length);
+
+               if         Close > Message'First + Ahead'Length
+                 and then Message'Last - Close >= After'Length
+                 and then Message (Close + 1 .. Close + After'Length) = After
+               then
+                  Result.include (Message (Message'First + Ahead'Length .. Close - 1));
+               end if;
+            end if;
+         end add_Quoted;
+
+      begin
+         while First <= Lines'Last
+         loop
+            Last := Index (Lines, [1 => LF], From => First);
+            Last := (if Last = 0 then Lines'Last else Last - 1);
+
+            declare
+               Marker : constant String  := ": error: ";
+               Fatal  : constant String  := ": fatal error: ";
+               Error  : constant Natural := Index (Lines (First .. Last), Marker);
+               Stop   : constant Natural := Index (Lines (First .. Last), Fatal);
+            begin
+               if Error /= 0
+               then
+                  add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "unknown type name '", After => "");
+                  add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "'",                   After => " undeclared here");
+
+               elsif Stop /= 0
+               then
+                  Stops.include (Lines (Stop + Fatal'Length .. Last));
+               end if;
+            end;
+
+            First := Last + 2;
+         end loop;
+      end;
+
+      return Result;
+   end unknown_Names;
+
+
 end swig4ada_GUI.Compiler;
