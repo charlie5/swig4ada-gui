@@ -89,6 +89,7 @@ is
          has_Structures   : Boolean := False;     -- It defines a structure, union or class,
          has_Enumerations : Boolean := False;     -- or an enumeration with a name, by its tag or a typedef.
          has_Errors       : Boolean := False;     -- It has an '#error', in any part.
+         is_Undoing       : Boolean := False;     -- It but undefines macros, as upb's port/undef.inc does those of port/def.inc.
       end record;
 
    function to_Header (Text : in String) return Item;

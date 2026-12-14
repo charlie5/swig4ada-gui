@@ -354,6 +354,21 @@ is
             loop
                declare
                   Each : Header.Include renames the_Includes (Number);
+
+
+                  function is_Undoing (Found : in String) return Boolean
+                  --
+                  -- A header which but undefines macros undoes one which defines them, as upb's
+                  -- port/undef.inc does port/def.inc, each of which a header includes around its
+                  -- declarations, which use the macros. swig4ada reads a file once, so the macros
+                  -- would be gone before the first header which uses them.
+                  --
+                  is
+                  begin
+                     load (Found);
+                     return the_Headers (Found).is_Undoing and then not Chosen.contains (Found);
+                  end is_Undoing;
+
                begin
                   if         Each.is_Late = are_Late
                     and then not Each.in_Declaration     -- As it is a part of that, not a header of its own.
@@ -364,7 +379,7 @@ is
                      declare
                         Found : constant String := found_Header (Each, Includer => Filename);
                      begin
-                        if Found = ""
+                        if Found = "" or else is_Undoing (Found)
                         then
                            null;
 

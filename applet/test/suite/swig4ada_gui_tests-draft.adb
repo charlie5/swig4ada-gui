@@ -154,6 +154,35 @@ is
 
 
 
+   procedure undoing_Header_Test
+   --
+   -- A header which but undefines macros is left out, as upb's port/undef.inc, which undoes the
+   -- port/def.inc that each header includes ahead of its declarations, which use its macros:
+   -- swig4ada reads a file once, so they would be gone before the first header. One chosen is
+   -- kept.
+   --
+   is
+   begin
+      make ("def.inc",     "#define API extern");
+      make ("undef.inc",   "#ifdef API" & LF & "#undef API" & LF & "#endif");
+      make ("a_api.h",     "#include ""def.inc""" & LF & "API int f (void);" & LF & "#include ""undef.inc""");
+      make ("b_api.h",     "#include ""def.inc""" & LF & "API int g (void);" & LF & "#include ""undef.inc""");
+      make ("ab_api.h",    "#include ""a_api.h""" & LF & "#include ""b_api.h""");
+
+      check (Lines (to_Draft ([full ("ab_api.h")])),
+             "%module ab_api_c|%{|#include ""ab_api.h""|%}|"
+           & "%import  ""def.inc""     // nothing|%include ""a_api.h""|%include ""b_api.h""|%include ""ab_api.h""|");
+
+      check (Lines (to_Draft ([full ("undef.inc")])),
+             "%module undef_c|%{|#include ""undef.inc""|%}|%include ""undef.inc""|");
+
+      check (Lines (to_Draft ([full ("ab_api.h"), full ("undef.inc")])),     -- Where the header which includes it first does.
+             "%module ab_api_c|%{|#include ""ab_api.h""|%}|"
+           & "%import  ""def.inc""     // nothing|%include ""a_api.h""|%include ""undef.inc""|%include ""b_api.h""|%include ""ab_api.h""|");
+   end undoing_Header_Test;
+
+
+
    procedure defined_Macro_Test
    --
    -- An include on some condition is followed where it is but whether a macro is defined, and a
@@ -1041,6 +1070,7 @@ is
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
       Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
+      Framework.add_test_Routine (T, undoing_Header_Test     'Access, "undoing Header Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");

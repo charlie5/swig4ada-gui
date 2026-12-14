@@ -530,6 +530,18 @@ is
    begin
       assert (    to_Header ("#include ""a.h""" & LF & "// None; here").is_Bare,   "nothing is declared ... failed !");
       assert (not to_Header ("#include ""a.h""" & LF & "int f (void);").is_Bare,   "'f' is declared ... failed !");
+
+      assert (    to_Header (  "// Undoes def.inc."    & LF                  -- One which but undefines macros,
+                             & "#ifdef UPB_A"          & LF
+                             & "#  undef UPB_A"        & LF
+                             & "#endif"                & LF
+                             & "#undef UPB_B"          & LF
+                             & "#pragma warning pop").is_Undoing,      "it but undefines macros ... failed !");
+
+      assert (not to_Header ("#undef A" & LF & "#define A 1")      .is_Undoing,   "it defines one ... failed !");     -- not one which defines
+      assert (not to_Header ("#undef A" & LF & "int f (void);")    .is_Undoing,   "it declares ... failed !");        -- or declares something,
+      assert (not to_Header ("#undef A" & LF & "#include ""a.h""") .is_Undoing,   "it includes ... failed !");        -- or includes another,
+      assert (not to_Header ("// None")                            .is_Undoing,   "it is empty ... failed !");        -- nor one with nothing.
    end bare_Test;
 
 

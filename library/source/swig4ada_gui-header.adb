@@ -363,6 +363,9 @@ is
       declaration_Count : Natural := 0;
       prior_Counts      : Count_Vectors.Vector;     -- Of those before each include.
 
+      has_Undefines : Boolean := False;     -- It has an '#undef',
+      has_More      : Boolean := False;     -- and code, or a '#define' or an include.
+
 
       function is_Within (the_Condition : in Condition) return Boolean
       is (for some Each of the_Conditions => Each = the_Condition);
@@ -563,6 +566,15 @@ is
             if Directive = "error"
             then
                Result.has_Errors := True;
+            end if;
+
+            if    Directive = "undef"
+            then
+               has_Undefines := True;
+
+            elsif Directive in "define" | "include" | "include_next" | "import"
+            then
+               has_More := True;
             end if;
 
             if Directive in "if" | "ifdef" | "ifndef"
@@ -958,6 +970,7 @@ is
 
                else
                   decide;
+                  has_More := True;
 
                   if not is_Within (for_CPP)
                   then
@@ -975,7 +988,8 @@ is
          Result.Includes (Each).is_Late := prior_Counts (Each) > declaration_Count / 2;
       end loop;
 
-      Result.is_Bare := declaration_Count = 0;
+      Result.is_Bare    := declaration_Count = 0;
+      Result.is_Undoing := has_Undefines and not has_More;
 
       while not Defined.is_Empty
       loop
