@@ -806,16 +806,7 @@ is
          in_CPP  : constant Boolean := as_CPP;
          Version : constant String  := (if in_CPP then "__cplusplus" else "__STDC_VERSION__");
 
-         type Standard is
-            record
-               Version : Natural;            -- Of '__cplusplus', or of '__STDC_VERSION__', which is 0 where it is not defined.
-               Name    : String (1 .. 2);
-            end record;
-
-         type Standards is array (Positive range <>) of Standard;
-
-         Known : constant Standards := (if in_CPP then [(199711, "98"), (201103, "11"), (201402, "14"), (201703, "17"), (202002, "20"), (202302, "23")]
-                                                  else [(0,      "90"), (199901, "99"), (201112, "11"), (201710, "17"), (202311, "23")]);
+         Known   : constant Module.Standards := Module.Standards_of (in_CPP);
 
 
          function with_Version (Ahead : in Header.Known_Macros;   Version : in Natural) return Header.Known_Macros
@@ -924,7 +915,7 @@ is
 
             if Best /= Known'First
             then
-               the_Standard     := to_unbounded_String ((if in_CPP then "-std=c++" else "-std=c") & Known (Best).Name);
+               the_Standard     := to_unbounded_String (Module.Option_of (Known (Best), in_CPP));
                ahead_of_Headers := with_Version (ahead_of_Headers, Known (Best).Version);
             end if;
          end;

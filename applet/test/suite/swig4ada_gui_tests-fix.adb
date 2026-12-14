@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Compiler,
      swig4ada_GUI.Fix,
      swig4ada_GUI.text_File,
 
@@ -824,6 +825,70 @@ is
 
 
 
+   procedure Stopped_Test
+   --
+   -- An '#error' which a later standard of the language, or a macro of the platform as gcc
+   -- defines it, clears.
+   --
+   is
+      function Error (Line : in Positive;   Kind : in String := "Error") return String
+      is (  "need.h:" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ": " & Kind & ": CPP #error ""Wanted"". "
+          & "Use the -cpperraswarn option to continue swig processing.");
+
+      Text      : constant String := Head & "%include ""need.h""" & LF;
+
+      Order     : constant String := swig4ada_GUI.Compiler.platform_Macros.Element ("__BYTE_ORDER__");     -- As '__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__',
+      Named     : constant String := Order (Order'First + 15 .. Order'Last);                              -- which names that,
+
+      Comment   : constant String :=   "// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without" & LF
+                                     & "// these of the platform, as gcc defines them."                                                & LF;
+      Ordered   : constant String := "#define " & Order                                                 & LF;
+      Defined   : constant String := "#define " & swig4ada_GUI.Compiler.platform_Macros.Element (Named) & LF;     -- which is defined too.
+      Platform  : constant String := Comment & Ordered & Defined;
+
+      the_Fixes : Vector;
+   begin
+      make ("need.h",   "#if !defined (__BYTE_ORDER__)"                    & LF     -- 1
+                      & "#error ""Unable to determine byte order!"""       & LF     -- 2
+                      & "#endif"                                           & LF
+                      & "#if __cplusplus < 201703L"                        & LF     -- 4
+                      & "#error ""C++17 is needed"""                       & LF     -- 5
+                      & "#endif"                                           & LF
+                      & "#ifndef __GNUC__"                                 & LF     -- 7
+                      & "#error ""not gcc"""                               & LF     -- 8
+                      & "#endif"                                           & LF
+                      & "int f (int);"                                     & LF);
+
+      the_Fixes := Fixes (Error (2), Text => Text);
+      check (Labels (the_Fixes),   "Define __BYTE_ORDER__ ahead of the headers, as gcc does|");
+      check (applied (the_Fixes (1), Text),   Head & Platform & LF & "%include ""need.h""" & LF);     -- With what its body names.
+      check (Labels (Fixes (Error (2, Kind => "Warning 205"), Text => Text)),   "Define __BYTE_ORDER__ ahead of the headers, as gcc does|");
+
+      the_Fixes := Fixes (Error (5), Options => "-c++", Text => Text);
+      check (Labels (the_Fixes),   "Generate with -std=c++17, under which swig4ada does not see this #error|");
+      check (to_String (the_Fixes (1).Standard),   "-std=c++17");
+      assert (the_Fixes (1).Pieces.is_Empty,   "The standard should be no piece of the text.");
+
+      check (Labels (Fixes (Error (5), Options => "-c++ -std=c++11", Text => Text)),   "Generate with -std=c++17, under which swig4ada does not see this #error|");
+      check (Labels (Fixes (Error (5), Options => "-c++ -std=c++20", Text => Text)),   "");     -- Not as swig4ada read it.
+      check (Labels (Fixes (Error (5),                                Text => Text)),   "");     -- No standard of C defines '__cplusplus'.
+      check (Labels (Fixes (Error (8), Options => "-c++",            Text => Text)),   "");     -- Nor is a macro of the compiler given.
+
+      check (Labels (Fixes (Error (2), Text => Head & "#define __BYTE_ORDER__ 1234" & LF & "%include ""need.h""" & LF)),   "");     -- It is there.
+      check (applied (Fixes (Error (2), Text => Head & Defined & "%include ""need.h""" & LF) (1),
+                      Head & Defined & "%include ""need.h""" & LF),
+             Head & Comment & Ordered & LF & Defined & "%include ""need.h""" & LF);     -- Nor what its body names.
+
+      make ("lib.i", "#if !defined (__BYTE_ORDER__)" & LF & "#error ""Wanted""" & LF & "#endif" & LF);
+      check (Labels (Fixes ("lib.i:2: Error: CPP #error ""Wanted"".", Text => Text & "%include ""lib.i""" & LF)),   "");           -- Not of an interface file.
+
+      check (applied (Fixes (Error (2), Text => Head & "#define INSIDE" & LF & "%include ""need.h""" & LF) (1),     -- Ahead of what goes with the header.
+                      Head & "#define INSIDE" & LF & "%include ""need.h""" & LF),
+             Head & Platform & LF & "#define INSIDE" & LF & "%include ""need.h""" & LF);
+   end Stopped_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -941,6 +1006,7 @@ is
       Framework.add_test_Routine (T, Links_Test           'Access, "Links Test");
       Framework.add_test_Routine (T, all_Links_Test       'Access, "all Links Test");
       Framework.add_test_Routine (T, Hidden_Test          'Access, "Hidden Test");
+      Framework.add_test_Routine (T, Stopped_Test         'Access, "Stopped Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

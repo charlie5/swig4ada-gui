@@ -777,6 +777,71 @@ is
 
 
 
+   function Standards_of (is_CPP : in Boolean) return Standards
+   is (if is_CPP then [(199711, "98"), (201103, "11"), (201402, "14"), (201703, "17"), (202002, "20"), (202302, "23")]
+                 else [(0,      "90"), (199901, "99"), (201112, "11"), (201710, "17"), (202311, "23")]);
+
+
+
+   function Option_of (the_Standard : in Standard;   is_CPP : in Boolean) return String
+   is ((if is_CPP then "-std=c++" else "-std=c") & the_Standard.Name);
+
+
+
+   function with_Standard (Options : in String;   Option : in String) return String
+   is
+      Prefix  : constant String := "-std=";
+
+      Result  : unbounded_String;
+      Pending : unbounded_String;     -- The blanks after the last word.
+      is_Put  : Boolean  := False;
+      First   : Positive := Options'First;
+      Last    : Natural;
+   begin
+      while First <= Options'Last
+      loop
+         Last := First;
+
+         if Options (First) in ' ' | HT
+         then
+            append (Pending, Options (First));
+         else
+            while         Last < Options'Last
+              and then Options (Last + 1) not in ' ' | HT
+            loop
+               Last := Last + 1;
+            end loop;
+
+            if Head (Options (First .. Last), Prefix'Length) /= Prefix
+            then
+               append (Result, Pending & Options (First .. Last));
+
+            elsif not is_Put
+            then
+               append (Result, Pending & Option);
+               is_Put := True;
+            end if;     -- Else it is left out, with the blanks before it.
+
+            Pending := null_unbounded_String;
+         end if;
+
+         First := Last + 1;
+      end loop;
+
+      if is_Put
+      then
+         return to_String (Result & Pending);
+
+      elsif Result = ""
+      then
+         return Option;
+      end if;
+
+      return to_String (Result) & " " & Option;
+   end with_Standard;
+
+
+
    generic
       with function Names_in (File : in String) return Header.Name_Set;
    procedure add_Macros (Text    : in     String;

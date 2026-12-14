@@ -165,13 +165,18 @@ is
                              Ahead      : in Known_Macros;
                              Macros     : in Definition_Map;
                              Candidates : in Name_Set;
-                             Given      : in Name_Set) return Name_Set;
+                             Given      : in Name_Set;
+                             At_Line    : in Natural := 0) return Name_Set;
    --
    -- The fewest of the Candidates, of the Macros, under which swig4ada sees the fewest of the
    -- '#error's of the Text, as each is defined as the Macros have it, with its body's
    -- (with_Bodies), ahead of the Text, and the Given too; none where they see no fewer than
    -- the Given alone. So of those which gcc defines of the platform, as swig4ada defines none,
    -- '__BYTE_ORDER__' clears Qt's "Unable to determine byte order!".
+   --
+   -- Where At_Line is not 0, only the '#error' of that line counts, as one which swig4ada told
+   -- of, so it is seen unless it is within a part which swig4ada does not see (unseen_Parts),
+   -- whether or not the Ahead are whole.
 
    function defined_Names (Text : in String) return Name_Set;
    --

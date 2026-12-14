@@ -33,8 +33,9 @@ is
 
    type Item is
       record
-         Label  : ada.Strings.unbounded.unbounded_String;     -- What the fix does, on one line.
-         Pieces : Piece_Vector;                               -- The last place first, so that none moves the place of the next.
+         Label    : ada.Strings.unbounded.unbounded_String;     -- What the fix does, on one line.
+         Pieces   : Piece_Vector;                               -- The last place first, so that none moves the place of the next.
+         Standard : ada.Strings.unbounded.unbounded_String;     -- The option of a standard of the language ('-std=c++17') to give swig4ada in place of any other, else none.
       end record;
 
    package Vectors is new ada.Containers.Vectors (Positive, Item);
@@ -47,9 +48,12 @@ is
 
 
    function to_Context (Filename : in String;   Options  : in String;
-                                                Messages : in String) return Context;
+                                                Messages : in String;
+                                                Library  : in String := "") return Context;
    --
    -- The interface file and the Options are those of the run, and the Messages all that it gave.
+   -- The Library is the folder of swig4ada's library (Generator.library_Folder), where it finds
+   -- the files which an interface file includes, else "".
    --
    -- Raises the exceptions of ada.IO_Exceptions, when the interface file can not be read.
 
@@ -84,6 +88,8 @@ private
          Folder        : ada.Strings.unbounded.unbounded_String;     -- That which swig4ada ran in.
          Folders       : Filenames.Vector;
          is_CPP        : Boolean := False;
+         Options       : ada.Strings.unbounded.unbounded_String;     -- Those of the run,
+         Library       : ada.Strings.unbounded.unbounded_String;     -- and the folder of swig4ada's library.
 
          Types         : Declaration.Vector;     -- Those of the headers, and of all which they include.
          full_Names    : Index_Maps.Map;         -- Where each is in Types,

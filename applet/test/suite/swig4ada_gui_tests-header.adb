@@ -739,6 +739,17 @@ is
       check (Image (clearing_Macros ("#if !defined (__BYTE_ORDER__) || !defined (__linux__)" & LF & "#error ""both""" & LF & "#endif", False, Ahead, Macros,
                                      Candidates => Name_Sets.to_Set ("__linux__"), Given => Name_Sets.to_Set ("__BYTE_ORDER__"))),
              "__linux__|");                                                         -- Where they do with the Given.
+
+      check (Image (clearing_Macros (Text, False, Ahead, Macros, Candidates => every_Macro, Given => Name_Sets.empty_Set, At_Line => 6)),
+             "__BYTE_ORDER__|");                                                    -- Those of the '#error' of a line,
+      check (Image (clearing_Macros (Text, False, Ahead, Macros, Candidates => every_Macro, Given => Name_Sets.empty_Set, At_Line => 12)),
+             "");                                                                   -- none where they do not clear it,
+      check (Image (clearing_Macros (Text, False, (others => <>), Macros, Candidates => every_Macro, Given => Name_Sets.empty_Set, At_Line => 6)),
+             "__BYTE_ORDER__|");                                                    -- whether or not the Ahead are whole,
+      check (Image (clearing_Macros (Text, False, Ahead, Macros, Candidates => every_Macro, Given => Name_Sets.empty_Set, At_Line => 9)),
+             "");                                                                   -- nor where swig4ada does not see the line already,
+      check (Image (clearing_Macros (Text, False, Ahead, Macros, Candidates => every_Macro, Given => Name_Sets.empty_Set, At_Line => 99)),
+             "");                                                                   -- nor past the end.
    end clearing_Macros_Test;
 
 

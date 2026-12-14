@@ -705,6 +705,47 @@ is
 
 
 
+   procedure Standard_Test
+   --
+   -- The standards of the language, and the option of one in place of another.
+   --
+   is
+      procedure check (Actual : in String;   Expected : in String)
+      is
+      begin
+         assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+      end check;
+
+      CPP : constant Standards := Standards_of (is_CPP => True);
+      C   : constant Standards := Standards_of (is_CPP => False);
+   begin
+      check (Option_of (CPP (CPP'First), is_CPP => True),    "-std=c++98");     -- swig4ada's own,
+      check (Option_of (C   (C'First),   is_CPP => False),   "-std=c90");
+      check (Option_of (CPP (CPP'Last),  is_CPP => True),    "-std=c++23");     -- and the latest.
+
+      assert ((for all Each in CPP'First + 1 .. CPP'Last => CPP (Each).Version > CPP (Each - 1).Version),   "The standards of C++ should be the least first.");
+      assert ((for all Each in C'First   + 1 .. C'Last   => C   (Each).Version > C   (Each - 1).Version),   "The standards of C should be the least first.");
+
+      for Each of CPP     -- As option_Macros reads them.
+      loop
+         assert (option_Macros ("-c++ " & Option_of (Each, is_CPP => True)).CPP_Version = Each.Version,   Option_of (Each, True) & " should give its version.");
+      end loop;
+
+      for Each of C
+      loop
+         assert (option_Macros (Option_of (Each, is_CPP => False)).C_Version = Each.Version,   Option_of (Each, False) & " should give its version.");
+      end loop;
+
+      check (with_Standard ("",                              "-std=c++17"),   "-std=c++17");
+      check (with_Standard ("-c++ -I/usr/include",           "-std=c++17"),   "-c++ -I/usr/include -std=c++17");     -- After them,
+      check (with_Standard ("-c++  -std=c++11 -I/x",         "-std=c++17"),   "-c++  -std=c++17 -I/x");              -- else in place of the first,
+      check (with_Standard ("-std=c++11 -I/x -std=c++14 ",   "-std=c++17"),   "-std=c++17 -I/x ");                   -- with no other,
+      check (with_Standard ("-I/x -std=c99",                 "-std=c11"),     "-I/x -std=c11");
+      check (with_Standard ("-I/x/-std=c99 -D-std=c99",      "-std=c11"),     "-I/x/-std=c99 -D-std=c99 -std=c11");  -- nor a word which has it within.
+   end Standard_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -725,6 +766,7 @@ is
       Framework.add_test_Routine (T, Name_in_Test         'Access, "Name_in Test");
       Framework.add_test_Routine (T, Switched_Test        'Access, "Switched Test");
       Framework.add_test_Routine (T, Macros_Test          'Access, "Macros Test");
+      Framework.add_test_Routine (T, Standard_Test        'Access, "Standard Test");
    end initialize;
 
 

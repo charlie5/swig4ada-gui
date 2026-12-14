@@ -1755,7 +1755,8 @@ is
                              Ahead      : in Known_Macros;
                              Macros     : in Definition_Map;
                              Candidates : in Name_Set;
-                             Given      : in Name_Set) return Name_Set
+                             Given      : in Name_Set;
+                             At_Line    : in Natural := 0) return Name_Set
    is
       Result : Name_Set := Candidates.difference (Given);
 
@@ -1766,13 +1767,24 @@ is
       --
       is
          Definitions : unbounded_String;
+         Count       : Natural := 0;     -- Of their lines.
       begin
          for Each of with_Bodies (Names.union (Given), Macros)
          loop
             append (Definitions, "#define " & Macros (Each) & LF);
+            Count := Count + 1;
          end loop;
 
-         return seen_Errors (to_String (Definitions) & Text, is_CPP, Ahead);
+         if At_Line = 0
+         then
+            return seen_Errors (to_String (Definitions) & Text, is_CPP, Ahead);
+         end if;
+
+         declare
+            Parts : constant Unseen_Lines := unseen_Parts (to_String (Definitions) & Text, is_CPP, Ahead);
+         begin
+            return (if At_Line + Count in Parts'Range and then Parts (At_Line + Count).Part /= 0 then 0 else 1);
+         end;
       end Errors;
 
 

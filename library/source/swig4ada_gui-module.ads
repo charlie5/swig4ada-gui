@@ -105,6 +105,29 @@ is
    -- '-std=c11' option, or the like, gives. They are whole, as swig4ada defines no other but its
    -- own.
 
+
+   type Standard is
+      record
+         Version : Natural;             -- That of '__cplusplus', or of '__STDC_VERSION__', which is 0 where it is not defined,
+         Name    : String (1 .. 2);     -- under the standard which '-std=c++17', or '-std=c11', names so.
+      end record;
+
+   type Standards is array (Positive range <>) of Standard;
+
+   function Standards_of (is_CPP : in Boolean) return Standards;
+   --
+   -- Those of the language which swig4ada knows, of C++ where is_CPP, else of C, the least
+   -- first.
+
+   function Option_of (the_Standard : in Standard;   is_CPP : in Boolean) return String;
+   --
+   -- That which gives swig4ada the Standard, as '-std=c++17'.
+
+   function with_Standard (Options : in String;   Option : in String) return String;
+   --
+   -- The Options with the Option of a standard ('-std=c++17') in place of the first which they
+   -- have, and with no other, else after them.
+
    generic
       -- The macros which the File of a header defines (Header.defined_Names), as the caller may keep them.
       --

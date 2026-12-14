@@ -1908,6 +1908,23 @@ is
 
 
 
+   function swig_Library_Folder return String
+   --
+   -- Where swig4ada has its library. It is asked but once.
+   --
+   is
+   begin
+      if not library_Asked
+      then
+         swig_Library  := to_unbounded_String (Generator.library_Folder);
+         library_Asked := True;
+      end if;
+
+      return to_String (swig_Library);
+   end swig_Library_Folder;
+
+
+
    function Fixes_for (Message : in String) return Fix.Vector
    --
    -- There are none while the messages are yet to come, nor for those about a file which is no
@@ -1926,7 +1943,8 @@ is
       then
          the_Context := Fix.to_Context (Filename => to_String (run_Filename),
                                         Options  => to_String (run_Options),
-                                        Messages => whole_Text (the_Messages));
+                                        Messages => whole_Text (the_Messages),
+                                        Library  => swig_Library_Folder);
          has_Context := True;
       end if;
 
@@ -1938,7 +1956,7 @@ is
 
    procedure apply (the_Fix : in Fix.Item)
    --
-   -- Puts the cursor at the first line which is added.
+   -- Puts the cursor at the first line which is added, where any is.
    --
    is
       use gtk.Text_Iter;
@@ -1948,6 +1966,17 @@ is
       Site   : Gtk_Text_Iter;
       Offset : glib.Gint := 0;
    begin
+      if the_Fix.Standard /= ""
+      then
+         options_Entry.Set_Text (Module.with_Standard (options_Entry.Get_Text, to_String (the_Fix.Standard)));
+      end if;
+
+      if the_Fix.Pieces.is_Empty
+      then
+         show_Status ("The options now have " & to_String (the_Fix.Standard) & ". Generate again to see what it does.");
+         return;
+      end if;
+
       the_Text.begin_User_Action;     -- So that all of it is undone at once.
 
       for Each of the_Fix.Pieces
@@ -2671,23 +2700,6 @@ is
    begin
       return Filenames.absolute (to_String (the_Place.Filename), to_String (run_Folder));
    end place_File;
-
-
-
-   function swig_Library_Folder return String
-   --
-   -- Where swig4ada has its library. It is asked but once.
-   --
-   is
-   begin
-      if not library_Asked
-      then
-         swig_Library  := to_unbounded_String (Generator.library_Folder);
-         library_Asked := True;
-      end if;
-
-      return to_String (swig_Library);
-   end swig_Library_Folder;
 
 
 

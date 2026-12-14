@@ -861,7 +861,8 @@ is
 
 
    function to_Context (Filename : in String;   Options  : in String;
-                                                Messages : in String) return Context
+                                                Messages : in String;
+                                                Library  : in String := "") return Context
    is
       the_Module : constant Module.item := Module.to_Module (Filename, Options);
       Result     :          Context;
@@ -869,6 +870,8 @@ is
       Result.Folder  := to_unbounded_String (ada.Directories.containing_Directory (to_String (the_Module.Filename)));
       Result.Folders := the_Module.Folders;
       Result.is_CPP  := the_Module.is_CPP;
+      Result.Options := to_unbounded_String (Options);
+      Result.Library := to_unbounded_String (Library);
 
       read_Messages (Messages, Result);
 
@@ -899,10 +902,11 @@ is
                  a_Header,         -- or includes a header, or an interface file which may,
                  an_Instance,      -- or is a '%template',
                  plain,            -- or is any other code for swig4ada to bind,
-                 other);           -- or is none of these.
+                 other,            -- or is none of these,
+                 a_Macro);         -- or is to be a '#define' ahead of all the headers, which Kind_of takes for other, as those of a draft go with the header after them.
 
    subtype added_Kind is Kind
-     with static_Predicate => added_Kind in library_File | a_Type | an_Ignore | an_Instance;
+     with static_Predicate => added_Kind in library_File | a_Type | an_Ignore | an_Instance | a_Macro;
 
 
    function Kind_of (Line : in String;   Within : in Context) return Kind
@@ -1553,14 +1557,18 @@ is
 
       procedure add (Label : in String;   Files     : in String    := "";
                                           Types     : in String    := "";
+                                          Macros    : in String    := "";
                                           Ignores   : in String    := "";
                                           Instances : in Place_Map := [];
-                                          Bases     : in Place_Map := [])
+                                          Bases     : in Place_Map := [];
+                                          Standard  : in String    := "")
       --
-      -- Each is of whole lines.
+      -- Each is of whole lines, but the Standard, which is an option.
       --
       is
-         the_Fix : Item := (Label => to_unbounded_String (Label), others => <>);
+         the_Fix : Item := (Label    => to_unbounded_String (Label),
+                            Standard => to_unbounded_String (Standard),
+                            others   => <>);
 
 
          procedure add (the_Piece : in Piece)
@@ -1608,6 +1616,8 @@ is
 
          add (Ignores, an_Ignore);     -- Of those which go before the same line, the last to be added comes first.
          add (Types,   a_Type,         Comment => "// Types which the headers use before they declare them, or without doing so." & LF);
+         add (Macros,  a_Macro,        Comment =>   "// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without" & LF
+                                                  & "// these of the platform, as gcc defines them."                                                & LF);
          add (Files,   library_File);
 
          Result.append (the_Fix);
@@ -1995,6 +2005,117 @@ is
       end add_all_Instances;
 
 
+      procedure add_Cleared (Filename : in String;   Line : in Positive)
+      is
+         -- swig4ada's own standard of the language is C++98, or C90, and it defines no macro of
+         -- a compiler, so the '#error' of the Line of a header may stop it where a later
+         -- standard, as abseil's "C++ versions less than C++17 are not supported", or a macro
+         -- of the platform, as Qt's "Unable to determine byte order!", would pass it over. The
+         -- least such standard is given in the options, and those macros, as gcc defines them
+         -- (Compiler.platform_Macros), ahead of the headers, as a draft has them: of those which
+         -- the header tests, the fewest which clear the '#error' (Header.clearing_Macros). The
+         -- header is read with the macros which may be defined ahead of it, as swig4ada first
+         -- comes to it (Module.Macros_before), as the interface file is now.
+         --
+         function defined_In (File : in String) return Header.Name_Set
+         is (Header.defined_Names (text_File.load (File)));
+
+         procedure Macros_before is new Module.Macros_before (Names_in => defined_In);
+
+         the_Text : constant String := text_File.load (Filename);
+         Ahead    : Header.Known_Macros;
+         Found    : Boolean;
+
+
+         function is_Unseen (Ahead : in Header.Known_Macros) return Boolean
+         --
+         -- Whether swig4ada does not see the Line with the Ahead.
+         --
+         is
+            Parts : constant Header.Unseen_Lines := Header.unseen_Parts (the_Text, Within.is_CPP, Ahead);
+         begin
+            return Line in Parts'Range and then Parts (Line).Part /= 0;
+         end is_Unseen;
+
+      begin
+         Macros_before (Text, Filename, to_String (Within.Folder), to_String (Within.Options), to_String (Within.Library), Found, Ahead);
+
+         if is_Unseen (Ahead)     -- So the header is not read as swig4ada read it.
+         then
+            return;
+         end if;
+
+         declare
+            Current : constant Natural := (if Within.is_CPP then Ahead.CPP_Version else Ahead.C_Version);
+         begin
+            for Each of Module.Standards_of (Within.is_CPP)
+            loop
+               if Each.Version > Current
+               then
+                  declare
+                     Later : Header.Known_Macros := Ahead;
+                  begin
+                     if Within.is_CPP
+                     then   Later.CPP_Version := Each.Version;
+                     else   Later.C_Version   := Each.Version;
+                     end if;
+
+                     if is_Unseen (Later)
+                     then
+                        add (Label    =>   "Generate with " & Module.Option_of (Each, Within.is_CPP)
+                                         & ", under which swig4ada does not see this #error",
+                             Standard => Module.Option_of (Each, Within.is_CPP));
+                        exit;
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end;
+
+         declare
+            Platform : constant Header.Definition_Map := Compiler.platform_Macros;
+            Tested   : Header.Name_Set;
+            Chosen   : Header.Name_Set;
+            Added    : unbounded_String;
+            Names    : unbounded_String;
+         begin
+            for Each of Header.to_Header (the_Text).tested_Names
+            loop
+               if         Platform.contains (Each)
+                 and then not Ahead.Names.contains (Each)     -- As the interface file may define it.
+               then
+                  Tested.include (Each);
+               end if;
+            end loop;
+
+            Chosen := Header.clearing_Macros (the_Text, Within.is_CPP, Ahead,
+                                              Macros     => Platform,
+                                              Candidates => Tested,
+                                              Given      => Header.Name_Sets.empty_Set,
+                                              At_Line    => Line);
+
+            for Each of Header.with_Bodies (Chosen, Platform)
+            loop
+               if not is_There ("#define " & Platform (Each), Text)
+               then
+                  append (Added, "#define " & Platform (Each) & LF);
+               end if;
+            end loop;
+
+            for Each of Chosen
+            loop
+               append (Names, (if Names = "" then "" else ", ") & Each);
+            end loop;
+
+            if Added /= ""
+            then
+               add (Label  => "Define " & to_String (Names) & " ahead of the headers, as gcc does",
+                    Macros => to_String (Added));
+            end if;
+         end;
+      end add_Cleared;
+
+
       procedure add_Missing (Name : in String)
       is
          -- What a library does not have must be left out, so it is ignored, even when it is a
@@ -2075,8 +2196,27 @@ is
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
       Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have,
       Hidden    : constant String  := Compiler.undeclared_Name (Message);        -- or which the compiler does not see declared.
+      Stopped   : constant Boolean :=         Index (Message, ": Error: CPP #error ")       /= 0     -- An '#error' of a header,
+                                      or else Index (Message, ": Warning 205: CPP #error ") /= 0;    -- or one which '-cpperraswarn' passes.
 
    begin
+      if Stopped
+      then
+         declare
+            the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Message);
+            Filename  : constant String                     := absolute (to_String (the_Place.Filename), to_String (Within.Folder));
+         begin
+            if         the_Place.Line /= 0
+              and then not Module.is_Interface (Filename)     -- Not swig4ada's own.
+              and then is_Readable (Filename)
+            then
+               add_Cleared (Filename, the_Place.Line);
+            end if;
+         end;
+
+         return Result;
+      end if;
+
       if Missing /= ""
       then
          add_Missing     (linked_Name (Missing));
