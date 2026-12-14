@@ -433,6 +433,29 @@ is
 
 
 
+   procedure search_Folders_Test
+   --
+   -- Those in which gcc looks for a header of the system, as absolute names.
+   --
+   is
+      function has_Header (Folders : in swig4ada_GUI.Filenames.Vector;   Name : in String) return Boolean
+      is (for some Each of Folders => swig4ada_GUI.Filenames.is_Readable (Each & "/" & Name));
+
+   begin
+      assert (search_Folders (is_CPP => False).contains ("/usr/include"),           "C should look in /usr/include ... failed !");
+      assert (has_Header (search_Folders (is_CPP => False), "stdint.h"),           "C should find stdint.h ... failed !");
+      assert (not has_Header (search_Folders (is_CPP => False), "cstdint"),        "C should not find cstdint ... failed !");
+      assert (has_Header (search_Folders (is_CPP => True),  "cstdint"),            "C++ should find cstdint ... failed !");
+      assert (search_Folders (is_CPP => True).contains ("/usr/include"),            "C++ should look in /usr/include ... failed !");
+
+      for Each of search_Folders (is_CPP => True)
+      loop
+         assert (Each (Each'First) = '/' and then ada.Strings.fixed.Index (Each, "/..") = 0,   "'" & Each & "' should be absolute ... failed !");
+      end loop;
+   end search_Folders_Test;
+
+
+
    procedure finish (the_Generator : in out swig4ada_GUI.Generator.Item;   Output : in out unbounded_String)
    is
       Part : unbounded_String;
@@ -643,6 +666,7 @@ is
       Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, Limits_Test    'Access, "Limits Test");
+      Framework.add_test_Routine (T, search_Folders_Test'Access, "search Folders Test");
       Framework.add_test_Routine (T, compile_Test 'Access, "compile Test");
    end initialize;
 

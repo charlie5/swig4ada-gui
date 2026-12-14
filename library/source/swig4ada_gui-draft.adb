@@ -3,6 +3,7 @@ with
      swig4ada_GUI.Declaration,
      swig4ada_GUI.Generator,
      swig4ada_GUI.Header,
+     swig4ada_GUI.pkg_Config,
      swig4ada_GUI.text_File,
 
      ada.Characters.latin_1,
@@ -151,6 +152,7 @@ is
       Doubtful    : Filenames.Vector;     -- Those which are included only on some condition.
       Given       : Given_Maps.Map;       -- Of each which is ordered, the macros which the header that includes it gives it (visit).
       Sure_In     : Sure_Maps.Map;        -- Of each macro which one that is ordered defines surely (Header.sure_Macros), those which do.
+      pkg_Folders : Filenames.Vector;     -- Of pkg-config's packages, those of headers which the ordered include (find_Folders).
 
 
       function Root_of (Filename : in String) return String
@@ -793,6 +795,11 @@ is
             end loop;
          end loop;
 
+         for Each of pkg_Folders
+         loop
+            add (Each, To => the_Folders);
+         end loop;
+
          for Each of the_Folders
          loop
             append (Result, Generator.to_Option ("-I" & Each) & ' ');
@@ -1067,6 +1074,89 @@ is
 
 
 
+      procedure find_Folders
+      --
+      -- Of each include of the ordered which a compiler follows (not doubtful nor within a
+      -- declaration), and finds neither beside its header (where it is quoted), nor in the
+      -- folders of the options, nor in its own (Compiler.search_Folders), the folders which
+      -- pkg-config gives (pkg_Config.Folders_of), as of the package of the header which has it:
+      -- glibmm.h includes glib.h, of /usr/include/glib-2.0, and glibmmconfig.h, of
+      -- /usr/lib/glibmm-2.68/include, without which its wrapper does not compile. pkg-config is
+      -- not asked where none is missing.
+      --
+      is
+         Searched     : Filenames.Vector := Compiler.search_Folders (as_CPP);
+         Asked        : Header.Name_Set;     -- Each include from a folder, which has been dealt with, as many name '<string>',
+         in_Searched  : Header.Name_Set;     -- and those which are, and are not, in the Searched,
+         not_Searched : Header.Name_Set;     -- as those are looked in for each but once.
+
+
+         function is_Searched (Name : in String) return Boolean
+         is
+         begin
+            if         not in_Searched .contains (Name)
+              and then not not_Searched.contains (Name)
+            then
+               if (for some Folder of Searched => is_Readable (absolute (Name, Folder => Folder)))
+               then   in_Searched .include (Name);
+               else   not_Searched.include (Name);
+               end if;
+            end if;
+
+            return in_Searched.contains (Name);
+         end is_Searched;
+
+      begin
+         for Each of Ordered
+         loop
+            add (Root_of (Each), To => Searched);
+         end loop;
+
+         for Each of Modules
+         loop
+            add (ada.Directories.containing_Directory (to_String (Each.Filename)), To => Searched);
+
+            for Folder of Each.Folders
+            loop
+               add (Folder, To => Searched);
+            end loop;
+         end loop;
+
+         for Each of Ordered
+         loop
+            for the_Include of the_Headers (Each).Includes
+            loop
+               declare
+                  Name : constant String := to_String (the_Include.Name);
+                  Pair : constant String := ada.Directories.containing_Directory (Each) & LF & Name;
+               begin
+                  if not (        the_Include.is_Doubtful
+                          or else the_Include.in_Declaration
+                          or else Asked.contains (Pair))
+                  then
+                     Asked.include (Pair);
+
+                     if         found_Header (the_Include, Includer => Each) = ""
+                       and then not (         the_Include.is_Quoted
+                                     and then is_Readable (absolute (Name, Folder => ada.Directories.containing_Directory (Each))))
+                       and then not is_Searched (Name)
+                     then
+                        for Folder of pkg_Config.Folders_of (Name, Includer => Each)
+                        loop
+                           if not Searched.contains (Folder)
+                           then
+                              add (Folder, To => pkg_Folders);
+                           end if;
+                        end loop;
+                     end if;
+                  end if;
+               end;
+            end loop;
+         end loop;
+      end find_Folders;
+
+
+
       procedure add_Limits
       --
       -- swig4ada does not follow an include, so it has none of the limits of C which the
@@ -1230,6 +1320,8 @@ is
       loop
          bind (Each);
       end loop;
+
+      find_Folders;
 
       add_Line ("%module " & library_Name & "_c");     -- As a class of the library may well have the name itself.
       add_Line;

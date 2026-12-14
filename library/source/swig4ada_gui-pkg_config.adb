@@ -1,0 +1,506 @@
+with
+     swig4ada_GUI.text_File,
+
+     GNAT.Expect,
+     GNAT.OS_Lib,
+
+     ada.Calendar,
+     ada.Characters.handling,
+     ada.Characters.latin_1,
+     ada.Containers,
+     ada.Containers.indefinite_ordered_Maps,
+     ada.Directories,
+     ada.Environment_Variables,
+     ada.Strings.fixed,
+     ada.Strings.maps,
+     ada.Strings.unbounded;
+
+
+package body swig4ada_GUI.pkg_Config
+is
+   use ada.Characters.latin_1,
+       ada.Strings.fixed,
+       ada.Strings.unbounded;
+
+   use type ada.Containers.Count_Type;
+
+   package Folder_Maps is new ada.Containers.indefinite_ordered_Maps (String, Filenames.Vector, "=" => Filenames.Vectors."=");
+   package Value_Maps  is new ada.Containers.indefinite_ordered_Maps (String, String);
+
+   Blanks : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set (' ' & HT & CR);
+   Spaces : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set (' ' & HT & CR & LF);     -- With the line end.
+
+   own_Folders  : Folder_Maps.Map;      -- Of each package, those which its own Cflags give,
+   all_Folders  : Folder_Maps.Map;      -- with those of the packages which it requires, of those asked of pkg-config;
+   Packages_in  : Folder_Maps.Map;      -- of each of those folders but the system's, the packages which give it;
+   by_Name      : Folder_Maps.Map;      -- of each header asked for, the answer of a package whose own folders have it,
+   Found        : Folder_Maps.Map;      -- and with the includer's folder, the answer,
+   read_State   : unbounded_String;     -- for the folders of the packages, and their times, when they were read (State_of),
+   is_Read      : Boolean := False;     -- once they have been.
+
+   own_Path     : unbounded_String;     -- That of pkg-config itself,
+   is_Path_Told : Boolean := False;     -- once it has told it.
+
+
+
+   function asked (Arguments : in     Filenames.Vector;
+                   Status    :    out Integer) return String
+   --
+   -- What pkg-config tells with the Arguments, else "", with a Status of 1, where it can not
+   -- be run.
+   --
+   is
+      use GNAT.OS_Lib;
+
+      Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("pkg-config");
+      List    : Argument_List (1 .. Natural (Arguments.Length));
+      Result  : unbounded_String;
+      Told    : aliased Integer           := 1;
+   begin
+      for Each in List'Range
+      loop
+         List (Each) := new String'(Arguments (Each));
+      end loop;
+
+      if Program /= null
+      then
+         begin
+            Result := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, List,
+                                                                           Input  => "",
+                                                                           Status => Told'Access));
+         exception
+            when GNAT.Expect.Invalid_Process =>
+               Told := 1;
+         end;
+      end if;
+
+      free (Program);
+
+      for Each of List
+      loop
+         free (Each);
+      end loop;
+
+      Status := Told;
+
+      return to_String (Result);
+   end asked;
+
+
+
+   function include_Folders (Cflags : in String) return Filenames.Vector
+   --
+   -- Those of each '-I' of the Cflags, as '-I/usr/include/glib-2.0', '-I "/opt/my lib"' (as
+   -- a file of a package has it) or '-I/opt/my\ lib' (as pkg-config tells it).
+   --
+   is
+      Result  : Filenames.Vector;
+      Words   : Filenames.Vector;
+      Word    : unbounded_String;
+      Quoted  : Boolean  := False;
+      in_Word : Boolean  := False;
+      Each    : Positive := Cflags'First;
+   begin
+      while Each <= Cflags'Last
+      loop
+         if Cflags (Each) = '"'
+         then
+            Quoted  := not Quoted;
+            in_Word := True;
+
+         elsif         Cflags (Each) = '\'
+              and then Each < Cflags'Last
+         then
+            Each := Each + 1;
+            append (Word, Cflags (Each));
+            in_Word := True;
+
+         elsif         not Quoted
+              and then ada.Strings.maps.is_In (Cflags (Each), Spaces)
+         then
+            if in_Word
+            then
+               Words.append (to_String (Word));
+               Word    := null_unbounded_String;
+               in_Word := False;
+            end if;
+
+         else
+            append (Word, Cflags (Each));
+            in_Word := True;
+         end if;
+
+         Each := Each + 1;
+      end loop;
+
+      if in_Word
+      then
+         Words.append (to_String (Word));
+      end if;
+
+      for Each in Words.first_Index .. Words.last_Index
+      loop
+         declare
+            Word : constant String := Words (Each);
+         begin
+            if         Word'Length > 2
+              and then Word (Word'First .. Word'First + 1) = "-I"
+            then
+               Filenames.add (Filenames.absolute (Word (Word'First + 2 .. Word'Last)), To => Result);
+
+            elsif         Word = "-I"
+                 and then Each < Words.last_Index
+            then
+               Filenames.add (Filenames.absolute (Words (Each + 1)), To => Result);
+            end if;
+         end;
+      end loop;
+
+      return Result;
+   end include_Folders;
+
+
+
+   procedure read_Package (Filename : in String)
+   --
+   -- Adds the own folders of the package of the file ('glib-2.0.pc'), unless one of its name
+   -- has been read, as pkg-config takes the first which it finds along its path. Its variables
+   -- are expanded as they are defined, which is ahead of their use.
+   --
+   is
+      Name   : constant String := ada.Directories.base_Name (Filename);
+      Values : Value_Maps.Map;
+
+
+      function expanded (Text : in String) return String
+      is
+         Result : unbounded_String;
+         First  : Positive := Text'First;
+      begin
+         loop
+            declare
+               Start : constant Natural := Index (Text, "${", From => First);
+               Last  : constant Natural := (if Start = 0 then 0 else Index (Text, "}", From => Start));
+            begin
+               if Last = 0
+               then
+                  append (Result, Text (First .. Text'Last));
+                  return to_String (Result);
+               end if;
+
+               append (Result, Text (First .. Start - 1));
+
+               if Values.contains (Text (Start + 2 .. Last - 1))
+               then
+                  append (Result, Values (Text (Start + 2 .. Last - 1)));
+               end if;
+
+               First := Last + 1;
+            end;
+         end loop;
+      end expanded;
+
+
+   begin
+      if own_Folders.contains (Name)
+      then
+         return;
+      end if;
+
+      own_Folders.insert (Name, Filenames.Vectors.empty_Vector);     -- Though it has no Cflags.
+      Values.include ("pcfiledir", ada.Directories.containing_Directory (Filename));
+
+      declare
+         Text  : constant String := text_File.load (Filename);
+         First : Positive        := Text'First;
+         Last  : Natural;
+      begin
+         while First <= Text'Last
+         loop
+            Last := Index (Text, [1 => LF], From => First);
+            Last := (if Last = 0 then Text'Last else Last - 1);
+
+            declare
+               Comment : constant Natural := Index (Text (First .. Last), "#");
+               Line    : constant String  := trim (Text (First .. (if Comment = 0 then Last else Comment - 1)), Blanks, Blanks);
+               Equal   : constant Natural := Index (Line, "=");
+               Colon   : constant Natural := Index (Line, ":");
+            begin
+               if         Equal /= 0
+                 and then (Colon = 0 or else Equal < Colon)
+               then
+                  Values.include (trim (Line (Line'First .. Equal - 1), Blanks, Blanks),
+                                  expanded (trim (Line (Equal + 1 .. Line'Last), Blanks, Blanks)));
+
+               elsif         Colon /= 0
+                    and then ada.Characters.handling.to_Lower (trim (Line (Line'First .. Colon - 1), Blanks, Blanks)) = "cflags"
+               then
+                  own_Folders.include (Name, include_Folders (expanded (Line (Colon + 1 .. Line'Last))));
+
+                  for Folder of own_Folders (Name)
+                  loop
+                     if not Filenames.system_Folders.contains (Folder)     -- Which a compiler looks in by itself.
+                     then
+                        if not Packages_in.contains (Folder)
+                        then
+                           Packages_in.insert (Folder, Filenames.Vectors.empty_Vector);
+                        end if;
+
+                        Filenames.add (Name, To => Packages_in (Folder));
+                     end if;
+                  end loop;
+               end if;
+            end;
+
+            First := Last + 2;
+         end loop;
+      end;
+
+   exception
+      when others =>
+         null;     -- As one which can not be read has no folders.
+   end read_Package;
+
+
+
+   function search_Path return String
+   --
+   -- The folders of the files of the packages, as pkg-config looks in them: those of
+   -- PKG_CONFIG_PATH, and then its own, which it is asked for once, each before a ':'.
+   --
+   is
+      Status : Integer;
+   begin
+      if not is_Path_Told
+      then
+         own_Path     := to_unbounded_String (trim (asked (Arguments => ["--variable", "pc_path", "pkg-config"],
+                                                           Status    => Status),
+                                                    Spaces, Spaces));
+         is_Path_Told := True;
+      end if;
+
+      return   (if ada.Environment_Variables.exists ("PKG_CONFIG_PATH") then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") & ':'
+                                                                       else "")
+             & to_String (own_Path) & ':';
+   end search_Path;
+
+
+
+   function is_Folder (Name : in String) return Boolean
+   is (         Name /= ""
+       and then ada.Directories.exists (Name)
+       and then ada.Directories."=" (ada.Directories.Kind (Name), ada.Directories.Directory));
+
+
+
+   generic
+      with procedure act (Folder : in String);
+   procedure for_each_Folder (Path : in String);
+   --
+   -- Each of the folders of the Path which there is.
+
+   procedure for_each_Folder (Path : in String)
+   is
+      First : Positive := Path'First;
+      Last  : Natural;
+   begin
+      while First <= Path'Last
+      loop
+         Last := Index (Path, ":", From => First);
+         Last := (if Last = 0 then Path'Last else Last - 1);
+
+         if is_Folder (Path (First .. Last))
+         then
+            act (Path (First .. Last));
+         end if;
+
+         First := Last + 2;
+      end loop;
+   end for_each_Folder;
+
+
+
+   function State_of (Path : in String) return String
+   --
+   -- Each of the folders of the Path, with the time it was last changed, as when a package is
+   -- installed or removed.
+   --
+   is
+      Result : unbounded_String;
+
+
+      Start : constant ada.Calendar.Time := ada.Calendar.time_Of (2000, 1, 1);
+
+
+      procedure add (Folder : in String)
+      is
+         use type ada.Calendar.Time;
+      begin
+         append (Result, Folder & Duration'Image (ada.Directories.modification_Time (Folder) - Start) & LF);     -- Finer than a second.
+      end add;
+
+
+      procedure add_All is new for_each_Folder (add);
+
+   begin
+      add_All (Path);
+      return to_String (Result);
+   end State_of;
+
+
+
+   procedure read_Packages (Path : in String)
+   --
+   -- Those of the folders of the Path.
+   --
+   is
+      procedure read (Each : in ada.Directories.Directory_Entry_Type)
+      is
+      begin
+         read_Package (ada.Directories.full_Name (Each));
+      end read;
+
+
+      procedure search (Folder : in String)
+      is
+      begin
+         ada.Directories.search (Folder, "*.pc", [ada.Directories.ordinary_File => True,
+                                                  others                        => False],
+                                 read'Access);
+      end search;
+
+
+      procedure search_All is new for_each_Folder (search);
+
+   begin
+      search_All (Path);
+   end read_Packages;
+
+
+
+   function full_Folders (Package_Name : in String) return Filenames.Vector
+   --
+   -- Those of the package, with those of the packages which it requires, as pkg-config gives
+   -- them, once; none where it can not.
+   --
+   is
+   begin
+      if not all_Folders.contains (Package_Name)
+      then
+         declare
+            Status : Integer;
+            Cflags : constant String := asked (Arguments => ["--cflags-only-I", Package_Name],
+                                               Status    => Status);
+         begin
+            all_Folders.insert (Package_Name, (if Status = 0 then include_Folders (Cflags)
+                                                             else Filenames.Vectors.empty_Vector));
+         end;
+      end if;
+
+      return all_Folders (Package_Name);
+   end full_Folders;
+
+
+
+   function Folders_of (Name : in String;   Includer : in String) return Filenames.Vector
+   is
+      Path  : constant String := search_Path;
+      State : constant String := State_of (Path);
+      Key   : constant String := ada.Directories.containing_Directory (Includer) & LF & Name;
+
+      Best     : Filenames.Vector;
+      has_Best : Boolean := False;
+
+
+      function has_It (Folders : in Filenames.Vector) return Boolean
+      is (for some Folder of Folders => Filenames.is_Readable (Folder & "/" & Name));
+
+
+      procedure consider (Folders : in Filenames.Vector)
+      is
+      begin
+         if         has_It (Folders)
+           and then (not has_Best or else Folders.Length < Best.Length)
+         then
+            Best     := Folders;
+            has_Best := True;
+         end if;
+      end consider;
+
+   begin
+      if        not is_Read
+        or else read_State /= State
+      then
+         own_Folders.clear;
+         all_Folders.clear;
+         Packages_in.clear;
+         by_Name    .clear;
+         Found      .clear;
+         read_Packages (Path);
+
+         read_State := to_unbounded_String (State);
+         is_Read    := True;
+      end if;
+
+      if Found.contains (Key)
+      then
+         return Found (Key);
+      end if;
+
+      if         Name /= ""
+        and then Name (Name'First) not in '/' | '.'     -- As one from the root, or the folder of the header, is no package's.
+      then
+         for Each in own_Folders.iterate     -- Of the library of the Includer,
+         loop
+            if (for some Folder of Folder_Maps.Element (Each) =>          Filenames.is_Within (Includer, Folder)
+                                                             and then not Filenames.system_Folders.contains (Folder))     -- not of many, as /usr/include.
+            then
+               consider (full_Folders (Folder_Maps.Key (Each)));
+            end if;
+         end loop;
+
+         if         not has_Best
+           and then not by_Name.contains (Name)     -- As each folder of each package would be looked in again.
+         then
+            declare
+               Where : unbounded_String;     -- That which has it.
+            begin
+               for Each in Packages_in.iterate
+               loop
+                  if Filenames.is_Readable (Folder_Maps.Key (Each) & "/" & Name)
+                  then
+                     if    Where = ""
+                     then
+                        Where := to_unbounded_String (Folder_Maps.Key (Each));
+
+                     elsif Where /= Folder_Maps.Key (Each)     -- As glib's and glib-2.0's, so it is not known which.
+                     then
+                        Best     := Filenames.Vectors.empty_Vector;
+                        has_Best := False;
+                        exit;
+                     end if;
+
+                     for Package_Name of Folder_Maps.Element (Each)
+                     loop
+                        consider (full_Folders (Package_Name));
+                     end loop;
+                  end if;
+               end loop;
+            end;
+
+            by_Name.insert (Name, Best);
+         end if;
+
+         if not has_Best
+         then
+            Best := by_Name (Name);
+         end if;
+      end if;
+
+      Found.insert (Key, Best);
+
+      return Best;
+   end Folders_of;
+
+
+end swig4ada_GUI.pkg_Config;

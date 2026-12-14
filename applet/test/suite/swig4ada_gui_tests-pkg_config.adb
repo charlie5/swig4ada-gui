@@ -1,0 +1,179 @@
+with
+     swig4ada_GUI.Filenames,
+     swig4ada_GUI.pkg_Config,
+     swig4ada_GUI.text_File,
+
+     ada.Characters.latin_1,
+     ada.Directories,
+     ada.Environment_Variables,
+     ada.Strings.unbounded;
+
+
+package body swig4ada_GUI_Tests.pkg_Config
+is
+   use
+        Ahven,
+        ada.Characters.latin_1,
+        ada.Strings.unbounded;
+
+
+
+   function full (Name : in String) return String
+   is (scratch_Folder & '/' & Name);
+
+
+
+   procedure make (Name : in String;   Text : in String)
+   --
+   -- Makes a file in the scratch folder.
+   --
+   is
+      use ada.Directories;
+   begin
+      create_Path (containing_Directory (full (Name)));
+      swig4ada_GUI.text_File.save (full (Name), Text & LF);
+   end make;
+
+
+
+   procedure make_Package (Name : in String;   Lines : in String)
+   --
+   -- Makes the file of a package in the folder 'pc', of the Lines, with the fields which
+   -- pkg-config needs, and an 'includedir' of the folder 'include'.
+   --
+   is
+   begin
+      make ("pc/" & Name & ".pc",   "prefix=" & scratch_Folder & LF
+                                  & "includedir=${prefix}/include" & LF
+                                  & "Name: " & Name & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                  & Lines);
+   end make_Package;
+
+
+
+   function Image (Folders : in swig4ada_GUI.Filenames.Vector) return String
+   --
+   -- Each from the scratch folder, after a blank.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each of Folders
+      loop
+         append (Result, " " & (if swig4ada_GUI.Filenames.is_Within (Each, Folder => scratch_Folder) then Each (Each'First + scratch_Folder'Length + 1 .. Each'Last)
+                                                                                                    else Each));
+      end loop;
+
+      return to_String (Result);
+   end Image;
+
+
+
+   procedure check (Actual : in String;   Expected : in String)
+   is
+   begin
+      assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+   end check;
+
+
+
+   procedure Folders_Test
+   --
+   -- The folders of a header are those of the package of the library of the header which
+   -- includes it, with those of the packages which that requires, else those of the package
+   -- whose own folders have it.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+
+      procedure restore
+      is
+      begin
+         if had_Path
+         then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+         else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+         end if;
+      end restore;
+
+
+      function Folders_of (Name : in String;   Includer : in String) return String
+      is (Image (swig4ada_GUI.pkg_Config.Folders_of (Name, Includer => full (Includer))));
+
+   begin
+      make_Package ("s4g_base",   "Cflags: -I${includedir}/base-1 -I${pcfiledir}/../lib/base-1/include     # Its own, and those of its configuration.");
+      make_Package ("s4g_old",    "Cflags: -I${includedir}/base-0");
+      make_Package ("s4g_app",    "Requires: s4g_base" & LF & "Cflags: -I${includedir}/app-2");
+      make_Package ("s4g_big",    "Requires: s4g_base s4g_extra" & LF & "Cflags: -I${includedir}/base-1");
+      make_Package ("s4g_extra",  "Cflags: -I${includedir}/extra-1");
+      make_Package ("s4g_quoted", "Cflags: -I""${includedir}/my lib"" -DQUOTED");
+      make_Package ("s4g_bare",   "Libs: -ls4g_bare");
+
+      make ("include/base-1/s4g_base.h",                "");
+      make ("include/base-1/s4g_more.h",                "");
+      make ("lib/base-1/include/s4g_baseconfig.h",      "");
+      make ("include/base-0/s4g_base.h",                "");
+      make ("include/app-2/app/app.h",                  "");
+      make ("include/my lib/s4g_quoted.h",              "");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
+
+      check (Folders_of ("s4g_base.h",       "include/app-2/app/app.h"),     " include/app-2 include/base-1 lib/base-1/include");     -- Of the includer's library, with those which it requires.
+      check (Folders_of ("s4g_base.h",       "include/base-0/sub/x.h"),      " include/base-0");                                      -- Another version's,
+      check (Folders_of ("s4g_base.h",       "elsewhere/user.h"),            "");                                                     -- but not which, where neither is the includer's.
+      check (Folders_of ("s4g_baseconfig.h", "elsewhere/user.h"),            " include/base-1 lib/base-1/include");                   -- Of that which has it,
+      check (Folders_of ("s4g_more.h",       "elsewhere/user.h"),            " include/base-1 lib/base-1/include");                   -- of the fewest where several do, not of s4g_big,
+      check (Folders_of ("s4g_quoted.h",     "elsewhere/user.h"),            " include/my lib");                                      -- with a blank in its name.
+      check (Folders_of ("s4g_nowhere.h",    "elsewhere/user.h"),            "");
+      check (Folders_of ("s4g_nowhere.h",    "include/app-2/app/app.h"),     "");                                                     -- Nor of the includer's library.
+      check (Folders_of ("../base-1/s4g_more.h", "include/base-0/x.h"),      "");                                                     -- One from the includer's folder is none.
+
+      make_Package ("s4g_late",   "Cflags: -I${includedir}/late-1");     -- They are read again where a package is installed.
+      make ("include/late-1/s4g_late.h", "");
+
+      check (Folders_of ("s4g_late.h",       "elsewhere/user.h"),            " include/late-1");
+
+      restore;
+
+      check (Folders_of ("s4g_baseconfig.h", "elsewhere/user.h"),            "");     -- They are read again where the path changes.
+
+   exception
+      when others =>
+         restore;
+         raise;
+   end Folders_Test;
+
+
+
+   overriding
+   procedure set_Up (T : in out Test)
+   is
+      pragma Unreferenced (T);
+   begin
+      make_scratch_Folder;
+   end set_Up;
+
+
+
+   overriding
+   procedure tear_Down (T : in out Test)
+   is
+      pragma Unreferenced (T);
+   begin
+      rid_scratch_Folder;
+   end tear_Down;
+
+
+
+   overriding
+   procedure initialize (T : in out Test)
+   is
+   begin
+      T.set_Name ("pkg_Config Tests");
+
+      Framework.add_test_Routine (T, Folders_Test'Access, "Folders Test");
+   end initialize;
+
+
+end swig4ada_GUI_Tests.pkg_Config;

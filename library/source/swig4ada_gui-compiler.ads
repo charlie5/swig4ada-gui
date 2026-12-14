@@ -153,6 +153,12 @@ is
    -- begin with '_' ('linux'), which would take the place of any word so spelled. gcc is asked
    -- once, as they are the same in C and C++; there are none where it can not be run.
 
+   function search_Folders (is_CPP : in Boolean) return Filenames.Vector;
+   --
+   -- Those in which gcc, or g++ where is_CPP, looks for a header ('#include <...>'), as it tells
+   -- them ('-v'), each as an absolute name. It is asked once of each; there are none where it
+   -- can not be run.
+
    function limit_Names return Header.Name_Set;
    --
    -- The names of the macros which C's <stdint.h> and <limits.h> define, as gcc and the C

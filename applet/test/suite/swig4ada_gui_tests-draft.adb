@@ -8,6 +8,7 @@ with
 
      ada.Characters.latin_1,
      ada.Directories,
+     ada.Environment_Variables,
      ada.IO_Exceptions,
      ada.Strings.fixed,
      ada.Strings.unbounded;
@@ -798,6 +799,34 @@ is
 
       check (to_String (the_Draft.Options),   "-I" & full ("include"));
       check (Lines (the_Draft),               "%module bar_c|%{|#include ""foo/bar.h""|%}|%include ""foo/bar.h""|");
+
+      declare     -- Those which pkg-config gives, for a header which an include of the library names, and which a compiler does not find.
+         had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+         old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+      begin
+         make ("lib_pc/s4g_lib.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_lib" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                    & "Cflags: -I${prefix}/inc/lib-1 -I${prefix}/inc/dep-1");
+         make ("lib_pc/s4g_win.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_win" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                    & "Cflags: -I${prefix}/inc/win-1");
+         make ("inc/lib-1/core.h",       "#include ""more.h""" & LF & "#include <s4g_dep.h>" & LF & "#include <stdio.h>" & LF     -- Not stdio.h, which it finds,
+                                       & "int f (void);");
+         make ("inc/lib-1/more.h",       "#ifdef _WIN32" & LF & "#include <s4g_win.h>" & LF & "#include <s4g_dep.h>" & LF & "#endif");     -- nor one which is
+                                                                                                                                         -- doubtful, though a
+                                                                                                                                         -- header beside has it.
+         make ("inc/dep-1/s4g_dep.h",    "typedef int D;");
+         make ("inc/win-1/s4g_win.h",    "typedef int W;");
+
+         ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lib_pc"));     -- Not the folder of the pkg_Config tests, which may be made within the second.
+         the_Draft := to_Draft ([full ("inc/lib-1/core.h")]);
+
+         if had_Path
+         then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+         else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+         end if;
+
+         check (to_String (the_Draft.Options),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/dep-1"));
+         check (Lines (the_Draft),               "%module core_c|%{|#include ""core.h""|%}|%import  ""more.h""     // nothing|%include ""core.h""|");
+      end;
    end Folders_Test;
 
 

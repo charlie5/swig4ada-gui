@@ -992,6 +992,76 @@ is
 
 
 
+   the_Folders      : array (Boolean) of Filenames.Vector;     -- As gcc told them, of C and of C++ (search_Folders),
+   are_Folders_Told : array (Boolean) of Boolean := [others => False];
+
+
+   function search_Folders (is_CPP : in Boolean) return Filenames.Vector
+   is
+      use GNAT.OS_Lib;
+
+      Start   : constant String                    := "#include <...> search starts here:";
+      Finish  : constant String                    := "End of search list.";
+      Program :          GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
+      Status  : aliased  Integer                   := 1;
+      Output  :          unbounded_String;
+      List    :          Argument_List             := [new String'("-E"), new String'("-v"), new String'("-x"), new String'(if is_CPP then "c++" else "c"),
+                                                       new String'("-")];
+   begin
+      if not are_Folders_Told (is_CPP)
+      then
+         if Program /= null
+         then
+            begin
+               Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, List,
+                                                                              Input      => "",
+                                                                              Status     => Status'Access,
+                                                                              Err_To_Out => True));     -- Where it tells them.
+            exception
+               when GNAT.Expect.Invalid_Process =>
+                  null;     -- So there are none.
+            end;
+         end if;
+
+         declare
+            Lines   : constant String := to_String (Output);
+            First   : Positive        := Lines'First;
+            Last    : Natural;
+            is_Told : Boolean         := False;     -- Whether the lines are those of the folders.
+         begin
+            while First <= Lines'Last
+            loop
+               Last := Index (Lines, [1 => LF], From => First);
+               Last := (if Last = 0 then Lines'Last else Last - 1);
+
+               declare
+                  Line : constant String := trim (Lines (First .. Last), ada.Strings.Both);
+               begin
+                  if    Line = Start  then   is_Told := True;
+                  elsif Line = Finish then   is_Told := False;
+                  elsif is_Told       then   Filenames.add (Filenames.absolute (Line), To => the_Folders (is_CPP));
+                  end if;
+               end;
+
+               First := Last + 2;
+            end loop;
+         end;
+
+         are_Folders_Told (is_CPP) := True;
+      end if;
+
+      free (Program);
+
+      for Each of List
+      loop
+         free (Each);
+      end loop;
+
+      return the_Folders (is_CPP);
+   end search_Folders;
+
+
+
    the_Limits       : Header.Name_Set;     -- As gcc told them (limit_Names),
    are_Limits_Asked : Boolean := False;    -- once it has been asked.
 
