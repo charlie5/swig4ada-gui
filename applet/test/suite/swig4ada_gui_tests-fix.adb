@@ -842,8 +842,8 @@ is
 
       Comment   : constant String :=   "// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without" & LF
                                      & "// these of the platform, as gcc defines them."                                                & LF;
-      Ordered   : constant String := "#define " & Order                                                 & LF;
-      Defined   : constant String := "#define " & swig4ada_GUI.Compiler.platform_Macros.Element (Named) & LF;     -- which is defined too.
+      Ordered   : constant String := "%define " & Order                                                 & " %enddef" & LF;     -- Not as a constant of the module,
+      Defined   : constant String := "%define " & swig4ada_GUI.Compiler.platform_Macros.Element (Named) & " %enddef" & LF;     -- and that is defined too.
       Platform  : constant String := Comment & Ordered & Defined;
 
       the_Fixes : Vector;
@@ -877,7 +877,15 @@ is
       check (Labels (Fixes (Error (2), Text => Head & "#define __BYTE_ORDER__ 1234" & LF & "%include ""need.h""" & LF)),   "");     -- It is there.
       check (applied (Fixes (Error (2), Text => Head & Defined & "%include ""need.h""" & LF) (1),
                       Head & Defined & "%include ""need.h""" & LF),
-             Head & Comment & Ordered & LF & Defined & "%include ""need.h""" & LF);     -- Nor what its body names.
+             Head & Comment & Ordered & LF & Defined & "%include ""need.h""" & LF);     -- Nor what its body names,
+
+      check (applied (Fixes (Error (2), Text => Head & "#define " & Named & " 1" & LF & "%include ""need.h""" & LF) (1),
+                      Head & "#define " & Named & " 1" & LF & "%include ""need.h""" & LF),
+             Head & Comment & Ordered & LF & "#define " & Named & " 1" & LF & "%include ""need.h""" & LF);     -- by either directive, of any value,
+
+      check (applied (Fixes (Error (2), Text => Text & "%define " & Named & " 1 %enddef" & LF) (1),
+                      Text & "%define " & Named & " 1 %enddef" & LF),
+             Head & Comment & Ordered & LF & "%include ""need.h""" & LF & "%define " & Named & " 1 %enddef" & LF);     -- anywhere, as it would be redefined.
 
       make ("lib.i", "#if !defined (__BYTE_ORDER__)" & LF & "#error ""Wanted""" & LF & "#endif" & LF);
       check (Labels (Fixes ("lib.i:2: Error: CPP #error ""Wanted"".", Text => Text & "%include ""lib.i""" & LF)),   "");           -- Not of an interface file.

@@ -746,6 +746,33 @@ is
 
 
 
+   procedure define_Line_Test
+   --
+   -- A macro with a value is defined by '%define', of which swig4ada makes no constant, and
+   -- others by '#define'.
+   --
+   is
+      procedure check (Actual : in String;   Expected : in String)
+      is
+      begin
+         assert (Actual = Expected,   "'" & Actual & "' should be '" & Expected & "' ... failed !");
+      end check;
+
+   begin
+      check (define_Line ("__x86_64__ 1"),                              "%define __x86_64__ 1 %enddef");
+      check (define_Line ("__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__"),    "%define __BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__ %enddef");
+      check (define_Line ("V" & ASCII.HT & "1"),                        "%define V" & ASCII.HT & "1 %enddef");
+      check (define_Line ("V ""a b"""),                                 "%define V ""a b"" %enddef");
+      check (define_Line ("F (x)"),                                     "%define F (x) %enddef");                          -- A blank ahead of the parenthesis makes it the value,
+      check (define_Line ("F(x) ((x) + 1)"),                            "#define F(x) ((x) + 1)");                         -- else it is of parameters.
+      check (define_Line ("GUARD"),                                     "#define GUARD");                                  -- Of no value,
+      check (define_Line ("GUARD " & ASCII.HT),                         "#define GUARD " & ASCII.HT);
+      check (define_Line ("M 1 \"),                                     "#define M 1 \");                                  -- nor of more than a line,
+      check (define_Line ("M 1" & ASCII.LF & "  + 2"),                  "#define M 1" & ASCII.LF & "  + 2");               -- as Header may give them.
+   end define_Line_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -767,6 +794,7 @@ is
       Framework.add_test_Routine (T, Switched_Test        'Access, "Switched Test");
       Framework.add_test_Routine (T, Macros_Test          'Access, "Macros Test");
       Framework.add_test_Routine (T, Standard_Test        'Access, "Standard Test");
+      Framework.add_test_Routine (T, define_Line_Test     'Access, "define Line Test");
    end initialize;
 
 

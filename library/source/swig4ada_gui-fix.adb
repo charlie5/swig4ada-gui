@@ -1025,7 +1025,8 @@ is
          then
             return to_unbounded_String ("%}");
 
-         elsif begins_with (Line, "%define ")
+         elsif         begins_with (Line, "%define ")
+              and then Index (Line, "%enddef") = 0     -- Not one of a line.
          then
             return to_unbounded_String ("%enddef");
 
@@ -1044,6 +1045,7 @@ is
       begin
          while         Above > 0
               and then (        begins_with (Code (Above), "#define ")
+                        or else begins_with (Code (Above), "%define ")
                         or else (Code (Above) = "" and then the_Lines (Above) /= ""))     -- A comment.
          loop
             if Index (the_Lines (Above), "*/") /= 0
@@ -2078,6 +2080,7 @@ is
             Chosen   : Header.Name_Set;
             Added    : unbounded_String;
             Names    : unbounded_String;
+            Defined  : constant Header.Name_Set := Header.defined_Names (Header.without_Comments (Text));     -- By '#define' or '%define', anywhere.
          begin
             for Each of Header.to_Header (the_Text).tested_Names
             loop
@@ -2096,9 +2099,9 @@ is
 
             for Each of Header.with_Bodies (Chosen, Platform)
             loop
-               if not is_There ("#define " & Platform (Each), Text)
+               if not Defined.contains (Each)     -- Else it would be redefined.
                then
-                  append (Added, "#define " & Platform (Each) & LF);
+                  append (Added, Module.define_Line (Platform (Each)) & LF);
                end if;
             end loop;
 

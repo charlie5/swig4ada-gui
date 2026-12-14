@@ -788,6 +788,30 @@ is
 
 
 
+   function define_Line (Definition : in String) return String
+   is
+      Name_Last : Natural := Definition'First - 1;
+   begin
+      while         Name_Last < Definition'Last
+           and then Definition (Name_Last + 1) not in ' ' | HT | '('
+      loop
+         Name_Last := Name_Last + 1;
+      end loop;
+
+      if        Name_Last = Definition'Last                                                       -- No body,
+        or else Definition (Name_Last + 1) = '('                                                  -- or parameters,
+        or else trim (Definition (Name_Last + 1 .. Definition'Last), Blanks, Blanks) = ""
+        or else Index (Definition, [1 => LF]) /= 0                                                -- or more than a line.
+        or else Index (Definition, "\") /= 0
+      then
+         return "#define " & Definition;
+      end if;
+
+      return "%define " & Definition & " %enddef";
+   end define_Line;
+
+
+
    function with_Standard (Options : in String;   Option : in String) return String
    is
       Prefix  : constant String := "-std=";

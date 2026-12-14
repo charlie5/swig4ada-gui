@@ -123,6 +123,13 @@ is
    --
    -- That which gives swig4ada the Standard, as '-std=c++17'.
 
+   function define_Line (Definition : in String) return String;
+   --
+   -- The line by which an interface file defines a macro of the Definition ('NAME BODY', as
+   -- Header.Definition_Map has it): '%define NAME BODY %enddef' where it has a body, of one
+   -- line, and no parameters, as swig4ada binds a '#define' of a value as a constant of the
+   -- module ('__x86_64__'), else '#define NAME BODY'.
+
    function with_Standard (Options : in String;   Option : in String) return String;
    --
    -- The Options with the Option of a standard ('-std=c++17') in place of the first which they

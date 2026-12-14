@@ -258,7 +258,7 @@ is
       the_Draft := to_Draft ([full ("given/list.h")]);
 
       check (Lines (the_Draft),   "%module list_c|%{|#include ""list.h""|%}|"
-                                & "#define CPY_LIST_H 1|%import  ""cpy_list.h""     // a function|#undef CPY_LIST_H|"
+                                & "%define CPY_LIST_H 1 %enddef|%import  ""cpy_list.h""     // a function|#undef CPY_LIST_H|"     -- Not as a constant of the module.
                                 & "%include ""list.h""|");
 
       make ("given/lz.h",        "int lz (void);"        & LF                                                                    -- Those which follow each other
@@ -268,7 +268,7 @@ is
       make ("given/lz_two.h",    "#ifndef LZ_INTERNAL" & LF & "#error ""include lz.h""" & LF & "#endif" & LF & "int two (void);");
 
       check (Lines (to_Draft ([full ("given/lz.h")])),
-             "%module lz_c|%{|#include ""lz.h""|%}|%include ""lz.h""|#define LZ_INTERNAL 1|%include ""lz_one.h""|%include ""lz_two.h""|"
+             "%module lz_c|%{|#include ""lz.h""|%}|%include ""lz.h""|%define LZ_INTERNAL 1 %enddef|%include ""lz_one.h""|%include ""lz_two.h""|"
            & "#undef LZ_INTERNAL|");
 
       make ("given/self.h",      "#ifdef SELF_CYCLE"     & LF & "#include ""self_other.h""" & LF & "#endif" & LF     -- One which includes itself,
@@ -365,7 +365,7 @@ is
       make ("given/chk.h",       "#if M == 2"            & LF & "int chk2 (void);"       & LF & "#endif");
 
       check (Lines (to_Draft ([full ("given/top.h")])),
-             "%module top_c|%{|#include ""top.h""|%}|#define M 2|%import  ""chk.h""     // a function|#undef M|%import  ""m2.h""      // a function|"
+             "%module top_c|%{|#include ""top.h""|%}|%define M 2 %enddef|%import  ""chk.h""     // a function|#undef M|%import  ""m2.h""      // a function|"
            & "%import  ""m1.h""      // a function and a constant|%include ""top.h""|");
 
       make ("given/rtop.h",      "#define UNTESTED"      & LF & "#include ""ra.h"""      & LF & "int rt (void);");     -- and only those which it tests,
@@ -519,21 +519,21 @@ is
       Text := to_Draft ([full ("plat/top.h")]).Text;
 
       assert (Index (Text, "// these of the platform, as gcc defines them.") /= 0,   "the draft should tell why it defines them ... failed !");
-      assert (has ("#define " & Order),                                              "'#define " & Order & "' should be in the draft ... failed !");
-      assert (has ("#define " & Platform (Named)),                                   "'#define " & Platform (Named) & "' should be in the draft ... failed !");     -- With what its body names,
-      assert (Count (Text, "#define __BYTE_ORDER__") = 1,                            "it should be defined once ... failed !");                                     -- once.
+      assert (has ("%define " & Order & " %enddef"),                                 "'%define " & Order & " %enddef' should be in the draft ... failed !");     -- Not as a constant of the module,
+      assert (has ("%define " & Platform (Named) & " %enddef"),                      "'%define " & Platform (Named) & " %enddef' should be in the draft ... failed !");     -- with what its body names,
+      assert (Count (Text, "define __BYTE_ORDER__") = 1,                             "it should be defined once ... failed !");                                     -- once.
       assert (Index (Text, """again.h""     // 2 functions") /= 0,                    "the comment of again.h should count 2 functions ... failed !");
 
       for Each of swig4ada_GUI.Filenames.Vector' (["__linux__", "__GNUC__", Other])
       loop
-         assert (Index (Text, "#define " & Each) = 0,   Each & " should not be defined ... failed !");
+         assert (Index (Text, "define " & Each) = 0,   Each & " should not be defined ... failed !");
       end loop;
 
       make ("plat/gnu.h",     "#ifndef __GNUC__" & LF & "#error ""not gcc""" & LF & "#endif" & LF & "#ifdef __linux__" & LF & "int on_linux (void);" & LF & "#endif");
 
       Text := to_Draft ([full ("plat/gnu.h")]).Text;
 
-      assert (Index (Text, "#define") = 0,   "none should be defined where none clears an #error ... failed !");
+      assert (Index (Text, "#define") = 0 and Index (Text, "%define") = 0,   "none should be defined where none clears an #error ... failed !");
    end Platform_Test;
 
 

@@ -1028,7 +1028,7 @@ is
 
             for Each of Header.with_Bodies (Chosen, Platform)
             loop
-               add_Line ("#define " & Platform (Each));
+               add_Line (Module.define_Line (Platform (Each)));
             end loop;
 
             add_Line;
@@ -1212,7 +1212,7 @@ is
 
                   for Name in the_Defines.iterate
                   loop
-                     add_Line ("#define " & Header.Definition_Maps.Element (Name));
+                     add_Line (Module.define_Line (Header.Definition_Maps.Element (Name)));
                      Ahead.Names.include (Header.Definition_Maps.Key (Name));
                   end loop;
                end if;
