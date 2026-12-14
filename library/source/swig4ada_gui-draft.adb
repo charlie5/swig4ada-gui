@@ -350,8 +350,8 @@ is
 
                         elsif         Each.is_Doubtful
                              and then not Chosen.contains (Found)
-                             and then not Macros.contains (to_String (Each.needed_Macro))
-                             and then not is_Defined (to_String (Each.needed_Macro), Includer => Filename)
+                             and then not (for some Name of Header.needed_Names (Each) =>        Macros.contains (Name)
+                                                                                  or else is_Defined (Name, Includer => Filename))
                         then
                            add (Found, To => Doubtful);
 

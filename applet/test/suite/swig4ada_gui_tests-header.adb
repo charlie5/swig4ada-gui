@@ -151,6 +151,28 @@ is
                                & "#if V > 1"                     & LF & "#include ""e.h"""       & LF     -- so is not that which this needs.
                                & "#endif"                        & LF).Includes),
              """a.h"" ""b.h""?N ""c.h""?U ""d.h""?V ""e.h""? ");
+
+      declare
+         the_Header : constant Item := to_Header (  "#if defined (A) || \"              & LF                                     -- Any of several, over more
+                                                  & "    defined B /* or */ || \"       & LF                                     -- than a line, as in mbedtls's
+                                                  & "    defined(C)"                    & LF & "#include ""a.h"""       & LF     -- build_info.h,
+                                                  & "#else"                             & LF & "#include ""b.h"""       & LF     -- whose '#else' each hides,
+                                                  & "#endif"                            & LF
+                                                  & "#define B"                         & LF
+                                                  & "#if defined (A) || defined (B)"    & LF & "#include ""c.h"""       & LF     -- and of which one is defined,
+                                                  & "#endif"                            & LF
+                                                  & "#if defined (A) || B"              & LF & "#include ""d.h"""       & LF     -- but not where one is but a
+                                                  & "#endif"                            & LF                                     -- value,
+                                                  & "#if defined (A) || defined (E) && defined (F)"                              -- nor where one is more than
+                                                  & LF & "#include ""e.h"""     & LF                                             -- whether a macro is defined.
+                                                  & "#endif");
+      begin
+         check (Image (the_Header.Includes),   """a.h""?A B C ""b.h"" ""c.h"" ""d.h""? ""e.h""? ");
+
+         assert (hides ("A", the_Header.Includes (2)) and then hides ("C", the_Header.Includes (2)),   "each should hide the '#else' ... failed !");
+         assert (Name_Sets."=" (needed_Names (the_Header.Includes (1)), ["A", "B", "C"]),                "any of three should be needed ... failed !");
+         assert (the_Header.tested_Names.contains ("C") and then not the_Header.Names.contains ("C"),  "C should be tested, not of the code ... failed !");
+      end;
    end needed_Macros_Test;
 
 
@@ -554,6 +576,9 @@ is
       check (Seen ("#ifdef _WIN32$w$#else$e$#endif", Names => "_WIN32 "),   "w e");        -- or one of them may define it.
       check (Seen ("#ifndef X$n$#endif$o"),                                 "n o");
       check (Seen ("#ifndef V$n$#else$e$#endif", Names => "V "),            "n e");
+      check (Seen ("#if defined (A) || \$    defined (B)$a$#endif"),                  "");      -- A condition over lines is read whole,
+      check (Seen ("#if defined (A) || \$    defined (B)$a$#endif", Names => "B "),   "a");
+      check (Seen ("#if 0 || \$    1$a$#else$b$#endif"),                            "a");
       check (Seen ("  #  ifdef X$w$#endif"),                                "");
       check (Seen ("#if 0$z$#endif$o"),                                     "o");
       check (Seen ("#if defined (X) || defined Y$a$#elif 1$b$#else$c$#endif"), "b");       -- Only the first part which is seen.

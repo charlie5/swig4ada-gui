@@ -151,6 +151,37 @@ is
 
 
 
+   function Names_of (Text : in String) return Name_Set
+   --
+   -- The words of the Text, as of 'A B C'.
+   --
+   is
+      Result : Name_Set;
+      First  : Natural := 0;     -- Of the word being read, else 0.
+   begin
+      for Each in Text'Range
+      loop
+         if is_Word (Text (Each))
+         then
+            First := (if First = 0 then Each else First);
+
+            if Each = Text'Last
+            then
+               Result.include (Text (First .. Each));
+            end if;
+
+         elsif First /= 0
+         then
+            Result.include (Text (First .. Each - 1));
+            First := 0;
+         end if;
+      end loop;
+
+      return Result;
+   end Names_of;
+
+
+
    function to_Header (Text : in String) return Item
    is
       Result : Item;
@@ -340,22 +371,21 @@ is
       function tested_Macro (Directive : in String;   Rest : in String) return String
       --
       -- The macro which the condition of an '#if', '#ifdef' or '#ifndef' turns on, where it is
-      -- but whether that is defined, else "".
+      -- but whether that is defined, else "". Of one which is but whether any of several is
+      -- defined, as mbedtls's build_info.h has 'defined (A) || defined (B)' around an include,
+      -- they are each after a blank but the first.
       --
       is
          function is_Name (Text : in String) return Boolean
          is (Text /= "" and then (for all Each of Text => is_Word (Each)));
 
-      begin
-         if Directive in "ifdef" | "ifndef"
-         then
-            return (if is_Name (Rest) then Rest else "");
-         end if;
 
-         declare
-            Defined : constant String := trim ((if Rest /= "" and then Rest (Rest'First) = '!' then Rest (Rest'First + 1 .. Rest'Last)
-                                                                                               else Rest),
-                                               Blanks, Blanks);
+         function defined_Name (Term : in String) return String
+         --
+         -- The name of 'defined NAME' or 'defined (NAME)', else "".
+         --
+         is
+            Defined : constant String := trim (Term, Blanks, Blanks);
             Name    : constant String := (if         Defined'Length > 7
                                             and then Defined (Defined'First .. Defined'First + 6) = "defined"
                                             and then not is_Word (Defined (Defined'First + 7))
@@ -374,6 +404,43 @@ is
             end if;
 
             return (if is_Name (Name) then Name else "");
+         end defined_Name;
+
+      begin
+         if Directive in "ifdef" | "ifndef"
+         then
+            return (if is_Name (Rest) then Rest else "");
+         end if;
+
+         if Rest /= "" and then Rest (Rest'First) = '!'
+         then
+            return defined_Name (Rest (Rest'First + 1 .. Rest'Last));
+         end if;
+
+         declare
+            Result : unbounded_String;
+            First  : Positive := Rest'First;
+            Bar    : Natural;
+         begin
+            loop
+               Bar := Index (Rest, "||", From => First);
+
+               declare
+                  Name : constant String := defined_Name (Rest (First .. (if Bar = 0 then Rest'Last else Bar - 1)));
+               begin
+                  if Name = ""
+                  then
+                     return "";
+                  end if;
+
+                  append (Result, (if Result = "" then "" else " ") & Name);
+               end;
+
+               exit when Bar = 0;
+               First := Bar + 2;
+            end loop;
+
+            return to_String (Result);
          end;
       end tested_Macro;
 
@@ -608,7 +675,7 @@ is
                         Result.Includes.append (Include' (Name           => to_unbounded_String (Name),
                                                           is_Quoted      => is_Quoted,
                                                           is_Doubtful    =>          is_Within (Doubtful)
-                                                                            and then not Result.sure_Macros.contains (needed_Macro),
+                                                                            and then not (for some Name of Names_of (needed_Macro) => Result.sure_Macros.contains (Name)),
                                                           is_Late        => False,     -- Set when the declarations have been counted.
                                                           in_Declaration => Index (Braces, "1") /= 0,
                                                           needed_Macro   => to_unbounded_String (needed_Macro),
@@ -869,6 +936,14 @@ is
 
       return Result;
    end to_Header;
+
+
+
+   function needed_Names (the_Include : in Include) return Name_Set
+   is
+   begin
+      return Names_of (to_String (the_Include.needed_Macro));
+   end needed_Names;
 
 
 
@@ -1721,28 +1796,12 @@ is
       -- Those of the Macros which the Text names.
       --
       is
-         First : Natural := 0;     -- Of the word being read, else 0.
       begin
-         for Each in Text'Range
+         for Each of Names_of (Text)
          loop
-            if is_Word (Text (Each))
+            if Macros.contains (Each)
             then
-               First := (if First = 0 then Each else First);
-
-               if         Each = Text'Last
-                 and then Macros.contains (Text (First .. Each))
-               then
-                  Result.include (Text (First .. Each));
-               end if;
-
-            elsif First /= 0
-            then
-               if Macros.contains (Text (First .. Each - 1))
-               then
-                  Result.include (Text (First .. Each - 1));
-               end if;
-
-               First := 0;
+               Result.include (Each);
             end if;
          end loop;
       end add_Words;

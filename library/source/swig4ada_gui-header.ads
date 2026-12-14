@@ -35,7 +35,9 @@ is
                                                                      -- of '#ifdef FOO', each after a blank, and a blank after the last (hides).
 
          needed_Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful but for whether a macro is defined, as within '#ifdef FOO',
-      end record;                                                    -- or after the '#else' of '#ifndef FOO', that macro, else "".
+      end record;                                                    -- or after the '#else' of '#ifndef FOO', that macro, else "", or several, any of
+                                                                     -- which will do, each after a blank but the first ('A B', of '#if defined (A) ||
+                                                                     -- defined (B)'), as needed_Names gives them.
 
    package Include_Vectors is new ada.Containers.Vectors (Positive, Include);
    subtype Include_Vector  is     Include_Vectors.Vector;
@@ -43,6 +45,10 @@ is
    function hides (Macro : in String;   the_Include : in Include) return Boolean;
    --
    -- Whether a definition of the Macro hides the Include (hiding_Macros).
+
+   function needed_Names (the_Include : in Include) return Name_Set;
+   --
+   -- The macros of its needed_Macro, any of which makes the Include likely.
 
 
    -- A definition of a macro which a header has ahead of some of its includes (given_Macros).

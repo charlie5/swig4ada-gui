@@ -205,6 +205,20 @@ is
              "%module own_after_c|%{|#include ""own_after.h""|%}|"
            & "%include ""own_after.h""|"
            & "// %include ""own_part.h""|");
+
+      make ("build.h",    "#include ""config.h""" & LF                                                     -- Any of several macros will do, as mbedtls's build_info.h
+                        & "#if defined (PSA_CONFIG) || \" & LF & "    defined (PSA_C)" & LF                -- includes config_psa.h where its config defines one,
+                        & "#include ""psa.h""" & LF & "#endif" & LF
+                        & "#if defined (X) || defined (Y)" & LF & "#include ""xy.h""" & LF & "#endif" & LF     -- and not where none is defined.
+                        & "int e (void);");
+      make ("config.h",   "#define PSA_C");
+      make ("psa.h",      "int f (void);");
+      make ("xy.h",       "int g (void);");
+
+      check (Lines (to_Draft ([full ("build.h")])),
+             "%module build_c|%{|#include ""build.h""|%}|"
+           & "%import  ""config.h""     // nothing|%import  ""psa.h""        // a function|%include ""build.h""|"
+           & "// %include ""xy.h""|");
    end defined_Macro_Test;
 
 
