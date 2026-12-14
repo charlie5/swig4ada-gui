@@ -452,6 +452,11 @@ is
                decide;     -- As of a '#define' or an '#error'.
             end if;
 
+            if Directive = "error"
+            then
+               Result.has_Errors := True;
+            end if;
+
             if Directive in "if" | "ifdef" | "ifndef"
             then
                part_Names.append (null_unbounded_String);
@@ -1645,6 +1650,43 @@ is
    begin
       return Result;
    end doubtful_Parts;
+
+
+
+   function seen_Errors (Text : in String;   is_CPP : in Boolean;
+                                             Ahead  : in Known_Macros) return Natural
+   is
+      Unseen : Unseen_Lines (1 .. line_Count (Text));
+      Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => True, Unseen => Unseen);
+      Result : Natural         := 0;
+      First  : Positive        := Seen'First;
+      Last   : Natural;
+      Number : Positive        := 1;
+   begin
+      while First <= Seen'Last
+      loop
+         Last := Index (Seen, [1 => LF], From => First);
+         Last := (if Last = 0 then Seen'Last else Last - 1);
+
+         declare
+            Line : constant String := trim (Seen (First .. Last), Blanks, Blanks);
+         begin
+            if         Unseen (Number).Part = 0
+              and then Line'Length > 1
+              and then Line (Line'First) = '#'
+              and then first_Word (trim (Line (Line'First + 1 .. Line'Last), Blanks, ada.Strings.maps.Null_Set)) = "error"
+            then
+               Result := Result + 1;
+            end if;
+         end;
+
+         First  := Last   + 2;
+         Number := Number + 1;
+      end loop;
+
+      return Result;
+   end seen_Errors;
+
 
 
 

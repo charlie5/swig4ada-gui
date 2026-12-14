@@ -77,6 +77,7 @@ is
          is_Bare         : Boolean := False;     -- It declares nothing, so is there for what it includes.
          has_Structures   : Boolean := False;     -- It defines a structure, union or class,
          has_Enumerations : Boolean := False;     -- or an enumeration with a name, by its tag or a typedef.
+         has_Errors       : Boolean := False;     -- It has an '#error', in any part.
       end record;
 
    function to_Header (Text : in String) return Item;
@@ -147,6 +148,12 @@ is
    --
    -- As unseen_Parts, but of the parts which swig4ada may not see too, as one which turns on
    -- a macro which may or may not be defined Ahead: the outermost which it is not sure to see.
+
+   function seen_Errors (Text : in String;   is_CPP : in Boolean;
+                                             Ahead  : in Known_Macros) return Natural;
+   --
+   -- How many '#error's of the Text swig4ada is sure to see, as as_Seen has it, each of which
+   -- stops it, as abseil's "C++ versions less than C++17 are not supported".
 
    function defined_Names (Text : in String) return Name_Set;
    --

@@ -59,6 +59,7 @@ is
                add (absolute (Tail (Argument, Argument'Length - 2), Folder), To => Module.Folders);
 
             elsif        is_For ("-D")
+                 or else is_For ("-std=")     -- As the standard decides what the headers have, as of '__cplusplus'.
                  or else Argument = "-cpperraswarn"
             then
                Module.Options.append (Argument);

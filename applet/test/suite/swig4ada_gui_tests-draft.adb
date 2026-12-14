@@ -355,6 +355,81 @@ is
 
 
 
+   function module_From (Name : in String;   Options : in String := "") return swig4ada_GUI.Module.item
+   is (swig4ada_GUI.Module.to_Module (full (Name), Options));
+
+
+
+   procedure Standard_Test
+   --
+   -- swig4ada is given the least standard of the language under which it sees the fewest
+   -- '#error's of the headers, as a library may need a later one than its own.
+   --
+   is
+      function Options_of (Name : in String) return String
+      is
+         the_Draft : constant Item    := to_Draft ([full ("std/" & Name)]);
+         Comment   : constant Natural := Index (the_Draft.Text, "// swig4ada is given -std=");
+         Folder    : constant String  := " -I" & full ("std");
+         Options   : constant String  := to_String (the_Draft.Options);
+      begin
+         assert ((Comment /= 0) = (Index (the_Draft.Options, "-std=") /= 0),   "the draft should tell of the standard which it gives ... failed !");
+         return Options (Options'First .. Options'Last - Folder'Length);
+      end Options_of;
+
+   begin
+      make ("std/lang.hpp",     "#if defined (_MSVC_LANG)"   & LF & "#define LANG _MSVC_LANG" & LF     -- As gtest tells the version of C++,
+                              & "#elif defined (__cplusplus)" & LF & "#define LANG __cplusplus" & LF & "#endif" & LF
+                              & "#if LANG < 201402L"          & LF & "#error ""C++14 is needed""" & LF & "#endif");
+      make ("std/user.hpp",     "#include ""lang.hpp"""     & LF & "int user (void);");
+      make ("std/late.hpp",     "#include ""lang.hpp"""     & LF & "#if __cplusplus >= 201703L" & LF & "#error ""not C++17""" & LF & "#endif");
+      make ("std/always.hpp",   "#error ""always""");
+      make ("std/plain.hpp",    "int plain (void);");
+
+      check (Options_of ("user.hpp"),     "-c++ -std=c++14");     -- in a header which it includes,
+      check (Options_of ("late.hpp"),     "-c++ -std=c++14");     -- and not where a later standard has more.
+      check (Options_of ("always.hpp"),   "-c++");                -- Not where none has fewer,
+      check (Options_of ("plain.hpp"),    "-c++");                -- nor where there is none.
+
+      make ("std/both.hpp",     "#include ""always.hpp"""   & LF & "#include ""lang.hpp""");
+
+      check (Options_of ("both.hpp"),     "-c++ -std=c++14");     -- The fewest, where one is under any.
+
+      make ("std/newer.hpp",    "#if __cplusplus >= 201402L" & LF & "int newer (void);" & LF & "#endif");     -- The headers are read under it, as the comment of an '%import' tells.
+      make ("std/needs.hpp",    "#include ""lang.hpp"""     & LF & "#include ""newer.hpp""" & LF & "int needs (void);");
+
+      check (Lines (to_Draft ([full ("std/needs.hpp")])),
+             "%module needs_c|%{|#include ""needs.hpp""|%}|%import  ""lang.hpp""      // nothing|%import  ""newer.hpp""     // a function|%include ""needs.hpp""|");
+
+      make ("std/atomic.h",     "#if __STDC_VERSION__ >= 201112L" & LF & "int atomic (void);" & LF     -- As Python's pyatomic.h,
+                              & "#elif defined (_MSC_VER)"        & LF & "int msc (void);"    & LF
+                              & "#else"                           & LF & "#error ""no atomics""" & LF & "#endif");
+      make ("std/c99.h",        "#if !(defined (__STDC_VERSION__) && __STDC_VERSION__ >= 199901L)" & LF & "#error ""C99 is needed""" & LF & "#endif");
+      make ("std/maybe.h",      "#ifdef SOME_OPTION" & LF & "#error ""not with SOME_OPTION""" & LF & "#endif"     -- Not one which it is not sure to see.
+                              & LF & "#if __STDC_VERSION__ < 201112L" & LF & "int old (void);" & LF & "#endif");
+      make ("std/given.h",      "#define OWN_ATOMICS" & LF & "#include ""guarded.h""");     -- One which the draft defines a macro around,
+      make ("std/guarded.h",    "#if !defined (OWN_ATOMICS) && __STDC_VERSION__ < 201112L" & LF & "#error ""C11 is needed""" & LF & "#endif");
+
+      check (Options_of ("atomic.h"),   "-std=c11");
+      check (Options_of ("c99.h"),      "-std=c99");
+      check (Options_of ("maybe.h"),    "");
+      check (Options_of ("given.h"),    "");             -- as that is how it is read,
+
+      make ("std/cfg.h",        "#define HAVE_ATOMICS 1");     -- as are those which a header ahead of it defines.
+      make ("std/uses.h",       "#include ""cfg.h""" & LF & "#if !defined (HAVE_ATOMICS) && __STDC_VERSION__ < 201112L" & LF & "#error ""C11 is needed""" & LF & "#endif");
+
+      check (Options_of ("uses.h"),     "");
+
+      make ("std/old.h",        "int old (void);");     -- Not where a module has one, with which the draft is read as the module is.
+      make ("std/old.i",        "%module old_c" & LF & "%include ""old.h""");
+
+      check (to_String (to_Draft (Headers => [full ("std/atomic.h")],
+                                  Modules => [module_From ("std/old.i", "-std=c99")]).Options),
+             "-I" & full ("std") & " -std=c99");
+   end Standard_Test;
+
+
+
    procedure import_Comments_Test
    --
    -- Each '%import' tells, in a comment after it, what an '%include' of its header would bind,
@@ -506,11 +581,6 @@ is
 
 
 
-   function module_From (Name : in String;   Options : in String := "") return swig4ada_GUI.Module.item
-   is (swig4ada_GUI.Module.to_Module (full (Name), Options));
-
-
-
    procedure imported_Module_Test
    --
    -- What the module binds is not bound again, and the options have what it must be read with.
@@ -656,6 +726,7 @@ is
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
+      Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");

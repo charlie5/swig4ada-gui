@@ -134,7 +134,7 @@ is
       set_File_Last_Modify_Time_Stamp (Folder & "/out/shop_c-old.ads", GM_Time_Of (2001, 1, 1, 0, 0, 0));
 
       the_Plan := to_Plan (Filename  => Folder & "/shop.i",
-                           Options   => "-c++ -I../geo -DX=1 -outdir out",
+                           Options   => "-c++ -I../geo -DX=1 -std=c++17 -outdir out",
                            Messages  => Messages,
                            Since     => Since,
                            Support   => Support,
@@ -143,8 +143,23 @@ is
       check  (to_String (the_Plan.Wrapper), Folder & "/shop_wrap.cxx");
       assert (the_Plan.is_CPP,   "the wrapper is of C++ ... failed !");
 
-      assert (the_Plan.Switches = ["-I" & scratch_Folder & "/geo", "-DX=1", "-I" & Folder],
+      assert (the_Plan.Switches = ["-I" & scratch_Folder & "/geo", "-DX=1", "-std=gnu++17", "-I" & Folder],
               "the switches of the wrapper ... failed !");
+
+      for Each of swig4ada_GUI.Filenames.Vector' (["-std=c11", "-std=c95", "-std=c"])
+      loop
+         declare
+            Plain_Plan : constant Plan := to_Plan (Filename  => Folder & "/shop.i",
+                                                   Options   => Each,
+                                                   Messages  => "",
+                                                   Since     => Since,
+                                                   Support   => Support,
+                                                   Libraries => "");
+         begin
+            assert (Plain_Plan.Switches = (if Each = "-std=c11" then ["-std=gnu11", "-I" & Folder] else ["-I" & Folder]),
+                    "the switches of the wrapper of C, given '" & Each & "' ... failed !");
+         end;
+      end loop;
 
       assert (the_Plan.Libraries = ["-lxml2", "-L/opt/lib", "-lz", Folder & "/libfoo.a", "/a/libbar.so",     -- A bare name is of a library.
                                     "-L" & scratch_Folder & "/lib", "-L", Folder & "/inc", "-l", "m", "-Wl,--as-needed"],

@@ -650,6 +650,41 @@ is
 
 
 
+   procedure seen_Errors_Test
+   --
+   -- Those which swig4ada is sure to see.
+   --
+   is
+      Text : constant String :=   "#error a"                         & LF
+                                & "#if 0"                            & LF     -- Not one which it does not see,
+                                & "#error b"                         & LF
+                                & "#endif"                           & LF
+                                & "#ifdef M"                         & LF     -- nor which it may not,
+                                & "#error c"                         & LF
+                                & "#endif"                           & LF
+                                & "#if __cplusplus < 201703L"        & LF
+                                & "#  error d"                       & LF
+                                & "#endif"                           & LF
+                                & "/* #error e */"                   & LF     -- nor in a comment.
+                                & "int f; // #error g"               & LF
+                                & "  #  error h";
+
+      Ahead : Known_Macros := (is_Whole => True, others => <>);
+   begin
+      Ahead.Names.include ("M");
+
+      check (seen_Errors (Text, is_CPP => False, Ahead => Ahead)'Image, " 3");     -- '__cplusplus' is 0 in C.
+      check (seen_Errors (Text, is_CPP => True,  Ahead => Ahead)'Image, " 3");
+
+      Ahead.CPP_Version := 201703;
+      check (seen_Errors (Text, is_CPP => True,  Ahead => Ahead)'Image, " 2");
+
+      check (to_Header (Text).has_Errors'Image,                                                  "TRUE");      -- Whether it has one,
+      check (to_Header ("int error;" & LF & "/* #error */" & LF & "// #error").has_Errors'Image,   "FALSE");     -- not where it has but the word.
+   end seen_Errors_Test;
+
+
+
    procedure unseen_Parts_Test
    --
    -- Of each line, the part which swig4ada does not see that it is within, or may not see.
@@ -750,6 +785,7 @@ is
       Framework.add_test_Routine (T, Seen_Test             'Access, "Seen Test");
       Framework.add_test_Routine (T, defined_Names_Test    'Access, "defined Names Test");
       Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
+      Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
    end initialize;
 
 

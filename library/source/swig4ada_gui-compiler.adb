@@ -443,6 +443,16 @@ is
             elsif Each (Each'First .. Each'First + 1) = "-D"
             then
                Result.Switches.append (Each);     -- As the headers are to be read as swig4ada read them.
+
+            -- So with the standard of the language, but that of GNU, which the compiler has
+            -- else: a strict standard turns off its own keywords, as 'typeof', which headers
+            -- may use, and hides parts of glibc's. Only the version differs, as of '__cplusplus'.
+            --
+            elsif     Each'Length > 6
+              and then Each (Each'First .. Each'First + 5) = "-std=c"
+              and then Each /= "-std=c95"     -- Which gcc has by another name, and is its version in any case.
+            then
+               Result.Switches.append ("-std=gnu" & Each (Each'First + 6 .. Each'Last));
             end if;
          end if;
       end loop;

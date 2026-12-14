@@ -6,6 +6,7 @@ with
 
      ada.Characters.latin_1,
      ada.Containers.indefinite_ordered_Maps,
+     ada.Containers.Vectors,
      ada.Directories,
      ada.Strings.equal_case_insensitive,
      ada.Strings.fixed,
@@ -447,6 +448,7 @@ is
 
 
       ahead_of_Headers : Header.Known_Macros;     -- The macros which may be defined ahead of the headers, by the options, the draft and its modules.
+      the_Standard     : unbounded_String;        -- The option of the standard of the language which swig4ada is to be given (choose_Standard), or "".
 
 
       function Defines (Filename : in String) return Header.Definition_Map
@@ -684,6 +686,11 @@ is
             append (Result, "-c++ ");
          end if;
 
+         if the_Standard /= ""
+         then
+            append (Result, the_Standard & " ");
+         end if;
+
          for Each of Ordered
          loop
             add (Root_of (Each), To => the_Folders);
@@ -715,6 +722,166 @@ is
 
          return ada.Strings.fixed.trim (to_String (Result), ada.Strings.Right);
       end Options;
+
+
+      procedure choose_Standard
+      --
+      -- The least standard of the language, of those which swig4ada knows, under which it sees
+      -- the fewest '#error's of the headers, each of which stops it, as a library which needs a
+      -- later standard than swig4ada's own (C++98, or C90) has one: abseil's "C++ versions less
+      -- than C++17 are not supported", or Python's pyatomic.h, which wants C11. It reads the
+      -- headers as the draft has them, each with the macros which may be defined ahead of it,
+      -- but only those which have an '#error' and name the macro of the version, as it sees as
+      -- many of the others under any standard, which does not change which has the fewest: to
+      -- read every header under each standard made drafting take nearly four times as long, and
+      -- to count those of the others, as protobuf's '.pb.h' files, half as long again.
+      --
+      is
+         in_CPP  : constant Boolean := is_CPP or else (for some Each of Modules => Each.is_CPP);     -- As the Options have it.
+         Version : constant String  := (if in_CPP then "__cplusplus" else "__STDC_VERSION__");
+
+         type Standard is
+            record
+               Version : Natural;            -- Of '__cplusplus', or of '__STDC_VERSION__', which is 0 where it is not defined.
+               Name    : String (1 .. 2);
+            end record;
+
+         type Standards is array (Positive range <>) of Standard;
+
+         Known : constant Standards := (if in_CPP then [(199711, "98"), (201103, "11"), (201402, "14"), (201703, "17"), (202002, "20"), (202302, "23")]
+                                                  else [(0,      "90"), (199901, "99"), (201112, "11"), (201710, "17"), (202311, "23")]);
+
+
+         function with_Version (Ahead : in Header.Known_Macros;   Version : in Natural) return Header.Known_Macros
+         is
+            Result : Header.Known_Macros := Ahead;
+         begin
+            if in_CPP
+            then   Result.CPP_Version := Version;
+            else   Result.C_Version   := Version;
+            end if;
+
+            return Result;
+         end with_Version;
+
+
+         -- A header whose '#error's may differ by the standard, with the macros which may be
+         -- defined ahead of it.
+         --
+         type Reading is
+            record
+               Filename : unbounded_String;
+               Ahead    : Header.Known_Macros;
+            end record;
+
+         package Reading_Vectors is new ada.Containers.Vectors (Positive, Reading);
+
+         Varying : Reading_Vectors.Vector;
+
+
+         function may_Vary (Filename : in String) return Boolean
+         is (         the_Headers (Filename).has_Errors
+             and then ada.Strings.fixed.Index (text_File.load (Filename), Version) /= 0);
+
+
+         procedure read_Headers
+         --
+         -- Gathers the Varying.
+         --
+         is
+            Ahead   : Header.Known_Macros := with_Version (ahead_of_Headers, Known (Known'First).Version);
+            Defined : Header.Definition_Map;     -- As the draft defines them around the latest headers.
+            Last    : Natural             := 0;  -- The last of the Ordered which may vary, which none after it changes.
+         begin
+            for Each in Ordered.first_Index .. Ordered.last_Index
+            loop
+               if may_Vary (Ordered (Each))
+               then
+                  Last := Each;
+               end if;
+            end loop;
+
+            for Each in Ordered.first_Index .. Last
+            loop
+               declare
+                  the_Text    : constant String                := text_File.load (Ordered (Each));
+                  the_Defines : constant Header.Definition_Map := Defines (Ordered (Each));
+               begin
+                  if not Header.Definition_Maps."=" (the_Defines, Defined)
+                  then
+                     for Name in Defined.iterate
+                     loop
+                        Ahead.Names.exclude (Header.Definition_Maps.Key (Name));
+                     end loop;
+
+                     Defined := the_Defines;
+
+                     for Name in Defined.iterate
+                     loop
+                        Ahead.Names.include (Header.Definition_Maps.Key (Name));
+                     end loop;
+                  end if;
+
+                  if may_Vary (Ordered (Each))
+                  then
+                     Varying.append (Reading' (to_unbounded_String (Ordered (Each)), Ahead));
+                  end if;
+
+                  Ahead.Names.union (Header.defined_Names (the_Text));
+               end;
+            end loop;
+         end read_Headers;
+
+
+         function Errors (Version : in Natural) return Natural
+         --
+         -- Those of the Varying which swig4ada is sure to see under the standard of the Version.
+         --
+         is
+            Result : Natural := 0;
+         begin
+            for Each of Varying
+            loop
+               Result := Result + Header.seen_Errors (text_File.load (to_String (Each.Filename)), in_CPP, with_Version (Each.Ahead, Version));
+            end loop;
+
+            return Result;
+         end Errors;
+
+      begin
+         read_Headers;
+
+         if Varying.is_Empty     -- As each standard has as many.
+         then
+            return;
+         end if;
+
+         declare
+            Least : Natural  := Errors (Known (Known'First).Version);
+            Best  : Positive := Known'First;
+         begin
+            for Each in Known'First + 1 .. Known'Last
+            loop
+               exit when Least = 0;
+
+               declare
+                  Count : constant Natural := Errors (Known (Each).Version);
+               begin
+                  if Count < Least
+                  then
+                     Least := Count;
+                     Best  := Each;
+                  end if;
+               end;
+            end loop;
+
+            if Best /= Known'First
+            then
+               the_Standard     := to_unbounded_String ((if in_CPP then "-std=c++" else "-std=c") & Known (Best).Name);
+               ahead_of_Headers := with_Version (ahead_of_Headers, Known (Best).Version);
+            end if;
+         end;
+      end choose_Standard;
 
    begin
       for Each of Headers
@@ -820,6 +987,11 @@ is
          end loop;
       end loop;
 
+      if not (for some Each of Modules => ada.Strings.fixed.Index (Image (Each.Options), "-std=") /= 0)     -- Which the draft is given with the other options of its modules.
+      then
+         choose_Standard;
+      end if;
+
       add_Line ("// SWIG does not follow an #include, so each header is named here, after those whose types it uses.");
 
       if (for some Each of Ordered => is_Imported (Each))
@@ -832,6 +1004,11 @@ is
       then
          add_Line ("// A header which another includes with a macro defined, which it tests, is put between a #define");
          add_Line ("// and an #undef of the macro, so that swig4ada sees of it what a compiler does.");
+      end if;
+
+      if the_Standard /= ""
+      then
+         add_Line ("// swig4ada is given " & to_String (the_Standard) & ", as the headers stop it at an #error under an earlier standard.");
       end if;
 
       add_Line ("//");
