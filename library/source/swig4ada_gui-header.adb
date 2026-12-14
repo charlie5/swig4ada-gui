@@ -880,6 +880,27 @@ is
 
 
 
+   function given_Macros (the_Header : in Item;   Include : in Positive) return Definition_Map
+   is
+      Result : Definition_Map;
+   begin
+      for Each in the_Header.given_Definitions.iterate
+      loop
+         for Definition of the_Header.given_Definitions (Each)
+         loop
+            if Include in Definition.First .. Definition.Last
+            then
+               Result.insert (given_Definition_Maps.Key (Each), to_String (Definition.Text));
+               exit;
+            end if;
+         end loop;
+      end loop;
+
+      return Result;
+   end given_Macros;
+
+
+
    function given_Macros (the_Header : in Item;   Include : in Positive;
                                                    Names   : in Name_Set) return Definition_Map
    is

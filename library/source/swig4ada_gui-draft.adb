@@ -295,8 +295,9 @@ is
       end is_Defined;
 
 
-      procedure visit (Filename : in String;   Includer : in String  := "";
-                                               Include  : in Natural := 0)
+      procedure visit (Filename : in String;   Includer  : in String                := "";
+                                               Include   : in Natural               := 0;
+                                               Inherited : in Header.Definition_Map := Header.Definition_Maps.empty_Map)
       --
       -- Adds the header and those which it includes to 'Ordered'. One which is included only on
       -- some condition is not, unless it is chosen, or it is but whether a macro is defined and
@@ -316,6 +317,12 @@ is
       -- what a compiler sees there. A header is not given those which it defines itself, ahead
       -- of an include of itself, as fltk's FL/math.h does its guard, as it is then the header
       -- which includes itself that has its declarations.
+      --
+      -- So are those which the headers that include the Includer, and so on, have defined ahead
+      -- of their includes, the nearest definition of each, which are Inherited, as a compiler
+      -- reads it with them too, but those which it defines itself, as it may be visited again
+      -- by an include of itself from another header: Eigen's InternalHeaderCheck.h is but an '#error' where EIGEN_CORE_MODULE_H, the
+      -- guard of Eigen/Core, is not defined, and Eigen/Core includes Array.h, which includes it.
       --
       is
          Macros : Header.Definition_Map;     -- Those given.
@@ -349,8 +356,18 @@ is
                            add (Found, To => Doubtful);
 
                         else
-                           visit (Found, Includer => Filename,
-                                         Include  => Number);
+                           declare
+                              Passed : Header.Definition_Map := Inherited;     -- With those which this header defines ahead of the include, in place of any of their names.
+                           begin
+                              for Each in Header.given_Macros (the_Headers (Filename), Number).iterate
+                              loop
+                                 Passed.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+                              end loop;
+
+                              visit (Found, Includer  => Filename,
+                                            Include   => Number,
+                                            Inherited => Passed);
+                           end;
                         end if;
                      end;
                   end if;
@@ -386,6 +403,20 @@ is
          then
             Macros := Header.given_Macros (the_Headers (Includer), Include,
                                            Names => the_Headers (Filename).tested_Names);
+
+            for Each in Inherited.iterate
+            loop
+               declare
+                  Name : constant String := Header.Definition_Maps.Key (Each);
+               begin
+                  if         the_Headers (Filename).tested_Names.contains (Name)
+                    and then not the_Headers (Filename).Macros.contains (Name)
+                    and then not Macros.contains (Name)
+                  then
+                     Macros.insert (Name, Header.Definition_Maps.Element (Each));
+                  end if;
+               end;
+            end loop;
          end if;
 
          if not Visited.contains (Filename)

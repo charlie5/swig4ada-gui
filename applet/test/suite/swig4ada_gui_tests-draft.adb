@@ -331,6 +331,57 @@ is
 
       check (Lines (to_Draft ([full ("given/ping.h")])),     -- Each is visited again but once, so the draft ends, though a compiler would not.
              "%module ping_c|%{|#include ""ping.h""|%}|#define PING|%include ""pong.h""|#undef PING|%include ""ping.h""|");
+
+      make ("given/core.h",      "#ifndef CORE_MODULE_H" & LF & "#define CORE_MODULE_H" & LF     -- One which a header further up has defined,
+                               & "#include ""array.h"""  & LF & "int core (void);"     & LF     -- as Eigen/Core its guard, ahead of Array.h,
+                               & "#endif");
+      make ("given/array.h",     "#include ""check.h"""  & LF & "int array (void);");           -- which includes its InternalHeaderCheck.h,
+      make ("given/check.h",     "#ifndef CORE_MODULE_H" & LF & "#error ""include core.h""" & LF & "#endif");
+
+      check (Lines (to_Draft ([full ("given/core.h")])),
+             "%module core_c|%{|#include ""core.h""|%}|#define CORE_MODULE_H|%import  ""check.h""     // nothing|#undef CORE_MODULE_H|"
+           & "%import  ""array.h""     // a function|%include ""core.h""|");
+
+      make ("given/outer.h",     "#define OUTER"         & LF & "#include ""mid.h"""   & LF & "int outer (void);");     -- and so hides an include.
+      make ("given/mid.h",       "#include ""deep.h"""   & LF & "int mid (void);");
+      make ("given/deep.h",      "#ifndef OUTER"         & LF & "#include ""alone.h""" & LF & "#endif" & LF & "int deep (void);");
+      make ("given/alone.h",     "int alone (void);");
+
+      check (Lines (to_Draft ([full ("given/outer.h")])),
+             "%module outer_c|%{|#include ""outer.h""|%}|%import  ""deep.h""     // a function|%import  ""mid.h""      // a function|%include ""outer.h""|");
+
+      make ("given/late.h",      "#include ""mid_l.h"""  & LF & "#define LATE"           & LF & "int late (void);");     -- Not one which it defines after.
+      make ("given/mid_l.h",     "#include ""deep_l.h""" & LF & "int mid_l (void);");
+      make ("given/deep_l.h",    "#ifndef LATE"          & LF & "#include ""alone_l.h""" & LF & "#endif" & LF & "int deep_l (void);");
+      make ("given/alone_l.h",   "int alone_l (void);");
+
+      check (Lines (to_Draft ([full ("given/late.h")])),
+             "%module late_c|%{|#include ""late.h""|%}|%import  ""alone_l.h""     // a function|%import  ""deep_l.h""      // a function|"
+           & "%import  ""mid_l.h""       // a function|%include ""late.h""|");
+
+      make ("given/top.h",       "#define M 1"           & LF & "#include ""m1.h"""      & LF & "int top (void);");     -- That of the header nearest it,
+      make ("given/m1.h",        "#undef M"              & LF & "#define M 2"            & LF & "#include ""m2.h""" & LF & "int m1 (void);");
+      make ("given/m2.h",        "#include ""chk.h"""    & LF & "int m2 (void);");
+      make ("given/chk.h",       "#if M == 2"            & LF & "int chk2 (void);"       & LF & "#endif");
+
+      check (Lines (to_Draft ([full ("given/top.h")])),
+             "%module top_c|%{|#include ""top.h""|%}|#define M 2|%import  ""chk.h""     // a function|#undef M|%import  ""m2.h""      // a function|"
+           & "%import  ""m1.h""      // a function and a constant|%include ""top.h""|");
+
+      make ("given/rtop.h",      "#define UNTESTED"      & LF & "#include ""ra.h"""      & LF & "int rt (void);");     -- and only those which it tests,
+      make ("given/ra.h",        "#ifndef RA_H"          & LF & "#define RA_H"           & LF                          -- so it is not visited again for others.
+                               & "#include ""rb.h"""     & LF & "struct RA { int i; };"  & LF & "#endif");
+      make ("given/rb.h",        "#include ""ra.h"""     & LF & "int rb (void);");
+
+      check (Lines (to_Draft ([full ("given/rtop.h")])),
+             "%module rtop_c|%{|#include ""rtop.h""|%}|%import  ""rb.h""     // a function|%include ""ra.h""|%include ""rtop.h""|");
+
+      make ("given/cyc.h",       "#ifndef CYC_H"         & LF & "#define CYC_H"        & LF     -- Not its own guard, from a header which it includes.
+                               & "#include ""cyc_mid.h""" & LF & "int cyc (void);"   & LF & "#endif");
+      make ("given/cyc_mid.h",   "#include ""cyc.h"""    & LF & "int cyc_mid (void);");
+
+      check (Lines (to_Draft ([full ("given/cyc.h")])),
+             "%module cyc_c|%{|#include ""cyc.h""|%}|%import  ""cyc_mid.h""     // a function|%include ""cyc.h""|");
    end given_Macros_Test;
 
 

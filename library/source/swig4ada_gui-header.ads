@@ -92,6 +92,10 @@ is
    -- part which has ended, or in one before an '#elif' or '#else', is not, as it may not have
    -- been made.
 
+   function given_Macros (the_Header : in Item;   Include : in Positive) return Definition_Map;
+   --
+   -- All which the header has defined ahead of its Include, as above.
+
 
    ------------
    --- As seen
