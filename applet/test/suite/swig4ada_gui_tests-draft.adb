@@ -121,6 +121,25 @@ is
 
 
 
+   procedure late_Macros_Test
+   --
+   -- A header which another includes after most of its declarations comes after it, but not
+   -- where it defines a macro which that one has where only a macro may be, as H5public.h's
+   -- 'H5_DLLVAR' of H5api_adpt.h, which swig4ada would else come to undefined.
+   --
+   is
+   begin
+      make ("lm/pub.h",    "typedef int a_t;"     & LF & "typedef int b_t;"     & LF & "typedef int c_t;" & LF
+                         & "#include ""adpt.h"""  & LF & "#include ""more.h"""  & LF & "API_VAR int v;");
+      make ("lm/adpt.h",   "#define API_VAR extern");
+      make ("lm/more.h",   "#define MORE 1"       & LF & "int more (void);");     -- Not one which defines but other macros.
+
+      check (Lines (to_Draft ([full ("lm/pub.h")])),
+             "%module pub_c|%{|#include ""pub.h""|%}|%include ""adpt.h""|%include ""pub.h""|%include ""more.h""|");
+   end late_Macros_Test;
+
+
+
    procedure Enumerations_Test
    --
    -- An enumeration has no literal but 'nil' when its header is imported, so no value of it
@@ -1519,6 +1538,7 @@ is
 
       Framework.add_test_Routine (T, one_Header_Test         'Access, "one Header Test");
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
+      Framework.add_test_Routine (T, late_Macros_Test        'Access, "late Macros Test");
       Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, undoing_Header_Test     'Access, "undoing Header Test");

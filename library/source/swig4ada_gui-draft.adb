@@ -388,6 +388,30 @@ is
                   Each : Header.Include renames the_Includes (Number);
 
 
+                  function is_Late (Found : in String) return Boolean
+                  --
+                  -- Whether the include comes after most of the declarations of the header, so is
+                  -- visited after the header is ordered, as one of an '.inl' at its end, which
+                  -- uses them; but not where the header which it includes defines a macro that
+                  -- this one has where only a macro may be (Header.Item.odd_Names), as swig4ada
+                  -- reads each header whole, so would come to the name undefined: H5public.h
+                  -- includes H5api_adpt.h after most of its declarations, and 'H5_DLLVAR bool
+                  -- H5_libinit_g;' after that.
+                  --
+                  is
+                  begin
+                     if not Each.is_Late
+                     then
+                        return False;
+                     end if;
+
+                     load (Found);
+
+                     return not (for some Odd in the_Headers (Filename).odd_Names.iterate
+                                   => the_Headers (Found).Macros.contains (Header.Definition_Maps.Key (Odd)));
+                  end is_Late;
+
+
                   function is_Undoing (Found : in String) return Boolean
                   --
                   -- A header which but undefines macros undoes one which defines them, as upb's
@@ -402,8 +426,8 @@ is
                   end is_Undoing;
 
                begin
-                  if         Each.is_Late = are_Late
-                    and then not Each.in_Declaration     -- As it is a part of that, not a header of its own.
+                  if         (Each.is_Late or else not are_Late)     -- As one which is not is visited ahead of the header (is_Late).
+                    and then not Each.in_Declaration                 -- As it is a part of that, not a header of its own.
                     and then not (for some Macro in Macros.iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
                     and then not (for some Name of Header.hiding_Names (Each) => is_Defined (Name, Includer => Filename,     -- As one ordered has.
                                                                                                          Plainly  => True))
@@ -420,9 +444,13 @@ is
                              and then not (for some Name of Header.needed_Names (Each) =>        Macros.contains (Name)
                                                                                   or else is_Defined (Name, Includer => Filename))
                         then
-                           add (Found, To => Doubtful);
+                           if Each.is_Late = are_Late
+                           then
+                              add (Found, To => Doubtful);
+                           end if;
 
-                        elsif is_Undoing (Found)     -- After the doubtful, as a header which is not followed need not be read.
+                        elsif         is_Undoing (Found)              -- After the doubtful, as a header which is not followed need not be read.
+                              or else is_Late (Found) /= are_Late
                         then
                            null;
 
