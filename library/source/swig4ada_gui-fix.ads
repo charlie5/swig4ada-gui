@@ -33,7 +33,7 @@ is
 
    type Item is
       record
-         Label    : ada.Strings.unbounded.unbounded_String;     -- What the fix does, on one line.
+         Label    : ada.Strings.unbounded.unbounded_String;     -- What the fix does, on one line (but that of sure_Fix).
          Pieces   : Piece_Vector;                               -- The last place first, so that none moves the place of the next.
          Standard : ada.Strings.unbounded.unbounded_String;     -- The option of a standard of the language ('-std=c++17') to give swig4ada in place of any other, else none.
       end record;
@@ -61,6 +61,16 @@ is
                                                 Text     : in String) return Vector;
    --
    -- The Text is that of the interface file as it is now. A fix which it already has is left out.
+
+   function sure_Fix   (Messages : in String;   Within   : in Context;
+                                                Text     : in String) return Item;
+   --
+   -- The fixes of the Messages which can not be wrong, as one, which has no Pieces where there
+   -- are none: an '%ignore' of each name which the libraries lack, or which the compiler of the
+   -- wrapper does not see declared, as the binding builds only without them; and, of each
+   -- '#error' of a header, the first fix which clears it, a standard of the language else the
+   -- macros of the platform, as swig4ada stops at it. Its Label tells each, on a line of its
+   -- own, with no line end after the last.
 
 
 

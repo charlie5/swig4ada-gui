@@ -331,6 +331,9 @@ is
       check (undeclared_Name ("foo_wrap.cxx:4:35: error: 'struct geo::C' has no member named 'h'"),                              "geo::C::h");
       check (undeclared_Name ("foo_wrap.cxx:4:35: error: 'class geo::C' has no member named 'h'; did you mean 'g'?"),            "geo::C::h");
       check (undeclared_Name ("foo_wrap.c:4:35: error: 'Shape' {aka 'struct shape'} has no member named 'h'"),                   "Shape::h");
+      check (undeclared_Name ("foo_wrap.c:4:35: error: 'swig_ada_layout_1' {aka 'shape_api'} has no member named 'h'"),          "shape_api::h");     -- Not the wrapper's own name,
+      check (undeclared_Name ("foo_wrap.c:4:35: error: 'swig_ada_layout_1' {aka 'struct shape'} has no member named 'h'"),       "shape::h");
+      check (undeclared_Name ("foo_wrap.c:4:35: error: 'swig_ada_layout_1' has no member named 'h'"),                            "");
       check (undeclared_Name ("foo_wrap.cpp:3:33: error: 'g' is not a member of 'geo'"),                                         "geo::g");
 
       check (undeclared_Name ("foo_wrap.cxx:5:30: error: 'geo' has not been declared"),                                          "");     -- Not a namespace,

@@ -783,9 +783,19 @@ is
          then
             return First (First'First + 2 .. First'Last);
 
-         elsif Index (Message, " has no member named '", From => Rest) /= 0     -- Of a class, which may be told by another name too: 'T' {aka 'struct S'}.
+         elsif Index (Message, " has no member named '", From => Rest) /= 0     -- Of a class, which may be told by another name too: 'T' {aka 'struct S'},
          then
-            return Unqualified (First) & "::" & Quoted (Index (Message, " has no member named '", From => Rest) + 1);
+            declare
+               Member : constant String := Quoted (Index (Message, " has no member named '", From => Rest) + 1);
+               Other  : constant String := (if has (" {aka '") then Quoted (Rest) else "");
+            begin
+               if Index (First, "swig_ada_") = First'First     -- which it is where the first is the wrapper's own, as of a check of a layout.
+               then
+                  return (if Other = "" then "" else Unqualified (Other) & "::" & Member);
+               end if;
+
+               return Unqualified (First) & "::" & Member;
+            end;
          end if;
 
          return "";

@@ -23,6 +23,8 @@ is
 
    Blanks : constant ada.Strings.maps.Character_set := ada.Strings.maps.to_Set (' ' & HT & CR);
 
+   package Place_Vectors is new ada.Containers.Vectors (Positive, Positive);
+
 
    function begins_with (Text : in String;   Start : in String) return Boolean
    is (        Text'Length                >= Start'Length
@@ -248,12 +250,219 @@ is
 
 
 
+   function is_Word_Part (Each : in Character) return Boolean
+   is (Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_');
+
+
+
+   function type_Name (Message : in String) return String
+   --
+   -- That which the Message, of a compiler, tells is the name of a type which it does not know:
+   -- gcc's "unknown type name 'T'" and g++'s "'T' does not name a type", else "".
+   --
+   is
+      Unknown : constant Natural := Index (Message, ": error: unknown type name '");
+      Error   : constant Natural := Index (Message, ": error: '");
+   begin
+      if Unknown /= 0
+      then
+         declare
+            First : constant Positive := Unknown + 28;
+            Last  : constant Natural  := Index (Message, "'", From => First);
+         begin
+            return (if Last = 0 then "" else Message (First .. Last - 1));
+         end;
+
+      elsif Error /= 0
+      then
+         declare
+            First : constant Positive := Error + 10;
+            Last  : constant Natural  := Index (Message, "'", From => First);
+         begin
+            if         Last /= 0
+              and then Index (Message, "' does not name a type", From => Last) = Last
+            then
+               return Message (First .. Last - 1);
+            end if;
+         end;
+      end if;
+
+      return "";
+   end type_Name;
+
+
+
    procedure read_Messages (Messages : in String;   Context : in out Fix.Context)
    is
       First       : Positive := Messages'First;
       Last        : Natural;
       Redefined   : unbounded_String;     -- The name which the line before tells that SWIG took for a redefinition,
       is_Function : Boolean := False;     -- and whether that was of a function.
+
+      Used        : Filenames.Vector;     -- The names which the compiler does not see declared, where the wrapper uses each,
+      Unused      : Header.Name_Set;      -- where it does not, at any place which the compiler tells of,
+      Types       : Header.Name_Set;      -- and those which it tells are of types.
+
+      the_Wrapper : unbounded_String;     -- The name of the file which the compiler told of last, as it is in the messages,
+      Text        : unbounded_String;     -- its text,
+      Starts      : Place_Vectors.Vector; -- and where each of its lines begins.
+
+
+      function Line_of (Message : in String) return String
+      --
+      -- That of the wrapper at which the Message, of its compiler, is, else "", as where it is
+      -- not to be read.
+      --
+      is
+         the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Message);
+         Name      : constant String                     := to_String (the_Place.Filename);
+      begin
+         if Name /= to_String (the_Wrapper)
+         then
+            declare
+               Filename : constant String := absolute (Name, to_String (Context.Folder));
+            begin
+               the_Wrapper := to_unbounded_String (Name);
+               Text        := to_unbounded_String (if is_Readable (Filename) then text_File.load (Filename) else "");
+               Starts.clear;
+               Starts.append (1);
+
+               declare
+                  End_of_Line : Natural := Index (Text, [1 => LF]);
+               begin
+                  while End_of_Line /= 0
+                  loop
+                     Starts.append (End_of_Line + 1);
+                     End_of_Line := Index (Text, [1 => LF], From => End_of_Line + 1);
+                  end loop;
+               end;
+            end;
+         end if;
+
+         if        the_Place.Line = 0
+           or else the_Place.Line > Natural (Starts.Length)
+         then
+            return "";
+         end if;
+
+         declare
+            First : constant Positive := Starts (the_Place.Line);
+            Last  : constant Natural  := (if the_Place.Line = Natural (Starts.Length) then Length (Text)
+                                                                                      else Starts (the_Place.Line + 1) - 2);
+         begin
+            return Slice (Text, First, Last);
+         end;
+      end Line_of;
+
+
+      function Column_of (Message : in String) return Natural
+      --
+      -- That of 'foo_wrap.c:12:28: error: ...', else zero.
+      --
+      is
+         Error : constant Natural := Index (Message, ": error: ");
+         Colon : constant Natural := (if Error = 0 then 0 else Index (Message (Message'First .. Error - 1), ":", Going => ada.Strings.Backward));
+      begin
+         if        Colon = 0
+           or else Colon = Error - 1
+           or else (for some Each of Message (Colon + 1 .. Error - 1) => Each not in '0' .. '9')
+         then
+            return 0;
+         end if;
+
+         return Natural'Value (Message (Colon + 1 .. Error - 1));
+      end Column_of;
+
+
+      function is_Used (Message : in String;   Name : in String) return Boolean
+      --
+      -- Whether the Message of the compiler of the wrapper tells of the Name where the wrapper
+      -- uses what a header declares, which is what the compiler does not see: where the wrapper
+      -- calls it, or reads it as the value of a literal ('ada_literal_E = (int) (E);'), or the
+      -- member of a class. Not where it is a type, nor a name of the wrapper's own, which a
+      -- declaration declares with a type that the compiler does not know: g++ then reads the
+      -- declaration as an expression, and tells that each name in it is not declared, as of
+      -- ICU's 'UnicodeString *arg1 = 0 ;', where swig4ada does not know the namespace which a
+      -- macro opens; and gcc tells that a type which it does not know is undeclared where it is
+      -- that of a cast, as of mbedtls's '(mbedtls_ecp_keypair *)', which x25519.h uses without
+      -- including its header.
+      --
+      is
+         Part   : constant String  := last_Name (Name);
+         Line   : constant String  := Line_of   (Message);
+         Column : constant Natural := Column_of (Message);
+         Start  : Natural          := 0;     -- That of the place of the Part in the Line which is nearest the Column.
+         Next   : Natural;
+      begin
+         if        Index (Message, ": error: implicit declaration of function '") /= 0     -- As gcc tells that it is a call,
+           or else Index (Message, " has no member named '")                      /= 0     -- or of a member.
+         then
+            return True;
+         end if;
+
+         if Line = "" or else Part = ""
+         then
+            return False;
+         end if;
+
+         Next := Index (Line, Part);
+
+         while Next /= 0
+         loop
+            if         (Next = Line'First                or else not is_Word_Part (Line (Next - 1)))
+              and then (Next + Part'Length > Line'Last   or else not is_Word_Part (Line (Next + Part'Length)))
+              and then (Start = 0 or else abs (Next - Line'First + 1 - Column) < abs (Start - Line'First + 1 - Column))
+            then
+               Start := Next;
+            end if;
+
+            Next := Index (Line, Part, From => Next + 1);
+         end loop;
+
+         if Start = 0
+         then
+            return False;
+         end if;
+
+         declare
+            After  : constant Natural := Index_non_Blank (Line (Start + Part'Length .. Line'Last));
+            Before : Natural          := Start - 1;     -- Of what is ahead of the Name and its scopes.
+         begin
+            while Before >= Line'First
+              and then (is_Word_Part (Line (Before)) or else Line (Before) = ':')
+            loop
+               Before := Before - 1;
+            end loop;
+
+            Before := (if Before < Line'First then 0 else Index_non_Blank (Line (Line'First .. Before), Going => ada.Strings.Backward));
+
+            if After = 0
+            then
+               return False;
+
+            elsif Line (After) = '('     -- A call, but not the construction of a type: 'new T (...)'.
+            then
+               return not (        Before >= Line'First + 2
+                           and then Line (Before - 2 .. Before) = "new"
+                           and then (Before - 3 < Line'First or else not is_Word_Part (Line (Before - 3))));
+
+            elsif     Line (After) /= ')'
+              or else After = Line'Last
+            then
+               return False;
+
+            else     -- The value which ends the declaration of the literal, as '(int) (E);'.
+               declare
+                  Ending : constant Natural := Index_non_Blank (Line (After + 1 .. Line'Last));
+               begin
+                  return     Ending /= 0
+                    and then Line (Ending) = ';'
+                    and then Index (Line, "ada_literal_") /= 0;
+               end;
+            end if;
+         end;
+      end is_Used;
+
    begin
       while First <= Messages'Last
       loop
@@ -293,7 +502,15 @@ is
 
             if Hidden /= ""     -- The compiler tells of a name again for each function which uses it.
             then
-               add (Hidden, To => Context.hidden_Names);
+               if is_Used (Line, Hidden)
+               then   add (Hidden, To => Used);
+               else   Unused.include (Hidden);
+               end if;
+            end if;
+
+            if type_Name (Line) /= ""
+            then
+               Types.include (type_Name (Line));
             end if;
 
             if Name /= ""
@@ -308,6 +525,15 @@ is
          end;
 
          First := Last + 1;
+      end loop;
+
+      for Each of Used     -- A name which is used at one place and not at another is a type, or of the wrapper's own.
+      loop
+         if         not Unused.contains (Each)
+           and then not Types.contains (Each)
+         then
+            Context.hidden_Names.append (Each);
+         end if;
       end loop;
    end read_Messages;
 
@@ -1458,7 +1684,9 @@ is
       -- Not the symbol of a declaration, but one which the compiler makes for a class, or one of
       -- the wrapper, which only a fault of swig4ada leaves out.
       --
-      if begins_with (Symbol, "Ada_") or else begins_with (Symbol, "ada_")
+      if        begins_with (Symbol, "Ada_")
+        or else begins_with (Symbol, "ada_")
+        or else Symbol = "unbound"     -- Which swig4ada imports a virtual function by that it does not bind, to hold its place.
       then
          return "";
       end if;
@@ -2140,11 +2368,13 @@ is
       end add_Missing;
 
 
-      procedure add_all_Missing (Names : in Filenames.Vector;   Kind : in String)
+      procedure add_all_Missing (Names : in Filenames.Vector;   Kind : in String;
+                                                                One  : in String)
       --
       -- An '%ignore' of each of the Names, as one fix, so as one edit, which one undo takes
       -- back, where there is more of them than the fix of the Message adds. The Kind tells what
-      -- they are, as 'functions and variables which the libraries lack'.
+      -- they are, as 'functions and variables which the libraries lack', and One what one is,
+      -- as where the Message is of a symbol which nothing is offered for ('vtable for C').
       --
       is
          Present : constant Filenames.Vector := Lines_of (Header.without_Comments (Text));
@@ -2168,9 +2398,9 @@ is
          if Count > (if Result.is_Empty then 0 else 1)
          then
             add (Label   =>   "Leave out "
-                            & (if Count = Total then "all" & Total'Image
-                                                else trim (Count'Image, ada.Strings.Left) & " of the" & Total'Image)
-                            & " " & Kind,
+                            & (if    Total = 1     then "the " & One
+                               elsif Count = Total then "all" & Total'Image & " " & Kind
+                               else                     trim (Count'Image, ada.Strings.Left) & " of the" & Total'Image & " " & Kind),
                  Ignores => to_String (Ignores));
          end if;
       end add_all_Missing;
@@ -2223,14 +2453,20 @@ is
       if Missing /= ""
       then
          add_Missing     (linked_Name (Missing));
-         add_all_Missing (Within.missing_Names, "functions and variables which the libraries lack");
+         add_all_Missing (Within.missing_Names, "functions and variables which the libraries lack",
+                                                One => "function or variable which the libraries lack");
          return Result;
       end if;
 
-      if Hidden /= ""
+      if Hidden /= ""     -- Where it is that of a declaration, else of a type or of the wrapper's own, which nothing is offered for.
       then
-         add_Missing     (Hidden);
-         add_all_Missing (Within.hidden_Names, "declarations which the compiler of the wrapper does not see");
+         if Within.hidden_Names.contains (Hidden)
+         then
+            add_Missing     (Hidden);
+            add_all_Missing (Within.hidden_Names, "declarations which the compiler of the wrapper does not see",
+                                                  One => "declaration which the compiler of the wrapper does not see");
+         end if;
+
          return Result;
       end if;
 
@@ -2267,6 +2503,100 @@ is
 
       return Result;
    end Fixes_for;
+
+
+
+   function sure_Fix (Messages : in String;   Within : in Context;
+                                              Text   : in String) return Item
+   is
+      Result : Item;
+      Labels : Filenames.Vector;     -- Of the fixes taken, each once.
+      First  : Positive := Messages'First;
+      Last   : Natural;
+
+
+      procedure take (the_Fix : in Fix.Item)
+      --
+      -- Its Pieces, but those which have been taken, as of the fix of all that the libraries
+      -- lack, which each of their messages has, each where it goes among the others, the last
+      -- place first, as all are of the same Text. A fix which adds no piece but those is passed
+      -- over, as is its Label.
+      --
+      is
+      begin
+         if         the_Fix.Standard = ""
+           and then not the_Fix.Pieces.is_Empty
+           and then (for all Each of the_Fix.Pieces => Result.Pieces.contains (Each))
+         then
+            return;
+         end if;
+
+         for Each of the_Fix.Pieces
+         loop
+            if not Result.Pieces.contains (Each)
+            then
+               declare
+                  Cursor : Positive := 1;
+               begin
+                  while      Cursor <= Result.Pieces.last_Index
+                    and then Result.Pieces (Cursor).Line >= Each.Line
+                  loop
+                     Cursor := Cursor + 1;
+                  end loop;
+
+                  Result.Pieces.insert (Before => Cursor, New_Item => Each);
+               end;
+            end if;
+         end loop;
+
+         if Result.Standard = ""
+         then
+            Result.Standard := the_Fix.Standard;
+         end if;
+
+         if not Labels.contains (to_String (the_Fix.Label))
+         then
+            Labels.append (to_String (the_Fix.Label));
+         end if;
+      end take;
+
+   begin
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            the_Message : constant String  := Messages (First .. Last);
+            Stopped     : constant Boolean :=         Index (the_Message, ": Error: CPP #error ")       /= 0
+                                             or else Index (the_Message, ": Warning 205: CPP #error ") /= 0;
+            Left_out    : constant Boolean :=         Compiler.missing_Symbol  (the_Message) /= ""
+                                             or else Compiler.undeclared_Name (the_Message) /= "";
+         begin
+            if Stopped or else Left_out
+            then
+               declare
+                  Fixes : constant Vector := Fixes_for (the_Message, Within, Text);
+               begin
+                  if not Fixes.is_Empty
+                  then
+                     take (if Stopped then Fixes.first_Element     -- That of a standard, where there is one.
+                                      else Fixes.last_Element);    -- That of all which are left out, where there is more than its own.
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      for Each of Labels
+      loop
+         append (Result.Label, (if Result.Label = "" then "" else [1 => LF]) & Each);
+      end loop;
+
+      return Result;
+   end sure_Fix;
 
 
 end swig4ada_GUI.Fix;

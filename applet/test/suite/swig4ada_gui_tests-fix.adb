@@ -726,6 +726,7 @@ is
       check (Labels_of ("typeinfo for shop::Till"),                                             "");
       check (Labels_of ("VTT for shop::Till"),                                                  "");
       check (Labels_of ("guard variable for shop::count"),                                      "");
+      check (Labels_of ("unbound"),                                                             "");     -- Nor that by which swig4ada imports a virtual function which it does not bind.
 
       check (Labels_of ("shop::count", Text => Head & "%ignore shop::count;" & LF & "%include ""foo.h"""),   "");     -- It is there.
       check (Labels (Fixes ("/usr/bin/ld: wrapper.o: in function `Ada_f':")),                               "");
@@ -758,6 +759,9 @@ is
 
       the_Fixes := Fixes (Take, Options => "-c++", Besides => the_Others);
       check (Labels (the_Fixes),   "Add %ignore shop::Shop::take;|Leave out all 3 functions and variables which the libraries lack|");
+
+      check (Labels (Fixes (Missing ("vtable for shop::Till"), Options => "-c++", Besides => Missing ("shop::count"))),     -- Of a symbol which
+             "Leave out the function or variable which the libraries lack|");                                               -- nothing is offered for.
       check (applied (the_Fixes (2), Plain),   with_Ignores (  "%ignore shop::Shop::take;" & LF
                                                              & "%ignore shop::Shop::add;"  & LF
                                                              & "%ignore shop::count;"      & LF));
@@ -798,18 +802,74 @@ is
 
       the_Others : constant String :=   Implicit ("g")                                                              & LF
                                       & Implicit ("g", Line => 40)                                                  & LF     -- Again, from another function,
-                                      & "foo_wrap.c:50:3: error: 'count' undeclared (first use in this function)"   & LF     -- and a variable.
+                                      & "foo_wrap.c:5:38: error: 'count' undeclared here (not in a function)"       & LF     -- and a literal, whose value the wrapper reads.
                                       & "foo.h:3:3: error: implicit declaration of function 'h'"                    & LF;    -- Not one of a header.
 
       function with_Ignores (Lines : in String) return String
       is (Head & Lines & LF & "%include ""foo.h""" & LF);
 
+      function Typed (Line : in Positive;   Column : in Positive;   Name : in String) return String
+      is (  "foo_wrap.c:" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ":" & ada.Strings.fixed.trim (Column'Image, ada.Strings.Left)
+          & ": error: '" & Name & "' undeclared (first use in this function)");
+
+      function Scoped (Line : in Positive;   Column : in Positive;   Name : in String) return String
+      is (  "foo_wrap.cxx:" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ":" & ada.Strings.fixed.trim (Column'Image, ada.Strings.Left)
+          & ": error: '" & Name & "' was not declared in this scope");
+
       the_Fixes : Vector;
    begin
-      make ("foo.h", "#ifndef __GNUC__" & LF & "void f (int);" & LF & "void g (int);" & LF & "extern int count;" & LF & "#endif" & LF);
+      make ("foo.h", "#ifndef __GNUC__" & LF & "void f (int);" & LF & "void g (int);" & LF & "enum { count };" & LF & "#endif" & LF);
 
-      check (Labels (Fixes (Implicit ("f"))),   "Add %ignore f;|");
+      make ("foo_wrap.c",     "#include ""foo.h"""                               & LF     -- 1
+                            & "void Ada_k (void * a_arg1) {"                     & LF
+                            & "  keypair *arg1 = 0 ;"                            & LF     -- 3
+                            & "  arg1 = (keypair *)a_arg1;"                      & LF
+                            & "const int ada_literal_count = (int) (count);"     & LF     -- 5
+                            & "  arg2 = keypair (a_arg1);"                       & LF
+                            & "const kind ada_literal_red = (kind) (red);"       & LF     -- 7
+                            & "const int ada_literal_blue = (int) (blue)  "      & LF);
+      make ("foo_wrap.cxx",   "#include ""foo.h"""                               & LF     -- 1
+                            & "void Ada_f (int a_arg1) {"                        & LF
+                            & "  int result = (int) shop::Shop::add (a_arg1);"   & LF     -- 3
+                            & "  String *arg1 = 0 ;"                             & LF
+                            & "  arg1 = new String (a_arg1);"                    & LF     -- 5
+                            & "  Text (a_arg1);"                                 & LF
+                            & "  Text *arg2 = 0 ;"                               & LF     -- 7
+                            & "  scale (a_arg1);"                                & LF
+                            & "  arg2 = (Colour) a_arg1;"                        & LF     -- 9
+                            & "  double area = area (a_arg1);"                   & LF
+                            & "  result = (int) ((arg1)->h);"                    & LF     -- 11
+                            & "  jresult = (int) (result);"                      & LF);
+
+      check (Labels (Fixes (Implicit ("f"))),   "Add %ignore f;|");     -- As gcc tells that it is a call, it is not looked for.
       check (Labels (Fixes ("foo_wrap.cxx:3:33: error: 'add' is not a member of 'shop::Shop'", Options => "-c++")),   "Add %ignore shop::Shop::add;|");
+      check (Labels (Fixes (Scoped (8, 3, "scale"), Options => "-c++")),   "Add %ignore scale;|");
+      check (Labels (Fixes (Scoped (10, 17, "area"), Options => "-c++")),   "Add %ignore area;|");     -- At its place nearest the column.
+      check (Labels (Fixes ("foo_wrap.cxx:11:26: error: 'struct geo::C' has no member named 'h'", Options => "-c++")),   "Add %ignore geo::C::h;|");
+
+      -- Not a type, nor a name which a declaration of the wrapper declares with a type which the
+      -- compiler does not know, as it then reads the declaration as an expression.
+      --
+      check (Labels (Fixes (Typed (7, 31, "kind"))),                                                    "");     -- Nor one within the value of a literal,
+      check (Labels (Fixes (Typed (7, 38, "red"))),                                                     "Add %ignore red;|");     -- which is,
+      check (Labels (Fixes (Typed (8, 37, "blue"))),                                                    "");     -- where it ends it.
+      check (Labels (Fixes (Typed (4, 11, "keypair"))),                                                 "");     -- As that of a cast,
+      check (Labels (Fixes (Typed (4, 11, "keypair"),   Besides => Typed (3, 3, "keypair"))),          "");
+      check (Labels (Fixes (Typed (6, 10, "keypair"))),                                                 "Add %ignore keypair;|");
+      check (Labels (Fixes (Typed (6, 10, "keypair"),
+                            Besides => "foo_wrap.c:3:3: error: unknown type name 'keypair'")),           "");     -- or a type, by the 'unknown type name' of gcc
+      check (Labels (Fixes (Scoped (6, 3, "Text"),      Besides => Scoped (7, 3, "Text"),
+                            Options => "-c++")),                                                         "");     -- or where it is not called.
+      check (Labels (Fixes ("foo_wrap.cxx:6:3: error: 'Text' was not declared in this scope",
+                            Besides => "foo_wrap.cxx:4:3: error: 'Text' does not name a type",
+                            Options => "-c++")),                                                         "");     -- or of g++.
+      check (Labels (Fixes (Scoped (4, 3, "String"),    Options => "-c++")),                            "");
+      check (Labels (Fixes (Scoped (5, 14, "String"),   Options => "-c++")),                            "");     -- Its construction is no call,
+      check (Labels (Fixes (Scoped (4, 12, "arg1"),     Options => "-c++")),                            "");     -- nor its variable a use,
+      check (Labels (Fixes (Scoped (9, 11, "Colour"),   Options => "-c++")),                            "");     -- nor a cast,
+      check (Labels (Fixes (Scoped (12, 20, "result"),  Options => "-c++")),                            "");     -- nor a value but that of a literal.
+      check (Labels (Fixes (Scoped (40, 3, "scale"),    Options => "-c++")),                            "");     -- Nor where the wrapper has no such line,
+      check (Labels (Fixes ("bar_wrap.cxx:8:3: error: 'scale' was not declared in this scope", Options => "-c++")),   "");     -- or is not there.
       check (Labels (Fixes (Implicit ("f"), Text => with_Ignores ("%ignore f;" & LF))),   "");     -- It is there.
       check (Labels (Fixes ("foo.h:3:3: error: implicit declaration of function 'h'")),     "");
 
@@ -894,6 +954,105 @@ is
                       Head & "#define INSIDE" & LF & "%include ""need.h""" & LF),
              Head & Platform & LF & "#define INSIDE" & LF & "%include ""need.h""" & LF);
    end Stopped_Test;
+
+
+
+   procedure sure_Fix_Test
+   --
+   -- The fixes of the messages which can not be wrong, as one: an '%ignore' of what the
+   -- libraries lack and of what the compiler does not see, and the first which clears each
+   -- '#error'; not that of a type which is not known, which may be wrong.
+   --
+   is
+      function Missing (Symbol : in String) return String
+      is ("foo_wrap.o:(.text+0x800): undefined reference to `" & Symbol & "'");
+
+      function Implicit (Name : in String) return String
+      is ("foo_wrap.c:12:28: error: implicit declaration of function '" & Name & "' [-Wimplicit-function-declaration]");
+
+      function Error (Line : in Positive;   Kind : in String := "Error") return String
+      is (  "need.h:" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ": " & Kind & ": CPP #error ""Wanted"". "
+          & "Use the -cpperraswarn option to continue swig processing.");
+
+      function Sure (Messages : in String;   Options : in String := "";
+                                             Text    : in String := Plain) return Item
+      is
+      begin
+         make ("foo.i", Text);
+         return sure_Fix (Messages, Within => to_Context (full ("foo.i"), Options, Messages => Messages),
+                                    Text   => Text);
+      end Sure;
+
+      Text     : constant String := Head & "%include ""need.h""" & LF;
+      Order    : constant String := swig4ada_GUI.Compiler.platform_Macros.Element ("__BYTE_ORDER__");
+      Named    : constant String := Order (Order'First + 15 .. Order'Last);
+      Platform : constant String :=   "// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without" & LF
+                                    & "// these of the platform, as gcc defines them."                                                & LF
+                                    & "%define " & Order                                                 & " %enddef" & LF
+                                    & "%define " & swig4ada_GUI.Compiler.platform_Macros.Element (Named) & " %enddef" & LF;
+
+      Messages : constant String :=   Missing ("a")      & LF
+                                    & Implicit ("f")     & LF
+                                    & Missing ("b")      & LF     -- Of the fix of all, which each message has, taken once,
+                                    & Missing ("a")      & LF
+                                    & unknown ("Thing")  & LF     -- not one which may be wrong,
+                                    & Error (2)          & LF
+                                    & Implicit ("g");             -- and with no line end after the last.
+
+      the_Fix  : Item;
+   begin
+      make ("foo.h",    "struct Thing;" & LF & "int f (int);" & LF);
+      make ("need.h",   "#if !defined (__BYTE_ORDER__)"                              & LF     -- 1
+                      & "#error ""Unable to tell"""                                  & LF     -- 2
+                      & "#endif"                                                     & LF
+                      & "#if __cplusplus < 201703L"                                  & LF     -- 4
+                      & "#error ""C++17 is needed"""                                 & LF     -- 5
+                      & "#endif"                                                     & LF
+                      & "#if __cplusplus < 201103L && !defined (__BYTE_ORDER__)"     & LF     -- 7
+                      & "#error ""C++11 or the order is needed"""                    & LF     -- 8
+                      & "#endif"                                                     & LF
+                      & "int f (int);"                                               & LF);
+
+      check (Labels (Fixes (unknown ("Thing"))),   "Add struct Thing;|");     -- Which may be wrong, so is not sure.
+
+      the_Fix := Sure (Messages, Text => Text);
+      check (to_String (the_Fix.Label),   "Leave out all 2 functions and variables which the libraries lack"                  & LF     -- Each on a line,
+                                        & "Leave out all 2 declarations which the compiler of the wrapper does not see"     & LF     -- with no line end
+                                        & "Define __BYTE_ORDER__ ahead of the headers, as gcc does");                                -- after the last.
+      check (applied (the_Fix, Text),   Head & Platform & LF
+                                             & "%ignore f;" & LF & "%ignore g;" & LF & LF
+                                             & "%ignore a;" & LF & "%ignore b;" & LF & LF
+                                             & "%include ""need.h""" & LF);
+      check (to_String (the_Fix.Standard),   "");
+
+      the_Fix := Sure (Error (2) & LF & Error (5), Options => "-c++", Text => Text);     -- A standard, where it clears one, and the macros of another.
+      check (to_String (the_Fix.Label),   "Define __BYTE_ORDER__ ahead of the headers, as gcc does" & LF & "Generate with -std=c++17, under which swig4ada does not see this #error");
+      check (to_String (the_Fix.Standard),   "-std=c++17");
+      check (applied (the_Fix, Text),   Head & Platform & LF & "%include ""need.h""" & LF);
+
+      the_Fix := Sure (Missing ("unbound") & LF & Missing ("a"), Text => Text);     -- Each fix once, as that of all, which that of the symbol
+      check (to_String (the_Fix.Label),   "Leave out the function or variable which the libraries lack");     -- of swig4ada's is, ignores the other too.
+      check (applied (the_Fix, Text),   Head & "%ignore a;" & LF & LF & "%include ""need.h""" & LF);
+
+      the_Fix := Sure (Error (5) & LF & Missing ("a"), Options => "-c++", Text => Text);     -- The standard is kept, though the fix after has none.
+      check (to_String (the_Fix.Standard),   "-std=c++17");
+
+      check (Labels (Fixes (Error (8), Options => "-c++", Text => Text)),     -- Of two which clear an '#error',
+             "Generate with -std=c++11, under which swig4ada does not see this #error|Define __BYTE_ORDER__ ahead of the headers, as gcc does|");
+      the_Fix := Sure (Error (8), Options => "-c++", Text => Text);           -- the standard is taken.
+      check (to_String (the_Fix.Standard),   "-std=c++11");
+      assert (the_Fix.Pieces.is_Empty,   "The standard alone should be taken ... failed !");
+
+      the_Fix := Sure (Error (2, Kind => "Warning 205"), Text => Text);     -- As under '-cpperraswarn'.
+      check (to_String (the_Fix.Label),   "Define __BYTE_ORDER__ ahead of the headers, as gcc does");
+
+      the_Fix := Sure (unknown ("Thing"));     -- Of the text which binds foo.h, as its fix above.
+      check (to_String (the_Fix.Label),   "");
+      assert (the_Fix.Pieces.is_Empty,   "There should be no fix which is sure ... failed !");
+
+      the_Fix := Sure (Missing ("a"), Text => Head & "%ignore a;" & LF & LF & "%include ""foo.h""" & LF);     -- Nor one which the text has.
+      assert (the_Fix.Pieces.is_Empty,   "The fix is there already ... failed !");
+   end sure_Fix_Test;
 
 
 
@@ -1015,6 +1174,7 @@ is
       Framework.add_test_Routine (T, all_Links_Test       'Access, "all Links Test");
       Framework.add_test_Routine (T, Hidden_Test          'Access, "Hidden Test");
       Framework.add_test_Routine (T, Stopped_Test         'Access, "Stopped Test");
+      Framework.add_test_Routine (T, sure_Fix_Test        'Access, "sure Fix Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

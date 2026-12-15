@@ -2053,6 +2053,26 @@ is
 
 
 
+   function run_Context return Fix.Context
+   --
+   -- That of the latest run, made once.
+   --
+   is
+   begin
+      if not has_Context
+      then
+         the_Context := Fix.to_Context (Filename => to_String (run_Filename),
+                                        Options  => to_String (run_Options),
+                                        Messages => whole_Text (the_Messages),
+                                        Library  => swig_Library_Folder);
+         has_Context := True;
+      end if;
+
+      return the_Context;
+   end run_Context;
+
+
+
    function Fixes_for (Message : in String) return Fix.Vector
    --
    -- There are none while the messages are yet to come, nor for those about a file which is no
@@ -2067,16 +2087,7 @@ is
          return [];
       end if;
 
-      if not has_Context
-      then
-         the_Context := Fix.to_Context (Filename => to_String (run_Filename),
-                                        Options  => to_String (run_Options),
-                                        Messages => whole_Text (the_Messages),
-                                        Library  => swig_Library_Folder);
-         has_Context := True;
-      end if;
-
-      return Fix.Fixes_for (Message, Within => the_Context,
+      return Fix.Fixes_for (Message, Within => run_Context,
                                      Text   => whole_Text (the_Text));
    end Fixes_for;
 
@@ -5663,9 +5674,28 @@ is
 
 
 
+   fixing        : Boolean := False;     -- While 'Fix all' goes on, from one run to the next,
+   fixing_Rounds : Natural := 0;         -- how many rounds of fixes it has made,
+   fixing_Log    : unbounded_String;     -- and what each was, as each run clears the messages.
+
+   max_Rounds    : constant := 10;
+
+
+   procedure fix_Soon;
+   --
+   -- The next round of 'Fix all', once Gtk is idle, as it is asked for at the end of a run.
+
+
+   procedure end_Fixing (Built : in Boolean;   at_Most : in Boolean := False);
+   --
+   -- Lists the rounds after the messages, and tells whether the binding is Built, or the
+   -- rounds are at their most.
+
+
+
    procedure finish_Compiling
    --
-   -- Shows the errors, each once.
+   -- Shows the errors, each once, and goes on with 'Fix all'.
    --
    is
       use type glib.Gint;
@@ -5714,6 +5744,14 @@ is
       end if;
 
       set_Running (False);
+
+      if fixing
+      then
+         if compile_Failed
+         then   fix_Soon;
+         else   end_Fixing (Built => True);
+         end if;
+      end if;
    end finish_Compiling;
 
 
@@ -5787,6 +5825,7 @@ is
       when E : others =>
          rid_check_Folder;
          set_Running (False);
+         fixing := False;
          show_Error ("Unable to compile the binding." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
          return False;
    end on_compile_Tick;
@@ -5847,6 +5886,7 @@ is
       when E : others =>
          rid_check_Folder;
          set_Running (False);
+         fixing := False;
          show_Error ("Unable to compile the binding." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
    end start_Compiling;
 
@@ -6419,6 +6459,12 @@ is
       end if;
 
       set_Running (False);
+
+      if fixing     -- As where an '#error' stopped swig4ada.
+      then
+         fix_Soon;
+      end if;
+
       return False;
    end on_Tick;
 
@@ -6644,6 +6690,7 @@ is
    is
       pragma Unreferenced (Self);
    begin
+      fixing        := False;     -- The user's run ends 'Fix all'.
       compile_After := False;
       generate;
    end on_Generate;
@@ -6654,6 +6701,7 @@ is
    is
       pragma Unreferenced (Self);
    begin
+      fixing := False;
       compile;
    end on_Compile;
 
@@ -7996,6 +8044,224 @@ is
       when E : others =>
          show_Error ("Unable to change the lines." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
    end on_every_Inclusion;
+
+
+
+   ---------------
+   --- Fixing all
+   --
+   -- 'Fix all' makes the fixes of the latest run which can not be wrong (Fix.sure_Fix, and
+   -- the change of each '%import' which binds types empty to an '%include'), as one edit, so
+   -- one undo, and compiles again, round after round, until the binding builds, or nothing
+   -- more is sure to fix, or it has made 'max_Rounds'.
+   --
+
+   procedure end_Fixing (Built : in Boolean;   at_Most : in Boolean := False)
+   is
+      use ada.Characters.latin_1;
+
+      Rounds : constant String := (if fixing_Rounds = 1 then "1 round" else ada.Strings.fixed.trim (fixing_Rounds'Image, ada.Strings.Left) & " rounds");
+      Ending : constant String := (if    Built   then "after which the binding builds"
+                                   elsif at_Most then "the most which it makes, and the binding does not build yet"
+                                   else               "after which nothing more which the run tells of is sure to fix");
+   begin
+      fixing := False;
+
+      if fixing_Rounds = 0
+      then
+         show_Status (if Built then "The binding builds: there is nothing to fix."
+                               else "Nothing which the latest run tells of is sure to fix. Right click a message for what else may be done.");
+      else
+         add_Message (to_String (fixing_Log) & "Fix all made " & Rounds & " of fixes, " & Ending & "." & LF,
+                      Progress => True);
+         show_Status (  "Fix all made " & Rounds & " of fixes, each one undo, " & Ending & "."
+                      & (if Built then "" else " Right click a message for what else may be done."));
+      end if;
+   end end_Fixing;
+
+
+
+   procedure fix_Round (or_Compile : in Boolean := False)
+   --
+   -- Makes the fixes which are sure, as one edit, and compiles again; else, where there are
+   -- none, compiles where or_Compile, so that there are messages to fix, else ends.
+   --
+   is
+      use ada.Characters.latin_1;
+
+      Lines   : constant Declaration.line_Vectors.Vector := hollow_Lines;     -- Of the text as it is, ahead of the fixes.
+      Sure    : constant Fix.Item                        := Fix.sure_Fix (whole_Text (the_Messages), Within => run_Context,
+                                                                                                     Text   => whole_Text (the_Text));
+      Options : constant String                          := options_Entry.Get_Text;
+      Changed : constant Boolean                         :=         Sure.Standard /= ""
+                                                            and then Module.with_Standard (Options, to_String (Sure.Standard)) /= Options;
+      Imports : Natural := 0;     -- Of the Lines, those which are changed.
+   begin
+      if Sure.Pieces.is_Empty and then not Changed and then Lines.is_Empty
+      then
+         if or_Compile
+         then
+            compile;
+
+            if not the_Generator.is_Running     -- As when it was not saved.
+            then
+               fixing := False;
+            end if;
+         else
+            end_Fixing (Built => False);
+         end if;
+
+         return;
+      end if;
+
+      if fixing_Rounds = max_Rounds
+      then
+         end_Fixing (Built => False, at_Most => True);
+         return;
+      end if;
+
+      fixing_Rounds := fixing_Rounds + 1;
+      the_Text.Begin_User_Action;     -- So that one undo takes back the whole round.
+
+      begin
+         for Each of reverse Lines     -- Ahead of the fixes, as a change keeps the lines where they are, which the fixes are placed by.
+         loop
+            if switch_Line (glib.Gint (Each - 1)) /= ""
+            then
+               Imports := Imports + 1;
+            end if;
+         end loop;
+
+         if not Sure.Pieces.is_Empty or else Changed
+         then
+            apply (Sure);
+         end if;
+
+      exception
+         when others =>
+            the_Text.End_User_Action;
+            raise;
+      end;
+
+      the_Text.End_User_Action;
+
+      if Imports = 0 and then Sure.Pieces.is_Empty and then not Changed     -- As where no line is such an '%import' now.
+      then
+         fixing_Rounds := fixing_Rounds - 1;
+         end_Fixing (Built => False);
+         return;
+      end if;
+
+      declare
+         Labels : constant String :=   to_String (Sure.Label)
+                                     & (if Sure.Label = "" or else Imports = 0 then "" else [1 => LF])
+                                     & (case Imports
+                                        is
+                                           when 0      => "",
+                                           when 1      => "Change the %import which binds types empty to an %include",
+                                           when others => "Change the" & Imports'Image & " %imports which bind types empty to %includes");
+         First  : Positive := Labels'First;
+         Last   : Natural;
+      begin
+         append (fixing_Log, "Fix all, round" & fixing_Rounds'Image & ":" & LF);
+
+         while First <= Labels'Last     -- Each fix on a line of its own.
+         loop
+            Last := ada.Strings.fixed.Index (Labels, [1 => LF], From => First);
+            Last := (if Last = 0 then Labels'Last else Last - 1);
+
+            append (fixing_Log, "   " & Labels (First .. Last) & LF);
+            First := Last + 2;
+         end loop;
+      end;
+
+      compile;
+
+      if not the_Generator.is_Running
+      then
+         fixing := False;
+      end if;
+   end fix_Round;
+
+
+
+   function on_fix_Idle return Boolean
+   is
+   begin
+      if        fixing
+        and then the_Filename /= ""
+        and then the_Filename  = run_Filename     -- As the user may have opened another file meanwhile.
+      then
+         fix_Round;
+      else
+         fixing := False;
+      end if;
+
+      return False;
+
+   exception
+      when E : others =>
+         fixing := False;
+         show_Error ("Unable to fix all." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+         return False;
+   end on_fix_Idle;
+
+
+
+   procedure fix_Soon
+   is
+      Idle : glib.Main.G_Source_Id;
+      pragma Unreferenced (Idle);
+   begin
+      Idle := glib.Main.Idle_Add (on_fix_Idle'Access);
+   end fix_Soon;
+
+
+
+   procedure fix_All
+   --
+   -- Begins 'Fix all', by a round of fixes where the latest run is of the interface file, else
+   -- by compiling it.
+   --
+   is
+   begin
+      if the_Generator.is_Running
+      then
+         show_Status ("A run is going on: ask for Fix all once it ends.");
+         return;
+      end if;
+
+      fixing        := True;
+      fixing_Rounds := 0;
+      fixing_Log    := null_unbounded_String;
+
+      if        the_Filename  = ""
+        or else the_Filename /= run_Filename
+      then
+         compile;
+
+         if not the_Generator.is_Running
+         then
+            fixing := False;
+         end if;
+      else
+         fix_Round (or_Compile => True);
+      end if;
+
+   exception
+      when E : others =>
+         fixing := False;
+         show_Error ("Unable to fix all." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+   end fix_All;
+
+
+
+   procedure on_fix_All (Self : access gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      fix_All;
+   end on_fix_All;
 
 
 
@@ -9468,6 +9734,23 @@ is
 
       menu_Offset := -1;
 
+      if not the_Generator.is_Running     -- Below what is offered for the message itself, as each puts its own ahead.
+      then
+         declare
+            the_Item  : constant Gtk_Menu_Item           := Gtk_Menu_Item_New_With_Label ("Fix all which is sure, and compile again until the binding builds (Shift+F6)");
+            Separator : constant Gtk_Separator_Menu_Item := Gtk_Separator_Menu_Item_New;
+         begin
+            the_Item.Set_Tooltip_Text (  "Leave out what the libraries lack and what the compiler does not see, change each %import which"
+                                       & " binds types empty to an %include, and clear each #error by a standard or the macros of the"
+                                       & " platform, as one edit; then compile again, and so on while there is more");
+            the_Item.On_Activate (on_fix_All'Access);
+            Menu.Prepend (Separator);
+            Menu.Prepend (the_Item);
+            Separator.Show;
+            the_Item .Show;
+         end;
+      end if;
+
       if        Directive.undeclared_Name (message_At (Site)) /= ""     -- Of 'Check names', which swig4ada's fixes are not for.
         or else Directive.unseen_Name     (message_At (Site)) /= ""
         or else Directive.renamed_Name    (message_At (Site)) /= ""
@@ -10518,6 +10801,7 @@ is
       heading ("Running");
       key ("F5",                      "Save the interface file and run swig4ada on it");
       key ("F6",                      "Generate, then compile the binding and link it with the libraries");
+      key ("Shift+F6",                "Fix all which is sure, and compile again, round after round, until the binding builds");
       key ("F7",                      "List the names of the directives which no header declares");
 
       heading ("The view");
@@ -10661,6 +10945,12 @@ is
       elsif Event.Keyval = GDK_F12
       then
          show_Acted (Forward => not Shifted);
+         return True;
+
+      elsif    Event.Keyval = GDK_F6
+        and then Shifted
+      then
+         fix_All;
          return True;
 
       elsif    Event.Keyval in GDK_LC_l | GDK_L
