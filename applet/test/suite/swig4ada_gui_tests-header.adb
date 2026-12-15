@@ -936,6 +936,31 @@ is
 
       check (to_Header (Text).has_Errors'Image,                                                  "TRUE");      -- Whether it has one,
       check (to_Header ("int error;" & LF & "/* #error */" & LF & "// #error").has_Errors'Image,   "FALSE");     -- not where it has but the word.
+
+      declare
+         Erring : constant String :=   "#ifndef G_H"                                         & LF     -- Not its guard,
+                                     & "#define G_H"                                         & LF
+                                     & "#if !defined (A_IN) && !defined B_IN"                & LF     -- but those which are negated,
+                                     & "#error ""only a.h"""                                 & LF
+                                     & "#endif"                                              & LF
+                                     & "#ifdef C_IN"                                         & LF     -- or asserted, in an '#else',
+                                     & "#elif defined (D_IN) && !defined(E_NOT)"             & LF
+                                     & "#else"                                               & LF
+                                     & "#  error ""c"""                                      & LF
+                                     & "#endif"                                              & LF
+                                     & "#if V < 3 || defined (W_NOT)"                        & LF     -- not a value, nor one which
+                                     & "#error ""v"""                                        & LF     -- hides it,
+                                     & "#endif"                                              & LF
+                                     & "#ifndef X_NOT"                                       & LF     -- nor where it has no '#error',
+                                     & "int x;"                                              & LF
+                                     & "#endif"                                              & LF
+                                     & "#if !undefined_NOT || !defined_NOT || !defined(Z_IN)" & LF     -- nor a word which but
+                                     & "#error ""z"""                                        & LF     -- has 'defined' in it.
+                                     & "#endif"                                              & LF
+                                     & "#endif";
+      begin
+         check (Image (to_Header (Erring).erring_Names), "A_IN B_IN C_IN D_IN Z_IN ");
+      end;
    end seen_Errors_Test;
 
 

@@ -540,6 +540,9 @@ is
       Defined_In : Name_Set_Maps.Map;     -- The macros which each header defines (Header.defined_Names), as the draft reads them more than once.
       Used_Of    : Name_Set_Maps.Map;     -- Of each of the Added, the names of its which the others use (find_Missing).
 
+      Umbrellas   : Header.Definition_Map;     -- The macros without which the headers stop at an '#error', each to its definition (find_Umbrellas),
+      Umbrella_Of : Header.Definition_Map;     -- and of each, the header which defines it ahead of including the others.
+
 
       procedure add_defined (Filename : in String;   To : in out Header.Name_Set)
       --
@@ -839,6 +842,34 @@ is
 
          return ada.Strings.fixed.trim (to_String (Result), ada.Strings.Right);
       end Options;
+
+
+      function modules_Ahead return Header.Known_Macros
+      --
+      -- The macros which may be defined ahead of the headers by the options and by the modules
+      -- which the draft imports, as the draft's own lines are not yet known.
+      --
+      is
+      begin
+         return Result : Header.Known_Macros := Module.option_Macros (Options)
+         do
+            for Each of Modules
+            loop
+               Result.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
+
+               for Filename of Each.Bound
+               loop
+                  Result.Names.union (Header.defined_Names (text_File.load (Filename)));
+               end loop;
+
+               for Filename of Each.Known
+               loop
+                  Result.Names.union (Header.defined_Names (text_File.load (Filename)));
+               end loop;
+            end loop;
+         end return;
+      end modules_Ahead;
+
 
 
       procedure read_Ahead (Last    : in Natural;
@@ -1303,6 +1334,76 @@ is
 
 
 
+      function is_Word (Each : in Character) return Boolean
+      is (ada.Characters.handling.is_Alphanumeric (Each) or else Each = '_');
+
+
+      function has_Word (Text : in String;   Word : in String) return Boolean
+      is
+         First : Natural := ada.Strings.fixed.Index (Text, Word);
+      begin
+         while First /= 0
+         loop
+            if         (First = Text'First or else not is_Word (Text (First - 1)))
+              and then (First + Word'Length > Text'Last or else not is_Word (Text (First + Word'Length)))
+            then
+               return True;
+            end if;
+
+            First := ada.Strings.fixed.Index (Text, Word, From => First + 1);
+         end loop;
+
+         return False;
+      end has_Word;
+
+
+      procedure add_Folders (Filename : in String;   To : in out Filenames.Vector)
+      --
+      -- Adds the folders from that of the header up to its root, and the root, but for one of
+      -- the system's, which has the headers of many libraries.
+      --
+      is
+         use ada.Directories;
+
+         Root   : constant String := Root_of (Filename);
+         Folder :          unbounded_String := to_unbounded_String (containing_Directory (Filename));
+      begin
+         while is_Within (to_String (Folder), Folder => Root)
+         loop
+            add (to_String (Folder), To => To);
+            Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
+         end loop;
+
+         if not system_Folders.contains (Root)
+         then
+            add (Root, To => To);
+         end if;
+      end add_Folders;
+
+
+      function library_Folders return Filenames.Vector
+      --
+      -- Those of each chosen header (add_Folders), the deepest first.
+      --
+      is
+         function is_Deeper (Left, Right : in String) return Boolean
+         is (Left'Length > Right'Length or else (Left'Length = Right'Length and then Left < Right));
+
+         package by_Depth is new Filenames.Vectors.generic_Sorting ("<" => is_Deeper);
+
+         Result : Filenames.Vector;
+      begin
+         for Each of Chosen
+         loop
+            add_Folders (Each, To => Result);
+         end loop;
+
+         by_Depth.sort (Result);
+         return Result;
+      end library_Folders;
+
+
+
       procedure find_Missing
       --
       -- A header may use the types of another of the library without including it, as its users
@@ -1344,34 +1445,6 @@ is
          Declares : Name_Set_Maps.Map;     -- Of each header which has been read for them, the types and macros which it declares.
          Included : Count_Maps.Map;        -- Of each name which the headers of the Folders include, as it is written, how many do,
          Counted  : Boolean := False;      -- once they have been counted.
-
-
-         function is_Deeper (Left, Right : in String) return Boolean
-         is (Left'Length > Right'Length or else (Left'Length = Right'Length and then Left < Right));
-
-         package by_Depth is new Filenames.Vectors.generic_Sorting ("<" => is_Deeper);
-
-
-         function has_Word (Text : in String;   Word : in String) return Boolean
-         is
-            function is_Word (Each : in Character) return Boolean
-            is (ada.Characters.handling.is_Alphanumeric (Each) or else Each = '_');
-
-            First : Natural := ada.Strings.fixed.Index (Text, Word);
-         begin
-            while First /= 0
-            loop
-               if         (First = Text'First or else not is_Word (Text (First - 1)))
-                 and then (First + Word'Length > Text'Last or else not is_Word (Text (First + Word'Length)))
-               then
-                  return True;
-               end if;
-
-               First := ada.Strings.fixed.Index (Text, Word, From => First + 1);
-            end loop;
-
-            return False;
-         end has_Word;
 
 
          function Declared (Filename : in String) return Header.Name_Set
@@ -1581,28 +1654,7 @@ is
             return;
          end if;
 
-         for Each of Chosen
-         loop
-            declare
-               use ada.Directories;
-
-               Root   : constant String := Root_of (Each);
-               Folder :          unbounded_String := to_unbounded_String (containing_Directory (Each));
-            begin
-               while is_Within (to_String (Folder), Folder => Root)
-               loop
-                  add (to_String (Folder), To => Folders);
-                  Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
-               end loop;
-
-               if not system_Folders.contains (Root)
-               then
-                  add (Root, To => Folders);
-               end if;
-            end;
-         end loop;
-
-         by_Depth.sort (Folders);
+         Folders := library_Folders;
 
          for Ask in 2 .. most_Asks
          loop
@@ -1650,6 +1702,204 @@ is
             order;
          end if;
       end find_Missing;
+
+
+
+      procedure find_Umbrellas
+      --
+      -- A library may stop a compiler at an '#error' in each of its headers unless a macro is
+      -- defined which but its main header defines, ahead of including the others, so that its
+      -- users include that alone: GTK's "Only <gtk/gtk.h> can be included directly.", where
+      -- gtk.h has not defined __GTK_H_INSIDE__, and GLib's, clutter's, WebKit's and the like.
+      -- So swig4ada stops at a draft of any other, and the compiler of its wrapper would too.
+      -- Each macro which such an '#error' needs defined not to be seen
+      -- (Header.Item.erring_Names), and which may not be defined ahead of it already, is looked
+      -- for in the headers of the folders from that of the header up to its root, and then of
+      -- those of the chosen (add_Folders), the nearest first, as one which a header defines
+      -- ahead of an include (Header.Item.given_Definitions), and of those found, the fewest
+      -- under which swig4ada sees the fewest '#error's (Header.clearing_Macros) are Umbrellas,
+      -- each defined as that header defines it, in the code ahead of its includes, and for
+      -- swig4ada ahead of the headers. Not one which a header of the draft defines, as its own
+      -- guard, which would hide it. Each of the library's headers is read once a draft for the
+      -- macros which it defines (Header.defined_Names), and only one which defines the name is
+      -- read whole.
+      --
+      is
+         Folders : Filenames.Vector;           -- The library's, once they are needed,
+         Listed  : Name_Set_Maps.Map;          -- and the headers in each of those looked in, by their names.
+         Defines : Name_Set_Maps.Map;          -- Of each header which has been looked in, the macros which it defines, as each is read but once.
+         Found   : Header.Definition_Map;      -- Of each name which is looked for, its definition, where one is found,
+         Where   : Header.Definition_Map;      -- and the header which has it,
+         Looked  : Header.Name_Set;            -- and all which are.
+         Own     : Header.Name_Set;            -- Those which the ordered define.
+         Picked  : Header.Name_Set;            -- Of the Found, those which clear an '#error'.
+
+
+         function is_Header (Name : in String) return Boolean
+         --
+         -- Whether a file of the Name may be a header: of C or C++, or without an extension, as
+         -- Eigen's modules (Eigen/Core).
+         --
+         is
+            Dot : constant Natural := ada.Strings.fixed.Index (Name, ".", Going => ada.Strings.Backward);
+         begin
+            return         Dot = 0
+                   or else Name (Dot .. Name'Last) in ".h" | ".hh" | ".hpp" | ".hxx" | ".H";
+         end is_Header;
+
+
+         function Listing (Folder : in String) return Header.Name_Set
+         --
+         -- The headers of the Folder (is_Header), by their names.
+         --
+         is
+            use ada.Directories;
+
+            the_Search : Search_Type;
+            the_Entry  : Directory_Entry_Type;
+         begin
+            if not Listed.contains (Folder)
+            then
+               declare
+                  Result : Header.Name_Set;
+               begin
+                  start_Search (the_Search, Folder, "", [Ordinary_File => True, others => False]);
+
+                  while more_Entries (the_Search)
+                  loop
+                     get_next_Entry (the_Search, the_Entry);
+
+                     if is_Header (simple_Name (the_Entry))
+                     then
+                        Result.include (Folder & "/" & simple_Name (the_Entry));
+                     end if;
+                  end loop;
+
+                  end_Search (the_Search);
+                  Listed.insert (Folder, Result);
+
+               exception
+                  when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                     Listed.insert (Folder, Header.Name_Sets.empty_Set);
+               end;
+            end if;
+
+            return Listed (Folder);
+         end Listing;
+
+
+         procedure look_for (Name : in String;   Tester : in String)
+         --
+         -- The header which defines the macro of the Name ahead of an include, and its definition:
+         -- the nearest to the Tester, from its folder up, as gtk-4.0/gdk/gdk.h of gdkconfig.h,
+         -- which gsk's headers include, else to the chosen headers.
+         --
+         is
+            Near : Filenames.Vector;
+         begin
+            if Looked.contains (Name)
+            then
+               return;
+            end if;
+
+            Looked.include (Name);
+
+            if Folders.is_Empty
+            then
+               Folders := library_Folders;
+            end if;
+
+            add_Folders (Tester, To => Near);
+
+            for Each of Folders
+            loop
+               add (Each, To => Near);
+            end loop;
+
+            for Folder of Near
+            loop
+               for Each of Listing (Folder)
+               loop
+                  if not Defines.contains (Each)
+                  then
+                     Defines.insert (Each, Header.defined_Names (text_File.load (Each)));
+                  end if;
+
+                  if Defines (Each).contains (Name)     -- As only such a header is read whole.
+                  then
+                     declare
+                        the_Header : constant Header.Item := Header.to_Header (text_File.load (Each));
+                     begin
+                        if the_Header.given_Definitions.contains (Name)
+                        then
+                           Found.insert (Name, to_String (the_Header.given_Definitions (Name).first_Element.Text));
+                           Where.insert (Name, Each);
+                           return;
+                        end if;
+                     end;
+                  end if;
+               end loop;
+            end loop;
+         end look_for;
+
+
+         procedure clear (Filename : in String;   Ahead : in Header.Known_Macros)
+         --
+         -- Chooses those which clear an '#error' of the header, where they do.
+         --
+         is
+            Candidates : Header.Name_Set;
+         begin
+            for Each of the_Headers (Filename).erring_Names
+            loop
+               if not (Own.contains (Each) or else Ahead.Names.contains (Each))     -- As one which may be defined leaves the '#error' doubtful.
+               then
+                  look_for (Each, Tester => Filename);
+
+                  if Found.contains (Each)
+                  then
+                     Candidates.include (Each);
+                  end if;
+               end if;
+            end loop;
+
+            if not Candidates.is_Empty     -- As the header need not be read else.
+            then
+               Picked.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, Ahead,
+                                                     Macros     => Found,
+                                                     Candidates => Candidates,
+                                                     Given      => Picked));
+            end if;
+         end clear;
+
+
+         Last : Natural := 0;     -- The last of the Ordered which has an '#error' that needs a macro.
+
+      begin
+         for Each in Ordered.first_Index .. Ordered.last_Index
+         loop
+            Own.union (the_Headers (Ordered (Each)).Macros);
+
+            if not the_Headers (Ordered (Each)).erring_Names.is_Empty
+            then
+               Last := Each;
+            end if;
+         end loop;
+
+         if Last = 0
+         then
+            return;
+         end if;
+
+         ahead_of_Headers := modules_Ahead;
+         read_Ahead (Last, clear'Access);
+
+         for Each of Header.with_Bodies (Picked, Found)     -- As they are read with those which their bodies name.
+         loop
+            Umbrellas  .insert (Each, Found (Each));
+            Umbrella_Of.insert (Each, Where (Each));
+         end loop;
+      end find_Umbrellas;
 
 
 
@@ -1906,6 +2156,7 @@ is
 
       order;
       find_Missing;
+      find_Umbrellas;
 
       add_Line ("%module " & library_Name & "_c");     -- As a class of the library may well have the name itself.
       add_Line;
@@ -1940,6 +2191,26 @@ is
          end Listed;
 
       begin
+         declare
+            Longest : Natural := 0;     -- Of the Umbrellas, which their comments are put after.
+         begin
+            for Each of Umbrellas
+            loop
+               Longest := Natural'Max (Longest, Each'Length);
+            end loop;
+
+            for Each in Umbrellas.iterate
+            loop
+               declare
+                  Definition : constant String := Header.Definition_Maps.Element (Each);
+               begin
+                  add_Line (  "#define " & Definition & (Longest - Definition'Length + 5) * ' '
+                            & "// The headers stop at an #error without it, which "
+                            & included_Name (Umbrella_Of (Header.Definition_Maps.Key (Each))) & " defines ahead of including them.");
+               end;
+            end loop;
+         end;
+
          for Each of Outer
          loop
             if Used_Of.contains (Each)
@@ -1976,23 +2247,20 @@ is
       add_library_Files;
       add_Macros;
 
-      ahead_of_Headers := Module.option_Macros (Options);                          -- Those which may be defined ahead of the headers,
-      ahead_of_Headers.Names.union (Header.defined_Names (to_String (Text)));     -- as by the draft, as '#define __attribute__(x)',
+      if not Umbrellas.is_Empty
+      then
+         add_Line ("// So too would swig4ada stop at the #error without these, as the code above has them.");
 
-      for Each of Modules                                                          -- and by the modules which it imports.
-      loop
-         ahead_of_Headers.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
-
-         for Filename of Each.Bound
+         for Each of Umbrellas
          loop
-            ahead_of_Headers.Names.union (Header.defined_Names (text_File.load (Filename)));
+            add_Line (Module.define_Line (Each));
          end loop;
 
-         for Filename of Each.Known
-         loop
-            ahead_of_Headers.Names.union (Header.defined_Names (text_File.load (Filename)));
-         end loop;
-      end loop;
+         add_Line;
+      end if;
+
+      ahead_of_Headers := modules_Ahead;                                           -- Those which may be defined ahead of the headers,
+      ahead_of_Headers.Names.union (Header.defined_Names (to_String (Text)));     -- and by the draft, as '#define __attribute__(x)'.
 
       add_Limits;     -- Ahead of the standard and the platform, as an '#error' which it hides does not count for them.
       add_Declaring;

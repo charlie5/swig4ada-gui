@@ -388,9 +388,86 @@ is
 
 
 
+   function first_Word (Text : in String) return String
+   --
+   -- The identifier at the start of the Text, or "" where none is.
+   --
+   is
+      Last : Natural := Text'First - 1;
+   begin
+      while Last < Text'Last and then is_Word (Text (Last + 1))
+      loop
+         Last := Last + 1;
+      end loop;
+
+      return Text (Text'First .. Last);
+   end first_Word;
+
+
+
+   procedure add_Tests (Condition : in     String;
+                        Negated   : in out Name_Set;
+                        Asserted  : in out Name_Set)
+   --
+   -- Adds the name of each 'defined' of the Condition to the Negated where it is after a '!',
+   -- as '!defined (A)', else to the Asserted.
+   --
+   is
+      Word  : constant String := "defined";
+      First :          Natural := Index (Condition, Word);
+   begin
+      while First /= 0
+      loop
+         declare
+            Before : constant Natural := Index (Condition (Condition'First .. First - 1), Blanks, Test  => ada.Strings.Outside,
+                                                                                                Going => ada.Strings.Backward);
+            Next   :          Natural := First + Word'Length;
+         begin
+            if         (First = Condition'First or else not is_Word (Condition (First - 1)))
+              and then (Next > Condition'Last or else not is_Word (Condition (Next)))
+            then
+               while Next <= Condition'Last and then (Condition (Next) = '(' or else ada.Strings.maps.is_In (Condition (Next), Blanks))
+               loop
+                  Next := Next + 1;
+               end loop;
+
+               declare
+                  Name : constant String := first_Word (Condition (Next .. Condition'Last));
+               begin
+                  if Name /= ""
+                  then
+                     if Before /= 0 and then Condition (Before) = '!'
+                     then   Negated .include (Name);
+                     else   Asserted.include (Name);
+                     end if;
+                  end if;
+               end;
+            end if;
+
+            First := Index (Condition, Word, From => First + Word'Length);
+         end;
+      end loop;
+   end add_Tests;
+
+
+
    function to_Header (Text : in String) return Item
    is
       Result : Item;
+
+      -- Of each conditional part which the line is in, the macros which it tests the definition
+      -- of, in its '#if' and '#elif's, and whether the line is in its '#else' (erring_Names).
+      --
+      type Tests is
+         record
+            Negated  : Name_Set;     -- As of '#ifndef A' and '!defined (A)',
+            Asserted : Name_Set;     -- and of '#ifdef A' and 'defined (A)'.
+            in_Else  : Boolean := False;
+         end record;
+
+      package Tests_Vectors is new ada.Containers.Vectors (Positive, Tests);
+
+      the_Tests : Tests_Vectors.Vector;
 
       -- The conditional parts which the line is in.
       --
@@ -1031,6 +1108,47 @@ is
             if Directive = "error"
             then
                Result.has_Errors := True;
+
+               for Each of the_Tests
+               loop
+                  Result.erring_Names.union (if Each.in_Else then Each.Asserted else Each.Negated);
+               end loop;
+            end if;
+
+            if Directive in "if" | "ifdef" | "ifndef"
+            then
+               the_Tests.append (Tests'(others => <>));
+            end if;
+
+            if    the_Tests.is_Empty
+            then
+               null;
+
+            elsif Directive = "endif"
+            then
+               the_Tests.delete_Last;
+
+            else
+               declare
+                  Last : Tests renames the_Tests (the_Tests.last_Index);
+               begin
+                  if    Directive in "if" | "elif"
+                  then
+                     add_Tests (Rest, Last.Negated, Last.Asserted);
+
+                  elsif Directive = "ifdef"  and then first_Word (Rest) /= ""
+                  then
+                     Last.Asserted.include (first_Word (Rest));
+
+                  elsif Directive = "ifndef" and then first_Word (Rest) /= ""
+                  then
+                     Last.Negated.include (first_Word (Rest));
+
+                  elsif Directive = "else"
+                  then
+                     Last.in_Else := True;
+                  end if;
+               end;
             end if;
 
             if    Directive = "undef"
@@ -1439,6 +1557,7 @@ is
 
       Result.is_Bare    := declaration_Count = 0;
       Result.is_Undoing := has_Undefines and not has_More;
+      Result.erring_Names.difference (Result.Macros);     -- As its guard, which would hide it.
 
       while not Defined.is_Empty
       loop
@@ -1563,23 +1682,6 @@ is
    ------------
    --- As seen
    --
-
-   function first_Word (Text : in String) return String
-   --
-   -- The identifier at the start of the Text, or "" where none is.
-   --
-   is
-      Last : Natural := Text'First - 1;
-   begin
-      while Last < Text'Last and then is_Word (Text (Last + 1))
-      loop
-         Last := Last + 1;
-      end loop;
-
-      return Text (Text'First .. Last);
-   end first_Word;
-
-
 
    function line_Count (Text : in String) return Positive
    is (ada.Strings.fixed.Count (Text, [1 => LF]) + 1);

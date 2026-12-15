@@ -776,6 +776,111 @@ is
 
 
 
+   procedure Umbrella_Test
+   --
+   -- A macro which a header of the library defines ahead of including the others, without
+   -- which they stop at an '#error', is defined ahead of them, in the code and for swig4ada.
+   --
+   is
+      Text : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function at_Line (Part : in String) return Natural     -- Where a line begins with the Part, else 0.
+      is (Index (Text, LF & Part));
+
+      Check : constant String :=   "#if !defined (__LIB_H_INSIDE__) && !defined (LIB_COMPILATION)" & LF     -- As GTK's.
+                                 & "#error ""Only <lib/lib.h> can be included directly.""" & LF & "#endif" & LF;
+   begin
+      make ("um/include/lib/lib.h",      "#ifndef LIB_H" & LF & "#define LIB_H" & LF & "#define __LIB_H_INSIDE__" & LF
+                                       & "#include <lib/a.h>" & LF & "#include <lib/b.h>" & LF & "#undef __LIB_H_INSIDE__" & LF & "#endif");
+      make ("um/include/lib/a.h",        Check & "int a (void);");
+      make ("um/include/lib/b.h",        Check & "#include <lib/a.h>" & LF & "int b (void);");
+      make ("um/include/lib/inner.h",    "int inner (void);" & LF & "#define __LIB_H_INSIDE__ 2");     -- Ahead of lib.h, but not of an include.
+
+      Text := to_Draft ([full ("um/include/lib/b.h")]).Text;
+
+      assert (has ("#define __LIB_H_INSIDE__     // The headers stop at an #error without it, which ""lib/lib.h"" defines ahead of including them."),
+              "the code should define it, with why ... failed !");
+      assert (at_Line ("#define __LIB_H_INSIDE__ ") < at_Line ("#include ""lib/b.h"""),   "ahead of its includes ... failed !");
+      assert (has ("// So too would swig4ada stop at the #error without these, as the code above has them." & LF & "#define __LIB_H_INSIDE__"),
+              "and so should swig4ada ... failed !");
+      assert (at_Line ("#define __LIB_H_INSIDE__" & LF) < at_Line ("%include ""lib/b.h"""),   "ahead of the headers ... failed !");
+      assert (Index (Text, "LIB_COMPILATION") = 0,                                           "not one which no header defines ... failed !");
+      assert (Index (Text, "__LIB_H_INSIDE__ 2") = 0,                                        "nor as one which does not ahead of an include ... failed !");
+
+      make ("um/include/lib/v.h",        "#if !defined V_INSIDE" & LF & "#error ""v""" & LF & "#endif" & LF & "int v (void);");
+      make ("um/include/lib/vs.h",       "#define V_INSIDE 1" & LF & "#include <lib/v.h>");
+
+      Text := to_Draft ([full ("um/include/lib/v.h")]).Text;
+
+      assert (has ("#define V_INSIDE 1     // The headers stop at an #error without it, which ""lib/vs.h"" defines ahead of including them."),
+              "a value should be defined in the code ... failed !");
+      assert (has ("%define V_INSIDE 1 %enddef"),   "and for swig4ada, not as a constant of the module ... failed !");
+
+      Text := to_Draft ([full ("um/include/lib/inner.h"), full ("um/include/lib/v.h")]).Text;     -- Not first of the draft.
+      assert (has ("%define V_INSIDE 1 %enddef"),   "one which a later header needs should be defined ... failed !");
+
+      make ("um/include/lib/sub/c.h",    "#ifndef SUB_IN" & LF & "#error ""c""" & LF & "#endif" & LF & "int c (void);");
+      make ("um/include/lib/sub/sub.h",  "#define SUB_IN 2" & LF & "#include <lib/sub/c.h>");
+      make ("um/include/lib/all.h",      "#define SUB_IN 1" & LF & "#include <lib/sub/c.h>");
+
+      Text := to_Draft ([full ("um/include/lib/sub/c.h")]).Text;
+      assert (has ("%define SUB_IN 2 %enddef"),   "the nearest should be taken ... failed !");
+
+      make ("um/include/lib/Mod",        "#ifndef MOD_H" & LF & "#define MOD_H" & LF & "#include ""src/m.h""" & LF & "#endif");     -- As Eigen's modules.
+      make ("um/include/lib/src/m.h",    "#ifndef MOD_H" & LF & "#error ""Please include lib/Mod""" & LF & "#endif" & LF & "int m (void);");
+
+      Text := to_Draft ([full ("um/include/lib/src/m.h")]).Text;
+      assert (has ("#define MOD_H     // The headers stop at an #error without it, which ""lib/Mod"" defines ahead of including them."),
+              "a header without an extension should be read ... failed !");
+
+      make ("um/include/skb/skb.h",      "#define SKB_INSIDE" & LF & "#include <skb/cfg.h>");
+      make ("um/include/skb/cfg.h",      "#ifndef SKB_INSIDE" & LF & "#error ""Only <skb/skb.h>""" & LF & "#endif" & LF & "typedef int Cfg;");
+      make ("um/include/ska/s.h",        "#include <skb/cfg.h>" & LF & "Cfg s (void);");     -- As gsk's headers include gdk/gdkconfig.h.
+
+      Text := to_Draft ([full ("um/include/ska/s.h")]).Text;
+      assert (has ("#define SKB_INSIDE"),   "one beside the header with the #error should be found ... failed !");
+
+      make ("um/include/lib/z.h",        "#ifndef Z_H" & LF & "#define Z_H" & LF & "int z (void);" & LF & "#endif");
+      make ("um/include/lib/y.h",        "#ifndef Z_H" & LF & "#error ""include z.h first""" & LF & "#endif" & LF & "int y (void);");
+      make ("um/include/lib/w.h",        "#define Z_H" & LF & "#include <lib/y.h>");
+
+      Text := to_Draft ([full ("um/include/lib/y.h"), full ("um/include/lib/z.h")]).Text;     -- Which is ordered after y.h.
+
+      assert (at_Line ("%include ""lib/y.h""") < at_Line ("%include ""lib/z.h"""),   "y.h should be ordered first ... failed !");
+      assert (Index (Text, "define Z_H") = 0,   "not the guard of a header of the draft, which it would hide ... failed !");
+
+      make ("um/include/lib/q1.h",       "#define QA" & LF & "int q1 (void);");
+      make ("um/include/lib/q2.h",       "#if !defined (QA) && !defined (QB)" & LF & "#error ""q""" & LF & "#endif" & LF & "int q2 (void);");
+      make ("um/include/lib/qs.h",       "#define QB" & LF & "#include <lib/q2.h>");
+
+      Text := to_Draft ([full ("um/include/lib/q1.h"), full ("um/include/lib/q2.h")]).Text;     -- As q1.h, ahead of q2.h, clears it.
+      assert (Index (Text, "define QB") = 0,   "none where a header ahead clears the #error ... failed !");
+
+      make ("um/include/lib/e1.h",       "#ifndef M1" & LF & "#error ""e1""" & LF & "#endif" & LF & "int e1 (void);");
+      make ("um/include/lib/e2.h",       "#if !defined (M1) && !defined (M2)" & LF & "#error ""e2""" & LF & "#endif" & LF & "int e2 (void);");
+      make ("um/include/lib/u1.h",       "#define M1" & LF & "#include <lib/e1.h>");
+      make ("um/include/lib/u2.h",       "#define M2" & LF & "#include <lib/e2.h>");
+
+      Text := to_Draft ([full ("um/include/lib/e1.h"), full ("um/include/lib/e2.h")]).Text;
+
+      assert (has ("#define M1"),               "M1 should be defined ... failed !");
+      assert (Index (Text, "define M2") = 0,    "but not M2, as M1 clears both ... failed !");
+
+      make ("um/include/lib/lib.i",      "%module lib_c");
+
+      Text := to_Draft (Headers => [full ("um/include/lib/a.h")],
+                        Modules => [module_From ("um/include/lib/lib.i", "-D__LIB_H_INSIDE__")]).Text;
+      assert (Index (Text, "So too") = 0,   "not one of the options ... failed !");
+
+      Text := to_Draft ([full ("um/include/lib/inner.h")]).Text;
+      assert (Index (Text, "So too") = 0,   "none where no header stops at an #error ... failed !");
+   end Umbrella_Test;
+
+
+
    procedure Layout_Test
    --
    -- The macros of the data of the platform which a header tests are defined ahead of the
@@ -1388,6 +1493,7 @@ is
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Layout_Test             'Access, "Layout Test");
+      Framework.add_test_Routine (T, Umbrella_Test           'Access, "Umbrella Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
