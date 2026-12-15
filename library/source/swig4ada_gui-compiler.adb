@@ -951,24 +951,35 @@ is
    is_Asked     : Boolean := False;          -- once it has been asked.
 
 
-   function platform_Macros return Header.Definition_Map
+   function is_of_Data (Name : in String) return Boolean
+   --
+   -- Whether the Name is that of a macro of gcc which tells of the data of the platform: the
+   -- order of its bytes, the size of a type, or the largest or least of one.
+   --
    is
-      function begins (Name : in String;   Part : in String) return Boolean
+      function begins (Part : in String) return Boolean
       is (Name'Length >= Part'Length and then Name (Name'First .. Name'First + Part'Length - 1) = Part);
 
-      function ends (Name : in String;   Part : in String) return Boolean
+      function ends (Part : in String) return Boolean
       is (Name'Length >= Part'Length and then Name (Name'Last - Part'Length + 1 .. Name'Last) = Part);
 
+   begin
+      return         begins ("__SIZEOF_")
+             or else begins ("__ORDER_")
+             or else ends   ("_MAX__")
+             or else ends   ("_MIN__")
+             or else ends   ("_WIDTH__")
+             or else Name in "__BYTE_ORDER__" | "__FLOAT_WORD_ORDER__" | "__CHAR_BIT__" | "__CHAR_UNSIGNED__"
+                           | "__LP64__"       | "_LP64"                | "__ILP32__"    | "_ILP32";
+   end is_of_Data;
 
+
+
+   function platform_Macros return Header.Definition_Map
+   is
       function is_of_Platform (Name : in String) return Boolean
-      is (        begins (Name, "__SIZEOF_")       -- Of its data,
-          or else begins (Name, "__ORDER_")
-          or else ends   (Name, "_MAX__")
-          or else ends   (Name, "_MIN__")
-          or else ends   (Name, "_WIDTH__")
-          or else Name in "__BYTE_ORDER__" | "__FLOAT_WORD_ORDER__" | "__CHAR_BIT__" | "__CHAR_UNSIGNED__"
-                        | "__LP64__"       | "_LP64"                | "__ILP32__"    | "_ILP32"
-                        | "__linux__"      | "__linux"              | "__gnu_linux__" | "__unix__" | "__unix" | "__ELF__"     -- of its system,
+      is (        is_of_Data (Name)     -- Of its data,
+          or else Name in "__linux__"      | "__linux"              | "__gnu_linux__" | "__unix__" | "__unix" | "__ELF__"     -- of its system,
                         | "__APPLE__"      | "__MACH__"             | "__FreeBSD__"   | "__NetBSD__" | "__OpenBSD__"
                         | "_WIN32"         | "_WIN64"               | "__CYGWIN__"    | "__ANDROID__"
                         | "__x86_64__"     | "__x86_64"             | "__amd64__"     | "__amd64"    | "__i386__" | "__i386"     -- and of its processor.
@@ -989,6 +1000,30 @@ is
 
       return the_Platform;
    end platform_Macros;
+
+
+
+   function layout_Macros return Header.Definition_Map
+   is
+      Result : Header.Definition_Map;
+   begin
+      for Each in platform_Macros.iterate
+      loop
+         declare
+            Name       : constant String := Header.Definition_Maps.Key     (Each);
+            Definition : constant String := Header.Definition_Maps.Element (Each);
+         begin
+            if         is_of_Data (Name)
+              and then Name not in "__SIZEOF_INT128__" | "__SIZEOF_FLOAT80__" | "__SIZEOF_FLOAT128__"     -- Of types which swig4ada does not parse.
+              and then Index (Definition, ".") = 0                                                        -- Not of a floating type ('3.4e+38F32').
+            then
+               Result.insert (Name, Definition);
+            end if;
+         end;
+      end loop;
+
+      return Result;
+   end layout_Macros;
 
 
 

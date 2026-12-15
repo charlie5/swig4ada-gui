@@ -153,6 +153,15 @@ is
    -- begin with '_' ('linux'), which would take the place of any word so spelled. gcc is asked
    -- once, as they are the same in C and C++; there are none where it can not be run.
 
+   function layout_Macros return Header.Definition_Map;
+   --
+   -- Those of the platform_Macros which tell of its data, as a header may lay out its types by
+   -- them: the order of its bytes ('__BYTE_ORDER__'), the size of a type ('__SIZEOF_LONG__',
+   -- '__LP64__'), or the largest or least of an integer type ('__INT_MAX__'). Not the size of
+   -- a type which swig4ada does not parse ('__SIZEOF_INT128__', of '__int128'), as a header
+   -- tests it to use the type, nor the limits of a floating type, whose values have suffixes
+   -- which it does not parse ('3.40282346638528859811704183484516925e+38F32').
+
    function search_Folders (is_CPP : in Boolean) return Filenames.Vector;
    --
    -- Those in which gcc, or g++ where is_CPP, looks for a header ('#include <...>'), as it tells

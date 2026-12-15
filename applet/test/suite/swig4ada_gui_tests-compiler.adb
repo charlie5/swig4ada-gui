@@ -378,6 +378,26 @@ is
       loop
          assert (not Platform.contains (Each),   Each & " should not be of the platform ... failed !");
       end loop;
+
+      declare
+         Layout : constant swig4ada_GUI.Header.Definition_Map := layout_Macros;
+      begin
+         for Each of swig4ada_GUI.Filenames.Vector' (["__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__", "__SIZEOF_LONG__", "__SIZEOF_POINTER__", "__INT_MAX__",
+                                                       "__CHAR_BIT__"])
+         loop
+            assert (Layout.contains (Each),   Each & " should be of the layout ... failed !");
+         end loop;
+
+         assert (Layout.contains ("__LP64__") or else Layout.contains ("__ILP32__") or else Layout ("__SIZEOF_LONG__") = "__SIZEOF_LONG__ 4",
+                 "the model of the data should be told ... failed !");
+
+         for Each of swig4ada_GUI.Filenames.Vector' (["__SIZEOF_INT128__", "__SIZEOF_FLOAT128__", "__SIZEOF_FLOAT80__",     -- Not of types which swig4ada
+                                                       "__DBL_MIN__", "__FLT_MAX__",                                       -- does not parse, nor of floating
+                                                       "__linux__", "__x86_64__", "__aarch64__"])                          -- ones, nor the system or processor.
+         loop
+            assert (not Layout.contains (Each),   Each & " should not be of the layout ... failed !");
+         end loop;
+      end;
    end Platform_Test;
 
 

@@ -1012,6 +1012,70 @@ is
       end choose_Standard;
 
 
+      procedure add_Layout
+      --
+      -- swig4ada defines no macro of a compiler, so a header which chooses a type by the size
+      -- of another, or by the order of the bytes, gets the choice of another platform: X11's
+      -- Xmd.h makes CARD32 an 'unsigned int' only where '__SIZEOF_LONG__' is 8, else an
+      -- 'unsigned long', so that swig4ada binds it in 64 bits, and the records which use it are
+      -- not laid out as gcc lays them out, which the wrapper checks. Each of gcc's macros of
+      -- the data of the platform (Compiler.layout_Macros) which the headers test is defined
+      -- ahead of them as gcc defines it, with those which its body names ('__BYTE_ORDER__'
+      -- names '__ORDER_LITTLE_ENDIAN__'), but not one which a header defines, as one which has
+      -- its own where gcc has none, nor one which may be defined ahead of them already, as by
+      -- the options or as a limit of C. It comes ahead of the standard and the macros of the
+      -- platform, which take these for macros which may be defined, so that an '#error' which
+      -- turns on one is not one which swig4ada is sure to see, and does not count for them.
+      --
+      is
+         Own    : Header.Name_Set;     -- Those which the headers define,
+         Tested : Header.Name_Set;     -- and those which they test.
+         Chosen : Header.Name_Set;
+      begin
+         for Each of Ordered
+         loop
+            Own   .union (the_Headers (Each).Macros);
+            Tested.union (the_Headers (Each).tested_Names);
+         end loop;
+
+         declare
+            Layout : constant Header.Definition_Map := Compiler.layout_Macros;
+            Named  :          Header.Name_Set;     -- Of the Layout, those which the headers test.
+         begin
+            for Each of Tested
+            loop
+               if Layout.contains (Each)
+               then
+                  Named.include (Each);
+               end if;
+            end loop;
+
+            for Each of Header.with_Bodies (Named, Layout)
+            loop
+               if not (Own.contains (Each) or else ahead_of_Headers.Names.contains (Each))
+               then
+                  Chosen.include (Each);
+               end if;
+            end loop;
+
+            if not Chosen.is_Empty
+            then
+               add_Line ("// swig4ada defines no macro of a compiler, so these of the data of the platform, which the headers");
+               add_Line ("// test, are defined as gcc defines them, that their types be laid out as gcc lays them out.");
+
+               for Each of Chosen
+               loop
+                  add_Line (Module.define_Line (Layout (Each)));
+               end loop;
+
+               add_Line;
+               ahead_of_Headers.Names.union (Chosen);
+            end if;
+         end;
+      end add_Layout;
+
+
+
       procedure add_Platform
       --
       -- swig4ada defines no macro of a compiler, so a header which tells the order of the bytes
@@ -1087,7 +1151,10 @@ is
 
             for Each of Header.with_Bodies (Chosen, Platform)
             loop
-               add_Line (Module.define_Line (Platform (Each)));
+               if not ahead_of_Headers.Names.contains (Each)     -- As by the layout, which leaves out one that a header defines, but not what its body names.
+               then
+                  add_Line (Module.define_Line (Platform (Each)));
+               end if;
             end loop;
 
             add_Line;
@@ -1929,6 +1996,7 @@ is
 
       add_Limits;     -- Ahead of the standard and the platform, as an '#error' which it hides does not count for them.
       add_Declaring;
+      add_Layout;     -- So too.
 
       if not (for some Each of Modules => ada.Strings.fixed.Index (Image (Each.Options), "-std=") /= 0)     -- Which the draft is given with the other options of its modules.
       then

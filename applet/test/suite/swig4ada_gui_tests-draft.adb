@@ -598,7 +598,7 @@ is
       Platform : constant swig4ada_GUI.Header.Definition_Map := swig4ada_GUI.Compiler.platform_Macros;
       Order    : constant String  := Platform ("__BYTE_ORDER__");                 -- '__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__', or as the platform has it.
       Named    : constant String  := Order (Order'First + 15 .. Order'Last);       -- The macro which its body names.
-      Other    : constant String  := (if Named = "__ORDER_LITTLE_ENDIAN__" then "__ORDER_BIG_ENDIAN__" else "__ORDER_LITTLE_ENDIAN__");
+      Systems  : constant swig4ada_GUI.Filenames.Vector := ["__linux__", "__APPLE__", "__FreeBSD__", "_WIN32"];
 
       Text     : unbounded_String;
 
@@ -617,17 +617,29 @@ is
                             & "#ifdef __BYTE_ORDER__" & LF & "int ordered (void);" & LF & "#endif");     -- The comments count with them too.
       make ("plat/top.h",     "#include ""order.h""" & LF & "#include ""again.h""" & LF & "int top (void);");
 
-      Text := to_Draft ([full ("plat/top.h")]).Text;
+      Text := to_Draft ([full ("plat/top.h")]).Text;     -- Which the layout has, as they are of the data.
 
-      assert (Index (Text, "// these of the platform, as gcc defines them.") /= 0,   "the draft should tell why it defines them ... failed !");
       assert (has ("%define " & Order & " %enddef"),                                 "'%define " & Order & " %enddef' should be in the draft ... failed !");     -- Not as a constant of the module,
       assert (has ("%define " & Platform (Named) & " %enddef"),                      "'%define " & Platform (Named) & " %enddef' should be in the draft ... failed !");     -- with what its body names,
       assert (Count (Text, "define __BYTE_ORDER__") = 1,                             "it should be defined once ... failed !");                                     -- once.
       assert (Index (Text, """again.h""     // 2 functions") /= 0,                    "the comment of again.h should count 2 functions ... failed !");
 
-      for Each of swig4ada_GUI.Filenames.Vector' (["__linux__", "__GNUC__", Other])
+      for Each of swig4ada_GUI.Filenames.Vector' (["__linux__", "__GNUC__"])
       loop
          assert (Index (Text, "define " & Each) = 0,   Each & " should not be defined ... failed !");
+      end loop;
+
+      make ("plat/sys.h",     "#if !defined (__linux__) && !defined (__APPLE__) && !defined (__FreeBSD__) && !defined (_WIN32)" & LF     -- As Qt's
+                            & "#error ""Qt has not been ported to this OS""" & LF & "#endif" & LF                                     -- qsystemdetection.h.
+                            & "int sys (void);");
+
+      Text := to_Draft ([full ("plat/sys.h")]).Text;
+
+      assert (Index (Text, "// these of the platform, as gcc defines them.") /= 0,   "the draft should tell why it defines them ... failed !");
+
+      for Each of Systems
+      loop
+         assert ((Index (Text, "define " & Each & " ") /= 0) = Platform.contains (Each),   Each & " should be defined as gcc does ... failed !");
       end loop;
 
       make ("plat/gnu.h",     "#ifndef __GNUC__" & LF & "#error ""not gcc""" & LF & "#endif" & LF & "#ifdef __linux__" & LF & "int on_linux (void);" & LF & "#endif");
@@ -761,6 +773,83 @@ is
       assert (Index (to_Draft ([full ("dec/plain.h")]).Text, "define __") = 0,   "where none is odd, none should be ... failed !");
       assert (Index (to_Draft ([full ("dec/none.h")]) .Text, "gcc defines") = 0,  "none should be where none is odd ... failed !");
    end Declaring_Test;
+
+
+
+   procedure Layout_Test
+   --
+   -- The macros of the data of the platform which a header tests are defined ahead of the
+   -- headers, as gcc defines them, as swig4ada defines none, and would lay out the types of
+   -- the header otherwise.
+   --
+   is
+      Layout : constant swig4ada_GUI.Header.Definition_Map := swig4ada_GUI.Compiler.layout_Macros;
+      Order  : constant String := Layout ("__BYTE_ORDER__");                -- '__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__', or as the platform has it.
+      Named  : constant String := Order (Order'First + 15 .. Order'Last);    -- The macro which its body names.
+      Text   : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function Count (Part : in String) return Natural
+      is (ada.Strings.fixed.Count (to_String (Text), Part));
+
+      function Comment return Natural
+      is (Index (Text, "// swig4ada defines no macro of a compiler, so these of the data of the platform"));
+
+   begin
+      make ("lay/md.h",       "#if __SIZEOF_LONG__ == 8"                         & LF & "typedef unsigned int C32;"  & LF     -- As X11's Xmd.h,
+                            & "#else"                                            & LF & "typedef unsigned long C32;" & LF & "#endif" & LF
+                            & "#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__"       & LF & "struct P { char hi, lo; };" & LF     -- with what its
+                            & "#else"                                            & LF & "struct P { char lo, hi; };" & LF & "#endif" & LF     -- body names,
+                            & "#ifdef __SIZEOF_INT128__"                         & LF & "typedef __int128 big;"      & LF & "#endif" & LF     -- not of a type
+                            & "#if __FLT_MAX__ > 0"                              & LF & "int f (void);"              & LF & "#endif" & LF     -- which swig4ada
+                            & "#ifndef __CHAR_BIT__"                             & LF & "#define __CHAR_BIT__ 8"     & LF & "#endif" & LF     -- does not parse,
+                            & "#if __CHAR_BIT__ != 8"                            & LF & "int odd (void);"            & LF & "#endif" & LF     -- nor a floating
+                            & "#ifdef __linux__"                                 & LF & "int lin (void);"            & LF & "#endif" & LF     -- one, nor one which
+                            & "C32 md (void);");                                                                                         -- it defines, nor the system.
+      Text := to_Draft ([full ("lay/md.h")]).Text;
+
+      assert (Comment /= 0,                                                               "the draft should tell why it defines them ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (Layout ("__SIZEOF_LONG__"))),         "__SIZEOF_LONG__ should be defined ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (Layout ("__BYTE_ORDER__"))),          "__BYTE_ORDER__ should be defined ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (Layout ("__ORDER_LITTLE_ENDIAN__"))), "and what its body names ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (Layout ("__ORDER_BIG_ENDIAN__"))),    "and what it is tested with ... failed !");
+      assert (Index (Text, "__SIZEOF_INT128__") = 0,                                      "__SIZEOF_INT128__ should not be defined ... failed !");
+      assert (Index (Text, "__FLT_MAX__")       = 0,                                      "nor __FLT_MAX__ ... failed !");
+      assert (Index (Text, "__CHAR_BIT__")      = 0,                                      "nor one which the header defines ... failed !");
+      assert (Index (Text, "__linux__")         = 0,                                      "nor the system ... failed !");
+      assert (Comment < Index (Text, "%include ""md.h"""),                                "they should be ahead of the headers ... failed !");
+
+      make ("lay/md.i",       "%module md_c");
+
+      Text := to_Draft (Headers => [full ("lay/md.h")],
+                        Modules => [module_From ("lay/md.i", "-D__SIZEOF_LONG__=8")]).Text;
+      assert (Index (Text, "define __SIZEOF_LONG__") = 0,   "nor one of the options ... failed !");
+
+      make ("lay/both.h",     "#include <stdint.h>"                                                & LF
+                            & "#if UINT32_MAX == __UINT32_MAX__"                                   & LF & "int u (void);"   & LF & "#endif" & LF     -- Once where it is
+                            & "#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__"                      & LF & "int le (void);"  & LF                     -- a limit's body too,
+                            & "#elif __BYTE_ORDER__ != __ORDER_BIG_ENDIAN__"                       & LF & "#error ""order""" & LF & "#endif" & LF     -- or clears an '#error'.
+                            & "int both (void);");
+      Text := to_Draft ([full ("lay/both.h")]).Text;
+
+      assert (Count ("define __UINT32_MAX__") = 1,   "__UINT32_MAX__ should be defined once ... failed !");
+      assert (Count ("define __BYTE_ORDER__") = 1,   "__BYTE_ORDER__ should be defined once ... failed !");
+
+      make ("lay/own.h",      "#ifdef _MSC_VER"                  & LF & "#define __BYTE_ORDER__ 1234" & LF & "#endif" & LF     -- Where the header defines it,
+                            & "#ifndef __BYTE_ORDER__"           & LF & "#error ""order"""            & LF & "#endif" & LF     -- an '#error' may have it, but
+                            & "#if __ORDER_LITTLE_ENDIAN__ > 0"  & LF & "int le (void);"              & LF & "#endif" & LF     -- not again what its body names.
+                            & "int own (void);");
+      Text := to_Draft ([full ("lay/own.h")]).Text;
+
+      assert (Count ("define __BYTE_ORDER__ ") = 1,                                       "__BYTE_ORDER__ should be defined for the '#error' ... failed !");
+      assert (Count ("define " & Named & " ") = 1,                                       "what its body names should be defined once ... failed !");
+
+      make ("lay/none.h",     "int none (void);");
+      Text := to_Draft ([full ("lay/none.h")]).Text;
+      assert (Comment = 0,   "none should be defined where none is tested ... failed !");
+   end Layout_Test;
 
 
 
@@ -1298,6 +1387,7 @@ is
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
+      Framework.add_test_Routine (T, Layout_Test             'Access, "Layout Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
