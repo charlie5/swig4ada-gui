@@ -476,6 +476,52 @@ is
 
 
 
+   procedure library_File_Test
+   --
+   -- The shared library which the linker takes for '-l' and a name: in the folders which it is
+   -- given, else in those of gcc, which LIBRARY_PATH adds to.
+   --
+   is
+      had_Path : constant Boolean := ada.environment_Variables.exists ("LIBRARY_PATH");
+      old_Path : constant String  := (if had_Path then ada.environment_Variables.Value ("LIBRARY_PATH") else "");
+
+
+      procedure restore
+      is
+      begin
+         if had_Path
+         then   ada.environment_Variables.set   ("LIBRARY_PATH", old_Path);
+         else   ada.environment_Variables.clear ("LIBRARY_PATH");
+         end if;
+      end restore;
+
+   begin
+      save (scratch_Folder & "/lib1/libs4gone.so",   "");
+      save (scratch_Folder & "/lib1/libs4gtwo.so",   "");
+      save (scratch_Folder & "/lib2/libs4gtwo.so",   "");
+
+      ada.environment_Variables.set ("LIBRARY_PATH", scratch_Folder & "/lib2");
+
+      check (library_File ("s4gone",  Folders => [scratch_Folder & "/lib1"]),   scratch_Folder & "/lib1/libs4gone.so");
+      check (library_File ("s4gtwo",  Folders => [scratch_Folder & "/lib1"]),   scratch_Folder & "/lib1/libs4gtwo.so");     -- Those given first,
+      check (library_File ("s4gtwo",  Folders => []),                          scratch_Folder & "/lib2/libs4gtwo.so");     -- then gcc's.
+      check (library_File ("s4gone",  Folders => []),                          "");
+      check (library_File ("s4gnone", Folders => [scratch_Folder & "/lib1"]),   "");
+
+      assert (library_File ("c", Folders => []) /= "",   "the C library should be found ... failed !");
+
+      restore;
+
+      check (library_File ("s4gtwo",  Folders => []),                          "");     -- They are asked again where the path changes.
+
+   exception
+      when others =>
+         restore;
+         raise;
+   end library_File_Test;
+
+
+
    procedure finish (the_Generator : in out swig4ada_GUI.Generator.Item;   Output : in out unbounded_String)
    is
       Part : unbounded_String;
@@ -687,6 +733,7 @@ is
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, Limits_Test    'Access, "Limits Test");
       Framework.add_test_Routine (T, search_Folders_Test'Access, "search Folders Test");
+      Framework.add_test_Routine (T, library_File_Test  'Access, "library File Test");
       Framework.add_test_Routine (T, compile_Test 'Access, "compile Test");
    end initialize;
 

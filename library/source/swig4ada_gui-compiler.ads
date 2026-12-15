@@ -168,6 +168,16 @@ is
    -- them ('-v'), each as an absolute name. It is asked once of each; there are none where it
    -- can not be run.
 
+   function Words_of (Options : in String) return Filenames.Vector;
+   --
+   -- The arguments of the Options, as swig4ada, or the linker, is given them.
+
+   function library_File (Name : in String;   Folders : in Filenames.Vector) return String;
+   --
+   -- The shared library which the linker takes for '-l' and the Name, as libxml2.so of '-lxml2':
+   -- in the Folders ('-L'), else in those in which gcc looks, as it tells them
+   -- ('-print-search-dirs'), with those of LIBRARY_PATH, once of each such path; else "".
+
    function limit_Names return Header.Name_Set;
    --
    -- The names of the macros which C's <stdint.h> and <limits.h> define, as gcc and the C

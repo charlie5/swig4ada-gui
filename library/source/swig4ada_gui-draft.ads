@@ -15,9 +15,10 @@ is
 
    type Item is
       record
-         Name    : ada.Strings.unbounded.unbounded_String;     -- Of the library, such as 'foo'. Its module is 'foo_c'.
-         Text    : ada.Strings.unbounded.unbounded_String;     -- The interface file.
-         Options : ada.Strings.unbounded.unbounded_String;     -- What swig4ada must be given with it.
+         Name      : ada.Strings.unbounded.unbounded_String;     -- Of the library, such as 'foo'. Its module is 'foo_c'.
+         Text      : ada.Strings.unbounded.unbounded_String;     -- The interface file.
+         Options   : ada.Strings.unbounded.unbounded_String;     -- What swig4ada must be given with it.
+         Libraries : ada.Strings.unbounded.unbounded_String;     -- Those to link the binding with ('-lxml2'), else "".
       end record;
 
    function to_Draft (Headers : in Filenames.Vector;

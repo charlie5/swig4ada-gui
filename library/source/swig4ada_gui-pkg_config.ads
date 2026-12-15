@@ -5,7 +5,7 @@ with
 package swig4ada_GUI.pkg_Config
 --
 -- Finds the folders of the headers of the libraries which pkg-config knows of, which a
--- compiler does not look in by itself, as /usr/include/glib-2.0.
+-- compiler does not look in by itself, as /usr/include/glib-2.0, and their libraries.
 --
 is
 
@@ -23,6 +23,38 @@ is
    -- packages are read from their files once, as to ask pkg-config of each of 2,000 takes 2.7 s,
    -- and again where PKG_CONFIG_PATH, or the time of one of the folders of the files, changes,
    -- as where a library is installed.
+
+
+   function Packages_having (Filename : in String) return Filenames.Vector;
+   --
+   -- Those one of whose own folders has the header, as libxml-2.0's /usr/include/libxml2 has
+   -- libxml/parser.h, but for one of the system's, which many packages' are, as /usr/include,
+   -- or one which has such, as guile-3.0's /usr.
+
+
+   function stem_Of (Name : in String) return String;
+   --
+   -- The Name less case, any 'lib' ahead, and any version after it: 'png' of 'libpng16' and of
+   -- 'PNG', 'xml' of 'libxml-2.0' and of 'libxml2', 'gtk+' of 'gtk+-3.0'.
+
+
+   function Packages_named (Name : in String) return Filenames.Vector;
+   --
+   -- Those whose name has the stem of the Name (stem_Of): 'libpng' and 'libpng16' of 'png',
+   -- 'libxml-2.0' of 'libxml2', 'flac++' of 'FLAC++'.
+
+
+   function Libraries_of (Package_Name : in String) return String;
+   --
+   -- Those which pkg-config gives to link with the package, with those of the packages which it
+   -- requires ('--libs'), as '-lFLAC++ -lFLAC', once; "" where it can not.
+
+
+   function private_Requirements (Package_Name : in String) return Filenames.Vector;
+   --
+   -- The packages which the package requires only for its own library ('Requires.private'),
+   -- whose libraries Libraries_of does not give, though its headers may include theirs: x11,
+   -- xext, xfixes and xrandr of xpresent; once, and none where pkg-config can not tell them.
 
 
 end swig4ada_GUI.pkg_Config;

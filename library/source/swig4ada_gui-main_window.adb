@@ -1817,13 +1817,16 @@ is
       the_Text.Place_Cursor     (Start);
 
       suggested_Name := the_Draft.Name & ".i";
-      options_Entry.Set_Text (to_String (the_Draft.Options));
+      options_Entry  .Set_Text (to_String (the_Draft.Options));
+      libraries_Entry.Set_Text (to_String (the_Draft.Libraries));     -- So that Compile links with them.
       reveal_Cursor;
 
       show_Status (  "Drafted an interface file from "
                    & (if Natural (Headers.Length) = 1
                       then   "'" & ada.Directories.simple_Name (Headers.first_Element) & "'"
                       else   ada.Strings.fixed.trim (Headers.Length'Image, ada.Strings.Left) & " headers")
+                   & (if the_Draft.Libraries = "" then ""
+                                                  else ", to be linked with " & to_String (the_Draft.Libraries))
                    & ". Look it over, then generate.");
    end draft_from;
 

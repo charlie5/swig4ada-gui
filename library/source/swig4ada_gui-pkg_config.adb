@@ -34,9 +34,14 @@ is
    all_Folders  : Folder_Maps.Map;      -- with those of the packages which it requires, of those asked of pkg-config;
    Packages_in  : Folder_Maps.Map;      -- of each of those folders but the system's, the packages which give it;
    by_Name      : Folder_Maps.Map;      -- of each header asked for, the answer of a package whose own folders have it,
-   Found        : Folder_Maps.Map;      -- and with the includer's folder, the answer,
+   Found        : Folder_Maps.Map;      -- and with the includer's folder, the answer;
+   Stems        : Folder_Maps.Map;      -- of each stem of a name of a package (stem_Of), the packages which have it;
+   Libraries    : Value_Maps.Map;       -- of each package, as pkg-config gives them, of those asked of it,
+   Privates     : Folder_Maps.Map;      -- and the packages which it requires only for its library;
    read_State   : unbounded_String;     -- for the folders of the packages, and their times, when they were read (State_of),
    is_Read      : Boolean := False;     -- once they have been.
+
+   system_Folders : constant Filenames.Vector := Filenames.system_Folders;     -- Named, as a loop over a function's result loses its elements.
 
    own_Path     : unbounded_String;     -- That of pkg-config itself,
    is_Path_Told : Boolean := False;     -- once it has told it.
@@ -161,6 +166,29 @@ is
 
 
 
+   function stem_Of (Name : in String) return String
+   is
+      Lower : constant String := ada.Characters.handling.to_Lower (Name);
+      First : Positive        := Lower'First;
+      Last  : Natural         := Lower'Last;
+   begin
+      if         Lower'Length > 3
+        and then Lower (First .. First + 2) = "lib"
+      then
+         First := First + 3;
+      end if;
+
+      while     Last >= First
+        and then Lower (Last) in '0' .. '9' | '.' | '-' | '_'
+      loop
+         Last := Last - 1;
+      end loop;
+
+      return Lower (First .. Last);
+   end stem_Of;
+
+
+
    procedure read_Package (Filename : in String)
    --
    -- Adds the own folders of the package of the file ('glib-2.0.pc'), unless one of its name
@@ -208,6 +236,13 @@ is
       end if;
 
       own_Folders.insert (Name, Filenames.Vectors.empty_Vector);     -- Though it has no Cflags.
+
+      if not Stems.contains (stem_Of (Name))
+      then
+         Stems.insert (stem_Of (Name), Filenames.Vectors.empty_Vector);
+      end if;
+
+      Stems (stem_Of (Name)).append (Name);
       Values.include ("pcfiledir", ada.Directories.containing_Directory (Filename));
 
       declare
@@ -239,8 +274,10 @@ is
 
                   for Folder of own_Folders (Name)
                   loop
-                     if not Filenames.system_Folders.contains (Folder)     -- Which a compiler looks in by itself.
-                     then
+                     if not (for some System of system_Folders =>        System = Folder     -- Which a compiler looks in by itself,
+                                                                  or else Filenames.is_Within (System, Folder => Folder))     -- or one which has
+                     then                                                                                                     -- it, as guile-3.0's
+                                                                                                                              -- '-I/usr'.
                         if not Packages_in.contains (Folder)
                         then
                            Packages_in.insert (Folder, Filenames.Vectors.empty_Vector);
@@ -402,11 +439,37 @@ is
 
 
 
-   function Folders_of (Name : in String;   Includer : in String) return Filenames.Vector
+   procedure read_All
+   --
+   -- The files of the packages, where they have not been read since they or their path changed.
+   --
    is
       Path  : constant String := search_Path;
       State : constant String := State_of (Path);
-      Key   : constant String := ada.Directories.containing_Directory (Includer) & LF & Name;
+   begin
+      if        not is_Read
+        or else read_State /= State
+      then
+         own_Folders.clear;
+         all_Folders.clear;
+         Packages_in.clear;
+         by_Name    .clear;
+         Found      .clear;
+         Stems      .clear;
+         Libraries  .clear;
+         Privates   .clear;
+         read_Packages (Path);
+
+         read_State := to_unbounded_String (State);
+         is_Read    := True;
+      end if;
+   end read_All;
+
+
+
+   function Folders_of (Name : in String;   Includer : in String) return Filenames.Vector
+   is
+      Key : constant String := ada.Directories.containing_Directory (Includer) & LF & Name;
 
       Best     : Filenames.Vector;
       has_Best : Boolean := False;
@@ -428,19 +491,7 @@ is
       end consider;
 
    begin
-      if        not is_Read
-        or else read_State /= State
-      then
-         own_Folders.clear;
-         all_Folders.clear;
-         Packages_in.clear;
-         by_Name    .clear;
-         Found      .clear;
-         read_Packages (Path);
-
-         read_State := to_unbounded_String (State);
-         is_Read    := True;
-      end if;
+      read_All;
 
       if Found.contains (Key)
       then
@@ -501,6 +552,111 @@ is
 
       return Best;
    end Folders_of;
+
+
+
+   function Packages_having (Filename : in String) return Filenames.Vector
+   is
+      Result : Filenames.Vector;
+   begin
+      read_All;
+
+      for Each in Packages_in.iterate
+      loop
+         if Filenames.is_Within (Filename, Folder => Folder_Maps.Key (Each))
+         then
+            for Package_Name of Folder_Maps.Element (Each)
+            loop
+               Filenames.add (Package_Name, To => Result);
+            end loop;
+         end if;
+      end loop;
+
+      return Result;
+   end Packages_having;
+
+
+
+   function Packages_named (Name : in String) return Filenames.Vector
+   is
+      Stem : constant String := stem_Of (Name);
+   begin
+      read_All;
+
+      if         Stem /= ""
+        and then Stems.contains (Stem)
+      then
+         return Stems (Stem);
+      end if;
+
+      return Filenames.Vectors.empty_Vector;
+   end Packages_named;
+
+
+
+   function Libraries_of (Package_Name : in String) return String
+   is
+   begin
+      read_All;
+
+      if not Libraries.contains (Package_Name)
+      then
+         declare
+            Status : Integer;
+            Libs   : constant String := asked (Arguments => ["--libs", Package_Name],
+                                               Status    => Status);
+         begin
+            Libraries.insert (Package_Name, (if Status = 0 then trim (Libs, Spaces, Spaces)
+                                                           else ""));
+         end;
+      end if;
+
+      return Libraries (Package_Name);
+   end Libraries_of;
+
+
+
+   function private_Requirements (Package_Name : in String) return Filenames.Vector
+   is
+   begin
+      read_All;
+
+      if not Privates.contains (Package_Name)
+      then
+         declare
+            Status : Integer;
+            Lines  : constant String := asked (Arguments => ["--print-requires-private", Package_Name],
+                                               Status    => Status);
+            Result : Filenames.Vector;
+         begin
+            if Status = 0
+            then
+               for Each in Lines'Range
+               loop
+                  if         Lines (Each) not in ' ' | HT | CR | LF
+                    and then (Each = Lines'First or else Lines (Each - 1) = LF)     -- The first word of a line, as a version may follow
+                  then                                                               -- it ('x11 >= 1.6').
+                     declare
+                        Last : Natural := Each;
+                     begin
+                        while     Last < Lines'Last
+                          and then Lines (Last + 1) not in ' ' | HT | CR | LF
+                        loop
+                           Last := Last + 1;
+                        end loop;
+
+                        Filenames.add (Lines (Each .. Last), To => Result);
+                     end;
+                  end if;
+               end loop;
+            end if;
+
+            Privates.insert (Package_Name, Result);
+         end;
+      end if;
+
+      return Privates (Package_Name);
+   end private_Requirements;
 
 
 end swig4ada_GUI.pkg_Config;

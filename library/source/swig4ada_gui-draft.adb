@@ -1,6 +1,7 @@
 with
      swig4ada_GUI.Compiler,
      swig4ada_GUI.Declaration,
+     swig4ada_GUI.Exports,
      swig4ada_GUI.Generator,
      swig4ada_GUI.Header,
      swig4ada_GUI.pkg_Config,
@@ -704,6 +705,459 @@ is
          else   return Name;
          end if;
       end library_Name;
+
+
+      function Libraries return String
+      --
+      -- Those to link the binding with, so that Compile tells of what they lack, as pkg-config
+      -- gives them ('-lxml2'), else "". Of the packages whose own folders have a chosen header
+      -- (pkg_Config.Packages_having: libxml-2.0's /usr/include/libxml2), then of those whose
+      -- name is that of a chosen header, of a folder of it below its root, or of its root
+      -- (Packages_named: 'zlib' of zlib.h, 'libcurl' of curl/curl.h, 'flac++' of FLAC++/all.h,
+      -- 'sdl2' of /usr/include/SDL2), then of a library of such a name which gcc finds, as
+      -- libleveldb.so of leveldb/db.h, which has no package, the library which exports the most
+      -- of what the chosen headers declare is found, whose symbols must define some of it
+      -- (Exports.Exported), as a name may be another library's: 'x264' is as near 'X11' as
+      -- 'x11'. The package which gives it with the fewest others is chosen, as SDL2_ttf's
+      -- package gives /usr/include/SDL2 too, and the libraries of SDL2, which it requires; else
+      -- the library, as a package gives those which its library needs, as glibmm-2.68 does
+      -- glib's. What the headers declare is each name which they declare with its scopes, and
+      -- each word of them, as png declares its functions by a macro ('PNG_EXPORT (1,
+      -- png_uint_32, png_access_version_number, (void));'); of those which the draft binds,
+      -- where the chosen declare nothing themselves but include those which do, as FLAC++/all.h.
+      -- Then, while a header which the draft binds declares names none of which the libraries so
+      -- far export, the library which exports the most of what such headers declare (not their
+      -- words) is found alike, of the packages and libraries of those headers too, and of the
+      -- packages which those chosen require only for their own library
+      -- (pkg_Config.private_Requirements), and those which give it are added, less any given
+      -- already: Xcursor.h includes X11/Xlib.h, whose functions are in libX11, of x11, which the
+      -- package xcursor requires only for its own library, so does not give; Xpresent.h includes
+      -- X11/extensions/sync.h, whose functions are in libXext, of xext, which only that tells
+      -- of; bullet's b3CpuRigidBodyPipeline.h includes the headers of Bullet3Common, whose
+      -- library has no package. Not where a header of which they export some declares what they
+      -- do not, as a function for another platform or an inline one, which another version of
+      -- the library may export: SDL2's SDL_system.h has those of Windows and Android, which
+      -- libSDL3 exports.
+      --
+      is
+         use type ada.Containers.Count_Type;
+
+         type Candidate is
+            record
+               Libraries    : unbounded_String;     -- As pkg-config gives them, or '-l' and a name,
+               Package_Name : unbounded_String;     -- of the package, else "",
+               Files        : Filenames.Vector;     -- and those of them which the linker finds.
+            end record;
+
+         package Candidate_Vectors is new ada.Containers.Vectors (Positive, Candidate);
+         package Name_Set_Vectors  is new ada.Containers.Vectors (Positive, Header.Name_Set, "=" => Header.Name_Sets."=");
+         package Export_Maps       is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
+
+         chosen_Names : Filenames.Vector;              -- Those which a package or a library may have, nearest first, of the chosen headers,
+         other_Names  : Filenames.Vector;              -- and of the others which the draft binds.
+         Candidates   : Candidate_Vectors.Vector;      -- The packages, or libraries, which may be those of the headers.
+         Declared     : Header.Name_Set;               -- What the chosen headers declare,
+         all_Names    : Header.Name_Set;               -- and what all which the draft binds do.
+         Scoped       : Natural := 0;                  -- How many of the Declared are of declarations.
+         its_Names    : Name_Set_Vectors.Vector;       -- Those which each header which the draft binds declares.
+         its_Exports  : Export_Maps.Map;               -- Those of the all_Names which each file of the Candidates exports.
+
+
+         function Files_of (Libraries : in String) return Filenames.Vector
+         --
+         -- Those of the Libraries, written as for the linker, which it finds, each by its full
+         -- name, as one file may have several, as gcc's 'lib/../lib' or a link, as libpng.so is
+         -- to libpng16.so.
+         --
+         is
+            Words   : constant Filenames.Vector := Compiler.Words_of (Libraries);
+            Folders : Filenames.Vector;
+            Result  : Filenames.Vector;
+         begin
+            for Each of Words
+            loop
+               if Each'Length > 2 and then Each (Each'First .. Each'First + 1) = "-L"
+               then
+                  Folders.append (Each (Each'First + 2 .. Each'Last));
+               end if;
+            end loop;
+
+            for Each of Words
+            loop
+               if Each'Length > 2 and then Each (Each'First .. Each'First + 1) = "-l"
+               then
+                  declare
+                     File : constant String := Compiler.library_File (Each (Each'First + 2 .. Each'Last), Folders);
+                  begin
+                     if File /= ""
+                     then
+                        Filenames.add (ada.Directories.full_Name (File), To => Result);
+                     end if;
+                  end;
+               end if;
+            end loop;
+
+            return Result;
+         end Files_of;
+
+
+         procedure add (Libraries : in String;   Package_Name : in String := "")
+         is
+         begin
+            if         Libraries /= ""
+              and then not (for some Each of Candidates => Each.Libraries = Libraries)
+            then
+               Candidates.append (Candidate'(to_unbounded_String (Libraries), to_unbounded_String (Package_Name), Files_of (Libraries)));
+            end if;
+         end add;
+
+
+         procedure add_Package (Package_Name : in String)
+         is
+         begin
+            add (pkg_Config.Libraries_of (Package_Name), Package_Name);
+         end add_Package;
+
+
+         -- Those of the names which have been added, as to look for each in a vector took 0.1 s of
+         -- a draft of a thousand headers.
+         --
+         Noted : Header.Name_Set;
+
+         procedure add_Names (Filename : in String;   of_Chosen : in Boolean;   To : in out Filenames.Vector)
+         --
+         -- The packages whose own folders have the header, and the names of the header, of its
+         -- folders below its root, and of its root, each once.
+         --
+         is
+            Root  : constant String := Root_of (Filename, of_Chosen);
+            Short : constant String := Filename (Filename'First + Root'Length + 1 .. Filename'Last);     -- As from the root.
+            First : Positive        := Short'First;
+
+
+            procedure add_Name (Name : in String)
+            is
+            begin
+               if not Noted.contains (Name)
+               then
+                  Noted.insert (Name);
+                  To   .append (Name);
+               end if;
+            end add_Name;
+
+         begin
+            for Package_Name of pkg_Config.Packages_having (Filename)
+            loop
+               add_Package (Package_Name);
+            end loop;
+
+            add_Name (ada.Directories.base_Name (Filename));
+
+            for Last in Short'Range
+            loop
+               if Short (Last) = '/'
+               then
+                  add_Name (Short (First .. Last - 1));
+                  First := Last + 1;
+               end if;
+            end loop;
+
+            if not Filenames.system_Folders.contains (Root)
+            then
+               add_Name (ada.Directories.simple_Name (Root));
+            end if;
+         end add_Names;
+
+
+         procedure add_Candidates (Names : in Filenames.Vector)
+         --
+         -- The packages of the Names, then the libraries of them which gcc finds.
+         --
+         is
+         begin
+            for Each of Names
+            loop
+               for Package_Name of pkg_Config.Packages_named (Each)
+               loop
+                  add_Package (Package_Name);
+               end loop;
+            end loop;
+
+            for Each of Names
+            loop
+               for Name of Filenames.Vector'[Each, ada.Characters.handling.to_Lower (Each)]
+               loop
+                  if Compiler.library_File (Name, Folders => Filenames.Vectors.empty_Vector) /= ""
+                  then
+                     add ("-l" & Name);
+                  end if;
+               end loop;
+            end loop;
+         end add_Candidates;
+
+
+         procedure add_Words (Text : in String;   To : in out Header.Name_Set)
+         --
+         -- Each word of the Text, outside comments.
+         --
+         is
+            Plain : constant String := Header.without_Comments (Text);
+            First : Natural         := 0;
+         begin
+            for Each in Plain'Range
+            loop
+               if Plain (Each) in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'
+               then
+                  if First = 0
+                  then
+                     First := Each;
+                  end if;
+
+               elsif First /= 0
+               then
+                  if Plain (First) not in '0' .. '9'
+                  then
+                     To.include (Plain (First .. Each - 1));
+                  end if;
+
+                  First := 0;
+               end if;
+            end loop;
+         end add_Words;
+
+
+         procedure add_Declared (Filename   : in     String;
+                                 To         : in out Header.Name_Set;
+                                 Scoped     : in out Natural;
+                                 with_Words : in     Boolean := True)
+         is
+            Text   : constant String          := text_File.load (Filename);
+            Scopes : constant Header.Name_Set := Declaration.declared_Names (Declaration.Uses (Text), Plain => "");
+         begin
+            Scoped := Scoped + Natural (Scopes.Length);
+            To.union (Scopes);
+            its_Names.append (Scopes);
+
+            if with_Words
+            then
+               add_Words (Text, To);
+            end if;
+         end add_Declared;
+
+
+         function better (Left, Right : in Candidate) return Boolean
+         --
+         -- Whether the Left is to be chosen ahead of the Right: a package, then the fewest files.
+         --
+         is (        (Left.Package_Name /= "" and Right.Package_Name = "")
+             or else ((Left.Package_Name = "") = (Right.Package_Name = "") and then Left.Files.Length < Right.Files.Length));
+
+
+         function best_Of (Wanted : in Header.Name_Set) return Natural
+         --
+         -- The candidate which gives the library that exports the most of the Wanted, best, else 0.
+         --
+         is
+            Best_File  : unbounded_String;
+            Best_Count : Natural := 0;
+            Result     : Natural := 0;
+         begin
+            for Each of Candidates
+            loop
+               for File of Each.Files
+               loop
+                  declare
+                     its_Count : Natural := 0;
+                  begin
+                     for Name of its_Exports (File)
+                     loop
+                        if Wanted.contains (Name)
+                        then
+                           its_Count := its_Count + 1;
+                        end if;
+                     end loop;
+
+                     if its_Count > Best_Count
+                     then
+                        Best_File  := to_unbounded_String (File);
+                        Best_Count := its_Count;
+                     end if;
+                  end;
+               end loop;
+            end loop;
+
+            for Each in Candidates.first_Index .. Candidates.last_Index     -- None has it where none exports any.
+            loop
+               if         Candidates (Each).Files.contains (to_String (Best_File))
+                 and then (Result = 0 or else better (Candidates (Each), Candidates (Result)))
+               then
+                  Result := Each;
+               end if;
+            end loop;
+
+            return Result;
+         end best_Of;
+
+
+         procedure read_Exports
+         --
+         -- Those of each file of the Candidates which have not been read.
+         --
+         is
+         begin
+            for Each of Candidates
+            loop
+               for File of Each.Files
+               loop
+                  if not its_Exports.contains (File)
+                  then
+                     its_Exports.insert (File, Exports.Exported (all_Names, Library => File));
+                  end if;
+               end loop;
+            end loop;
+         end read_Exports;
+
+
+         others_Read  : Boolean := False;     -- Whether the headers which the draft binds but the chosen have been.
+         other_Scoped : Natural := 0;         -- How many of what they declare are of declarations.
+
+
+         function is_Other (Filename : in String) return Boolean
+         is (        not Chosen.contains (Filename)
+             and then not is_Imported     (Filename));
+
+
+         procedure read_Others (with_Words : in Boolean := False)
+         --
+         -- What the headers which the draft binds, but the chosen, declare, once. Only where it is
+         -- needed, as to read the thousand or so of each draft of TensorFlow's xla, none of which
+         -- gets a library, made drafting take 60% longer; and their words only where they are
+         -- gathered, as only they decide the first library.
+         --
+         is
+         begin
+            if not others_Read
+            then
+               others_Read := True;
+
+               for Each of Ordered
+               loop
+                  if is_Other (Each)
+                  then
+                     add_Declared (Each, To => all_Names, Scoped => other_Scoped, with_Words => with_Words);
+                  end if;
+               end loop;
+
+               its_Exports.clear;     -- As those read are of fewer names.
+            end if;
+         end read_Others;
+
+
+         Result       : unbounded_String;     -- The words of the libraries chosen so far,
+         Taken        : Header.Name_Set;      -- their files,
+         Given        : Header.Name_Set;      -- what these export,
+         Wanted       : Header.Name_Set;      -- and what the headers declare none of which they export.
+         Best         : Natural;
+
+      begin
+         for Each of Chosen
+         loop
+            add_Names (Each, of_Chosen => True, To => chosen_Names);
+         end loop;
+
+         add_Candidates (chosen_Names);
+
+         if Candidates.is_Empty
+         then
+            return "";     -- And the headers need not be read for it.
+         end if;
+
+         for Each of Chosen
+         loop
+            add_Declared (Each, To => Declared, Scoped => Scoped);
+         end loop;
+
+         for Each of Ordered     -- Their packages and libraries, as XInput.h's is that of XI.h, xi.
+         loop
+            if is_Other (Each)
+            then
+               add_Names (Each, of_Chosen => False, To => other_Names);
+            end if;
+         end loop;
+
+         add_Candidates (other_Names);
+
+         if Scoped = 0     -- They gather the others.
+         then
+            read_Others (with_Words => True);
+            Declared.union (all_Names);
+         end if;
+
+         all_Names.union (Declared);
+         read_Exports;
+         Best := best_Of (Declared);
+
+         while Best /= 0
+         loop
+            declare
+               Words   : constant Filenames.Vector := Compiler.Words_of (to_String (Candidates (Best).Libraries));
+               Written : constant Filenames.Vector := Compiler.Words_of (to_String (Result));
+            begin
+               for Each of Words
+               loop
+                  if not Written.contains (Each)
+                  then
+                     append (Result, (if Result = "" then "" else " ") & Each);
+                  end if;
+               end loop;
+            end;
+
+            for File of Candidates (Best).Files
+            loop
+               Taken.include (File);
+            end loop;
+
+            if Candidates (Best).Package_Name /= ""
+            then
+               declare
+                  Privates : constant Filenames.Vector := pkg_Config.private_Requirements (to_String (Candidates (Best).Package_Name));
+               begin
+                  for Each of Privates
+                  loop
+                     add_Package (Each);
+                  end loop;
+               end;
+            end if;
+
+            -- Where none more may be given, the others need not be read.
+            --
+            exit when (for all Each of Candidates => (for all File of Each.Files => Taken.contains (File)));
+
+            read_Others;
+            read_Exports;
+
+            Given.clear;
+
+            for File of Taken
+            loop
+               Given.union (its_Exports (File));
+            end loop;
+
+            Wanted.clear;
+
+            for Names of its_Names
+            loop
+               if not (for some Name of Names => Given.contains (Name))
+               then
+                  Wanted.union (Names);
+               end if;
+            end loop;
+
+            Best := best_Of (Wanted);
+         end loop;
+
+         return to_String (Result);
+      end Libraries;
 
 
       function are_Used (Names : in Header.Name_Set) return Boolean
@@ -2495,9 +2949,10 @@ is
          end loop;
       end if;
 
-      return (Name    => to_unbounded_String (library_Name),
-              Text    => Text,
-              Options => to_unbounded_String (Options));
+      return (Name      => to_unbounded_String (library_Name),
+              Text      => Text,
+              Options   => to_unbounded_String (Options),
+              Libraries => to_unbounded_String (Libraries));
    end to_Draft;
 
 

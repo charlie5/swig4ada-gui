@@ -6,6 +6,8 @@ with
      swig4ada_GUI.Module,
      swig4ada_GUI.text_File,
 
+     GNAT.OS_Lib,
+
      ada.Characters.latin_1,
      ada.Directories,
      ada.Environment_Variables,
@@ -1292,6 +1294,162 @@ is
 
 
 
+   procedure Libraries_Test
+   --
+   -- Those to link the binding with are of the package, or the library, which exports the most
+   -- of what the chosen headers declare, of those whose folders have them, or whose names are
+   -- theirs. Of several which have that library, the package with the fewest others. Then
+   -- those of what the other headers which the draft binds declare, which the first lack.
+   --
+   is
+      had_Paths : constant array (1 .. 2) of Boolean := [ada.Environment_Variables.exists ("PKG_CONFIG_PATH"),
+                                                         ada.Environment_Variables.exists ("LIBRARY_PATH")];
+      old_Paths : constant array (1 .. 2) of unbounded_String
+                                                    := [to_unbounded_String (if had_Paths (1) then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else ""),
+                                                        to_unbounded_String (if had_Paths (2) then ada.Environment_Variables.Value ("LIBRARY_PATH")    else "")];
+
+
+      procedure restore
+      is
+      begin
+         for Each in had_Paths'Range
+         loop
+            declare
+               Name : constant String := (if Each = 1 then "PKG_CONFIG_PATH" else "LIBRARY_PATH");
+            begin
+               if had_Paths (Each)
+               then   ada.Environment_Variables.set   (Name, to_String (old_Paths (Each)));
+               else   ada.Environment_Variables.clear (Name);
+               end if;
+            end;
+         end loop;
+      end restore;
+
+
+      procedure build (Name : in String;   Text : in String;   Folder : in String := "lib")
+      --
+      -- Makes the shared library of the Name, of the Text, by gcc, in the Folder of lb.
+      --
+      is
+         use GNAT.OS_Lib;
+
+         Program   : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
+         Arguments : Argument_List             := [new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full ("lb/" & Folder & "/lib" & Name & ".so")),
+                                                   new String'(full ("lb/src/" & Name & ".c"))];
+         Success   : Boolean                   := False;
+      begin
+         make ("lb/src/" & Name & ".c", Text);
+         make ("lb/" & Folder & "/.made",  "");     -- The folder.
+
+         if Program /= null
+         then
+            Spawn (Program.all, Arguments, Success);
+         end if;
+
+         free (Program);
+
+         for Each of Arguments
+         loop
+            free (Each);
+         end loop;
+
+         assert (Success,   "gcc should make lib" & Name & ".so ... failed !");
+      end build;
+
+
+      procedure make_Package (Name : in String;   Lines : in String)
+      is
+      begin
+         make ("lb_pc/" & Name & ".pc",   "prefix=" & full ("lb") & LF & "Name: " & Name & LF & "Description: A test." & LF & "Version: 1.0" & LF & Lines);
+      end make_Package;
+
+
+      function Libraries_of (Header : in String) return String
+      is (to_String (to_Draft ([full (Header)]).Libraries));
+
+
+   begin
+      build ("s4gzorb",         "int zorb_open (void) { return 1; }");
+      build ("s4gzorb_extra",   "int zorb_extra (void) { return 2; }");
+      build ("s4gqux",          "int qux_f (void) { return 3; }");
+      build ("s4gwrong",        "int other_f (void) { return 4; }");
+      build ("s4gpk",           "int pk_f (void) { return 5; }");
+      build ("s4gplain",        "int plain_f (void) { return 6; }");
+      build ("s4gfar",          "int far_f (void) { return 7; }", Folder => "far");
+      build ("s4gpriv",         "int priv_f (void) { return 8; }");
+      build ("s4gcommon",       "int common_f (void) { return 9; }");
+      build ("s4gmore",         "int more_f (void) { return 10; }", Folder => "far");
+      build ("s4gmacro",        "int macro_f (void) { return 11; }");
+      build ("s4gpres",         "int pres_f (void) { return 12; }");
+      build ("s4gsync",         "int sync_f (void) { return 13; }");
+
+      make_Package ("s4gzorb",         "Cflags: -I${prefix}/include/zorb-1" & LF & "Libs: -L${prefix}/lib -ls4gzorb");
+      make_Package ("s4gzorb_extra",   "Requires: s4gzorb" & LF & "Cflags: -I${prefix}/include/zorb-1" & LF & "Libs: -L${prefix}/lib -ls4gzorb_extra");
+      make_Package ("libs4gqux",       "Libs: -L${prefix}/lib -ls4gqux");
+      make_Package ("s4gwrong",        "Libs: -L${prefix}/lib -ls4gwrong");
+      make_Package ("s4gpk",           "Libs: -L${prefix}/lib -ls4gpk -ls4gzorb");
+      make_Package ("s4gfar",          "Libs: -L${prefix}/far -ls4gfar");
+      make_Package ("s4gfarall",       "Cflags: -I${prefix}/s4gfarg" & LF & "Libs: -L${prefix}/lib/../far -ls4gfar -ls4gzorb");
+      make_Package ("s4gmore",         "Libs: -L${prefix}/far -ls4gmore");
+      make_Package ("s4gpres",         "Requires.private: s4gxsync" & LF & "Cflags: -I${prefix}/s4gpresx" & LF & "Libs: -L${prefix}/lib -ls4gpres");
+      make_Package ("s4gxsync",        "Libs: -L${prefix}/lib -ls4gsync");
+      make_Package ("s4gpriv",         "Requires.private: s4gzorb" & LF & "Cflags: -I${prefix}/include/zorb-1" & LF & "Libs: -L${prefix}/lib -ls4gpriv");
+
+      make ("lb/include/zorb-1/s4gzorb.h",   "struct zorb { int a; };" & LF & "int zorb_open (void);");     -- So that a draft binds it.
+      make ("lb/include/zorb-1/s4gextra.h",  "int zorb_extra (void);");
+      make ("lb/include/zorb-1/s4gall.h",    "#include ""s4gzorb.h""");
+      make ("lb/q/s4gqux/s4gqux.h",          "int qux_f (void);");
+      make ("lb/w/s4gwrong.h",               "int wrong_f (void);");
+      make ("lb/p/s4gplain.h",               "int plain_f (void);");
+      make ("lb/k/s4gpk.h",                  "int pk_f (void);");
+      make ("lb/f/s4gfar.h",                 "int far_f (void);");
+      make ("lb/s4gfarg/s4gfar.h",           "int far_f (void);");
+      make ("lb/s4gfarb/s4gfar.h",           "#include ""s4gmore/more.h""" & LF & "int far_f (void);");
+      make ("lb/s4gfarb/s4gmore/more.h",     "struct more { int a; };" & LF & "int more_f (void);");
+      make ("lb/m/s4gmacro.h",               "#define S4G_API(Name) int Name (void)" & LF & "S4G_API (macro_f);");
+      make ("lb/s4gpresx/s4gpres.h",         "#include ""sub/pressync.h""" & LF & "int pres_f (void);");
+      make ("lb/s4gpresx/sub/pressync.h",    "struct pressync { int a; };" & LF & "int sync_f (void);");
+      make ("lb/include/zorb-1/s4gpriv.h",   "#include ""s4gzorb.h""" & LF & "int priv_f (void);");
+      make ("lb/include/zorb-1/s4gtwo.h",    "#include ""s4gcommon/common.h""" & LF & "int zorb_open (void);");
+      make ("lb/include/zorb-1/s4gcommon/common.h",
+                                             "struct common { int a; };" & LF & "int common_f (void);");
+      make ("lb/n/s4gnone.h",                "int none_f (void);");
+
+      -- That of a name is then that of a package, which pkg-config gives without its '-L'.
+      --
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lb_pc"));
+      ada.Environment_Variables.set ("LIBRARY_PATH",    full ("lb/lib"));
+      check (Libraries_of ("lb/include/zorb-1/s4gzorb.h"),    "-ls4gzorb");                         -- Of the package whose folder has it, of the fewest,
+      check (Libraries_of ("lb/include/zorb-1/s4gextra.h"),   "-ls4gzorb_extra -ls4gzorb");         -- which have the library which exports it,
+      check (Libraries_of ("lb/include/zorb-1/s4gall.h"),     "-ls4gzorb");                         -- of those which a header gathers,
+      check (Libraries_of ("lb/q/s4gqux/s4gqux.h"),           "-ls4gqux");                          -- of a package of its name,
+      check (Libraries_of ("lb/f/s4gfar.h"),                  "-L" & full ("lb/far") & " -ls4gfar");
+      check (Libraries_of ("lb/s4gfarg/s4gfar.h"),            "-L" & full ("lb/far") & " -ls4gfar");     -- A file by its full name.
+      check (Libraries_of ("lb/m/s4gmacro.h"),                "-ls4gmacro");                        -- Of a word, which a macro declares,
+      check (Libraries_of ("lb/w/s4gwrong.h"),                "");                                  -- not where that does not export it,
+      check (Libraries_of ("lb/p/s4gplain.h"),                "-ls4gplain");                        -- else of a library of its name,
+      check (Libraries_of ("lb/k/s4gpk.h"),                   "-ls4gpk -ls4gzorb");                 -- but a package first.
+      check (Libraries_of ("lb/n/s4gnone.h"),                 "");
+
+      -- Then those of what the other headers declare: of the package which another requires only
+      -- for its own library, and of a library which has no package, by the name of a folder,
+      -- and of a package of no name which they have, which that of the first requires.
+      --
+      check (Libraries_of ("lb/include/zorb-1/s4gpriv.h"),    "-ls4gpriv -ls4gzorb");
+      check (Libraries_of ("lb/include/zorb-1/s4gtwo.h"),     "-ls4gzorb -ls4gcommon");
+      check (Libraries_of ("lb/s4gfarb/s4gfar.h"),            "-L" & full ("lb/far") & " -ls4gfar -ls4gmore");     -- Each given once.
+      check (Libraries_of ("lb/s4gpresx/s4gpres.h"),          "-ls4gpres -ls4gsync");     -- Of a package which only that of the first requires.
+
+      restore;
+
+   exception
+      when others =>
+         restore;
+         raise;
+   end Libraries_Test;
+
+
+
    procedure library_Includes_Test
    --
    -- An include which a compiler does not find, but which a folder from that of the header
@@ -1557,6 +1715,7 @@ is
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
       Framework.add_test_Routine (T, Folders_Test            'Access, "Folders Test");
       Framework.add_test_Routine (T, library_Includes_Test   'Access, "library Includes Test");
+      Framework.add_test_Routine (T, Libraries_Test          'Access, "Libraries Test");
       Framework.add_test_Routine (T, library_Files_Test      'Access, "library Files Test");
       Framework.add_test_Routine (T, Macros_Test             'Access, "Macros Test");
       Framework.add_test_Routine (T, Names_Test              'Access, "Names Test");

@@ -31,9 +31,6 @@ is
 
 
    function Words_of (Options : in String) return Filenames.Vector
-   --
-   -- The arguments of the Options, as swig4ada is given them.
-   --
    is
       the_Words : GNAT.OS_Lib.Argument_List := Generator.to_Arguments (Options);
       Result    : Filenames.Vector;
@@ -1094,6 +1091,112 @@ is
 
       return the_Folders (is_CPP);
    end search_Folders;
+
+
+
+   the_Library_Folders : Filenames.Vector;     -- As gcc told them (library_File),
+   library_Path        : unbounded_String;     -- with the LIBRARY_PATH which they were told with,
+   are_Libraries_Told  : Boolean := False;     -- once they have been.
+
+
+   function library_Folders return Filenames.Vector
+   --
+   -- Those in which gcc looks for a library, as it tells them.
+   --
+   is
+      use GNAT.OS_Lib;
+
+      Path : constant String := (if ada.environment_Variables.exists ("LIBRARY_PATH") then ada.environment_Variables.Value ("LIBRARY_PATH")
+                                                                                       else "");
+   begin
+      if        not are_Libraries_Told
+        or else library_Path /= Path
+      then
+         the_Library_Folders.clear;
+
+         declare
+            Start   : constant String                    := "libraries: =";
+            Program :          GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
+            Status  : aliased  Integer                   := 1;
+            Output  :          unbounded_String;
+            List    :          Argument_List             := [1 => new String'("-print-search-dirs")];
+         begin
+            if Program /= null
+            then
+               begin
+                  Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, List,
+                                                                                 Input  => "",
+                                                                                 Status => Status'Access));
+               exception
+                  when GNAT.Expect.Invalid_Process =>
+                     null;     -- So there are none.
+               end;
+            end if;
+
+            free (Program);
+            free (List (1));
+
+            declare
+               Lines : constant String  := to_String (Output);
+               First : constant Natural := Index (Lines, LF & Start);
+               Last  :          Natural;
+               Each  :          Positive;
+            begin
+               if First /= 0
+               then
+                  Last := Index (Lines, [1 => LF], From => First + 1);
+                  Last := (if Last = 0 then Lines'Last else Last - 1);
+                  Each := First + 1 + Start'Length;
+
+                  while Each <= Last
+                  loop
+                     declare
+                        Colon : constant Natural := Index (Lines (Each .. Last), ":");
+                        Stop  : constant Natural := (if Colon = 0 then Last else Colon - 1);
+                     begin
+                        if Stop > Each     -- Less the '/' which gcc puts at the end.
+                        then
+                           Filenames.add (Lines (Each .. (if Lines (Stop) = '/' then Stop - 1 else Stop)), To => the_Library_Folders);
+                        end if;
+
+                        Each := Stop + 2;
+                     end;
+                  end loop;
+               end if;
+            end;
+         end;
+
+         library_Path       := to_unbounded_String (Path);
+         are_Libraries_Told := True;
+      end if;
+
+      return the_Library_Folders;
+   end library_Folders;
+
+
+
+   function library_File (Name : in String;   Folders : in Filenames.Vector) return String
+   is
+      gcc_Folders : constant Filenames.Vector := library_Folders;     -- Named, as a loop over a function's result loses its elements.
+   begin
+      for Each of Folders
+      loop
+         if Filenames.is_Readable (Each & "/lib" & Name & ".so")
+         then
+            return Each & "/lib" & Name & ".so";
+         end if;
+      end loop;
+
+      for Each of gcc_Folders
+      loop
+         if Filenames.is_Readable (Each & "/lib" & Name & ".so")
+         then
+            return Each & "/lib" & Name & ".so";
+         end if;
+      end loop;
+
+      return "";
+   end library_File;
 
 
 

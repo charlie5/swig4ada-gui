@@ -69,6 +69,21 @@ is
 
 
 
+   function sorted_Image (Names : in swig4ada_GUI.Filenames.Vector) return String
+   --
+   -- That of the Names in order, as the files of the packages are read in the order of their folder.
+   --
+   is
+      package Sorting is new swig4ada_GUI.Filenames.Vectors.generic_Sorting;
+
+      Sorted : swig4ada_GUI.Filenames.Vector := Names;
+   begin
+      Sorting.sort (Sorted);
+      return Image (Sorted);
+   end sorted_Image;
+
+
+
    procedure check (Actual : in String;   Expected : in String)
    is
    begin
@@ -146,6 +161,73 @@ is
 
 
 
+   procedure Packages_Test
+   --
+   -- The packages whose own folders have a header, and those of a name, by its stem, and the
+   -- libraries of each, and the packages which it requires only for its own.
+   --
+   is
+      use swig4ada_GUI.pkg_Config;
+
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+
+      procedure restore
+      is
+      begin
+         if had_Path
+         then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+         else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+         end if;
+      end restore;
+
+   begin
+      make_Package ("s4gzorb",         "Cflags: -I${includedir}/zorb-1" & LF & "Libs: -L${prefix}/lib -ls4gzorb");
+      make_Package ("libs4gzorb2",     "Libs: -ls4gzorb2");
+      make_Package ("s4gzorb_extra",   "Requires: s4gzorb" & LF & "Cflags: -I${includedir}/zorb-1" & LF & "Libs: -ls4gzorb_extra");
+      make_Package ("s4gsys",          "Cflags: -I/usr/include" & LF & "Libs: -ls4gsys");
+      make_Package ("s4gprivy",        "Requires.private: s4gzorb >= 0.5, s4gzorb_extra" & LF & "Libs: -ls4gprivy");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
+
+      check (sorted_Image (Packages_having (full ("include/zorb-1/zorb/z.h"))),   " s4gzorb s4gzorb_extra");
+      check (sorted_Image (Packages_having (full ("include/other/o.h"))),         "");
+      check (sorted_Image (Packages_having ("/usr/include/s4g_stdio.h")),         "");     -- Not of a folder of the system's.
+
+      check (stem_Of ("libpng16"),     "png");
+      check (stem_Of ("PNG"),          "png");
+      check (stem_Of ("libxml-2.0"),   "xml");
+      check (stem_Of ("libxml2"),      "xml");
+      check (stem_Of ("gtk+-3.0"),     "gtk+");
+      check (stem_Of ("FLAC++"),       "flac++");
+      check (stem_Of ("zlib"),         "zlib");
+      check (stem_Of ("lib"),          "lib");
+      check (stem_Of ("2.0"),          "");
+
+      check (sorted_Image (Packages_named ("s4gzorb")),         " libs4gzorb2 s4gzorb");
+      check (sorted_Image (Packages_named ("S4GZORB-1.0")),     " libs4gzorb2 s4gzorb");
+      check (sorted_Image (Packages_named ("s4gzorb_extra")),   " s4gzorb_extra");
+      check (sorted_Image (Packages_named ("2.0")),             "");
+
+      check (Libraries_of ("s4gzorb_extra"),   "-ls4gzorb_extra -L" & full ("lib") & " -ls4gzorb");     -- With those which it requires.
+      check (Libraries_of ("s4gnone"),         "");
+      check (Libraries_of ("s4gprivy"),        "-ls4gprivy");     -- Not those which it requires only for its own,
+
+      check (Image (private_Requirements ("s4gprivy")),        " s4gzorb s4gzorb_extra");     -- which these tell, without their versions.
+      check (Image (private_Requirements ("s4gzorb_extra")),   "");
+      check (Image (private_Requirements ("s4gnone")),         "");
+
+      restore;
+
+   exception
+      when others =>
+         restore;
+         raise;
+   end Packages_Test;
+
+
+
    overriding
    procedure set_Up (T : in out Test)
    is
@@ -172,7 +254,8 @@ is
    begin
       T.set_Name ("pkg_Config Tests");
 
-      Framework.add_test_Routine (T, Folders_Test'Access, "Folders Test");
+      Framework.add_test_Routine (T, Folders_Test'Access,  "Folders Test");
+      Framework.add_test_Routine (T, Packages_Test'Access, "Packages Test");
    end initialize;
 
 
