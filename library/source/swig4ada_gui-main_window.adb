@@ -14,6 +14,7 @@ with
      swig4ada_GUI.Macro,
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
+     swig4ada_GUI.pkg_Config,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.saved_Runs,
      swig4ada_GUI.Search,
@@ -28,6 +29,7 @@ with
      gtk.Check_Button,
      gtk.Css_Provider,
      gtk.Dialog,
+     gtk.Entry_Completion,
      gtk.Enums,
      gtk.File_Chooser,
      gtk.File_Chooser_Dialog,
@@ -205,6 +207,9 @@ is
 
    the_Modules     : Module.Vector;       -- Those to be imported by the interface file being drafted.
    modules_Label   : Gtk_Label;
+   header_Dialog   : gtk.File_Chooser_Dialog.Gtk_File_Chooser_Dialog;     -- That which the headers to draft from are chosen in, while it runs,
+   package_Entry   : gtk.GEntry.Gtk_Entry;                                 -- with the name of a package to draft from in place of them,
+   chosen_Package  : unbounded_String;                                     -- which is that chosen, else empty.
    module_Folder   : unbounded_String;    -- Where modules were last chosen, empty until they have been.
 
    the_Generator   : Generator.item;
@@ -1193,21 +1198,71 @@ is
 
 
 
+   package_Response : constant gtk.Dialog.Gtk_Response_Type := 1;
+   --
+   -- That of the header chooser where a package is chosen in place of headers. Not 'Accept',
+   -- which the chooser refuses while no file is chosen.
+
+
+
+   procedure choose_Package
+   --
+   -- That named in the entry of the header chooser, where it names one.
+   --
+   is
+      Name : constant String := ada.Strings.fixed.trim (package_Entry.Get_Text, ada.Strings.Both);
+   begin
+      if Name /= ""
+      then
+         chosen_Package := to_unbounded_String (Name);
+         header_Dialog.Response (package_Response);
+      end if;
+   end choose_Package;
+
+
+
+   procedure on_package_Activate (Self : access gtk.GEntry.Gtk_Entry_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      choose_Package;
+   end on_package_Activate;
+
+
+
+   procedure on_draft_Package (Self : access Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      choose_Package;
+   end on_draft_Package;
+
+
+
    function chosen_Headers return Filenames.Vector
    --
-   -- The headers which the user picks, or none when the dialog is cancelled. Any modules which
-   -- the user picks with them are in 'the_Modules'.
+   -- The headers which the user picks, or none when the dialog is cancelled, or a package is
+   -- chosen in place of them, as 'chosen_Package' then tells. Any modules which the user picks
+   -- with them are in 'the_Modules'.
    --
    is
       use gtk.File_Chooser_Dialog;
 
-      Dialog       : Gtk_File_Chooser_Dialog;
-      Result       : Filenames.Vector;
+      Dialog        : Gtk_File_Chooser_Dialog;
+      Result        : Filenames.Vector;
 
-      Row          : Gtk_Box;
-      Title        : Gtk_Label;
-      add_Button   : Gtk_Button;
-      clear_Button : Gtk_Button;
+      Column        : Gtk_Box;
+      Row           : Gtk_Box;
+      Title         : Gtk_Label;
+      add_Button    : Gtk_Button;
+      clear_Button  : Gtk_Button;
+
+      package_Row   : Gtk_Box;
+      package_Title : Gtk_Label;
+      draft_Button  : Gtk_Button;
+      Completion    : gtk.Entry_Completion.Gtk_Entry_Completion;
+      Packages      : gtk.List_Store.Gtk_List_Store;     -- Those of pkg-config, which the entry completes the names of.
+      Packaged      : constant Filenames.Vector := pkg_Config.all_Packages;
    begin
       open_Chooser (Dialog, "Choose the headers to bind", "Draft", gtk.File_Chooser.Action_Open);
       add_Filter   (Dialog, "C and C++ headers", ["*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.H"]);
@@ -1227,12 +1282,51 @@ is
       Row.Pack_Start (modules_Label, Expand => False);
       Row.Pack_Start (add_Button,    Expand => False);
       Row.Pack_Start (clear_Button,  Expand => False);
-      Row.Show_All;
 
-      gtk.File_Chooser.Set_Extra_Widget (+Dialog, Row);
+      gtk.List_Store.Gtk_New (Packages, [glib.GType_String]);
+
+      for Each of Packaged
+      loop
+         declare
+            Place : gtk.Tree_Model.Gtk_Tree_Iter;
+         begin
+            Packages.Append (Place);
+            Packages.Set    (Place, 0, Each);
+         end;
+      end loop;
+
+      gtk.Entry_Completion.Gtk_New (Completion);
+      Completion.Set_Model       (gtk.List_Store."+" (Packages));
+      Completion.Set_Text_Column (0);
+
+      Gtk_New (package_Row, gtk.Enums.Orientation_Horizontal, Spacing => 6);
+      Gtk_New (package_Title, "Or all the headers of the package:");
+      gtk.GEntry.Gtk_New (package_Entry);
+      Gtk_New (draft_Button, "Draft it");
+
+      package_Entry.Set_Completion       (Completion);
+      package_Entry.Set_Placeholder_Text ("as libxml-2.0");
+      package_Entry.Set_Tooltip_Text     (  "Draft from the headers of a package of pkg-config which none of its others includes, of those which its"
+                                          & " own libraries serve, rather than from those chosen above.");
+      package_Entry.On_Activate (on_package_Activate'Access);
+      draft_Button .On_Clicked  (on_draft_Package   'Access);
+
+      package_Row.Pack_Start (package_Title, Expand => False);
+      package_Row.Pack_Start (package_Entry, Expand => False);
+      package_Row.Pack_Start (draft_Button,  Expand => False);
+
+      Gtk_New (Column, gtk.Enums.Orientation_Vertical, Spacing => 6);
+      Column.Pack_Start (Row,         Expand => False);
+      Column.Pack_Start (package_Row, Expand => False);
+      Column.Show_All;
+
+      gtk.File_Chooser.Set_Extra_Widget (+Dialog, Column);
 
       the_Modules.clear;
       show_Modules;
+
+      chosen_Package := null_unbounded_String;
+      header_Dialog  := Dialog;
 
       run_Chooser (Dialog, header_Folder, Result);
       return Result;
@@ -1794,15 +1888,15 @@ is
 
 
 
-   procedure draft_from (Headers : in Filenames.Vector)
+   procedure show_Draft (the_Draft : in Draft.Item;   Source : in String)
    --
-   -- Imports 'the_Modules'.
+   -- Puts the Draft in the editor, as an edit, with its options and libraries. It is of the
+   -- Source, as "'png.h'", which the status tells.
    --
    is
       use gtk.Text_Iter;
 
-      the_Draft : constant Draft.item := Draft.to_Draft (Headers, the_Modules);
-      Start     :          Gtk_Text_Iter;
+      Start : Gtk_Text_Iter;
    begin
       if not is_UTF_8 (to_String (the_Draft.Text))
       then
@@ -1821,14 +1915,45 @@ is
       libraries_Entry.Set_Text (to_String (the_Draft.Libraries));     -- So that Compile links with them.
       reveal_Cursor;
 
-      show_Status (  "Drafted an interface file from "
-                   & (if Natural (Headers.Length) = 1
-                      then   "'" & ada.Directories.simple_Name (Headers.first_Element) & "'"
-                      else   ada.Strings.fixed.trim (Headers.Length'Image, ada.Strings.Left) & " headers")
+      show_Status (  "Drafted an interface file from " & Source
                    & (if the_Draft.Libraries = "" then ""
                                                   else ", to be linked with " & to_String (the_Draft.Libraries))
                    & ". Look it over, then generate.");
+   end show_Draft;
+
+
+
+   function Image (Headers : in Filenames.Vector) return String
+   --
+   -- As "'png.h'", or "3 headers".
+   --
+   is (if Natural (Headers.Length) = 1
+       then   "'" & ada.Directories.simple_Name (Headers.first_Element) & "'"
+       else   ada.Strings.fixed.trim (Headers.Length'Image, ada.Strings.Left) & " headers");
+
+
+
+   procedure draft_from (Headers : in Filenames.Vector)
+   --
+   -- Imports 'the_Modules'.
+   --
+   is
+   begin
+      show_Draft (Draft.to_Draft (Headers, the_Modules), Source => Image (Headers));
    end draft_from;
+
+
+
+   procedure draft_Package (Package_Name : in String)
+   --
+   -- Of its headers (Draft.package_Headers). Imports 'the_Modules'.
+   --
+   is
+      Headers : constant Filenames.Vector := Draft.package_Headers (Package_Name);
+   begin
+      show_Draft (Draft.package_Draft (Package_Name, Headers, the_Modules),
+                  Source => Image (Headers) & " of the package '" & Package_Name & "'");
+   end draft_Package;
 
 
 
@@ -6438,7 +6563,11 @@ is
          declare
             Headers : constant Filenames.Vector := chosen_Headers;
          begin
-            if not Headers.is_Empty
+            if chosen_Package /= ""
+            then
+               draft_Package (to_String (chosen_Package));
+
+            elsif not Headers.is_Empty
             then
                draft_from (Headers);
             end if;

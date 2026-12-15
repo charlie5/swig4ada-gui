@@ -11,6 +11,7 @@ with
      ada.Characters.latin_1,
      ada.Directories,
      ada.Environment_Variables,
+     ada.Exceptions,
      ada.IO_Exceptions,
      ada.Strings.fixed,
      ada.Strings.unbounded;
@@ -1065,6 +1066,16 @@ is
       Text := to_Draft ([full ("mt/include/mt/ext/ps.h")]).Text;
       assert (Index (Text, "sess.h") = 0,   "a header which gcc stops in should not be included ... failed !");
 
+      make ("mt/include/mt/ext/a_late.h",   "int late (M8 x);");                                      -- As X11's ImUtil.h, whose Display is of Xlib.h,
+      make ("mt/include/mt/ext/b_brings.h", "#include ""mt/types.h""" & LF & "int brings (M16 y);");   -- which XKBlib.h, chosen after it, includes.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/a_late.h"), full ("mt/include/mt/ext/b_brings.h")]).Text;
+
+      assert (has ("#include ""mt/types.h""     // The others use its M8 without including it."),
+              "a header which the draft has already should be included ahead ... failed !");
+      assert (at_Line ("#include ""mt/types.h""") < at_Line ("#include ""mt/ext/a_late.h"""),   "of the code's ... failed !");
+      assert (at_Line ("%import  ""mt/types.h""") < at_Line ("%include ""mt/ext/a_late.h"""),   "and of swig4ada's ... failed !");
+
       make ("mt/include/mt/ext/none.h", "int none (Nothing n);");
 
       Text := to_Draft ([full ("mt/include/mt/ext/none.h")]).Text;
@@ -1294,6 +1305,104 @@ is
 
 
 
+   subtype Path_Range is Positive range 1 .. 2;
+
+   type Flags  is array (Path_Range) of Boolean;
+   type Values is array (Path_Range) of unbounded_String;
+
+   type Paths is
+      record
+         had_Paths : Flags;
+         old_Paths : Values;
+      end record;
+
+   path_Names : constant Values := [to_unbounded_String ("PKG_CONFIG_PATH"), to_unbounded_String ("LIBRARY_PATH")];
+
+
+   function saved_Paths return Paths
+   --
+   -- Those of pkg-config and of the linker, which a test sets to its own folders.
+   --
+   is
+   begin
+      return Result : Paths
+      do
+         for Each in path_Names'Range
+         loop
+            declare
+               Name : constant String := to_String (path_Names (Each));
+            begin
+               Result.had_Paths (Each) := ada.Environment_Variables.exists (Name);
+               Result.old_Paths (Each) := to_unbounded_String (if Result.had_Paths (Each) then ada.Environment_Variables.Value (Name) else "");
+            end;
+         end loop;
+      end return;
+   end saved_Paths;
+
+
+
+   procedure restore (Saved : in Paths)
+   is
+   begin
+      for Each in path_Names'Range
+      loop
+         declare
+            Name : constant String := to_String (path_Names (Each));
+         begin
+            if Saved.had_Paths (Each)
+            then   ada.Environment_Variables.set   (Name, to_String (Saved.old_Paths (Each)));
+            else   ada.Environment_Variables.clear (Name);
+            end if;
+         end;
+      end loop;
+   end restore;
+
+
+
+   procedure build (Name : in String;   Text : in String;   Folder : in String := "lib";   Extension : in String := "c")
+   --
+   -- Makes the shared library of the Name, of the Text, by gcc, in the Folder of lb, of C, or
+   -- of C++ where the Extension is 'cpp'.
+   --
+   is
+      use GNAT.OS_Lib;
+
+      Program   : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
+      Arguments : Argument_List             := [new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full ("lb/" & Folder & "/lib" & Name & ".so")),
+                                                new String'(full ("lb/src/" & Name & "." & Extension))];
+      Success   : Boolean                   := False;
+   begin
+      make ("lb/src/" & Name & "." & Extension, Text);
+      make ("lb/" & Folder & "/.made",  "");     -- The folder.
+
+      if Program /= null
+      then
+         Spawn (Program.all, Arguments, Success);
+      end if;
+
+      free (Program);
+
+      for Each of Arguments
+      loop
+         free (Each);
+      end loop;
+
+      assert (Success,   "gcc should make lib" & Name & ".so ... failed !");
+   end build;
+
+
+
+   procedure make_Package (Name : in String;   Lines : in String)
+   --
+   -- Makes the file of a package in the folder lb_pc, whose prefix is lb.
+   --
+   is
+   begin
+      make ("lb_pc/" & Name & ".pc",   "prefix=" & full ("lb") & LF & "Name: " & Name & LF & "Description: A test." & LF & "Version: 1.0" & LF & Lines);
+   end make_Package;
+
+
+
    procedure Libraries_Test
    --
    -- Those to link the binding with are of the package, or the library, which exports the most
@@ -1302,66 +1411,14 @@ is
    -- those of what the other headers which the draft binds declare, which the first lack.
    --
    is
-      had_Paths : constant array (1 .. 2) of Boolean := [ada.Environment_Variables.exists ("PKG_CONFIG_PATH"),
-                                                         ada.Environment_Variables.exists ("LIBRARY_PATH")];
-      old_Paths : constant array (1 .. 2) of unbounded_String
-                                                    := [to_unbounded_String (if had_Paths (1) then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else ""),
-                                                        to_unbounded_String (if had_Paths (2) then ada.Environment_Variables.Value ("LIBRARY_PATH")    else "")];
+      Saved : constant Paths := saved_Paths;
 
 
       procedure restore
       is
       begin
-         for Each in had_Paths'Range
-         loop
-            declare
-               Name : constant String := (if Each = 1 then "PKG_CONFIG_PATH" else "LIBRARY_PATH");
-            begin
-               if had_Paths (Each)
-               then   ada.Environment_Variables.set   (Name, to_String (old_Paths (Each)));
-               else   ada.Environment_Variables.clear (Name);
-               end if;
-            end;
-         end loop;
+         restore (Saved);
       end restore;
-
-
-      procedure build (Name : in String;   Text : in String;   Folder : in String := "lib")
-      --
-      -- Makes the shared library of the Name, of the Text, by gcc, in the Folder of lb.
-      --
-      is
-         use GNAT.OS_Lib;
-
-         Program   : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
-         Arguments : Argument_List             := [new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full ("lb/" & Folder & "/lib" & Name & ".so")),
-                                                   new String'(full ("lb/src/" & Name & ".c"))];
-         Success   : Boolean                   := False;
-      begin
-         make ("lb/src/" & Name & ".c", Text);
-         make ("lb/" & Folder & "/.made",  "");     -- The folder.
-
-         if Program /= null
-         then
-            Spawn (Program.all, Arguments, Success);
-         end if;
-
-         free (Program);
-
-         for Each of Arguments
-         loop
-            free (Each);
-         end loop;
-
-         assert (Success,   "gcc should make lib" & Name & ".so ... failed !");
-      end build;
-
-
-      procedure make_Package (Name : in String;   Lines : in String)
-      is
-      begin
-         make ("lb_pc/" & Name & ".pc",   "prefix=" & full ("lb") & LF & "Name: " & Name & LF & "Description: A test." & LF & "Version: 1.0" & LF & Lines);
-      end make_Package;
 
 
       function Libraries_of (Header : in String) return String
@@ -1668,6 +1725,246 @@ is
 
 
 
+   function Image (Files : in swig4ada_GUI.Filenames.Vector) return String
+   --
+   -- Each from the scratch folder, after a blank.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each of Files
+      loop
+         append (Result, " " & (if swig4ada_GUI.Filenames.is_Within (Each, Folder => scratch_Folder) then Each (Each'First + scratch_Folder'Length + 1 .. Each'Last)
+                                                                                                    else Each));
+      end loop;
+
+      return to_String (Result);
+   end Image;
+
+
+
+   procedure headers_Named_Test
+   --
+   -- Those of a folder of the system's which are a library's are found by its name, nearest
+   -- the top, as one deeper is another's.
+   --
+   is
+      function named (Name : in String;   Folder : in String) return String
+      is (Image (headers_Named (Name, Folders => [full (Folder)])));
+
+   begin
+      make ("hn/s4gnm.h",         "");
+      make ("hn/deep/s4gnm.h",    "");     -- Another's, as botan's botan/zlib.h.
+      make ("hn/s4gnm/x.h",       "");     -- Those of a folder of the name,
+      make ("hn/s4gnm/sub/y.h",   "");     -- not of its folders, as X11/extensions.
+      make ("hn/s4gnm/notes.txt", "");
+      make ("hn/s4gn.h",          "");     -- Only where none is of the name.
+
+      check (named ("libs4gnm-1.0",   "hn"),   " hn/s4gnm.h hn/s4gnm/x.h");     -- Less 'lib' and the version,
+      check (named ("S4GNM",          "hn"),   " hn/s4gnm.h hn/s4gnm/x.h");     -- and case.
+      check (named ("s4gzzz",         "hn"),   "");
+
+      make ("hb/s4gbglib.h",      "");     -- One whose name begins with it, as jpeglib.h of libjpeg,
+      make ("hb/deep/s4gbg.h",    "");     -- ahead of one of its name which is deeper.
+
+      check (named ("s4gbg",          "hb"),   " hb/s4gbglib.h");
+
+      make ("hw/s4gw/w.h",        "");     -- One whose name begins its, as json of jsoncpp,
+      make ("hw/s4gwc.h",         "");
+      make ("hw/s4g.h",           "");     -- of four letters at least.
+
+      check (named ("s4gwcpp",        "hw"),   " hw/s4gw/w.h hw/s4gwc.h");
+
+      make ("hd/s4g_dash.h",      "");     -- Less a '-' or a '_', as xcb_icccm.h of xcb-icccm.
+
+      check (named ("s4g-dash-2.0",   "hd"),   " hd/s4g_dash.h");
+
+      make ("hx/s4gxc/dom/d.h",   "");     -- Those below a folder of the name which has none of its own,
+      make ("hx/s4gxc/util/u.h",  "");     -- as xercesc/*/*.hpp of xerces-c,
+
+      check (named ("s4g-xc",         "hx"),   " hx/s4gxc/dom/d.h hx/s4gxc/util/u.h");
+
+      make ("hv/s4gv.h",          "");     -- but only where none other is of the name,
+      make ("hv/s4gv-1/s4gv/o.h", "");     -- as openssl-1.1/openssl/*.h are of another version.
+
+      check (named ("s4gv",           "hv"),   " hv/s4gv.h");
+   end headers_Named_Test;
+
+
+
+   procedure package_Headers_Test
+   --
+   -- The headers of a package which none of its others includes, of those which its own
+   -- libraries serve.
+   --
+   is
+      Saved : constant Paths := saved_Paths;
+
+
+      function Headers_of (Package_Name : in String;   Named_In : in String := "") return String
+      is (Image (package_Headers (Package_Name, Named_In => (if Named_In = "" then swig4ada_GUI.Filenames.Vectors.empty_Vector
+                                                                              else [full (Named_In)]))));
+   begin
+      build ("s4gpk1",    "int pk_open (void) { return 1; }" & LF & "int pk_close (void) { return 2; }");
+      build ("s4gpkr",    "int pkr_f (void) { return 3; }");
+      build ("s4gmac",    "int s4g_mac_f (void) { return 4; }");
+      build ("s4gqt",     "int qt_g (void) { return 5; }" & LF & "int qt_w (void) { return 6; }");
+      build ("s4gnamed",  "int nm_f (void) { return 7; }" & LF & "int nm_g (void) { return 8; }");
+      build ("s4gcls",    "namespace cls { struct Box { int area (); };   int Box::area () { return 9; } }", Extension => "cpp");
+      build ("s4gns",     "namespace outer_1 { struct Box { int area (); };   int Box::area () { return 9; } }", Extension => "cpp");
+      build ("s4gdtor",   "namespace dt { struct D { ~D (); };   D::~D () {} }", Extension => "cpp");
+
+      make_Package ("s4gpk1",     "Cflags: -I${prefix}/include/pk1" & LF & "Libs: -L${prefix}/lib -ls4gpk1");
+      make_Package ("s4gpkr",     "Requires: s4gpk1" & LF & "Cflags: -I${prefix}/include/pk1" & LF & "Libs: -L${prefix}/lib -ls4gpkr");
+      make_Package ("s4gpko",     "Cflags: -I${prefix}/include/pk1/other");
+      make_Package ("s4gmac",     "Cflags: -I${prefix}/include/mac" & LF & "Libs: -L${prefix}/lib -ls4gmac");
+      make_Package ("s4gqt",      "Cflags: -I${prefix}/include/qt -I${prefix}/include/qt/QtW" & LF & "Libs: -L${prefix}/lib -ls4gqt");
+      make_Package ("s4gnamed",   "Libs: -L${prefix}/lib -ls4gnamed");
+      make_Package ("s4gpkall",   "Requires: s4gpk1" & LF & "Cflags: -I${prefix}/include/pk1");     -- Of no library of its own.
+      make_Package ("s4gcls",     "Cflags: -I${prefix}/include/cls" & LF & "Libs: -L${prefix}/lib -ls4gcls");
+      make_Package ("s4gns",      "Cflags: -I${prefix}/include/ns" & LF & "Libs: -L${prefix}/lib -ls4gns");
+      make_Package ("s4gdtor",    "Cflags: -I${prefix}/include/dtor" & LF & "Libs: -L${prefix}/lib -ls4gdtor");
+
+      make ("lb/include/pk1/pk.h",          "#include ""pk_types.h""" & LF & "#include ""sub/pk_more.h"""
+                                          & LF & "#ifdef __GNUC__" & LF & "#include ""pk_gcc.h""" & LF & "#endif"     -- Only for gcc, as curl.h's typecheck-gcc.h.
+                                          & LF & "int pk_open (void);");
+      make ("lb/include/pk1/pk_types.h",    "struct pk { int a; };");
+      make ("lb/include/pk1/sub/pk_more.h", "#include <pk1/pk_extra.h>" & LF & "int pk_close (void);");     -- From a folder above,
+      make ("lb/include/pk1/pk_extra.h",    "int pk_open (void);");                                             -- as gio's <gio/giotypes.h>.
+      make ("lb/include/pk1/pk_gcc.h",      "int pk_gcc (void);");
+      make ("lb/include/pk1/pkx.h",         "int pkx_f (void);");     -- Another library's, which they do not serve,
+      make ("lb/include/pk1/pk_none.h",     "int pk_none (void);");
+      make ("lb/include/pk1/pk_all.h",      "#include ""pk.h""" & LF & "#include ""pkx.h""" & LF & "#include ""pk_none.h""");     -- and one of more of those.
+      make ("lb/include/pk1/pk_one.h",      "#include ""pk.h""");     -- One of one header adds nothing.
+      make ("lb/include/pk1/c1.h",          "#include ""c2.h""" & LF & "int pk_close (void);");     -- Of two which include each other,
+      make ("lb/include/pk1/c2.h",          "#include ""c1.h""" & LF & "#include ""c4.h""");          -- the first which leads to the most,
+      make ("lb/include/pk1/c4.h",          "int pk_open (void);");                                   -- not one which they lead to.
+      make ("lb/include/pk1/pk_bits.h",     "int pk_open (void);" & LF & "int pk_b1 (void);" & LF & "int pk_b2 (void);");     -- As xcb_bitops.h, of one of three.
+      make ("lb/include/pk1/private/pp.h",  "int pk_open (void);");     -- Not those of a folder 'private',
+      make ("lb/include/pk1/other/o.h",     "int pk_open (void);");     -- nor of that of another package.
+      make ("lb/include/pk1/pkr.h",         "int pkr_f (void);");
+
+      make ("lb/include/mac/mac.h",         "#define mac_f s4g_mac_f" & LF & "int mac_f (void);");     -- As gmp's mpz_add, renamed by a macro,
+      make ("lb/include/mac/macx.h",        "#define macx_error s4g_mac_f"                                -- but not one which names one alone,
+                                          & LF & "int macx_a (void);" & LF & "int macx_b (void);" & LF & "int macx_c (void);");     -- as SDL_image.h.
+
+      make ("lb/include/qt/qglobal.h",      "int qt_g (void);");
+      make ("lb/include/qt/QtW/w.h",        "#include <qglobal.h>" & LF & "int qt_w (void);");
+      make ("lb/include/qt/QtOther/o.h",    "int qt_w (void);");     -- Of a folder which has another of its own, only its own headers.
+
+      make ("sys/s4gnamed.h",               "#include ""s4gnamed_api.h""" & LF & "#include ""s4gnamed_more.h"""
+                                          & LF & "#include <s4gsysx.h>" & LF & "#include <s4gsysy.h>"                 -- Not one of the system's,
+                                          & LF & "#include ""../s4gupx.h""" & LF & "#include ""../s4gupy.h""");       -- nor one above it.
+      make ("sys/s4gsysx.h",                "int sysx (void);");
+      make ("sys/s4gsysy.h",                "int sysy (void);");
+      make ("s4gupx.h",                     "int upx (void);");
+      make ("s4gupy.h",                     "int upy (void);");
+      make ("sys/s4gnone.h",                "int none_f (void);");
+
+      make ("lb/include/cls/box.hpp",       "namespace cls { struct Box { int area (); }; }");     -- Of a member of a class.
+      make ("lb/include/cls/other.hpp",     "namespace other { struct T { int f (); }; }");
+      make ("lb/include/ns/box.hpp",        "#define NS_BEGIN namespace outer_1 {" & LF & "#define NS_END }"     -- Less its outer scopes, as a macro
+                                          & LF & "NS_BEGIN" & LF & "struct Box { int area (); };" & LF & "NS_END");    -- opens xerces's namespace.
+      make ("lb/include/ns/other.hpp",      "struct T { int f (); };");
+      make ("lb/include/dtor/d.hpp",        "namespace dt { struct D { ~D (); }; }");     -- Of a destructor alone, which Exports gives as 'dt::D'.
+      make ("lb/include/dtor/other.hpp",    "namespace dt { struct T { int f (); }; }");
+      make ("sys/s4gnamed_api.h",           "int nm_f (void);");     -- Found as it includes them,
+      make ("sys/s4gnamed_more.h",          "int nm_g (void);");     -- so it is judged by them.
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lb_pc"));
+      ada.Environment_Variables.set ("LIBRARY_PATH",    full ("lb/lib"));
+
+      check (Headers_of ("s4gpk1"),                   " lb/include/pk1/c1.h lb/include/pk1/pk.h");
+      check (Headers_of ("s4gpkr"),                   " lb/include/pk1/pkr.h");          -- Of its own library, not that of what it requires,
+      check (Headers_of ("s4gpkall"),                 " lb/include/pk1/c1.h lb/include/pk1/pk.h");     -- but where it has none.
+      check (Headers_of ("s4gpko"),                   " lb/include/pk1/other/o.h");      -- All, of one which has no library.
+      check (Headers_of ("s4gmac"),                   " lb/include/mac/mac.h");
+      check (Headers_of ("s4gqt"),                    " lb/include/qt/QtW/w.h");
+      check (Headers_of ("s4gnamed",   Named_In => "sys"),   " sys/s4gnamed.h");         -- By its name, where it has no folder of its own.
+      check (Headers_of ("s4gcls"),                   " lb/include/cls/box.hpp");
+      check (Headers_of ("s4gns"),                    " lb/include/ns/box.hpp");
+      check (Headers_of ("s4gdtor"),                  " lb/include/dtor/d.hpp");
+      check (Headers_of ("s4gnone"),                  "");
+      check (Headers_of ("s4gnone",    Named_In => "sys"),   "");     -- Not one of a package which pkg-config does not know.
+
+      restore (Saved);
+
+   exception
+      when others =>
+         restore (Saved);
+         raise;
+   end package_Headers_Test;
+
+
+
+   procedure package_Draft_Test
+   --
+   -- A draft of a package is named after it less its version, and linked with its libraries
+   -- where the rule of those finds none.
+   --
+   is
+      Saved : constant Paths := saved_Paths;
+
+
+      procedure check_Nothing (Name : in String;   Message : in String)
+      --
+      -- That the package has nothing to bind, as the Message tells.
+      --
+      is
+      begin
+         declare
+            the_Draft : constant Item := package_Draft (Name, Headers => package_Headers (Name));
+         begin
+            fail ("the package '" & Name & "' has nothing to bind, but '" & to_String (the_Draft.Text) & "' was given ... failed !");
+         end;
+
+      exception
+         when E : nothing_to_Bind =>
+            check (ada.Exceptions.exception_Message (E), Message);
+      end check_Nothing;
+
+   begin
+      build ("s4gpk1",    "int pk_open (void) { return 1; }");
+
+      make_Package ("s4gpk1",       "Cflags: -I${prefix}/include/pk1" & LF & "Libs: -L${prefix}/lib -ls4gpk1");
+      make_Package ("s4gver-2.0",   "Cflags: -I${prefix}/include/ver" & LF & "Libs: -L${prefix}/lib -ls4gnolib");     -- As of a library which is not built.
+      make_Package ("s4gempty",     "Cflags: -I${prefix}/include/empty");
+
+      make ("lb/include/pk1/pk.h",          "int pk_open (void);");
+      make ("lb/include/ver/ver.h",         "int ver_f (void);");
+      make ("lb/include/empty/README.txt",  "No headers.");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lb_pc"));
+      ada.Environment_Variables.set ("LIBRARY_PATH",    full ("lb/lib"));
+
+      declare
+         the_Draft : constant Item := package_Draft ("s4gpk1", Headers => package_Headers ("s4gpk1"));
+      begin
+         check (to_String (the_Draft.Name),        "s4gpk1");
+         check (to_String (the_Draft.Libraries),   "-ls4gpk1");
+         assert (Index (the_Draft.Text, "%include ""pk1/pk.h""") /= 0,   "its header should be bound ... failed !");
+      end;
+
+      declare
+         the_Draft : constant Item := package_Draft ("s4gver-2.0", Headers => package_Headers ("s4gver-2.0"));
+      begin
+         check (to_String (the_Draft.Name),        "s4gver");
+         check (to_String (the_Draft.Libraries),   "-ls4gnolib");
+      end;
+
+      check_Nothing ("s4gnone",    "pkg-config knows of no package 's4gnone'.");
+      check_Nothing ("s4gempty",   "No headers of the package 's4gempty' were found which its own libraries serve.");
+
+      restore (Saved);
+
+   exception
+      when others =>
+         restore (Saved);
+         raise;
+   end package_Draft_Test;
+
+
+
    overriding
    procedure set_Up (T : in out Test)
    is
@@ -1723,6 +2020,9 @@ is
       Framework.add_test_Routine (T, chosen_and_imported_Test'Access, "chosen and imported Test");
       Framework.add_test_Routine (T, taken_Name_Test         'Access, "taken Name Test");
       Framework.add_test_Routine (T, missing_Header_Test     'Access, "missing Header Test");
+      Framework.add_test_Routine (T, headers_Named_Test      'Access, "headers Named Test");
+      Framework.add_test_Routine (T, package_Headers_Test    'Access, "package Headers Test");
+      Framework.add_test_Routine (T, package_Draft_Test      'Access, "package Draft Test");
    end initialize;
 
 

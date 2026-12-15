@@ -32,6 +32,23 @@ is
    -- or one which has such, as guile-3.0's /usr.
 
 
+   function all_Packages return Filenames.Vector;
+   --
+   -- The names of those which pkg-config knows of, in order.
+
+
+   function own_Folders_of (Package_Name : in String) return Filenames.Vector;
+   --
+   -- Those which the package's own Cflags give ('-I'), as /usr/include/libxml2 of libxml-2.0,
+   -- but those of the system and those which have one (Packages_having), in order; none of a
+   -- package which pkg-config does not know.
+
+
+   function packaged_Folders return Filenames.Vector;
+   --
+   -- The own folders of all the packages, alike, in order.
+
+
    function stem_Of (Name : in String) return String;
    --
    -- The Name less case, any 'lib' ahead, and any version after it: 'png' of 'libpng16' and of
@@ -48,6 +65,12 @@ is
    --
    -- Those which pkg-config gives to link with the package, with those of the packages which it
    -- requires ('--libs'), as '-lFLAC++ -lFLAC', once; "" where it can not.
+
+
+   function Requirements (Package_Name : in String) return Filenames.Vector;
+   --
+   -- The packages which the package requires ('Requires'), whose libraries Libraries_of gives
+   -- with its own: sdl2 of SDL2_image; once, and none where pkg-config can not tell them.
 
 
    function private_Requirements (Package_Name : in String) return Filenames.Vector;

@@ -3,10 +3,14 @@ with
      swig4ada_GUI.pkg_Config,
      swig4ada_GUI.text_File,
 
+     GNAT.OS_Lib,
+
      ada.Characters.latin_1,
      ada.Directories,
      ada.Environment_Variables,
-     ada.Strings.unbounded;
+     ada.Strings.unbounded,
+
+     Interfaces.C;
 
 
 package body swig4ada_GUI_Tests.pkg_Config
@@ -218,6 +222,10 @@ is
       check (Image (private_Requirements ("s4gzorb_extra")),   "");
       check (Image (private_Requirements ("s4gnone")),         "");
 
+      check (Image (Requirements ("s4gzorb_extra")),           " s4gzorb");     -- And those which it requires,
+      check (Image (Requirements ("s4gprivy")),                "");             -- not only for its own.
+      check (Image (Requirements ("s4gnone")),                 "");
+
       restore;
 
    exception
@@ -225,6 +233,85 @@ is
          restore;
          raise;
    end Packages_Test;
+
+
+
+   procedure own_Folders_Test
+   --
+   -- The packages, and the folders which the Cflags of each give, but those of the system,
+   -- and those of a package whose file is a link, from the file which it leads to.
+   --
+   is
+      use swig4ada_GUI.pkg_Config;
+
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+      the_Link : constant String  := full ("pc/s4glinked.pc");
+
+
+      function symlink (Target : in Interfaces.C.char_array;   Name : in Interfaces.C.char_array) return Interfaces.C.int
+        with Import, Convention => C, External_Name => "symlink";
+
+
+      procedure restore
+      is
+      begin
+         if had_Path
+         then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+         else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+         end if;
+
+         if GNAT.OS_Lib.is_Symbolic_Link (the_Link)     -- As the scratch folder is deleted as a tree, which would follow it.
+         then
+            ada.Directories.delete_File (the_Link);
+         end if;
+      end restore;
+
+   begin
+      make_Package ("s4gzorb",         "Cflags: -I${includedir}/zorb-1 -I${includedir}/zorb-1/more -DZORB" & LF & "Libs: -ls4gzorb");
+      make_Package ("s4gzorb_extra",   "Requires: s4gzorb" & LF & "Cflags: -I${includedir}/zorb-1");
+      make_Package ("s4gsys",          "Cflags: -I/usr/include" & LF & "Libs: -ls4gsys");
+      make_Package ("s4gbare",         "Libs: -ls4gbare");
+
+      make ("elsewhere/lib/pkgconfig/s4glinked.pc",   "prefix=${pcfiledir}/../.."                                          & LF
+                                                    & "Name: s4glinked" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                                    & "Cflags: -I${prefix}/include/linked");
+      make ("elsewhere/include/linked/linked.h", "");
+
+      assert (Interfaces.C."=" (symlink (Interfaces.C.to_C ("../elsewhere/lib/pkgconfig/s4glinked.pc"), Interfaces.C.to_C (the_Link)), 0),
+              "the link should be made ... failed !");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
+
+      declare
+         All_Of : constant swig4ada_GUI.Filenames.Vector := all_Packages;
+      begin
+         assert (All_Of.contains ("s4gzorb") and then All_Of.contains ("s4gbare") and then All_Of.contains ("s4glinked"),
+                 "all the packages should be known ... failed !");
+         assert (not All_Of.contains ("s4gnone"),   "s4gnone should not be known ... failed !");
+      end;
+
+      check (Image (own_Folders_of ("s4gzorb")),         " include/zorb-1 include/zorb-1/more");
+      check (Image (own_Folders_of ("s4gzorb_extra")),   " include/zorb-1");     -- Not those of what it requires,
+      check (Image (own_Folders_of ("s4gsys")),          "");                    -- nor those of the system.
+      check (Image (own_Folders_of ("s4gbare")),         "");
+      check (Image (own_Folders_of ("s4gnone")),         "");
+      check (Image (own_Folders_of ("s4glinked")),       " elsewhere/include/linked");     -- From the folder of the file which the link leads to.
+
+      declare
+         Packaged : constant swig4ada_GUI.Filenames.Vector := packaged_Folders;
+      begin
+         assert (Packaged.contains (full ("include/zorb-1")) and then Packaged.contains (full ("elsewhere/include/linked")),
+                 "the folders of the packages should be known ... failed !");
+      end;
+
+      restore;
+
+   exception
+      when others =>
+         restore;
+         raise;
+   end own_Folders_Test;
 
 
 
@@ -254,8 +341,9 @@ is
    begin
       T.set_Name ("pkg_Config Tests");
 
-      Framework.add_test_Routine (T, Folders_Test'Access,  "Folders Test");
-      Framework.add_test_Routine (T, Packages_Test'Access, "Packages Test");
+      Framework.add_test_Routine (T, Folders_Test'Access,     "Folders Test");
+      Framework.add_test_Routine (T, Packages_Test'Access,    "Packages Test");
+      Framework.add_test_Routine (T, own_Folders_Test'Access, "own Folders Test");
    end initialize;
 
 

@@ -37,7 +37,8 @@ is
    Found        : Folder_Maps.Map;      -- and with the includer's folder, the answer;
    Stems        : Folder_Maps.Map;      -- of each stem of a name of a package (stem_Of), the packages which have it;
    Libraries    : Value_Maps.Map;       -- of each package, as pkg-config gives them, of those asked of it,
-   Privates     : Folder_Maps.Map;      -- and the packages which it requires only for its library;
+   Publics      : Folder_Maps.Map;      -- and the packages which it requires,
+   Privates     : Folder_Maps.Map;      -- and those which it requires only for its library;
    read_State   : unbounded_String;     -- for the folders of the packages, and their times, when they were read (State_of),
    is_Read      : Boolean := False;     -- once they have been.
 
@@ -243,7 +244,12 @@ is
       end if;
 
       Stems (stem_Of (Name)).append (Name);
-      Values.include ("pcfiledir", ada.Directories.containing_Directory (Filename));
+      -- That of the file which a link leads to, as pkg-config takes it: vapoursynth's
+      -- /usr/lib/pkgconfig/vapoursynth.pc is a link to its own folder, which its prefix is above.
+      --
+      Values.include ("pcfiledir", ada.Directories.containing_Directory (if GNAT.OS_Lib.is_Symbolic_Link (Filename)
+                                                                         then ada.Directories.full_Name (Filename)
+                                                                         else Filename));
 
       declare
          Text  : constant String := text_File.load (Filename);
@@ -457,6 +463,7 @@ is
          Found      .clear;
          Stems      .clear;
          Libraries  .clear;
+         Publics    .clear;
          Privates   .clear;
          read_Packages (Path);
 
@@ -577,6 +584,57 @@ is
 
 
 
+   function all_Packages return Filenames.Vector
+   is
+   begin
+      read_All;
+
+      return Result : Filenames.Vector
+      do
+         for Each in own_Folders.iterate
+         loop
+            Result.append (Folder_Maps.Key (Each));
+         end loop;
+      end return;
+   end all_Packages;
+
+
+
+   function own_Folders_of (Package_Name : in String) return Filenames.Vector
+   is
+   begin
+      read_All;
+
+      return Result : Filenames.Vector
+      do
+         for Each in Packages_in.iterate     -- Of the folders but those of the system, in order.
+         loop
+            if Folder_Maps.Element (Each).contains (Package_Name)
+            then
+               Result.append (Folder_Maps.Key (Each));
+            end if;
+         end loop;
+      end return;
+   end own_Folders_of;
+
+
+
+   function packaged_Folders return Filenames.Vector
+   is
+   begin
+      read_All;
+
+      return Result : Filenames.Vector
+      do
+         for Each in Packages_in.iterate
+         loop
+            Result.append (Folder_Maps.Key (Each));
+         end loop;
+      end return;
+   end packaged_Folders;
+
+
+
    function Packages_named (Name : in String) return Filenames.Vector
    is
       Stem : constant String := stem_Of (Name);
@@ -616,16 +674,23 @@ is
 
 
 
-   function private_Requirements (Package_Name : in String) return Filenames.Vector
+   function requirements_Asked (Package_Name : in String;
+                                Option       : in String;
+                                Cache        : in out Folder_Maps.Map) return Filenames.Vector
+   --
+   -- The packages which pkg-config gives of the package by the Option ('--print-requires'), each
+   -- by the first word of its line, as a version may follow it ('x11 >= 1.6'); once, and none
+   -- where pkg-config can not tell them.
+   --
    is
    begin
       read_All;
 
-      if not Privates.contains (Package_Name)
+      if not Cache.contains (Package_Name)
       then
          declare
             Status : Integer;
-            Lines  : constant String := asked (Arguments => ["--print-requires-private", Package_Name],
+            Lines  : constant String := asked (Arguments => [Option, Package_Name],
                                                Status    => Status);
             Result : Filenames.Vector;
          begin
@@ -634,8 +699,8 @@ is
                for Each in Lines'Range
                loop
                   if         Lines (Each) not in ' ' | HT | CR | LF
-                    and then (Each = Lines'First or else Lines (Each - 1) = LF)     -- The first word of a line, as a version may follow
-                  then                                                               -- it ('x11 >= 1.6').
+                    and then (Each = Lines'First or else Lines (Each - 1) = LF)
+                  then
                      declare
                         Last : Natural := Each;
                      begin
@@ -651,12 +716,22 @@ is
                end loop;
             end if;
 
-            Privates.insert (Package_Name, Result);
+            Cache.insert (Package_Name, Result);
          end;
       end if;
 
-      return Privates (Package_Name);
-   end private_Requirements;
+      return Cache (Package_Name);
+   end requirements_Asked;
+
+
+
+   function Requirements (Package_Name : in String) return Filenames.Vector
+   is (requirements_Asked (Package_Name, "--print-requires", Publics));
+
+
+
+   function private_Requirements (Package_Name : in String) return Filenames.Vector
+   is (requirements_Asked (Package_Name, "--print-requires-private", Privates));
 
 
 end swig4ada_GUI.pkg_Config;

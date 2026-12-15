@@ -255,11 +255,12 @@ is
    procedure add_Exports (Library : in     String;
                           Names   : in     Header.Name_Set;
                           Found   : in out Header.Name_Set;
-                          Depth   : in     Natural)
+                          Depth   : in     Natural;
+                          Every   : in     Boolean := False)
    --
-   -- Adds to the Found those of the Names which the Library exports, and which those which it
-   -- names do, where it is a script of the linker, but not those of a script which they name,
-   -- as a loop of them would never end.
+   -- Adds to the Found those of the Names, or Every name, which the Library exports, and which
+   -- those which it names do, where it is a script of the linker, but not those of a script
+   -- which they name, as a loop of them would never end.
    --
    is
       use ada.Streams.Stream_IO;
@@ -304,7 +305,7 @@ is
                if         First /= 0
                  and then Text (First) = '/'
                then
-                  add_Exports (Text (First .. Each - 1), Names, Found, Depth + 1);
+                  add_Exports (Text (First .. Each - 1), Names, Found, Depth + 1, Every);
                end if;
 
                First := 0;
@@ -388,7 +389,7 @@ is
                      Name : constant String := plain_Name (Strings.all, First => Natural (Value (Symbols.all, First, 4)) + 1);
                   begin
                      if         Name /= ""
-                       and then Names.contains (Name)
+                       and then (Every or else Names.contains (Name))
                      then
                         Found.include (Name);
                      end if;
@@ -415,6 +416,17 @@ is
          add_Exports (Library, Names, Found, Depth => 0);
       end return;
    end Exported;
+
+
+
+   function Names_of (Library : in String) return Header.Name_Set
+   is
+   begin
+      return Found : Header.Name_Set
+      do
+         add_Exports (Library, Header.Name_Sets.empty_Set, Found, Depth => 0, Every => True);
+      end return;
+   end Names_of;
 
 
 end swig4ada_GUI.Exports;

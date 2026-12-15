@@ -18,6 +18,11 @@ is
    -- the 369,000 of libtensorflow_cc.so.
 
 
+   function Names_of (Library : in String) return Header.Name_Set;
+   --
+   -- All those which the Library exports, alike.
+
+
    function plain_Name (Symbol : in String) return String;
    --
    -- The name of the Symbol: that of C as it is ('deflate'), and that of C++ with its scopes as

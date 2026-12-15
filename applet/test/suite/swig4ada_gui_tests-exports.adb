@@ -119,7 +119,7 @@ is
    procedure Exported_Test
    --
    -- Those which a library defines and exports, of C and of C++, and those of one which a
-   -- script of the linker names.
+   -- script of the linker names, of the names given, and all of them.
    --
    is
       use swig4ada_GUI.Exports;
@@ -166,6 +166,9 @@ is
       check (Image (Exported (C_Names,   Library => full ("lib/libx.so"))),     " x_call x_count x_open");
       check (Image (Exported (CPP_Names, Library => full ("lib/libgeo.so"))),   " geo::Circle geo::Circle::area geo::Circle::made geo::scale");
 
+      check (Image (Names_of (full ("lib/libx.so"))),                         " x_call x_count x_open");     -- All of them.
+      check (Image (Names_of (full ("lib/libgeo.so"))),                       " geo::Circle geo::Circle::area geo::Circle::made geo::scale");
+
       make ("lib/libscript.so",   "/* GNU ld script */" & LF & "GROUP ( " & full ("lib/libx.so") & " AS_NEEDED ( " & full ("lib/libgeo.so") & " ) )");
 
       check (Count (C_Names,   "lib/libscript.so"),    3);     -- That which a script names.
@@ -173,9 +176,12 @@ is
 
       make ("lib/libloop.so",   "GROUP ( " & full ("lib/libloop.so") & " )");     -- One which names itself is read once.
 
+      check (Image (Names_of (full ("lib/libscript.so"))),                    " geo::Circle geo::Circle::area geo::Circle::made geo::scale x_call x_count x_open");
+
       check (Count (C_Names,   "lib/libloop.so"),      0);
       check (Count (C_Names,   "src/x.c"),             0);     -- None of what is no library,
       check (Count (C_Names,   "lib/libnone.so"),      0);     -- nor of what is not there.
+      check (Image (Names_of (full ("lib/libnone.so"))),                      "");
    end Exported_Test;
 
 
