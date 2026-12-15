@@ -146,7 +146,8 @@ is
 
       All_Chosen  : Filenames.Vector;
       Chosen      : Filenames.Vector;     -- Less any which the modules bind.
-      Roots       : Filenames.Vector;     -- Of the chosen.
+      Roots       : Filenames.Vector;     -- Of the chosen,
+      Found_Roots : Filenames.Vector;     -- and the folders of the library which have what the ordered include, though a compiler would not find it (find_Folders).
 
       Outer       : Filenames.Vector;     -- The Added, and the chosen ones which no other includes, before them.
       Added       : Filenames.Vector;     -- Those whose types the chosen use without including them, which are included ahead of them (find_Missing).
@@ -158,21 +159,37 @@ is
       pkg_Folders : Filenames.Vector;     -- Of pkg-config's packages, those of headers which the ordered include (find_Folders).
 
 
-      function Root_of (Filename : in String) return String
+      function Root_of (Filename : in String;   of_Chosen : in Boolean := False) return String
       --
-      -- The longest of the roots which has the header.
+      -- The longest of the roots which has the header, or of those of the chosen.
       --
       is
          Result : unbounded_String;
+
+
+         procedure consider (Root : in String)
+         is
+         begin
+            if         is_Within (Filename, Folder => Root)
+              and then Root'Length > Length (Result)
+            then
+               Result := to_unbounded_String (Root);
+            end if;
+         end consider;
+
       begin
          for Each of Roots
          loop
-            if         is_Within (Filename, Folder => Each)
-              and then Each'Length > Length (Result)
-            then
-               Result := to_unbounded_String (Each);
-            end if;
+            consider (Each);
          end loop;
+
+         if not of_Chosen
+         then
+            for Each of Found_Roots
+            loop
+               consider (Each);
+            end loop;
+         end if;
 
          if Result = ""
          then   return ada.Directories.containing_Directory (Filename);
@@ -255,6 +272,18 @@ is
          end if;
 
          for Each of Roots
+         loop
+            declare
+               Below : constant String := absolute (Name, Folder => Each);
+            begin
+               if is_of_Library (Below)
+               then
+                  return Below;
+               end if;
+            end;
+         end loop;
+
+         for Each of Found_Roots
          loop
             declare
                Below : constant String := absolute (Name, Folder => Each);
@@ -1195,13 +1224,67 @@ is
 
 
 
-      procedure find_Folders
+      procedure add_Folders (Filename : in String;   To : in out Filenames.Vector)
+      --
+      -- Adds the folders from that of the header up to its root, and the root, but for one of
+      -- the system's, which has the headers of many libraries.
+      --
+      is
+         use ada.Directories;
+
+         Root   : constant String := Root_of (Filename, of_Chosen => True);     -- As one found for an include (folder_Above) would else narrow them for the next.
+         Folder :          unbounded_String := to_unbounded_String (containing_Directory (Filename));
+      begin
+         while is_Within (to_String (Folder), Folder => Root)
+         loop
+            add (to_String (Folder), To => To);
+            Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
+         end loop;
+
+         if not system_Folders.contains (Root)
+         then
+            add (Root, To => To);
+         end if;
+      end add_Folders;
+
+
+
+      function folder_Above (Name : in String;   Includer : in String) return String
+      --
+      -- The nearest of the folders from that of the Includer up to its root (add_Folders) which
+      -- has the include of the Name, as curl's lib has the "curl_setup.h" of lib/vtls/vtls.h,
+      -- and grpc's root the "src/core/util/json/json.h" of src/core/xds/..., which its own build
+      -- gives the compiler by '-I', else "". Not one elsewhere in the tree, which may be of
+      -- another library: Qt's QtTextToSpeech headers include <QString>, of QtCore, beside it in
+      -- /usr/include/qt, which pkg-config gives (find_Folders).
+      --
+      is
+         Folders : Filenames.Vector;
+      begin
+         add_Folders (Includer, To => Folders);
+
+         for Each of Folders
+         loop
+            if is_Readable (absolute (Name, Folder => Each))
+            then
+               return Each;
+            end if;
+         end loop;
+
+         return "";
+      end folder_Above;
+
+
+
+      procedure find_Folders (Rooted : out Boolean)
       --
       -- Of each include of the ordered which a compiler follows (not doubtful nor within a
       -- declaration), and finds neither beside its header (where it is quoted), nor in the
-      -- folders of the options, nor in its own (Compiler.search_Folders), the folders which
-      -- pkg-config gives (pkg_Config.Folders_of), as of the package of the header which has it:
-      -- glibmm.h includes glib.h, of /usr/include/glib-2.0, and glibmmconfig.h, of
+      -- folders of the options, nor in its own (Compiler.search_Folders), the folder of the
+      -- library which has it (folder_Above), as a root, and whether one is Rooted, as the headers
+      -- are then to be ordered again; else the folders which pkg-config gives
+      -- (pkg_Config.Folders_of), as of the package of the header which has it: glibmm.h
+      -- includes glib.h, of /usr/include/glib-2.0, and glibmmconfig.h, of
       -- /usr/lib/glibmm-2.68/include, without which its wrapper does not compile. pkg-config is
       -- not asked where none is missing.
       --
@@ -1228,6 +1311,8 @@ is
          end is_Searched;
 
       begin
+         Rooted := False;
+
          for Each of Ordered
          loop
             add (Root_of (Each), To => Searched);
@@ -1262,13 +1347,25 @@ is
                                      and then is_Readable (absolute (Name, Folder => ada.Directories.containing_Directory (Each))))
                        and then not is_Searched (Name)
                      then
-                        for Folder of pkg_Config.Folders_of (Name, Includer => Each)
-                        loop
-                           if not Searched.contains (Folder)
+                        declare
+                           Above : constant String := folder_Above (Name, Includer => Each);
+                        begin
+                           if Above = ""
                            then
-                              add (Folder, To => pkg_Folders);
+                              for Folder of pkg_Config.Folders_of (Name, Includer => Each)
+                              loop
+                                 if not Searched.contains (Folder)
+                                 then
+                                    add (Folder, To => pkg_Folders);
+                                 end if;
+                              end loop;
+
+                           elsif not Found_Roots.contains (Above)     -- As a header which found_Header does not take, as one that a module
+                           then                                       -- binds, would else be found again and again.
+                              Found_Roots.append (Above);
+                              Rooted := True;
                            end if;
-                        end loop;
+                        end;
                      end if;
                   end if;
                end;
@@ -1281,55 +1378,68 @@ is
       procedure order
       --
       -- Visits the headers, those which are Added first, as they are included ahead of the others,
-      -- binds the chosen, and finds the folders of their includes.
+      -- binds the chosen, and finds the folders of their includes, and so again while that finds
+      -- a root of the library.
       --
       is
          function is_Known (Filename : in String) return Boolean     -- By a module which the draft imports.
          is (for some Each of Modules => Each.Bound.contains (Filename) or else Each.Known.contains (Filename));
 
+
+         procedure order_Once
+         is
+         begin
+            Outer      .clear;
+            Ordered    .clear;
+            Bound      .clear;
+            Doubtful   .clear;
+            Given      .clear;
+            Sure_In    .clear;
+            pkg_Folders.clear;
+            Visited    .clear;
+            Revisited  .clear;
+
+            for Each of Added
+            loop
+               if is_Known (Each)
+               then
+                  Outer.append (Each);     -- As the compiler needs it, though the module has its types.
+
+               elsif not Visited.contains (Each)
+               then
+                  Outer.append (Each);
+                  visit (Each);
+               end if;
+            end loop;
+
+            for Each of All_Chosen
+            loop
+               if not Chosen.contains (Each)
+               then
+                  Outer.append (Each);     -- As others may need it, though it is not to be bound here.
+
+               elsif not Visited.contains (Each)
+               then
+                  Outer.append (Each);
+                  visit (Each);
+               end if;
+            end loop;
+
+            for Each of Chosen
+            loop
+               bind (Each);
+            end loop;
+         end order_Once;
+
+
+         Rooted : Boolean := True;
+
       begin
-         Outer      .clear;
-         Ordered    .clear;
-         Bound      .clear;
-         Doubtful   .clear;
-         Given      .clear;
-         Sure_In    .clear;
-         pkg_Folders.clear;
-         Visited    .clear;
-         Revisited  .clear;
-
-         for Each of Added
+         while Rooted
          loop
-            if is_Known (Each)
-            then
-               Outer.append (Each);     -- As the compiler needs it, though the module has its types.
-
-            elsif not Visited.contains (Each)
-            then
-               Outer.append (Each);
-               visit (Each);
-            end if;
+            order_Once;
+            find_Folders (Rooted);
          end loop;
-
-         for Each of All_Chosen
-         loop
-            if not Chosen.contains (Each)
-            then
-               Outer.append (Each);     -- As others may need it, though it is not to be bound here.
-
-            elsif not Visited.contains (Each)
-            then
-               Outer.append (Each);
-               visit (Each);
-            end if;
-         end loop;
-
-         for Each of Chosen
-         loop
-            bind (Each);
-         end loop;
-
-         find_Folders;
       end order;
 
 
@@ -1355,30 +1465,6 @@ is
 
          return False;
       end has_Word;
-
-
-      procedure add_Folders (Filename : in String;   To : in out Filenames.Vector)
-      --
-      -- Adds the folders from that of the header up to its root, and the root, but for one of
-      -- the system's, which has the headers of many libraries.
-      --
-      is
-         use ada.Directories;
-
-         Root   : constant String := Root_of (Filename);
-         Folder :          unbounded_String := to_unbounded_String (containing_Directory (Filename));
-      begin
-         while is_Within (to_String (Folder), Folder => Root)
-         loop
-            add (to_String (Folder), To => To);
-            Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
-         end loop;
-
-         if not system_Folders.contains (Root)
-         then
-            add (Root, To => To);
-         end if;
-      end add_Folders;
 
 
       function library_Folders return Filenames.Vector

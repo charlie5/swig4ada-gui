@@ -1273,6 +1273,44 @@ is
 
 
 
+   procedure library_Includes_Test
+   --
+   -- An include which a compiler does not find, but which a folder from that of the header
+   -- which has it up to its root has, as curl's lib has the "curl_setup.h" of lib/vtls/vtls.h,
+   -- is followed from that folder, which the options give.
+   --
+   is
+      the_Draft : Item;
+   begin
+      make ("li/include/cu/lib/vtls/v.h",   "#include ""setup.h""" & LF & "#include ""oth.h""" & LF & "S v (void);");
+      make ("li/include/cu/lib/setup.h",    "typedef struct S { int s; } S;");
+      make ("li/include/cu/setup.h",        "typedef struct S { long s; } S;");     -- Not one farther up,
+      make ("li/include/cu/oth.h",          "typedef struct O { int o; } O;");      -- but one above the folder found for another.
+
+      the_Draft := to_Draft ([full ("li/include/cu/lib/vtls/v.h")]);
+
+      check (to_String (the_Draft.Options),   "-I" & full ("li/include/cu/lib") & " -I" & full ("li/include/cu"));
+      check (Lines (the_Draft),               "%module v_c|%{|#include ""vtls/v.h""|%}|%include ""setup.h""|%include ""oth.h""|%include ""vtls/v.h""|");
+
+      make ("li/include/php/ext/x/a.h",      "#include ""zend.h""" & LF & "int a (void);");     -- Nor one elsewhere in the tree, which may
+      make ("li/include/php/Zend/zend.h",   "typedef struct Z { int z; } Z;");                  -- be of another library.
+
+      the_Draft := to_Draft ([full ("li/include/php/ext/x/a.h")]);
+      check (to_String (the_Draft.Options),   "-I" & full ("li/include"));
+
+      make ("li/include/am/x/a.h",          "#include <stdio.h>" & LF                                       -- Nor one which a compiler finds,
+                                          & "#ifdef OPT" & LF & "#include ""opt.h""" & LF & "#endif" & LF     -- nor one which is doubtful.
+                                          & "int a (void);");
+      make ("li/include/am/stdio.h",        "int s;");
+      make ("li/include/am/opt.h",          "int o;");
+
+      the_Draft := to_Draft ([full ("li/include/am/x/a.h")]);
+      check (to_String (the_Draft.Options),   "-I" & full ("li/include"));
+      check (Lines (the_Draft),               "%module a_c|%{|#include ""am/x/a.h""|%}|%include ""am/x/a.h""|");
+   end library_Includes_Test;
+
+
+
    procedure library_Files_Test
    is
       the_Draft : Item;
@@ -1498,6 +1536,7 @@ is
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");
       Framework.add_test_Routine (T, Folders_Test            'Access, "Folders Test");
+      Framework.add_test_Routine (T, library_Includes_Test   'Access, "library Includes Test");
       Framework.add_test_Routine (T, library_Files_Test      'Access, "library Files Test");
       Framework.add_test_Routine (T, Macros_Test             'Access, "Macros Test");
       Framework.add_test_Routine (T, Names_Test              'Access, "Names Test");
