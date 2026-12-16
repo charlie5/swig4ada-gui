@@ -645,6 +645,70 @@ is
 
 
 
+   procedure called_Names_Test
+   --
+   -- The names of macros which are used as declarations, or the start of one.
+   --
+   is
+      Called : constant String :=   "G_DEFINE_AUTOPTR_CLEANUP_FUNC (Thing, thing_free)"     & LF     -- At the start of a declaration,
+                                  & "int i;"                                                & LF
+                                  & "SPA_DEFINE (pw, struct pw, {"                          & LF     -- with braces in its arguments,
+                                  & "   spa_clear (*thing, f);"                             & LF
+                                  & "})"                                                    & LF
+                                  & "TAGGED (C)"                                            & LF     -- after another's ')', where the start
+                                  & "struct S { int s; };"                                  & LF     -- of a declaration follows its own,
+                                  & "M (x) Type f2 ();"                                     & LF     -- ahead of a declaration,
+                                  & "typedef M2 (x, y) R;"                                  & LF     -- or after the keywords which begin
+                                  & "extern EXPORT (int) g (void);"                         & LF     -- one, but not a function after it,
+                                  & "static inline STATIC_TYPE (int) f4 (void) { return 0; }"   & LF
+                                  & "G_BEGIN_DECLS"                                         & LF     -- After a name, where the start of a
+                                  & "AVAIL"                                                 & LF     -- declaration follows its ')',
+                                  & "G_DECLARE_FINAL_TYPE (A, a, M, O, P)"                  & LF
+                                  & "AVAIL"                                                 & LF
+                                  & "G_DECLARE_DERIVABLE (B, b, M, O, P)"                   & LF
+                                  & "AVAIL GType h (void);"                                 & LF     -- not a function, as h,
+                                  & "AVAIL POINTED (D)"                                     & LF
+                                  & "GtkWidget *e (void);"                                  & LF
+                                  & "AVAIL FUND (E)"                                        & LF
+                                  & "int f3 (void);"                                        & LF
+                                  & "extern ""C"" {"                                        & LF
+                                  & "AVAIL BRACED (F)"                                      & LF
+                                  & "}"                                                     & LF
+                                  & "WRAP (extern INNER (int) v)"                           & LF     -- not one within another's arguments,
+                                  & "AVAIL OUTER (A, T b (c))"                              & LF
+                                  & "struct S3 { int s; };"                                 & LF
+                                  & "AVAIL BRACING (pw, {"                                  & LF     -- nor one whose ')' braces in its
+                                  & "   x;"                                                 & LF     -- arguments hide, after a name.
+                                  & "})"                                                    & LF
+                                  & "int i2;"                                               & LF
+                                  & "WHOLE (T)"                                             & LF
+                                  & "struct S4 { int s; };"                                 & LF
+                                  & "#ifdef X"                                              & LF
+                                  & "AVAIL LAST (z)"                                        & LF     -- which may end the header.
+                                  & "#endif"                                                & LF
+                                  & "G_END_DECLS";
+
+      Plain : constant String :=   "typedef GType (*F) (void);"                             & LF     -- None which is a type,
+                                 & "T (*fp) (int);"                                         & LF
+                                 & "T (&rf) (int);"                                         & LF
+                                 & "class C { C (int); OBJECT (C) };"                       & LF     -- nor a constructor,
+                                 & "int m (int a) { CHECK (x); return a; }"                 & LF     -- nor within a function,
+                                 & "GType t_get_type (void) G_GNUC_CONST;"                  & LF     -- nor a function,
+                                 & "T f (int) ATTR (1, 2);"                                 & LF
+                                 & "bool constexpr pow2 (T x) { return x; }"                & LF
+                                 & "shared_ptr<T> inline exch (T p);"                       & LF
+                                 & "template <class T> inline T (max) () { return 0; }"     & LF
+                                 & "T g (int) const;"                                       & LF
+                                 & "T k (int) { return 0; }"                                & LF
+                                 & "void n (void);";
+   begin
+      check (Image (to_Header (Called).called_Names),   "BRACED EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 OUTER POINTED SPA_DEFINE STATIC_TYPE TAGGED WHOLE WRAP ");
+      check (Image (to_Header (Called).odd_Names),      "AVAIL ");     -- Ahead of those after a name, in several parts.
+      check (Image (to_Header (Plain) .called_Names),   "");
+   end called_Names_Test;
+
+
+
    procedure declaring_Definition_Test
    --
    -- The definition of a macro of gcc's, less what swig4ada may do without, where that leaves
@@ -1137,6 +1201,7 @@ is
       Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");
       Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
+      Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");
       Framework.add_test_Routine (T, declaring_Definition_Test'Access, "declaring Definition Test");
    end initialize;
 

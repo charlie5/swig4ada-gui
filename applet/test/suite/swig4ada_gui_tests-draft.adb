@@ -798,6 +798,82 @@ is
 
 
 
+   procedure Called_Test
+   --
+   -- A macro of another library which a header uses as a declaration, or the start of one, is
+   -- defined ahead of the headers as gcc defines it for a compiler which is not GNU C, as
+   -- swig4ada reads neither the library nor gcc's macros: GLib's 'G_DEFINE_AUTOPTR_CLEANUP_FUNC'.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text  : unbounded_String;
+      Plain : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function Comment return Natural
+      is (Index (Text, "// swig4ada reads no header of another library, and is no GNU C, so these, which the headers use as"));
+
+   begin
+      make ("cl_pc/s4g_oth.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_oth" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/cl_oth");
+      make ("cl_oth/s4g_oth.h",   "#ifdef __GNUC__"                                                              & LF     -- Another library,
+                                & "#define OTH_CLEANUP(T, f) static inline void oth_free_##T (T *p) { f (p); }"  & LF     -- which defines one
+                                & "#else"                                                                        & LF     -- for gcc alone.
+                                & "#define OTH_CLEANUP(T, f)"                                                    & LF
+                                & "#endif"                                                                       & LF
+                                & "#define OTH_DECLARE(T, t) T *t##_new (void); OTH_ALIAS (T)"                   & LF
+                                & "#define OTH_ALIAS(T) typedef T T##_alias;"                                    & LF
+                                & "#define OTH_EXPORT(type) extern type"                                         & LF
+                                & "#define OTH_HIDDEN(T) T oth_hidden_##T;"                                      & LF
+                                & "#define OTH_BEGIN"                                                            & LF
+                                & "#define OTH_UNUSED(T)");
+      make ("cl/use.h",           "#include <s4g_oth.h>"                    & LF
+                                & "#define OWN_AVAIL"                       & LF
+                                & "#define OWN_DECLARE(T) T own_##T;"       & LF
+                                & "typedef struct Thing Thing;"             & LF
+                                & "OTH_CLEANUP (Thing, thing_free)"         & LF
+                                & "OWN_AVAIL"                               & LF
+                                & "OTH_DECLARE (Thing, thing)"              & LF
+                                & "OWN_AVAIL int thing_size (void);"        & LF
+                                & "OTH_BEGIN"                               & LF
+                                & "OTH_DECLARE (Other, other)"              & LF
+                                & "OWN_AVAIL int other_size (void);"        & LF
+                                & "OTH_EXPORT (int) thing_count (void);"    & LF
+                                & "OWN_DECLARE (int)"                       & LF
+                                & "#ifdef _MSC_VER"                         & LF
+                                & "OTH_HIDDEN (Thing)"                      & LF
+                                & "#endif");
+      make ("cl/plain.h",         "#include <s4g_oth.h>" & LF & "int plain (void);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("cl_pc"));
+      Text  := to_Draft ([full ("cl/use.h")])  .Text;
+      Plain := to_Draft ([full ("cl/plain.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Comment /= 0,                                                         "the draft should tell why it defines them ... failed !");
+      assert (has ("#define OTH_CLEANUP(T,f) "),                                    "one should be as no GNU C has it ... failed !");     -- As nothing,
+      assert (has ("#define OTH_DECLARE(T,t) T *t ##_new (void); OTH_ALIAS (T)"),   "one after a name should be ... failed !");
+      assert (has ("#define OTH_ALIAS(T) typedef T T ##_alias;"),                   "one which its body names should be ... failed !");
+      assert (has ("#define OTH_EXPORT(type) extern type"),                         "one ahead of a declaration should be ... failed !");
+      assert (has ("#define OTH_BEGIN"),                                            "and one ahead of one after a name ... failed !");     -- As an odd name.
+      assert (Index (Text, "OTH_UNUSED") = 0,                                       "one which nothing uses should not ... failed !");
+      assert (Index (Text, "define thing_count") = 0,                               "a function after one should not ... failed !");
+      assert (Index (Text, "define OWN_") = 0,                                      "one which the header defines should not ... failed !");
+      assert (Index (Text, "OTH_HIDDEN") = 0,                                       "nor one which swig4ada does not see ... failed !");
+      assert (Comment < Index (Text, "%include ""use.h"""),                         "they should be ahead of the headers ... failed !");
+      assert (Index (Plain, "is no GNU C") = 0,                                     "none should be where none is used ... failed !");
+   end Called_Test;
+
+
+
    procedure Umbrella_Test
    --
    -- A macro which a header of the library defines ahead of including the others, without
@@ -2004,6 +2080,7 @@ is
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
+      Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Layout_Test             'Access, "Layout Test");
       Framework.add_test_Routine (T, Umbrella_Test           'Access, "Umbrella Test");

@@ -2586,6 +2586,46 @@ is
 
 
 
+      procedure merge (Odd : in Header.Definition_Map;   To : in out Header.Definition_Map)
+      --
+      -- Adds each of the Odd names, or groups, of a header, with the macros of where it is.
+      --
+      is
+      begin
+         for Each in Odd.Iterate
+         loop
+            Header.add_Odd (Header.Definition_Maps.Key (Each), Where => Odd (Each), To => To);
+         end loop;
+      end merge;
+
+
+
+      function unfollowed_Includes return Filenames.Vector
+      --
+      -- Those which the headers make that the draft does not follow, of the system and of other
+      -- libraries, but those which are doubtful or within a declaration, by their names.
+      --
+      is
+         Result : Filenames.Vector;
+      begin
+         for Each of Ordered
+         loop
+            for the_Include of the_Headers (Each).Includes
+            loop
+               if         not (        the_Include.is_Doubtful
+                               or else the_Include.in_Declaration)
+                 and then found_Header (the_Include, Includer => Each) = ""
+               then
+                  Filenames.add (to_String (the_Include.Name), To => Result);
+               end if;
+            end loop;
+         end loop;
+
+         return Result;
+      end unfollowed_Includes;
+
+
+
       procedure add_Declaring
       --
       -- swig4ada reads no header of the system nor of another library, and defines no macro of
@@ -2609,7 +2649,6 @@ is
          Used     : Header.Name_Set;           -- and those which they name,
          Odd      : Header.Definition_Map;     -- and those where only a macro may be,
          Groups   : Header.Definition_Map;     -- and the groups of which one must be, each to the macros of where it is.
-         Includes : Filenames.Vector;          -- The headers which they include that the draft does not follow.
 
 
          function is_Known (Name : in String) return Boolean
@@ -2621,23 +2660,13 @@ is
          function is_Unseen (Where : in String) return Boolean
          is (not Header.may_See (Where, Ahead => ahead_of_Headers.Names, Defined => Own));
 
-
-         procedure add (Odd : in Header.Definition_Map;   To : in out Header.Definition_Map)
-         is
-         begin
-            for Each in Odd.Iterate
-            loop
-               Header.add_Odd (Header.Definition_Maps.Key (Each), Where => Odd (Each), To => To);
-            end loop;
-         end add;
-
       begin
          for Each of Ordered
          loop
             Own .union (the_Headers (Each).Macros);
             Used.union (the_Headers (Each).Names);
-            add (the_Headers (Each).odd_Names,  To => Odd);
-            add (the_Headers (Each).odd_Groups, To => Groups);
+            merge (the_Headers (Each).odd_Names,  To => Odd);
+            merge (the_Headers (Each).odd_Groups, To => Groups);
          end loop;
 
          if         (for all Each in Odd   .Iterate => is_Known  (Header.Definition_Maps.Key (Each)) or else is_Unseen (Odd    (Each)))
@@ -2646,21 +2675,8 @@ is
             return;     -- As gcc need not be asked.
          end if;
 
-         for Each of Ordered
-         loop
-            for the_Include of the_Headers (Each).Includes
-            loop
-               if         not (        the_Include.is_Doubtful
-                               or else the_Include.in_Declaration)
-                 and then found_Header (the_Include, Includer => Each) = ""
-               then
-                  Filenames.add (to_String (the_Include.Name), To => Includes);
-               end if;
-            end loop;
-         end loop;
-
          declare
-            Elsewhere : constant Header.Definition_Map := Compiler.included_Macros (Includes, as_CPP, Options);
+            Elsewhere : constant Header.Definition_Map := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options);
             Defined   : Header.Name_Set;
          begin
             for Each of Used
@@ -2688,6 +2704,90 @@ is
             end if;
          end;
       end add_Declaring;
+
+
+
+      procedure add_Called
+      --
+      -- Nor does swig4ada know a macro of another library which the headers use as a declaration,
+      -- or the start of one (Header.Item.called_Names), as GLib's 'G_DEFINE_AUTOPTR_CLEANUP_FUNC
+      -- (ClutterActor, g_object_unref)' and spa's 'SPA_DEFINE_AUTOPTR_CLEANUP (...)', which it
+      -- reads as a function without a type, and stops at. Where the headers have such a name,
+      -- which they do not define and may not be defined ahead of them, in a part which swig4ada
+      -- may see, gcc is asked of the includes which the draft does not follow, as of the odd
+      -- names, but as a compiler which is not GNU C (Compiler.included_Macros), as swig4ada is,
+      -- and each which it defines is defined ahead of the headers as it does, with those which
+      -- its body names: so as the other library defines it for any compiler but gcc, as GLib
+      -- defines its cleanups as nothing, where for gcc it defines functions which free by
+      -- '__attribute__ ((cleanup))', which swig4ada would bind.
+      --
+      is
+         Own    : Header.Name_Set;           -- Those which the headers define,
+         Called : Header.Definition_Map;     -- and those of macros which they use as declarations, each to the macros of where it is,
+         Names  : Header.Name_Set;           -- of which those which may be of another library.
+      begin
+         for Each of Ordered
+         loop
+            Own.union (the_Headers (Each).Macros);
+            merge (the_Headers (Each).called_Names, To => Called);
+         end loop;
+
+         for Each in Called.Iterate
+         loop
+            declare
+               Name : constant String := Header.Definition_Maps.Key (Each);
+            begin
+               if         not Own                   .contains (Name)
+                 and then not ahead_of_Headers.Names.contains (Name)
+                 and then Header.may_See (Called (Each), Ahead => ahead_of_Headers.Names, Defined => Own)
+               then
+                  Names.include (Name);
+               end if;
+            end;
+         end loop;
+
+         if Names.is_Empty     -- As gcc need not be asked.
+         then
+            return;
+         end if;
+
+         declare
+            Elsewhere : constant Header.Definition_Map := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options, as_GNU => False);
+            Defined   : Header.Name_Set;     -- Of the Names, those which gcc so defines,
+            Chosen    : Header.Name_Set;     -- and those which their bodies name, but those which the headers define or may be defined ahead.
+         begin
+            for Each of Names
+            loop
+               if Elsewhere.contains (Each)
+               then
+                  Defined.include (Each);
+               end if;
+            end loop;
+
+            for Each of Header.with_Bodies (Defined, Elsewhere)
+            loop
+               if not (        Own                   .contains (Each)
+                       or else ahead_of_Headers.Names.contains (Each))
+               then
+                  Chosen.include (Each);
+               end if;
+            end loop;
+
+            if not Chosen.is_Empty
+            then
+               add_Line ("// swig4ada reads no header of another library, and is no GNU C, so these, which the headers use as");
+               add_Line ("// declarations, are defined as gcc defines them for a compiler which is not GNU C.");
+
+               for Each of Chosen
+               loop
+                  add_Line (Module.define_Line (Elsewhere (Each)));
+               end loop;
+
+               add_Line;
+               ahead_of_Headers.Names.union (Chosen);
+            end if;
+         end;
+      end add_Called;
 
    begin
       for Each of Headers
@@ -2842,6 +2942,7 @@ is
 
       add_Limits;     -- Ahead of the standard and the platform, as an '#error' which it hides does not count for them.
       add_Declaring;
+      add_Called;
       add_Layout;     -- So too.
 
       if not (for some Each of Modules => ada.Strings.fixed.Index (Image (Each.Options), "-std=") /= 0)     -- Which the draft is given with the other options of its modules.

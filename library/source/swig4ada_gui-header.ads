@@ -92,12 +92,13 @@ is
          erring_Names     : Name_Set;             -- and of each, the macros which the parts that it is within need defined not to see it.
          is_Undoing       : Boolean := False;     -- It but undefines macros, as upb's port/undef.inc does those of port/def.inc.
          --
-         -- Each of the next two keeps each name, or group, with the macros of where it is (may_See): those whose definition hides it,
+         -- Each of the next three keeps each name, or group, with the macros of where it is (may_See): those whose definition hides it,
          -- each after a blank, as of '#ifndef FOO' (hidden_By), and, of each doubtful part which it is within, after a '|', those any
          -- of whose definition it needs (" FOO | A B"); or none, where it is in several places which differ.
          --
          odd_Names        : Definition_Map;       -- Those where only a macro may be, as glib's 'G_GNUC_PURE' after the ')' of parameters,
-         odd_Groups       : Definition_Map;       -- and two or three in a row, as "UPB_INLINE size_t f", one of which is one.
+         odd_Groups       : Definition_Map;       -- and two or three in a row, as "UPB_INLINE size_t f", one of which is one,
+         called_Names     : Definition_Map;       -- and those whose arguments begin a declaration outside a class, as 'G_DEFINE_AUTOPTR_CLEANUP_FUNC (T, f)'.
       end record;
 
    function to_Header (Text : in String) return Item;

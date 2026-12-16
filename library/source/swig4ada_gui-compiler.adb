@@ -1243,7 +1243,8 @@ is
 
    function included_Macros (Includes : in Filenames.Vector;
                              is_CPP   : in Boolean;
-                             Options  : in String) return Header.Definition_Map
+                             Options  : in String;
+                             as_GNU   : in Boolean := True) return Header.Definition_Map
    is
       Switches : Filenames.Vector;
       Input    : unbounded_String;
@@ -1251,6 +1252,21 @@ is
       if Includes.is_Empty
       then
          return Header.Definition_Maps.empty_Map;
+      end if;
+
+      if not as_GNU
+      then
+         Switches.append ("-U__GNUC__");
+         Switches.append ("-U__GNUC_MINOR__");
+         Switches.append ("-U__GNUC_PATCHLEVEL__");
+         Switches.append ("-U__GNUG__");
+
+         Switches.append ("-U__has_attribute");                -- Each is told as 0, rather than undefined, as the
+         Switches.append ("-D__has_attribute(x)=0");           -- C++ library tests some of them without asking
+         Switches.append ("-U__has_cpp_attribute");            -- whether they are defined.
+         Switches.append ("-D__has_cpp_attribute(x)=0");
+         Switches.append ("-U__has_builtin");
+         Switches.append ("-D__has_builtin(x)=0");
       end if;
 
       for Each of Words_of (Options)

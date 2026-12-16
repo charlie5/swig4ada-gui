@@ -358,7 +358,8 @@ is
 
 
 
-   body_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('2');     -- That of the body of a function, in Braces.
+   body_Brace        : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('2');     -- That of the body of a function, in Braces,
+   declaration_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('1');     -- and that of a declaration, as of a class.
 
 
 
@@ -808,6 +809,24 @@ is
       Suspect          : a_Name;                    -- A name ahead of a specifier, as 'GPR_INLINE inline T f ()' or 'iterator constexpr f ()',
       suspect_Part     : Positive := 1;
       suspect_Names    : Natural  := 0;             -- and how many have followed it, which is odd where they are two.
+      is_Called        : Boolean  := False;         -- The latest is a '(' which opens the arguments of a macro used at the start of a
+      called_Name      : a_Name;                    -- declaration, outside a class, and the name ahead of it, which is one of the
+      called_Part      : Positive := 1;             -- called_Names unless a '*' or '&' follows.
+
+      -- Of a name which follows another, or a ')', outside a class, and is followed by a '('
+      -- ('A B (x)'), which is one of the called_Names where its ')' is followed by the start of a
+      -- declaration, rather than by what may follow parameters, as of 'G_BEGIN_DECLS
+      -- ADW_AVAILABLE_IN_ALL G_DECLARE_FINAL_TYPE (...)', but not 'EXPORT (int) f (void);': from
+      -- that '(' (Opened) to its ')' (Closed), and the name after it (after_Name). The name ahead
+      -- of it is then one of the odd_Names, as only a macro may be ahead of a macro's declaration.
+      --
+      type Call_State is (None, Opened, Closed, after_Name);
+
+      maybe_Called : Call_State := None;
+      maybe_Name   : a_Name;
+      maybe_Part   : Positive   := 1;
+      maybe_Prior  : a_Name;                -- The name ahead of it, if any,
+      before_Part  : Positive   := 1;       -- and the part of that.
 
       part_Macros : Macro_Vectors.Vector := Macro_Vectors.to_Vector (null_unbounded_String, Length => 1);     -- Of each part begun, in turn (odd_Names),
       the_Part    : Positive             := 1;                                                                 -- and the latest.
@@ -852,6 +871,23 @@ is
       is (if First = Last then to_String (part_Macros (First)) else "");
 
 
+      procedure take_Maybe
+      --
+      -- Takes the name which may be one of the called_Names for one.
+      --
+      is
+      begin
+         add_Odd (Text_of (maybe_Name), Macros_of (maybe_Part, maybe_Part), To => Result.called_Names);
+
+         if maybe_Prior.Length > 0
+         then
+            add_Odd (Text_of (maybe_Prior), Macros_of (before_Part, before_Part), To => Result.odd_Names);
+         end if;
+
+         maybe_Called := None;
+      end take_Maybe;
+
+
       procedure note_Odd (Piece : in String)
       --
       -- Takes the Piece of code as the latest, with the odd_Names which it shows: a name where C or
@@ -870,7 +906,12 @@ is
       -- which has names in other places, nor within the arguments of a macro which is used at the
       -- start of a declaration, or after another or a keyword which begins one ('EIGEN_STATIC_ASSERT
       -- (X, YOU MADE A MISTAKE)', Eigen's 'M (sqrt, ...) M (exp, the exponential)', 'typedef M (x)
-      -- T;'), as only a constructor has parameters there, which are passed over too.
+      -- T;'), as only a constructor has parameters there, which are passed over too. The called_Names
+      -- are the names of such macros ('G_DEFINE_AUTOPTR_CLEANUP_FUNC (T, f)', 'M (x) Type f ();'),
+      -- but within a class, where one may be a constructor, where a '*' or '&' follows the '(', as
+      -- the name is then a type ('T (*f) (int);'), and after a type and a keyword, as it is then a
+      -- function ('bool constexpr f (T x)'), and after another's ')', as ahead of a function's name
+      -- ('EXPORT (int) f (void);'), where maybe_Called decides.
       --
       is
          Kind : constant Piece_Kind := (if Piece'Length > name_Room then Other     -- As no macro is so long.
@@ -882,6 +923,38 @@ is
          then
             return;
          end if;
+
+         if is_Called
+         then
+            if Piece not in "*" | "&" | "^"
+            then
+               add_Odd (Text_of (called_Name), Macros_of (called_Part, called_Part), To => Result.called_Names);
+            end if;
+
+            is_Called := False;
+         end if;
+
+         case maybe_Called
+         is
+            when None | Opened =>
+               null;
+
+            when Closed =>     -- As 'A M (x) struct S ...', not 'T f (x);' nor 'T f (x) const' nor 'T f (x) ATTR;'.
+               if Kind in Tag | Declarer | Fundamental | Specifier or else Piece = "}"
+               then
+                  take_Maybe;
+               else
+                  maybe_Called := (if Kind = Name then after_Name else None);
+               end if;
+
+            when after_Name =>     -- As 'A M (x) B T f ();' or 'A M (x) T *f ();', not 'T f (x) ATTR;' nor 'T f (x) ATTR (1, 2);'.
+               if Kind in Name | Star | Tag | Fundamental | Declarer | Specifier | Scope
+               then
+                  take_Maybe;
+               else
+                  maybe_Called := None;
+               end if;
+         end case;
 
          if Pending /= ""
          then
@@ -965,6 +1038,19 @@ is
 
          if Piece = "("
          then
+            if         Openers.is_Empty
+              and then in_Arguments = 0
+              and then code_Latest = Name
+              and then code_Prior  in Name | Closing
+              and then Index (Braces, declaration_Brace) = 0
+            then
+               maybe_Called := Opened;
+               maybe_Name   := latest_Name;
+               maybe_Part   := latest_Part;
+               maybe_Prior  := (if code_Prior = Name then prior_Name else (Text => <>, Length => 0));
+               before_Part  := prior_Part;
+            end if;
+
             Openers.append (Opener' (Kind      => (if    in_Operator and then code_Latest /= Operator   then Operator     -- Its parameters, but
                                                    elsif in_Operator                                  then Other        -- the '(' of '()'.
                                                    elsif code_Latest = Name and then code_Prior = Tag then Attribute
@@ -979,6 +1065,17 @@ is
             if Openers.last_Element.of_Macro
             then
                in_Arguments := in_Arguments + 1;
+
+               if         in_Arguments = 1                                          -- Not within those of another,
+                 and then code_Prior /= Closing                                     -- nor after another's, as 'EXPORT (int) f (void);' (maybe_Called),
+                 and then (        code_Prior   =  Ender                            -- nor after a type and a keyword, as 'bool constexpr f (T x)'
+                           or else code_Earlier in Ender | Declarer | Specifier)    -- or 'T inline (max) ()',
+                 and then Index (Braces, declaration_Brace) = 0                     -- nor within a class.
+               then
+                  is_Called   := True;
+                  called_Name := latest_Name;
+                  called_Part := latest_Part;
+               end if;
             end if;
 
             after_Parameters := False;
@@ -993,6 +1090,11 @@ is
                   the_Opener : constant Opener := Openers.last_Element;
                begin
                   Openers.delete_last;
+
+                  if Openers.is_Empty and then maybe_Called = Opened
+                  then
+                     maybe_Called := Closed;
+                  end if;
 
                   if the_Opener.of_Macro
                   then
@@ -1012,6 +1114,11 @@ is
             in_Arguments     := 0;
             in_Operator      := False;
             Openers.clear;     -- As where the parts of an '#if' open more than they close.
+
+            if maybe_Called = Opened
+            then
+               maybe_Called := None;
+            end if;
 
          elsif Kind = Operator
          then
@@ -1549,6 +1656,11 @@ is
 
          First := Last + 1;
       end loop;
+
+      if maybe_Called in Closed | after_Name     -- As where it ends the header, which no declaration does.
+      then
+         take_Maybe;
+      end if;
 
       for Each in 1 .. Result.Includes.last_Index
       loop

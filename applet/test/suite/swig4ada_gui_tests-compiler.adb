@@ -452,6 +452,38 @@ is
          assert (Defined.contains ("GIVEN"),         "a '-D' of the options should be defined ... failed !");
          assert (Defined.contains ("AFTER_ERROR"),   "they should be given though gcc tells of an '#error' ... failed !");
       end;
+
+      save (Folder & "/which.h",   "#ifdef __GNUC__"                                                    & LF
+                                 & "#define WHICH gnu"                                                  & LF
+                                 & "#else"                                                              & LF
+                                 & "#define WHICH other"                                                & LF
+                                 & "#endif"                                                             & LF
+                                 & "#if defined (__has_attribute) && __has_attribute (__cleanup__)"    & LF
+                                 & "#define AUTO(T) T __attribute__ ((cleanup (f)))"                   & LF
+                                 & "#else"                                                              & LF
+                                 & "#define AUTO(T) T"                                                  & LF
+                                 & "#endif"                                                             & LF
+                                 & "#if defined (__has_attribute) && !__has_attribute (__packed__)"    & LF
+                                 & "#define NO_ATTRIBUTE"                                               & LF
+                                 & "#endif"                                                             & LF
+                                 & "#if defined (__has_builtin) && !__has_builtin (__builtin_expect)"  & LF
+                                 & "#define NO_BUILTIN"                                                 & LF
+                                 & "#endif");
+      declare
+         GNU    : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["which.h"], is_CPP => False, Options => "-I" & Folder);
+         Other  : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["which.h"], is_CPP => False, Options => "-I" & Folder, as_GNU => False);
+         in_CPP : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["string", "which.h"], is_CPP => True,  Options => "-I" & Folder, as_GNU => False);
+      begin
+         assert (GNU   ("WHICH") = "WHICH gnu",                                 "gcc should be GNU C ... failed !");
+         assert (GNU   ("AUTO")  = "AUTO(T) T __attribute__ ((cleanup (f)))",  "and have the attribute ... failed !");
+         assert (Other ("WHICH") = "WHICH other",                               "else it should not ... failed !");     -- As a compiler which is not GNU C,
+         assert (Other ("AUTO")  = "AUTO(T) T",                                 "nor have it ... failed !");             -- which has no attribute,
+         assert (not Other.contains ("__GNUC__"),                               "__GNUC__ should not be defined ... failed !");
+         assert (in_CPP ("WHICH") = "WHICH other",                              "in C++ too ... failed !");
+         assert (in_CPP.contains ("_GLIBCXX_STRING"),                           "where the C++ library reads on ... failed !");     -- though it tests them,
+         assert (Other.contains ("NO_ATTRIBUTE") and Other.contains ("NO_BUILTIN"),   "as each is told as 0, not undefined ... failed !");     -- as they are 0.
+         assert (not (GNU.contains ("NO_ATTRIBUTE") or GNU.contains ("NO_BUILTIN")),    "where gcc has them ... failed !");
+      end;
    end Limits_Test;
 
 

@@ -188,13 +188,19 @@ is
 
    function included_Macros (Includes : in Filenames.Vector;
                              is_CPP   : in Boolean;
-                             Options  : in String) return Header.Definition_Map;
+                             Options  : in String;
+                             as_GNU   : in Boolean := True) return Header.Definition_Map;
    --
    -- Those which gcc, or g++ where is_CPP, defines after the Includes, each of a header which
    -- an '#include' names between '<' and '>' ('stdint.h'), which it looks for in the '-I'
    -- folders of the Options, with their '-D' macros, and then in its own, each to its
    -- definition. One which it does not find is passed over; there are none where it can not be
    -- run, or where it stops, as at an include which one of them makes and it does not find.
+   -- Where not as_GNU, it is asked as a compiler which is not GNU C, as swig4ada is: without its
+   -- own macros ('__GNUC__', '__GNUG__'), and with none of its attributes and builtins, as
+   -- '__has_attribute' and '__has_builtin' tell. GLib then defines its cleanups as nothing
+   -- ('G_DEFINE_AUTOPTR_CLEANUP_FUNC'), rather than as functions which free by an attribute,
+   -- as spa does its own.
 
    function unknown_Names (Headers : in     Filenames.Vector;
                            Options : in     String;
