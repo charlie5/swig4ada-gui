@@ -226,7 +226,11 @@ is
    function Imports_in (Folder : in String;   Specs : in Filenames.Vector) return Filenames.Vector
    --
    -- The symbols which the Specs import, each once, in the order found. swig4ada writes each
-   -- import on a line of its own, with the symbol last ('pragma Import (C, f, "Ada_f");').
+   -- import on a line of its own, with the symbol last ('pragma Import (C, f, "Ada_f");'). But
+   -- 'unbound', by which it imports a virtual function which it does not bind, to hold its place
+   -- ('unbound_virtual_1'): that must not be called, and nothing else of a program refers to
+   -- the symbol, not even the dispatch table of a type which Ada derives from the class, so a
+   -- program links without it, and only the check would want it.
    --
    is
       use
@@ -267,6 +271,7 @@ is
             if         Symbol'Length > 0
               and then Symbol (Symbol'First) not in '0' .. '9'
               and then Index (Symbol, Identifier, Test => ada.Strings.Outside) = 0     -- As it is to be named in C.
+              and then Symbol /= "unbound"
               and then not Seen.contains (Symbol)
             then
                Seen  .insert (Symbol);

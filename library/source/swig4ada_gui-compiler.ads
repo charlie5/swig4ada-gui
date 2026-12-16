@@ -27,7 +27,7 @@ is
          Switches  : Filenames.Vector;                           -- Those which its compiler is given, of the options of swig4ada.
          is_CPP    : Boolean := False;
          Libraries : Filenames.Vector;                           -- Those which it is linked with, as the linker is given them, or none.
-         Imports   : Filenames.Vector;                           -- The symbols which the specs import.
+         Imports   : Filenames.Vector;                           -- The symbols which the specs import, but swig4ada's 'unbound'.
 
          Specs     : Filenames.Vector;                           -- The simple names of the specs which the run wrote,
          Folders   : Filenames.Vector;                           -- and where they, the specs of the imported modules and

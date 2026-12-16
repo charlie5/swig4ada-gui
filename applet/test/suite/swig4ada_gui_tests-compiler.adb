@@ -130,6 +130,7 @@ is
                                                 & "   pragma cpp_Constructor (construct, ""ada_new_Till_Till"");"   & LF
                                                 & "   pragma Import (CPP, destruct_0, ""_ZN4shop4TillD1Ev"");"      & LF
                                                 & "   pragma Import (CPP, destruct,   ""_ZN4shop4TillD1Ev"");"      & LF
+                                                & "   pragma Import (CPP, unbound_virtual_1, ""unbound"");"         & LF     -- Which holds a place.
                                                 & "end shop_c.Till;"                                                & LF);
       save (Folder & "/out/other.ads",            "   pragma Import (C, other, ""Ada_other"");"                    & LF);
 
@@ -693,6 +694,8 @@ is
       save (Folder & "/foo_c-binding.ads",  "package foo_c.Binding is"                                         & LF
                                           & "   function cos (x : Long_Float) return Long_Float;"              & LF
                                           & "   pragma Import (C, cos, ""Ada_cos"");"                          & LF
+                                          & "   procedure unbound_virtual_1;"                                  & LF     -- Which no library has, and
+                                          & "   pragma Import (CPP, unbound_virtual_1, ""unbound"");"          & LF     -- which holds a place.
                                           & "end foo_c.Binding;"                                               & LF);
 
       compile (Errors, Failed, Libraries => "m");     -- A bare name.
