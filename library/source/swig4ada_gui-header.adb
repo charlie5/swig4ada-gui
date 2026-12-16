@@ -2808,6 +2808,15 @@ is
                      then
                         null;
 
+                     elsif Word in "_Static_assert" | "static_assert"     -- A check of the compiler's, as GLib's 'G_STATIC_ASSERT (e)'.
+                     then
+                        if Opening = 0 or else closing (Text, Opening) = 0
+                        then
+                           return False;
+                        end if;
+
+                        Cursor := closing (Text, Opening) + 1;
+
                      elsif Word in "extern" | "static" | "inline" | "__inline" | "__inline__"
                      then
                         append (Kept, " " & (if Word in "__inline" | "__inline__" then "inline" else Word));     -- Which swig4ada does not know.
