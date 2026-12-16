@@ -1241,6 +1241,116 @@ is
 
 
 
+   procedure beside_Root_Test
+   --
+   -- A header which includes nothing that shows the folder which it is included from has that
+   -- which the most of the headers beside it show, where it is below the folder named
+   -- 'include' that it is in, as gimp's libgimpwidgets/*.h, whose others include
+   -- <libgimpconfig/...>, of /usr/include/gimp-3.0.
+   --
+   is
+      the_Draft : Item;
+
+      function has (Line : in String) return Boolean
+      is (Index (the_Draft.Text, LF & Line & LF) /= 0);
+
+   begin
+      make ("bs/include/lib/c/ctypes.h",  "typedef int CInt;");
+      make ("bs/include/lib/w/types.h",   "#include <c/ctypes.h>");                               -- From bs/include/lib,
+      make ("bs/include/lib/w/all.h",     "#include <w/types.h>" & LF & "#include <w/view.h>");   -- as more show,
+      make ("bs/sys9/types.h",            "typedef int T9;");
+      make ("bs/include/lib/w/sys.h",     "#include <sys9/types.h>");                             -- than show a folder above.
+      make ("bs/include/lib/w/view.h",    "int view (int x);");
+
+      the_Draft := to_Draft ([full ("bs/include/lib/w/view.h")]);
+
+      assert (has ("%include ""w/view.h"""),                                  "it should be named from the folder which they show ... failed !");
+      assert (Index (the_Draft.Options, "-I" & full ("bs/include/lib")) /= 0,   "which should be given ... failed !");
+
+      make ("bs/include/cu/curl/curl.h",  "#include <sys9/types.h>");     -- Where more show a folder above,
+      make ("bs/include/cu/curl/multi.h", "#include <sys9/types.h>");     -- as TensorFlow's copy of curl,
+      make ("bs/include/cu/curl/urlapi.h", "#include <curl/curl.h>");
+      make ("bs/include/cu/curl/easy.h",  "int easy (int x);");
+
+      the_Draft := to_Draft ([full ("bs/include/cu/curl/easy.h")]);
+      assert (has ("%include ""cu/curl/easy.h"""),   "it should be named from the folder named 'include' ... failed !");
+
+      make ("bs/include/eig/src/bvh/check.h", "#ifndef EIG_BVH_H" & LF & "#error ""Include eig/BVH.""" & LF & "#endif");
+      make ("bs/include/eig/src/bvh/kd.h",    "#include ""./check.h""" & LF & "int kd (void);");     -- Its own folder,
+      make ("bs/include/eig/BVH",             "#define EIG_BVH_H" & LF & "#include ""src/bvh/check.h""" & LF & "#include ""src/bvh/kd.h""");
+
+      the_Draft := to_Draft ([full ("bs/include/eig/src/bvh/check.h")]);
+
+      assert (has ("%include ""eig/src/bvh/check.h"""),   "one which shows its own folder should not count ... failed !");
+      assert (Index (the_Draft.Text, "EIG_BVH_H") /= 0,    "as the macro of the '#error' is found above it ... failed !");
+   end beside_Root_Test;
+
+
+
+   procedure Outside_Test
+   --
+   -- A header which uses what another library declares, without including it, as the library's
+   -- headers which include it include that first, is given that library's header in the code,
+   -- ahead of the others: gimp's libgimpwidgets/*.h use GTK's and GLib's types, which
+   -- libgimp/gimpui.h includes <gtk/gtk.h> for, ahead of gimpwidgets.h, which includes them.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      the_Draft : Item;
+
+      function has (Line : in String) return Boolean
+      is (Index (the_Draft.Text, LF & Line & LF) /= 0);
+
+      function at_Line (Part : in String) return Natural     -- Where a line begins with the Part, else 0.
+      is (Index (the_Draft.Text, LF & Part));
+
+   begin
+      make ("ou_pc/s4g_ouo.pc",          "prefix=" & scratch_Folder & LF & "Name: s4g_ouo" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                       & "Cflags: -I${prefix}/ou_oth");
+      make ("ou_oth/oth_b1.h",           "typedef struct { OthMissing m; } OthThing;");                                -- Another library: one which declares
+      make ("ou_oth/oth_b2.h",           "typedef int OthMissing;" & LF & "typedef struct { OthMissing m; } OthThing;");   -- as much, but uses more,
+      make ("ou_oth/oth_c.h",            "#define OTH_BEGIN" & LF & "typedef struct oc_colour OthColour;");
+      make ("ou_oth/oth_x.h",            "typedef struct ox_thing OthThing;" & LF & "typedef struct ox_colour OthColour;");
+
+      make ("ou/include/ouw/c/ctypes.h", "typedef int OcInt;");
+      make ("ou/include/ouw/w/types.h",  "#include <c/ctypes.h>" & LF & "typedef struct ow_widget OwWidget;");
+      make ("ou/include/ouw/w/view.h",   "OTH_BEGIN"                                                           & LF
+                                       & "typedef struct ow_view OwView;"                                      & LF
+                                       & "OwWidget *ow_view_new (OthThing *thing, OthColour *colour);");
+      make ("ou/include/ouw/w/all.h",    "#include <w/types.h>" & LF & "#include <w/view.h>");
+      make ("ou/include/ouw/base.h",     "#include <oth_c.h>" & LF & "int base (void);");                     -- One which an includer includes,
+      make ("ou/include/ouw/ui.h",       "#include <oth_b1.h>"  & LF
+                                       & "#include <oth_b2.h>"  & LF
+                                       & "#include <stddef.h>"  & LF     -- which declares none of them,
+                                       & "#include <base.h>"    & LF
+                                       & "#include <w/all.h>");
+      make ("ou/include/ouw/other.h",    "#include <oth_x.h>");          -- and one which does not include it,
+      make ("ou/include/ouw/w/tools.h",  "#include <oth_x.h>" & LF & "#include <w/types.h>");     -- nor one which but includes that added for its types.
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("ou_pc"));
+      the_Draft := to_Draft ([full ("ou/include/ouw/w/view.h")]);
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (has ("#include <oth_b2.h>      // The others use its OthThing without including it."),
+              "the header of the other library which an includer includes should be included, with why ... failed !");
+      assert (at_Line ("#include <oth_c.h>") /= 0,                    "and that which one that it includes includes ... failed !");
+      assert (Index (the_Draft.Text, "oth_b1.h") = 0,                 "not one after which gcc knows less ... failed !");
+      assert (Index (the_Draft.Text, "stddef.h") = 0,                 "nor one after which it knows none ... failed !");
+      assert (Index (the_Draft.Text, "oth_x.h")  = 0,                 "nor one which no includer of it reads ... failed !");
+      assert (at_Line ("#include <oth_b2.h>") < at_Line ("#include ""w/types.h"""),   "it should be ahead of those of the library ... failed !");
+      assert (Index (the_Draft.Text, "%include <oth") = 0,             "swig4ada should not be given it ... failed !");
+      assert (Index (the_Draft.Options, "-I" & full ("ou_oth")) /= 0,   "its folder should be given ... failed !");
+      assert (has ("#define OTH_BEGIN"),                               "and its macros should be asked of ... failed !");
+   end Outside_Test;
+
+
+
    procedure Limits_Test
    --
    -- The limits of C which a header tests are defined ahead of the headers, as the headers of
@@ -2164,6 +2274,8 @@ is
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
+      Framework.add_test_Routine (T, Outside_Test            'Access, "Outside Test");
+      Framework.add_test_Routine (T, beside_Root_Test        'Access, "beside Root Test");
       Framework.add_test_Routine (T, Layout_Test             'Access, "Layout Test");
       Framework.add_test_Routine (T, Umbrella_Test           'Access, "Umbrella Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");

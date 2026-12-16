@@ -94,6 +94,87 @@ is
 
 
 
+   function beside_Root (Filename : in String) return String
+   --
+   -- The folder which a header that shows none (shown_Root) is likely included from: that
+   -- which the most of the headers beside it show, where it is below likely_Root, as their
+   -- users' compiler is given it by '-I': gimp's gimpcolorprofileview.h includes nothing, and
+   -- gimpwidgetstypes.h, beside it, includes <libgimpconfig/gimpconfigtypes.h>, of
+   -- /usr/include/gimp-3.0, as /usr/include has no libgimpconfig. Else likely_Root, as where
+   -- most of them show it, or a folder above it, by an include of the system's (TensorFlow's
+   -- copy of curl's include/curl/*.h include <sys/types.h>). Not the header's own folder,
+   -- which tells nothing more, as Eigen's src/BVH/KdBVH.h includes "./InternalHeaderCheck.h",
+   -- and would narrow the folders above it which are looked in, as for the macro of an '#error'
+   -- (find_Umbrellas).
+   --
+   is
+      use ada.Directories;
+
+      package Count_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+
+      Likely : constant String := likely_Root (Filename);
+      Folder : constant String := containing_Directory (Filename);
+
+      Counts     : Count_Maps.Map;
+      the_Search : Search_Type;
+      the_Entry  : Directory_Entry_Type;
+      Best       : unbounded_String := to_unbounded_String (Likely);
+      Most       : Natural          := 0;
+   begin
+      if Folder = Likely
+      then
+         return Likely;
+      end if;
+
+      start_Search (the_Search, Folder, "*.h", [Ordinary_File => True, others => False]);
+
+      while more_Entries (the_Search)
+      loop
+         get_next_Entry (the_Search, the_Entry);
+
+         declare
+            Beside : constant String := Folder & "/" & simple_Name (the_Entry);
+         begin
+            if Beside /= Filename
+            then
+               declare
+                  Root : constant String := shown_Root (Beside, Header.to_Header (text_File.load (Beside)));
+               begin
+                  if Root not in "" | Folder
+                  then
+                     if Counts.contains (Root)
+                     then   Counts.replace (Root, Counts (Root) + 1);
+                     else   Counts.insert  (Root, 1);
+                     end if;
+                  end if;
+               end;
+            end if;
+         end;
+      end loop;
+
+      end_Search (the_Search);
+
+      for Each in Counts.iterate     -- In the order of their names, so the first of as many is taken.
+      loop
+         if Count_Maps.Element (Each) > Most
+         then
+            Best := to_unbounded_String (Count_Maps.Key (Each));
+            Most := Count_Maps.Element (Each);
+         end if;
+      end loop;
+
+      if is_Within (to_String (Best), Folder => Likely)
+      then   return to_String (Best);
+      else   return Likely;
+      end if;
+
+   exception
+      when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+         return Likely;
+   end beside_Root;
+
+
+
    function to_Identifier (Name : in String) return String
    --
    -- The name of a header or folder, as an Ada identifier.
@@ -671,6 +752,10 @@ is
 
       Defined_In : Name_Set_Maps.Map;     -- The macros which each header defines (Header.defined_Names), as the draft reads them more than once.
       Used_Of    : Name_Set_Maps.Map;     -- Of each of the Added, the names of its which the others use (find_Missing).
+
+      Outside         : Filenames.Vector;      -- The includes of other libraries' headers, by their names, whose names the chosen use without including them, which are included ahead of the Added (find_Missing),
+      Outside_Used    : Name_Set_Maps.Map;     -- the names of each which the others use,
+      Outside_Folders : Filenames.Vector;      -- and the folders which a compiler is to be given for them.
 
       Umbrellas   : Header.Definition_Map;     -- The macros without which the headers stop at an '#error', each to its definition (find_Umbrellas),
       Umbrella_Of : Header.Definition_Map;     -- and of each, the header which defines it ahead of including the others.
@@ -1345,6 +1430,11 @@ is
             add (Each, To => the_Folders);
          end loop;
 
+         for Each of Outside_Folders
+         loop
+            add (Each, To => the_Folders);
+         end loop;
+
          for Each of the_Folders
          loop
             append (Result, Generator.to_Option ("-I" & Each) & ' ');
@@ -1957,6 +2047,32 @@ is
       end has_Word;
 
 
+      function unfollowed_Includes return Filenames.Vector
+      --
+      -- Those which the headers make that the draft does not follow, of the system and of other
+      -- libraries, but those which are doubtful or within a declaration, by their names.
+      --
+      is
+         Result : Filenames.Vector := Outside;     -- As the draft includes them ahead of the others.
+      begin
+         for Each of Ordered
+         loop
+            for the_Include of the_Headers (Each).Includes
+            loop
+               if         not (        the_Include.is_Doubtful
+                               or else the_Include.in_Declaration)
+                 and then found_Header (the_Include, Includer => Each) = ""
+               then
+                  Filenames.add (to_String (the_Include.Name), To => Result);
+               end if;
+            end loop;
+         end loop;
+
+         return Result;
+      end unfollowed_Includes;
+
+
+
       function library_Folders return Filenames.Vector
       --
       -- Those of each chosen header (add_Folders), the deepest first.
@@ -2219,6 +2335,375 @@ is
             return to_String (Best);
          end best_Header;
 
+
+         type Candidate is
+            record
+               Name     : unbounded_String;     -- As the include writes it, 'gtk/gtk.h',
+               Filename : unbounded_String;     -- the header which gcc finds,
+               Folders  : Filenames.Vector;     -- and the folders which it is to be given for it.
+            end record;
+
+         package Candidate_Vectors is new ada.Containers.Vectors (Positive, Candidate);
+         package Text_Maps         is new ada.Containers.indefinite_ordered_Maps (String, String);
+
+         most_Tree : constant := 4_000;     -- Of the headers which are looked through for the Candidates, as more are of many libraries.
+
+         Candidates    : Candidate_Vectors.Vector;
+         are_Gathered  : Boolean := False;
+         Dropped       : Filenames.Vector;     -- Of the Candidates, by their names, those after which gcc knew none of the Unknown.
+         Outside_Files : Filenames.Vector;     -- Of the Outside, the headers which gcc finds, in turn.
+
+
+         procedure gather_Candidates
+         --
+         -- The includes of other libraries' headers which the headers of the library that include
+         -- the chosen make, directly or by others of the library, the nearest first, and then those
+         -- of the headers of the library which they include, as a compiler reads those too, ahead
+         -- of the chosen: libgimp/gimpui.h includes <gtk/gtk.h>, and gimp.h, which includes
+         -- <gegl.h>, ahead of libgimpwidgets/gimpwidgets.h, which includes gimpcolorselection.h,
+         -- which uses gegl's GeglColor. The headers are those of the tree below the outermost of
+         -- the Folders, of at most most_Tree headers. Each is found in gcc's own folders, else in
+         -- those which pkg-config gives of the package of the header which includes it
+         -- (pkg_Config.Folders_of). Not one which the ordered make already, as gcc reads it
+         -- already, nor one which is doubtful or within a declaration.
+         --
+         is
+            use ada.Directories;
+
+            Searched   : constant Filenames.Vector := Compiler.search_Folders (as_CPP);
+            Made       : constant Filenames.Vector := unfollowed_Includes;
+            Tree       :          Filenames.Vector;
+            is_Too_Big :          Boolean := False;
+            Texts      :          Text_Maps.Map;        -- Of the Tree, as each is looked through more than once.
+            Reached    :          Filenames.Vector;     -- The chosen, and the headers which include them, the nearest first (not the Added, as most of X11's include its Xlib.h),
+            Latest     :          Filenames.Vector;     -- and those of these which were reached last,
+            Read       :          Filenames.Vector;     -- and the headers of the library which those include, in turn.
+
+
+            procedure list (Folder : in String;   Depth : in Positive := 1)
+            is
+               most_Depth : constant := 12;     -- As a link to a folder above would else be followed for ever.
+
+               the_Search : Search_Type;
+               the_Entry  : Directory_Entry_Type;
+               Headers    : Filenames.Vector;     -- Of the Folder, in the order of their names, as the first of as many is taken,
+               Inner      : Filenames.Vector;     -- and the folders in it.
+            begin
+               start_Search (the_Search, Folder, "", [Ordinary_File | Directory => True, others => False]);
+
+               while more_Entries (the_Search)
+               loop
+                  get_next_Entry (the_Search, the_Entry);
+
+                  declare
+                     Name : constant String := simple_Name (the_Entry);
+                  begin
+                     if    kind (the_Entry) = Directory
+                     then
+                        if Name /= "." and then Name /= ".."
+                        then
+                           Inner.append (Folder & "/" & Name);
+                        end if;
+
+                     elsif         Name'Length > 2
+                           and then Name (Name'Last - 1 .. Name'Last) = ".h"
+                     then
+                        Headers.append (Folder & "/" & Name);
+                     end if;
+                  end;
+
+                  is_Too_Big := Natural (Tree.Length) + Natural (Headers.Length) > most_Tree;
+                  exit when is_Too_Big;
+               end loop;
+
+               end_Search (the_Search);
+               Sorting.sort (Headers);
+               Sorting.sort (Inner);
+               Tree.append (Headers);
+
+               for Each of Inner
+               loop
+                  exit when is_Too_Big or else Depth = most_Depth;
+                  list (Each, Depth + 1);
+               end loop;
+
+            exception
+               when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                  null;
+            end list;
+
+
+            procedure consider (Name : in String;   Includer : in String)
+            --
+            -- Adds the include of the Name, of another library's header, which the Includer makes.
+            --
+            is
+               Packaged : Filenames.Vector;
+            begin
+               if        Made.contains (Name)
+                 or else (for some Each of Candidates => Each.Name = Name)
+               then
+                  return;
+               end if;
+
+               for Folder of Searched
+               loop
+                  if is_Readable (absolute (Name, Folder => Folder))
+                  then
+                     Candidates.append (Candidate'(to_unbounded_String (Name),
+                                                   to_unbounded_String (absolute (Name, Folder => Folder)),
+                                                   Filenames.Vectors.empty_Vector));
+                     return;
+                  end if;
+               end loop;
+
+               Packaged := pkg_Config.Folders_of (Name, Includer => Includer);
+
+               for Folder of Packaged
+               loop
+                  if is_Readable (absolute (Name, Folder => Folder))
+                  then
+                     Candidates.append (Candidate'(to_unbounded_String (Name),
+                                                   to_unbounded_String (absolute (Name, Folder => Folder)),
+                                                   Packaged));
+                     return;
+                  end if;
+               end loop;
+            end consider;
+
+         begin
+            for Each of Folders
+            loop
+               if not (for some Other of Folders => Other /= Each and then is_Within (Each, Folder => Other))
+               then
+                  list (Each);
+               end if;
+            end loop;
+
+            if is_Too_Big
+            then
+               return;
+            end if;
+
+            Latest.append (Chosen);
+            Reached.append (Latest);
+
+            for Each of Tree
+            loop
+               Texts.insert (Each, text_File.load (Each));
+            end loop;
+
+            while not Latest.is_Empty
+            loop
+               declare
+                  Names : Filenames.Vector;     -- Of the Latest, as an include would end.
+               begin
+                  for Each of Latest
+                  loop
+                     Names.append (simple_Name (Each));
+                  end loop;
+
+                  Latest.clear;
+
+                  for Each of Tree
+                  loop
+                     if not Reached.contains (Each)
+                     then
+                        declare
+                           Text : String renames Texts (Each);
+                        begin
+                           if (for some Name of Names => ada.Strings.fixed.Index (Text, Name) /= 0)
+                           then
+                              load (Each);
+
+                              if (for some the_Include of the_Headers (Each).Includes
+                                  => Reached.contains (found_Header (the_Include, Includer => Each)))
+                              then
+                                 Latest.append (Each);
+                              end if;
+                           end if;
+                        end;
+                     end if;
+                  end loop;
+
+                  Reached.append (Latest);
+               end;
+            end loop;
+
+            for Each of Reached
+            loop
+               if not Chosen.contains (Each)
+               then
+                  Read.append (Each);
+               end if;
+            end loop;
+
+            declare
+               Next : Positive := 1;
+            begin
+               while Next <= Natural (Read.Length)
+               loop
+                  declare
+                     Includer : constant String := Read (Next);
+                     Includes : constant Header.Include_Vector := the_Headers (Includer).Includes;     -- As 'load' adds to the_Headers.
+                  begin
+                     for the_Include of Includes
+                     loop
+                        if not (the_Include.is_Doubtful or else the_Include.in_Declaration)
+                        then
+                           declare
+                              Found : constant String := found_Header (the_Include, Includer => Includer);
+                           begin
+                              if Found = ""
+                              then
+                                 consider (to_String (the_Include.Name), Includer => Includer);
+
+                              elsif not (Read.contains (Found) or else Reached.contains (Found))
+                              then
+                                 load (Found);
+                                 Read.append (Found);
+                              end if;
+                           end;
+                        end if;
+                     end loop;
+                  end;
+
+                  Next := Next + 1;
+               end loop;
+            end;
+         end gather_Candidates;
+
+
+         function add_Outside return Boolean
+         --
+         -- Adds to the Outside that of the Candidates after which gcc knows any of the Unknown,
+         -- and stops at no fatal error which it did not before, which leaves the fewest names that
+         -- it does not know, and of those which leave as many, that after which it knows the most
+         -- of the Unknown, and tells whether one is. Not the most alone, as one may let gcc see a
+         -- use of what another declares: GLib's G_DECLARE_FINAL_TYPE, of <gio/gio.h>, declares a
+         -- structure whose member is of GtkTextViewClass, which <gtk/gtk.h> declares, after GLib.
+         --
+         is
+            Best       : Natural := 0;
+            Most       : Natural := 0;
+            Fewest     : Natural := Natural'Last;
+            Best_Left  : Header.Name_Set;
+            Best_Stops : Header.Name_Set;
+         begin
+            if not are_Gathered
+            then
+               gather_Candidates;
+               are_Gathered := True;
+
+               if Candidates.is_Empty
+               then
+                  return False;
+               end if;
+
+               declare
+                  Asked     : Filenames.Vector := Outside_Files;     -- All of them, as where gcc then knows none, none is tried alone.
+                  Given     : unbounded_String := to_unbounded_String (Options);
+                  new_Stops : Header.Name_Set;
+               begin
+                  for Each of Candidates
+                  loop
+                     Asked.append (to_String (Each.Filename));
+
+                     for Folder of Each.Folders
+                     loop
+                        append (Given, ' ' & Generator.to_Option ("-I" & Folder));
+                     end loop;
+                  end loop;
+
+                  Asked.append (Added);
+                  Asked.append (First_Outer);
+
+                  declare
+                     Left : constant Header.Name_Set := Compiler.unknown_Names (Asked, to_String (Given), new_Stops);
+                  begin
+                     if         new_Stops.is_Subset (of_Set => Stops)
+                       and then Header.Name_Sets.difference (Unknown, Left).is_Empty
+                     then
+                        Candidates.clear;
+                        return False;
+                     end if;
+                  end;
+               end;
+            end if;
+
+            for Each in Candidates.first_Index .. Candidates.last_Index
+            loop
+               declare
+                  the_Candidate : constant Candidate := Candidates (Each);
+               begin
+                  if not (        Outside.contains (to_String (the_Candidate.Name))
+                          or else Dropped.contains (to_String (the_Candidate.Name)))
+                  then
+                     declare
+                        Asked     : Filenames.Vector := Outside_Files;     -- Each after those whose types it uses.
+                        Given     : unbounded_String := to_unbounded_String (Options);
+                        new_Stops : Header.Name_Set;
+                     begin
+                        Asked.append (to_String (the_Candidate.Filename));
+                        Asked.append (Added);
+                        Asked.append (First_Outer);
+
+                        for Folder of the_Candidate.Folders
+                        loop
+                           append (Given, ' ' & Generator.to_Option ("-I" & Folder));
+                        end loop;
+
+                        declare
+                           Left  : constant Header.Name_Set := Compiler.unknown_Names (Asked, to_String (Given), new_Stops);
+                           Known : constant Natural         := Natural (Header.Name_Sets.difference (Unknown, Left).Length);
+                        begin
+                           if Known = 0
+                           then
+                              Dropped.append (to_String (the_Candidate.Name));     -- As it would know none later either, but where another lets gcc see more.
+                           end if;
+
+                           if         Known > 0
+                             and then new_Stops.is_Subset (of_Set => Stops)
+                             and then (        Natural (Left.Length) < Fewest
+                                       or else (Natural (Left.Length) = Fewest and then Known > Most))
+                           then
+                              Best       := Each;
+                              Most       := Known;
+                              Fewest     := Natural (Left.Length);
+                              Best_Left  := Left;
+                              Best_Stops := new_Stops;
+                           end if;
+                        end;
+                     end;
+                  end if;
+               end;
+            end loop;
+
+            if Best = 0
+            then
+               return False;
+            end if;
+
+            declare
+               the_Candidate : constant Candidate := Candidates (Best);
+               Name          : constant String    := to_String (the_Candidate.Name);
+            begin
+               Outside      .append (Name);
+               Outside_Files.append (to_String (the_Candidate.Filename));
+               Outside_Used .insert (Name, Header.Name_Sets.difference (Unknown, Best_Left));
+
+               for Folder of the_Candidate.Folders
+               loop
+                  add (Folder, To => Outside_Folders);
+               end loop;
+
+               Unknown := Best_Left;
+               Stops   := Best_Stops;
+            end;
+
+            return True;
+         end add_Outside;
+
       begin
          if is_CPP
          then
@@ -2239,37 +2724,41 @@ is
             declare
                Best : constant String := best_Header;
             begin
-               exit when Best = "";
-
-               Tried.append (Best);
-
-               declare
-                  Asked : Filenames.Vector := Added;     -- The headers which gcc is given, each after those whose types it uses.
-                  Used  : Header.Name_Set  := Declared (Best);
-               begin
-                  Asked.append (Best);
-                  Asked.append (First_Outer);
+               if Best = ""
+               then
+                  exit when not add_Outside;     -- Where none of the library's declares any of them.
+               else
+                  Tried.append (Best);
 
                   declare
-                     new_Stops : Header.Name_Set;
-                     Left      : constant Header.Name_Set := Compiler.unknown_Names (Asked, Options, new_Stops);
+                     Asked : Filenames.Vector := Outside_Files;     -- The headers which gcc is given, each after those whose types it uses.
+                     Used  : Header.Name_Set  := Declared (Best);
                   begin
-                     if new_Stops.is_Subset (of_Set => Stops)
-                     then
-                        Used.difference (Left);
-                     else
-                        Used.clear;     -- As gcc stops in it, so tells of nothing after.
-                     end if;
+                     Asked.append (Added);
+                     Asked.append (Best);
+                     Asked.append (First_Outer);
 
-                     if not Used.is_Empty
-                     then
-                        Added  .append (Best);
-                        Used_Of.insert (Best, Used);
-                        Unknown := Left;
-                        Stops   := new_Stops;
-                     end if;
+                     declare
+                        new_Stops : Header.Name_Set;
+                        Left      : constant Header.Name_Set := Compiler.unknown_Names (Asked, Options, new_Stops);
+                     begin
+                        if new_Stops.is_Subset (of_Set => Stops)
+                        then
+                           Used.difference (Left);
+                        else
+                           Used.clear;     -- As gcc stops in it, so tells of nothing after.
+                        end if;
+
+                        if not Used.is_Empty
+                        then
+                           Added  .append (Best);
+                           Used_Of.insert (Best, Used);
+                           Unknown := Left;
+                           Stops   := new_Stops;
+                        end if;
+                     end;
                   end;
-               end;
+               end if;
             end;
 
             exit when Unknown.is_Empty;
@@ -2597,32 +3086,6 @@ is
             Header.add_Odd (Header.Definition_Maps.Key (Each), Where => Odd (Each), To => To);
          end loop;
       end merge;
-
-
-
-      function unfollowed_Includes return Filenames.Vector
-      --
-      -- Those which the headers make that the draft does not follow, of the system and of other
-      -- libraries, but those which are doubtful or within a declaration, by their names.
-      --
-      is
-         Result : Filenames.Vector;
-      begin
-         for Each of Ordered
-         loop
-            for the_Include of the_Headers (Each).Includes
-            loop
-               if         not (        the_Include.is_Doubtful
-                               or else the_Include.in_Declaration)
-                 and then found_Header (the_Include, Includer => Each) = ""
-               then
-                  Filenames.add (to_String (the_Include.Name), To => Result);
-               end if;
-            end loop;
-         end loop;
-
-         return Result;
-      end unfollowed_Includes;
 
 
 
@@ -3037,7 +3500,7 @@ is
       loop
          if not (for some Root of Roots => is_Within (Each, Folder => Root))
          then
-            add (likely_Root (Each), To => Roots);
+            add (beside_Root (Each), To => Roots);
          end if;
       end loop;
 
@@ -3104,6 +3567,17 @@ is
             then
                Width := Natural'Max (Width, included_Name (Each)'Length);
             end if;
+         end loop;
+
+         for Each of Outside
+         loop
+            Width := Natural'Max (Width, Each'Length + 2);
+         end loop;
+
+         for Each of Outside
+         loop
+            add_Line (  "#include <" & Each & ">" & (Width - Each'Length - 2 + 5) * ' '
+                      & "// The others use its " & Listed (Outside_Used (Each)) & " without including it.");
          end loop;
 
          for Each of Outer
