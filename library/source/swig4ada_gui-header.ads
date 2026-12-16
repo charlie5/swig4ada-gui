@@ -82,7 +82,7 @@ is
          tested_Names    : Name_Set;             -- and those of the conditions, such as that of an '#if'.
          standard_Names  : Name_Set;             -- 'string' where the code has 'std::string'.
          Macros          : Name_Set;
-         empty_Macros    : Name_Set;             -- Those which are defined as nothing,
+         empty_Macros    : Name_Set;             -- Those which are defined as nothing, but not as something outside any doubtful part (boost's BOOST_RETHROW),
          sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
          sure_Hiding     : Definition_Map;       -- Of each defined in a part which a macro hides (not its guard), those, and a '?' for more (hiding_Names, is_Plain).
 

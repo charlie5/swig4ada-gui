@@ -566,6 +566,11 @@ is
       Defined    : open_Definition_Maps.Map;
       Defined_in : Names_Vectors.Vector := [null_unbounded_String];
 
+      -- The macros which the header defines as something, outside any doubtful part, so that
+      -- swig4ada may see that definition.
+      --
+      seen_Bodies : Name_Set;
+
 
       generic
          with procedure take (Name : in String);
@@ -1466,6 +1471,12 @@ is
                            Defined.insert (Name, (Text  => to_unbounded_String (Rest),
                                                   Since => Result.Includes.last_Index + 1));
                            append (Defined_in (Defined_in.last_Index), " " & Name);
+
+                           if         Name'Length < Rest'Length     -- With parameters or a body.
+                             and then not is_Within (Doubtful)
+                           then
+                              seen_Bodies.include (Name);
+                           end if;
                         end if;
                      end;
 
@@ -1768,6 +1779,7 @@ is
       Result.is_Bare    := declaration_Count = 0;
       Result.is_Undoing := has_Undefines and not has_More;
       Result.erring_Names.difference (Result.Macros);     -- As its guard, which would hide it.
+      Result.empty_Macros.difference (seen_Bodies);       -- As a draft's definition of one as nothing would clash with that which swig4ada sees.
 
       while not Defined.is_Empty
       loop

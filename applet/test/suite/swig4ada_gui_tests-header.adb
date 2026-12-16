@@ -825,6 +825,14 @@ is
    begin
       check (Image (the_Header.Macros),         "ONE THREE TWO ");
       check (Image (the_Header.empty_Macros),   "ONE ");
+
+      check (Image (to_Header (  "#if !defined (NO_EXC)"   & LF & "#define RETHROW throw;"              & LF     -- Not one which swig4ada may see
+                               & "#else"                   & LF & "#define RETHROW"                     & LF     -- defined as something, as boost's
+                               & "#endif"                  & LF                                              -- BOOST_RETHROW,
+                               & "#ifdef _WIN32"           & LF & "#define API __declspec (dllexport)"  & LF     -- but one which is so only where
+                               & "#else"                   & LF & "#define API"                         & LF     -- it may not.
+                               & "#endif").empty_Macros),
+             "API ");
    end Macros_Test;
 
 
