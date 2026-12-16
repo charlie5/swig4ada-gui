@@ -2691,6 +2691,10 @@ is
 
                         Cursor := closing (Text, Opening) + 1;
 
+                     elsif Word = "__extension__"     -- As GLib's 'G_GNUC_EXTENSION', which but quiets gcc's warnings of what is GNU C.
+                     then
+                        null;
+
                      elsif Word in "extern" | "static" | "inline" | "__inline" | "__inline__"
                      then
                         append (Kept, " " & (if Word in "__inline" | "__inline__" then "inline" else Word));     -- Which swig4ada does not know.

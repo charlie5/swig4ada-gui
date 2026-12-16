@@ -222,9 +222,10 @@ is
    -- 'extern', 'static' and 'inline' (HDF5's 'H5_DLLVAR extern'; gcc's '__inline' is given as
    -- 'inline', as swig4ada does not know it), 'extern "C" {' and '}' (glibc's '__BEGIN_DECLS'
    -- and '__END_DECLS' in C++), and 'noexcept (true)' and 'throw ()' (its '__THROW'). What it
-   -- may do without is an attribute ('__attribute__ (...)', '__declspec (...)', '[[...]]') or
-   -- a pragma ('_Pragma (...)'), but one of the layout of a structure ('packed', 'aligned'), as
-   -- it would be laid out otherwise; a macro of the Macros which the body names counts as its
+   -- may do without is an attribute ('__attribute__ (...)', '__declspec (...)', '[[...]]'), a
+   -- pragma ('_Pragma (...)') or '__extension__' (GLib's 'G_GNUC_EXTENSION', ahead of a
+   -- structure of GTK 4's), but an attribute of the layout of a structure ('packed', 'aligned'),
+   -- as it would be laid out otherwise; a macro of the Macros which the body names counts as its
    -- own body does, so glibc's '__wur', whose body is '__attribute_warn_unused_result__', is
    -- but an attribute. Else the result is "".
 

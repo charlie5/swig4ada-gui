@@ -731,6 +731,7 @@ is
       check (declaring_Definition ("G_GNUC_BEGIN_IGNORE_DEPRECATIONS _Pragma (""GCC diagnostic push"")", Macros),
                                    "G_GNUC_BEGIN_IGNORE_DEPRECATIONS");                                                       -- a pragma,
       check (declaring_Definition ("__BEGIN_DECLS", Macros),                                           "__BEGIN_DECLS");        -- nothing,
+      check (declaring_Definition ("G_GNUC_EXTENSION __extension__", Macros),                          "G_GNUC_EXTENSION");     -- an extension of GNU C,
       check (declaring_Definition ("WUR __wur", Macros),                                               "WUR");                  -- or a macro of such.
       check (declaring_Definition ("GLIB_DEPRECATED_IN_2_26_FOR(f) G_DEPRECATED_FOR(f) _GLIB_EXTERN", Macros),
                                    "GLIB_DEPRECATED_IN_2_26_FOR(f) extern");                                                  -- The keywords of a declaration
@@ -746,6 +747,7 @@ is
       check (declaring_Definition ("TRUE 1", Macros),                                                   "");     -- nor one of a value,
       check (declaring_Definition ("bool _Bool", Macros),                                               "");     -- nor of a type,
       check (declaring_Definition ("G_STATIC_ASSERT(e) _Static_assert ((e), ""x"")", Macros),          "");     -- nor more,
+      check (declaring_Definition ("EXPR(e) __extension__ ({ e; })", Macros),                          "");
       check (declaring_Definition ("F(x) x", Macros),                                                   "");
       check (declaring_Definition ("NOEXCEPT_IF(c) noexcept (c)", Macros),                              "");
       check (declaring_Definition ("C_ONLY ""C""", Macros),                                             "");     -- as a string without 'extern',
