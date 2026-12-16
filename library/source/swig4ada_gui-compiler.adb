@@ -1015,6 +1015,30 @@ is
 
 
 
+   the_own_Names : array (Boolean) of Header.Name_Set;                     -- As gcc told them, of C and of C++ (own_Names),
+   are_Own_Told  : array (Boolean) of Boolean := [others => False];      -- once it has been asked.
+
+
+   function own_Names (is_CPP : in Boolean) return Header.Name_Set
+   is
+   begin
+      if not are_Own_Told (is_CPP)
+      then
+         for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector,
+                                   Language => (if is_CPP then "c++" else "c"),
+                                   Input    => "").iterate
+         loop
+            the_own_Names (is_CPP).include (Header.Definition_Maps.Key (Each));
+         end loop;
+
+         are_Own_Told (is_CPP) := True;
+      end if;
+
+      return the_own_Names (is_CPP);
+   end own_Names;
+
+
+
    function layout_Macros return Header.Definition_Map
    is
       Result : Header.Definition_Map;

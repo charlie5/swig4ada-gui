@@ -178,6 +178,13 @@ is
    -- in the Folders ('-L'), else in those in which gcc looks, as it tells them
    -- ('-print-search-dirs'), with those of LIBRARY_PATH, once of each such path; else "".
 
+   function own_Names (is_CPP : in Boolean) return Header.Name_Set;
+   --
+   -- The names of the macros which gcc, or g++ where is_CPP, defines of itself, with no header
+   -- included: of the compiler ('__GNUC__'), the language ('__cplusplus'), its options
+   -- ('__OPTIMIZE__') and the platform ('__x86_64__'). gcc is asked once of each language;
+   -- there are none where it can not be run.
+
    function limit_Names return Header.Name_Set;
    --
    -- The names of the macros which C's <stdint.h> and <limits.h> define, as gcc and the C

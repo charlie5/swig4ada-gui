@@ -874,6 +874,87 @@ is
 
 
 
+   procedure Clearing_Test
+   --
+   -- A macro of another library which the parts around an '#error' of a header test, which
+   -- swig4ada is sure to see as it reads none of that library, is defined ahead of the headers
+   -- as gcc defines it, where it clears the '#error': GLib's 'GLIB_SIZEOF_VOID_P', by which
+   -- GStreamer's gstidstr.h lays out 'GstIdStr'.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text  : unbounded_String;
+      Plain : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function Comment return Natural
+      is (Index (Text, "// swig4ada reads no header of another library, so the headers would stop it at an #error without"));
+
+   begin
+      make ("cr_pc/s4g_cro.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_cro" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/cr_oth");
+      make ("cr_oth/s4g_cro.h",   "#define CRO_SIZEOF_P CRO_EIGHT"           & LF     -- Another library,
+                                & "#define CRO_EIGHT (8 + 0 * __GNUC__)"   & LF     -- whose body names another, and gcc's own,
+                                & "#define CRO_FLAG 1"                     & LF
+                                & "#define CRO_UNTESTED 1");
+      make ("cr/use.h",           "#include <s4g_cro.h>"                         & LF
+                                & "#define OWN_SIZE 0"                           & LF
+                                & "typedef struct"                               & LF
+                                & "{"                                            & LF
+                                & "   void *p;"                                  & LF
+                                & "#if CRO_SIZEOF_P == 8"                        & LF     -- An '#error' which it clears,
+                                & "   char pad[8];"                              & LF
+                                & "#elif CRO_SIZEOF_P == 4"                      & LF
+                                & "   char pad[12];"                             & LF
+                                & "#else"                                        & LF
+                                & "#error ""Only 32 or 64 bit pointers."""       & LF
+                                & "#endif"                                       & LF
+                                & "} Id;"                                        & LF
+                                & "#ifndef __GNUC__"                             & LF     -- but not one which gcc's own
+                                & "#error ""Not gcc."""                          & LF     -- clears,
+                                & "#endif"                                       & LF
+                                & "#ifdef SWIG"                                  & LF     -- nor swig4ada's,
+                                & "#error ""Not SWIG."""                         & LF
+                                & "#endif"                                       & LF
+                                & "#if OWN_SIZE == 0 && !defined (_MSC_VER)"     & LF     -- nor one of the header's own,
+                                & "#error ""Own."""                              & LF     -- or which gcc does not define,
+                                & "#endif"                                       & LF
+                                & "#if CRO_UNTESTED"                             & LF     -- nor one around no '#error'.
+                                & "int untested;"                                & LF
+                                & "#endif"                                       & LF
+                                & "int use (Id *id);");
+      make ("cr/plain.h",         "#include <s4g_cro.h>"   & LF
+                                & "#ifdef CRO_FLAG"        & LF     -- Where swig4ada sees no '#error', as gcc would
+                                & "#error ""Flagged."""    & LF     -- show this one.
+                                & "#endif"                 & LF
+                                & "int plain (void);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("cr_pc"));
+      Text  := to_Draft ([full ("cr/use.h")])  .Text;
+      Plain := to_Draft ([full ("cr/plain.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Comment /= 0,                                             "the draft should tell why it defines them ... failed !");
+      assert (has ("%define CRO_SIZEOF_P CRO_EIGHT %enddef"),           "one which clears the '#error' should be ... failed !");
+      assert (has ("%define CRO_EIGHT (8 + 0 * __GNUC__) %enddef"),     "one which its body names should be ... failed !");
+      assert (Index (Text, "define __GNUC__") = 0,                      "but not gcc's own ... failed !");
+      assert (Index (Text, "define SWIG")     = 0,                      "swig4ada's own should not be ... failed !");
+      assert (Index (Text, "OWN_SIZE ")       = 0,                      "the header's own should not be ... failed !");
+      assert (Index (Text, "CRO_UNTESTED")    = 0,                      "one around no '#error' should not be ... failed !");
+      assert (Comment < Index (Text, "%include ""use.h"""),             "they should be ahead of the headers ... failed !");
+      assert (Index (Plain, "CRO_") = 0,                                "none should be where swig4ada sees no '#error' ... failed !");
+   end Clearing_Test;
+
+
+
    procedure Umbrella_Test
    --
    -- A macro which a header of the library defines ahead of including the others, without
@@ -2081,6 +2162,7 @@ is
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
+      Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Layout_Test             'Access, "Layout Test");
       Framework.add_test_Routine (T, Umbrella_Test           'Access, "Umbrella Test");

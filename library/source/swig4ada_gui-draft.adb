@@ -2626,6 +2626,29 @@ is
 
 
 
+      is_Elsewhere_Asked : Boolean := False;          -- Whether gcc has been asked of the includes which the draft does not follow,
+      the_Elsewhere      : Header.Definition_Map;     -- and what it told (asked_Elsewhere).
+
+
+      function asked_Elsewhere return Header.Definition_Map
+      --
+      -- The macros which gcc defines after the includes which the draft does not follow
+      -- (unfollowed_Includes), asked once a draft, as the odd names and the '#error's may both
+      -- want them.
+      --
+      is
+      begin
+         if not is_Elsewhere_Asked
+         then
+            the_Elsewhere      := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options);
+            is_Elsewhere_Asked := True;
+         end if;
+
+         return the_Elsewhere;
+      end asked_Elsewhere;
+
+
+
       procedure add_Declaring
       --
       -- swig4ada reads no header of the system nor of another library, and defines no macro of
@@ -2676,7 +2699,7 @@ is
          end if;
 
          declare
-            Elsewhere : constant Header.Definition_Map := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options);
+            Elsewhere : constant Header.Definition_Map := asked_Elsewhere;
             Defined   : Header.Name_Set;
          begin
             for Each of Used
@@ -2788,6 +2811,192 @@ is
             end if;
          end;
       end add_Called;
+
+
+
+      procedure add_Clearing
+      --
+      -- Nor does swig4ada read the headers of another library which a header includes, so a
+      -- header which tests a macro of one is read otherwise than gcc reads it, and may stop it at
+      -- an '#error': GStreamer's gstidstr.h lays out 'GstIdStr' by GLib's 'GLIB_SIZEOF_VOID_P',
+      -- of glibconfig.h, and is an '#error' ("Only 32 bit and 64 bit pointers supported
+      -- currently") where that is neither 8 nor 4, as it is 0 to swig4ada. Where swig4ada is sure
+      -- to see an '#error' whose parts test a macro (Header.seen_Error_Tests) that the headers
+      -- do not define, and which may not be defined ahead of them, nor is gcc's own (Compiler.
+      -- own_Names), nor a limit of C (add_Limits), nor swig4ada's own ('SWIG', of protobuf's "You
+      -- cannot SWIG proto headers"), gcc is asked of the includes which the draft does not
+      -- follow, as of the odd names (asked_Elsewhere), and of those which it defines, the fewest
+      -- which clear such an '#error' (Header.clearing_Macros) are defined ahead of the headers as
+      -- it defines them, with those which their bodies name, but gcc's own, but for those of the
+      -- platform. Only a header which has an '#error' whose parts test such a macro (Header.
+      -- Item.erring_Tests) is read for it, under the standard and with the macros of the
+      -- platform which are chosen, and gcc is not asked where swig4ada is sure to see none of
+      -- them: to take every macro which a header that has an '#error' tests ('_MSC_VER',
+      -- 'NDEBUG') made drafting take 10% longer, mostly TensorFlow's, and those around any of its
+      -- '#error's, where swig4ada is sure to see one, 2.5% (absl's policy_checks.h, whose
+      -- "Abseil assumes CHAR_BIT == 8" it sees, and whose others test '_MSC_VER').
+      --
+      is
+         Own     : Header.Name_Set;     -- Those which the headers define,
+         Unknown : Header.Name_Set;     -- and those which the parts around an '#error' test, which may be of another library.
+
+
+         -- A header of which swig4ada is sure to see an '#error' whose parts test some of the
+         -- Unknown, with the macros which may be defined ahead of it, and those which it tests.
+         --
+         type Reading is
+            record
+               Filename : unbounded_String;
+               Ahead    : Header.Known_Macros;
+               Tested   : Header.Name_Set;
+            end record;
+
+         package Reading_Vectors is new ada.Containers.Vectors (Positive, Reading);
+
+         Erring : Reading_Vectors.Vector;
+
+
+         function may_Clear (Filename : in String) return Boolean
+         is (for some Names of the_Headers (Filename).erring_Tests => Names.overlap (Unknown));
+
+
+         procedure gather (Filename : in String;   Ahead : in Header.Known_Macros)
+         is
+         begin
+            if may_Clear (Filename)
+            then
+               declare
+                  Tested : constant Header.Name_Set := Header.seen_Error_Tests (text_File.load (Filename), as_CPP, Ahead,
+                                                                                the_Headers (Filename).erring_Tests).intersection (Unknown);
+               begin
+                  if not Tested.is_Empty
+                  then
+                     Erring.append (Reading' (to_unbounded_String (Filename), Ahead, Tested));
+                  end if;
+               end;
+            end if;
+         end gather;
+
+
+         Last : Natural := 0;     -- The last of the Ordered which may need them.
+
+      begin
+         for Each of Ordered
+         loop
+            Own.union (the_Headers (Each).Macros);
+
+            for Names of the_Headers (Each).erring_Tests
+            loop
+               Unknown.union (Names);
+            end loop;
+         end loop;
+
+         Unknown.difference (Own);
+         Unknown.difference (ahead_of_Headers.Names);
+         Unknown.difference (Compiler.own_Names (as_CPP));
+         Unknown.difference (Compiler.limit_Names);
+
+         declare
+            So_Far : constant Header.Name_Set := Unknown;
+         begin
+            for Each of So_Far
+            loop
+               if Each'Length >= 4 and then Each (Each'First .. Each'First + 3) = "SWIG"     -- As swig4ada defines them itself.
+               then
+                  Unknown.delete (Each);
+               end if;
+            end loop;
+         end;
+
+         if Unknown.is_Empty
+         then
+            return;
+         end if;
+
+         for Each in Ordered.first_Index .. Ordered.last_Index
+         loop
+            if may_Clear (Ordered (Each))
+            then
+               Last := Each;
+            end if;
+         end loop;
+
+         read_Ahead (Last, gather'Access);
+
+         if Erring.is_Empty     -- As gcc need not be asked.
+         then
+            return;
+         end if;
+
+         declare
+            Elsewhere  : constant Header.Definition_Map := asked_Elsewhere;
+            gcc_Own    : constant Header.Name_Set       := Compiler.own_Names (as_CPP);
+            of_Gcc     : constant Header.Definition_Map := Compiler.platform_Macros;
+            Values     :          Header.Definition_Map;     -- Those which gcc defines after the includes, but its own, but for those of the platform,
+            Candidates :          Header.Name_Set;           -- and of the Unknown, those which it so defines,
+            Chosen     :          Header.Name_Set;           -- and the fewest which clear the '#error's.
+         begin
+            for Each in Elsewhere.Iterate
+            loop
+               declare
+                  Name : constant String := Header.Definition_Maps.Key (Each);
+               begin
+                  if not gcc_Own.contains (Name) or else of_Gcc.contains (Name)
+                  then
+                     Values.insert (Name, Header.Definition_Maps.Element (Each));
+                  end if;
+               end;
+            end loop;
+
+            for Each of Unknown
+            loop
+               if Values.contains (Each)
+               then
+                  Candidates.include (Each);
+               end if;
+            end loop;
+
+            if Candidates.is_Empty
+            then
+               return;
+            end if;
+
+            for Each of Erring
+            loop
+               declare
+                  Filename : constant String          := to_String (Each.Filename);
+                  Tested   : constant Header.Name_Set := Each.Tested.intersection (Candidates);
+               begin
+                  if         not Tested.is_Empty
+                    and then not Tested.is_subset (Chosen)
+                  then
+                     Chosen.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, Each.Ahead,
+                                                           Macros     => Values,
+                                                           Candidates => Tested,
+                                                           Given      => Chosen));
+                  end if;
+               end;
+            end loop;
+
+            if not Chosen.is_Empty
+            then
+               add_Line ("// swig4ada reads no header of another library, so the headers would stop it at an #error without");
+               add_Line ("// these, which they test, as the headers of the other libraries define them for gcc.");
+
+               for Each of Header.with_Bodies (Chosen, Values)
+               loop
+                  if not (        Own                   .contains (Each)
+                          or else ahead_of_Headers.Names.contains (Each))
+                  then
+                     add_Line (Module.define_Line (Values (Each)));
+                  end if;
+               end loop;
+
+               add_Line;
+               ahead_of_Headers.Names.union (Header.with_Bodies (Chosen, Values));
+            end if;
+         end;
+      end add_Clearing;
 
    begin
       for Each of Headers
@@ -2951,6 +3160,7 @@ is
       end if;
 
       add_Platform;     -- Under the standard which is chosen.
+      add_Clearing;     -- So too, and with the macros of the platform.
 
       add_Line ("// SWIG does not follow an #include, so each header is named here, after those whose types it uses.");
 

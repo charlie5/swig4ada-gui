@@ -406,6 +406,62 @@ is
 
 
 
+   function condition_Names (Condition : in String) return Name_Set
+   --
+   -- The names which the Condition, of an '#if', tests: not 'defined', nor a number, nor an
+   -- operator of gcc's which asks of a header, an attribute or a builtin ('__has_include
+   -- (<t.h>)'), nor what it asks of.
+   --
+   is
+      Result : Name_Set;
+      Each   : Natural := Condition'First;
+      Asks   : Boolean := False;     -- Whether the latest word is such an operator,
+      Depth  : Natural := 0;         -- and how deep in the parentheses of one the Condition is.
+   begin
+      while Each <= Condition'Last
+      loop
+         if is_Word (Condition (Each))
+         then
+            declare
+               Word : constant String := first_Word (Condition (Each .. Condition'Last));
+            begin
+               Asks := Depth = 0 and then Word'Length > 6 and then Word (Word'First .. Word'First + 5) = "__has_";
+
+               if         Depth = 0
+                 and then not Asks
+                 and then Word (Word'First) not in '0' .. '9'
+                 and then Word /= "defined"
+               then
+                  Result.include (Word);
+               end if;
+
+               Each := Each + Word'Length;
+            end;
+
+         else
+            if    Condition (Each) = '(' and then (Asks or else Depth > 0)
+            then
+               Depth := Depth + 1;
+
+            elsif Condition (Each) = ')' and then Depth > 0
+            then
+               Depth := Depth - 1;
+            end if;
+
+            if Condition (Each) not in ' ' | HT
+            then
+               Asks := False;
+            end if;
+
+            Each := Each + 1;
+         end if;
+      end loop;
+
+      return Result;
+   end condition_Names;
+
+
+
    procedure add_Tests (Condition : in     String;
                         Negated   : in out Name_Set;
                         Asserted  : in out Name_Set)
@@ -457,18 +513,21 @@ is
       Result : Item;
 
       -- Of each conditional part which the line is in, the macros which it tests the definition
-      -- of, in its '#if' and '#elif's, and whether the line is in its '#else' (erring_Names).
+      -- of, in its '#if' and '#elif's, and whether the line is in its '#else' (erring_Names),
+      -- and every name which they test (erring_Tests).
       --
       type Tests is
          record
             Negated  : Name_Set;     -- As of '#ifndef A' and '!defined (A)',
             Asserted : Name_Set;     -- and of '#ifdef A' and 'defined (A)'.
             in_Else  : Boolean := False;
+            Named    : Name_Set;
          end record;
 
       package Tests_Vectors is new ada.Containers.Vectors (Positive, Tests);
 
       the_Tests : Tests_Vectors.Vector;
+      the_Line  : Positive := 1;     -- The number of that being read.
 
       -- The conditional parts which the line is in.
       --
@@ -1216,10 +1275,17 @@ is
             then
                Result.has_Errors := True;
 
-               for Each of the_Tests
-               loop
-                  Result.erring_Names.union (if Each.in_Else then Each.Asserted else Each.Negated);
-               end loop;
+               declare
+                  Named : Name_Set;
+               begin
+                  for Each of the_Tests
+                  loop
+                     Result.erring_Names.union (if Each.in_Else then Each.Asserted else Each.Negated);
+                     Named.union (Each.Named);
+                  end loop;
+
+                  Result.erring_Tests.include (the_Line, Named);
+               end;
             end if;
 
             if Directive in "if" | "ifdef" | "ifndef"
@@ -1242,14 +1308,17 @@ is
                   if    Directive in "if" | "elif"
                   then
                      add_Tests (Rest, Last.Negated, Last.Asserted);
+                     Last.Named.union (condition_Names (Rest));
 
                   elsif Directive = "ifdef"  and then first_Word (Rest) /= ""
                   then
                      Last.Asserted.include (first_Word (Rest));
+                     Last.Named   .include (first_Word (Rest));
 
                   elsif Directive = "ifndef" and then first_Word (Rest) /= ""
                   then
                      Last.Negated.include (first_Word (Rest));
+                     Last.Named  .include (first_Word (Rest));
 
                   elsif Directive = "else"
                   then
@@ -1654,7 +1723,8 @@ is
             end if;
          end;
 
-         First := Last + 1;
+         First    := Last     + 1;
+         the_Line := the_Line + 1;
       end loop;
 
       if maybe_Called in Closed | after_Name     -- As where it ends the header, which no declaration does.
@@ -2500,12 +2570,16 @@ is
 
 
 
-   function seen_Errors (Text : in String;   is_CPP : in Boolean;
-                                             Ahead  : in Known_Macros) return Natural
+   procedure for_each_seen_Error (Text    : in String;
+                                  is_CPP  : in Boolean;
+                                  Ahead   : in Known_Macros;
+                                  Process : not null access procedure (Line : in Positive))
+   --
+   -- Gives the line of each '#error' of the Text which swig4ada is sure to see to the Process.
+   --
    is
       Unseen : Unseen_Lines (1 .. line_Count (Text));
       Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => True, Unseen => Unseen);
-      Result : Natural         := 0;
       First  : Positive        := Seen'First;
       Last   : Natural;
       Number : Positive        := 1;
@@ -2523,16 +2597,55 @@ is
               and then Line (Line'First) = '#'
               and then first_Word (trim (Line (Line'First + 1 .. Line'Last), Blanks, ada.Strings.maps.Null_Set)) = "error"
             then
-               Result := Result + 1;
+               Process (Number);
             end if;
          end;
 
          First  := Last   + 2;
          Number := Number + 1;
       end loop;
+   end for_each_seen_Error;
 
+
+
+   function seen_Errors (Text : in String;   is_CPP : in Boolean;
+                                             Ahead  : in Known_Macros) return Natural
+   is
+      Result : Natural := 0;
+
+      procedure count (Line : in Positive)
+      is
+         pragma Unreferenced (Line);
+      begin
+         Result := Result + 1;
+      end count;
+
+   begin
+      for_each_seen_Error (Text, is_CPP, Ahead, count'Access);
       return Result;
    end seen_Errors;
+
+
+
+   function seen_Error_Tests (Text : in String;   is_CPP : in Boolean;
+                                                  Ahead  : in Known_Macros;
+                                                  Tests  : in line_Name_Map) return Name_Set
+   is
+      Result : Name_Set;
+
+      procedure add (Line : in Positive)
+      is
+      begin
+         if Tests.contains (Line)
+         then
+            Result.union (Tests (Line));
+         end if;
+      end add;
+
+   begin
+      for_each_seen_Error (Text, is_CPP, Ahead, add'Access);
+      return Result;
+   end seen_Error_Tests;
 
 
 

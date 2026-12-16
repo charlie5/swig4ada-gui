@@ -49,6 +49,23 @@ is
 
 
 
+   function Image (Tests : in line_Name_Map) return String
+   --
+   -- The names of each line, after its number.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each in Tests.Iterate
+      loop
+         append (Result, line_Name_Maps.Key (Each)'Image & ": " & Image (Tests (Each)) & "|");
+      end loop;
+
+      return to_String (Result);
+   end Image;
+
+
+
    function Image (Includes : in Include_Vector) return String
    --
    -- Each is as <foo.h> or "foo.h", with a '?' when it is doubtful, and the macro which it needs,
@@ -1023,9 +1040,38 @@ is
                                      & "#if !undefined_NOT || !defined_NOT || !defined(Z_IN)" & LF     -- nor a word which but
                                      & "#error ""z"""                                        & LF     -- has 'defined' in it.
                                      & "#endif"                                              & LF
+                                     & "#if __has_include (<t.h>) && T_SIZE == 8"            & LF
+                                     & "#elif __has_builtin (u)"                             & LF
+                                     & "#else"                                               & LF
+                                     & "#error ""t"""                                        & LF
+                                     & "#endif"                                              & LF
+                                     & "#ifdef Y_ELSE"                                       & LF
+                                     & "int y;"                                              & LF
+                                     & "#endif"                                              & LF
                                      & "#endif";
       begin
          check (Image (to_Header (Erring).erring_Names), "A_IN B_IN C_IN D_IN Z_IN ");
+
+         -- Of each, by its line, every name which the parts around it test, of a value too, but
+         -- 'defined', a number, and an operator of gcc's, with what it asks of.
+         --
+         check (Image (to_Header (Erring).erring_Tests),   " 4: A_IN B_IN G_H | 9: C_IN D_IN E_NOT G_H | 12: G_H V W_NOT |"
+                                                         & " 18: G_H Z_IN defined_NOT undefined_NOT | 23: G_H T_SIZE |");
+      end;
+
+      declare
+         Two : constant String :=   "#ifdef A_SET"          & LF     -- Those of the '#error's which
+                                  & "#error ""a"""          & LF     -- swig4ada is sure to see.
+                                  & "#endif"                & LF
+                                  & "/* A comment"          & LF
+                                  & "   of lines. */"       & LF
+                                  & "#if B_SIZE == 8"       & LF
+                                  & "#else"                 & LF
+                                  & "#error ""b"""          & LF
+                                  & "#endif";
+         Whole : constant Known_Macros := (is_Whole => True, others => <>);
+      begin
+         check (Image (seen_Error_Tests (Two, is_CPP => False, Ahead => Whole, Tests => to_Header (Two).erring_Tests)),   "B_SIZE ");
       end;
    end seen_Errors_Test;
 

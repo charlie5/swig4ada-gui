@@ -19,6 +19,11 @@ is
    package Definition_Maps is new ada.Containers.indefinite_ordered_Maps (String, String);
    subtype Definition_Map  is     Definition_Maps.Map;
 
+   -- Of the number of a line to names, as those which the conditions around it test.
+   --
+   package line_Name_Maps is new ada.Containers.indefinite_ordered_Maps (Positive, Name_Set, "=" => Name_Sets."=");
+   subtype line_Name_Map  is     line_Name_Maps.Map;
+
 
    type Include is
       record
@@ -89,7 +94,8 @@ is
          has_Structures   : Boolean := False;     -- It defines a structure, union or class,
          has_Enumerations : Boolean := False;     -- or an enumeration with a name, by its tag or a typedef.
          has_Errors       : Boolean := False;     -- It has an '#error', in any part,
-         erring_Names     : Name_Set;             -- and of each, the macros which the parts that it is within need defined not to see it.
+         erring_Names     : Name_Set;             -- and of each, the macros which the parts that it is within need defined not to see it,
+         erring_Tests     : line_Name_Map;        -- and of each, by its line, every name which the conditions of those parts test ('#if GLIB_SIZEOF_VOID_P == 8').
          is_Undoing       : Boolean := False;     -- It but undefines macros, as upb's port/undef.inc does those of port/def.inc.
          --
          -- Each of the next three keeps each name, or group, with the macros of where it is (may_See): those whose definition hides it,
@@ -208,6 +214,13 @@ is
    --
    -- How many '#error's of the Text swig4ada is sure to see, as as_Seen has it, each of which
    -- stops it, as abseil's "C++ versions less than C++17 are not supported".
+
+   function seen_Error_Tests (Text : in String;   is_CPP : in Boolean;
+                                                  Ahead  : in Known_Macros;
+                                                  Tests  : in line_Name_Map) return Name_Set;
+   --
+   -- The names which the Tests, the erring_Tests of the Text, have of those of its '#error's
+   -- which swig4ada is sure to see, as seen_Errors has them.
 
    function with_Bodies (Names : in Name_Set;   Macros : in Definition_Map) return Name_Set;
    --
