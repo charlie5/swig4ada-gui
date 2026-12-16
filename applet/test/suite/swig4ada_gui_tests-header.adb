@@ -357,6 +357,23 @@ is
                                & "#define ONE 3"        & LF & "#include ""d.h""")),            -- and after it is undefined.
              "a.h: ONE 1, /|b.h: ONE 2, /|c.h: /|d.h: ONE 3, /|");
 
+      check (Image (to_Header (  "#ifndef IN"           & LF & "#define IN"             & LF     -- Defined after it either way, as cogl.h has it,
+                               & "#define ALSO"         & LF & "#endif"                 & LF     -- but not another of its part;
+                               & "#ifdef ON_ELSE"       & LF & "#else"                  & LF     -- so too in the '#else' of '#ifdef',
+                               & "#define ON_ELSE"      & LF & "#endif"                 & LF
+                               & "#ifndef ELSED"        & LF & "#define ELSED"          & LF     -- but not in a part which an '#else'
+                               & "#else"                & LF & "#endif"                 & LF     -- follows,
+                               & "#ifdef SET"           & LF & "#define SET"            & LF     -- nor where it is defined already.
+                               & "#endif"               & LF
+                               & "#ifndef TWICE"        & LF & "#define TWICE 1"        & LF     -- The latest, as it may be defined again,
+                               & "#undef TWICE"         & LF & "#define TWICE 2"        & LF
+                               & "#endif"               & LF
+                               & "#ifdef X"             & LF & "#ifndef NEST"           & LF     -- in the part around it.
+                               & "#define NEST"         & LF & "#endif"                 & LF
+                               & "#include ""a.h"""     & LF & "#endif"                 & LF
+                               & "#include ""b.h""")),
+             "a.h: IN, NEST, ON_ELSE, TWICE 2, /|b.h: IN, ON_ELSE, TWICE 2, /|");
+
       declare
          the_Header : constant Item := to_Header (  "#define ONE 1"     & LF
                                                   & "#ifndef XG_H"      & LF & "#include ""a.h""" & LF & "#endif");

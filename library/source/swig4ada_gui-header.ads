@@ -146,7 +146,9 @@ is
    -- not undefined, in the parts which that is within, each to its definition, as libxml2's
    -- parser.h defines XML_TREE_INTERNALS just ahead of its include of tree.h. A definition in a
    -- part which has ended, or in one before an '#elif' or '#else', is not, as it may not have
-   -- been made.
+   -- been made; but for that of the macro which but whether it is not defined decides the part
+   -- of, as of '#ifndef A', or the '#else' of '#ifdef A', which is defined after it either way:
+   -- cogl.h defines __COGL_H_INSIDE__ within '#ifndef __COGL_H_INSIDE__', ahead of its includes.
 
    function given_Macros (the_Header : in Item;   Include : in Positive) return Definition_Map;
    --

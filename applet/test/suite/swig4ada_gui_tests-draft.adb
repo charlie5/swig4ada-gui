@@ -792,6 +792,15 @@ is
       assert (Index (to_Draft ([full ("dec/on.h")]) .Text, "define __wur") /= 0,    -- but where a header does.
               "but where a header defines it ... failed !");
 
+      make ("dec/cfg.h",    "#define HAS_CDEFS 1");
+      make ("dec/cond.h",   "#include ""cfg.h""" & LF & "#ifdef HAS_CDEFS" & LF & "#include <sys/cdefs.h>" & LF & "#endif" & LF & "int cond (void) __wur;");
+      make ("dec/maybe.h",  "#ifdef NO_CDEFS" & LF & "#include <sys/cdefs.h>" & LF & "#endif" & LF & "int maybe (void) __wur;");
+
+      assert (Index (to_Draft ([full ("dec/cond.h")]).Text, "define __wur") /= 0,     -- An include on a macro which another header
+              "an include on a macro which a header defines should count ... failed !");     -- defines counts, as cogl-types.h's of
+      assert (Index (to_Draft ([full ("dec/maybe.h")]).Text, "define __wur") = 0,    -- <glib-object.h>, but not one on a macro
+              "but not one on a macro which none defines ... failed !");                    -- which none does.
+
       assert (Index (to_Draft ([full ("dec/plain.h")]).Text, "define __") = 0,   "where none is odd, none should be ... failed !");
       assert (Index (to_Draft ([full ("dec/none.h")]) .Text, "gcc defines") = 0,  "none should be where none is odd ... failed !");
    end Declaring_Test;
@@ -1396,6 +1405,14 @@ is
       Text := to_Draft ([full ("lim/lone.h")]).Text;
       assert (Comment = 0 and then Index (Text, "UINT") = 0,   "none should be defined where the system's headers do not ... failed !");
 
+      make ("lim/conf.h",     "#define HAVE_STDINT 1");                                                                                         -- But where another
+      make ("lim/conf_on.h",  "#include ""conf.h"""          & LF                                                                               -- header defines it,
+                            & "#ifdef HAVE_STDINT"           & LF & "#include <stdint.h>"      & LF & "#endif" & LF                             -- they are.
+                            & "#ifdef UINT32_MAX"            & LF & "int u32 (void);"          & LF & "#endif");
+
+      Text := to_Draft ([full ("lim/conf_on.h")]).Text;
+      assert (has (swig4ada_GUI.Module.define_Line (System ("UINT32_MAX"))),   "an include on a macro which a header defines should count ... failed !");
+
       make ("lim/own.h",      "#include <stdint.h>" & LF & "#ifndef UINT64_MAX" & LF & "#define UINT64_MAX 0xffffffffffffffffULL" & LF & "#endif" & LF     -- Nor one which
                             & "int own (void);");                                                                                               -- it defines, nor
 
@@ -1542,8 +1559,9 @@ is
       check (Lines (the_Draft),               "%module bar_c|%{|#include ""foo/bar.h""|%}|%include ""foo/bar.h""|");
 
       declare     -- Those which pkg-config gives, for a header which an include of the library names, and which a compiler does not find.
-         had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
-         old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+         had_Path  : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+         old_Path  : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+         win_Draft : Item;
       begin
          make ("lib_pc/s4g_lib.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_lib" & LF & "Description: A test." & LF & "Version: 1.0" & LF
                                     & "Cflags: -I${prefix}/inc/lib-1 -I${prefix}/inc/dep-1");
@@ -1556,9 +1574,13 @@ is
                                                                                                                                          -- header beside has it.
          make ("inc/dep-1/s4g_dep.h",    "typedef int D;");
          make ("inc/win-1/s4g_win.h",    "typedef int W;");
+         make ("inc/lib-1/conf.h",       "#define S4G_USE_WIN 1");                                                                         -- But one on a macro
+         make ("inc/lib-1/win.h",        "#include ""conf.h""" & LF & "#ifdef S4G_USE_WIN" & LF & "#include <s4g_win.h>" & LF & "#endif"   -- which another
+                                       & LF & "int w (void);");                                                                          -- header defines is.
 
          ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lib_pc"));     -- Not the folder of the pkg_Config tests, which may be made within the second.
          the_Draft := to_Draft ([full ("inc/lib-1/core.h")]);
+         win_Draft := to_Draft ([full ("inc/lib-1/win.h")]);
 
          if had_Path
          then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
@@ -1567,6 +1589,7 @@ is
 
          check (to_String (the_Draft.Options),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/dep-1"));
          check (Lines (the_Draft),               "%module core_c|%{|#include ""core.h""|%}|%import  ""more.h""     // nothing|%include ""core.h""|");
+         check (to_String (win_Draft.Options),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/win-1"));
       end;
    end Folders_Test;
 

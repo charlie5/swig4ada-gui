@@ -501,6 +501,34 @@ is
       end is_Defined;
 
 
+      function is_Made (the_Include : in Header.Include;   Includer : in String) return Boolean
+      --
+      -- Whether the Includer's include is made where swig4ada and a compiler read the headers,
+      -- as the draft follows it (visit): not within a declaration, nor doubtful, but for one on
+      -- whether a macro is defined which a header that has been ordered defines surely, so that
+      -- gcc is asked of it where it is not followed, and its folders are found: cogl-types.h
+      -- includes <glib-object.h> within '#ifdef COGL_HAS_GTYPE_SUPPORT', which cogl-defines.h
+      -- defines, and its 'cogl_handle_get_type (void) G_GNUC_CONST;' stopped swig4ada.
+      --
+      is
+      begin
+         if the_Include.in_Declaration
+         then
+            return False;
+
+         elsif not the_Include.is_Doubtful
+         then
+            return True;
+         end if;
+
+         declare
+            Needed : constant Header.Name_Set := Header.needed_Names (the_Include);
+         begin
+            return (for some Name of Needed => is_Defined (Name, Includer => Includer));
+         end;
+      end is_Made;
+
+
       procedure visit (Filename : in String;   Includer  : in String                := "";
                                                Include   : in Natural               := 0;
                                                Inherited : in Header.Definition_Map := Header.Definition_Maps.empty_Map)
@@ -1916,9 +1944,8 @@ is
                   Name : constant String := to_String (the_Include.Name);
                   Pair : constant String := ada.Directories.containing_Directory (Each) & LF & Name;
                begin
-                  if not (        the_Include.is_Doubtful
-                          or else the_Include.in_Declaration
-                          or else Asked.contains (Pair))
+                  if         is_Made (the_Include, Includer => Each)
+                    and then not Asked.contains (Pair)
                   then
                      Asked.include (Pair);
 
@@ -2059,8 +2086,7 @@ is
          loop
             for the_Include of the_Headers (Each).Includes
             loop
-               if         not (        the_Include.is_Doubtful
-                               or else the_Include.in_Declaration)
+               if         is_Made (the_Include, Includer => Each)
                  and then found_Header (the_Include, Includer => Each) = ""
                then
                   Filenames.add (to_String (the_Include.Name), To => Result);
@@ -3023,8 +3049,7 @@ is
                declare
                   Name : constant String := to_String (the_Include.Name);
                begin
-                  if not (        the_Include.is_Doubtful
-                          or else the_Include.in_Declaration)
+                  if         is_Made (the_Include, Includer => Each)
                     and then (        ada.Strings.fixed.Index (Name, "/") = 0     -- Of the C and C++ libraries ('stdint.h', 'cstdint'),
                               or else (Name'Length > 4 and then Name (Name'First .. Name'First + 3) = "sys/"))
                     and then found_Header (the_Include, Includer => Each) = ""     -- not of the library, quoted or not.

@@ -548,7 +548,11 @@ is
       -- latest line is within, each with the number of the first include after its definition,
       -- and the names of those defined in each part, each after a blank, by its depth, where that
       -- of the header outside any part is 0. A definition in a part which has ended, or in one
-      -- before an '#elif' or '#else', is forgotten, as it may not have been made.
+      -- before an '#elif' or '#else', is forgotten, as it may not have been made; but not that
+      -- of the macro which but whether it is not defined decides the part of, as of '#ifndef A',
+      -- or the '#else' of '#ifdef A', which is defined after it either way: cogl.h defines
+      -- __COGL_H_INSIDE__ within '#ifndef __COGL_H_INSIDE__', ahead of including the headers
+      -- which are an '#error' without it. It is kept in the part around.
       --
       type open_Definition is
          record
@@ -1398,11 +1402,35 @@ is
             elsif         Directive = "endif"
                  and then not the_Conditions.is_Empty
             then
-               the_Conditions.delete_last;
-               the_Macros    .delete_last;
+               declare
+                  Kept    : constant String  := (if         the_Conditions.last_Element = Likely
+                                                   and then Index (the_Macros.last_Element, " ") = 0
+                                                 then to_String (the_Macros.last_Element)
+                                                 else "");
+                  Names   : unbounded_String := Defined_in (Defined_in.last_Index) & " ";
+                  Place   : Natural          := (if Kept = "" then 0 else Index (Names, " " & Kept & " "));
+                  is_Kept : constant Boolean := Place /= 0;     -- The part defines it, as above, so it is not forgotten.
+               begin
+                  while Place /= 0     -- Each time, as it may be defined again.
+                  loop
+                     delete (Names, Place, Place + Kept'Length);
+                     Place := Index (Names, " " & Kept & " ");
+                  end loop;
 
-               forget_Part;
-               Defined_in.delete_last;
+                  Defined_in (Defined_in.last_Index) := unbounded_Slice (Names, 1, Length (Names) - 1);
+
+                  the_Conditions.delete_last;
+                  the_Macros    .delete_last;
+
+                  forget_Part;
+                  Defined_in.delete_last;
+
+                  if is_Kept
+                  then
+                     append (Defined_in (Defined_in.last_Index), " " & Kept);
+                  end if;
+               end;
+
                part_Names.delete_last;
                Decided   .delete_last;
 
