@@ -514,6 +514,13 @@ is
       assert (not the_Header.Names.contains ("FOO_SIZE"),      "a macro is not used by its own definition ... failed !");
       assert (not the_Header.Names.contains ("FOO_MAX"),       "a macro of parameters is not used by its own definition ... failed !");
       assert (not the_Header.Names.contains ("unused"),        "a parameter is not used by its declaration ... failed !");
+
+      check (Image (to_Header (  "#define REF(x) BODY x"   & LF       -- Those which are only in the bodies of macros,
+                               & "#define LATER(x) CODE x" & LF       -- not one which the code has after,
+                               & "CODE int c;"             & LF
+                               & "AHEAD int a;"            & LF       -- nor before.
+                               & "#define AGAIN(x) AHEAD x").body_Names),
+             "BODY x ");
    end Names_Test;
 
 

@@ -364,7 +364,7 @@ is
                                 & "%import  ""chars.h""     // nothing|"
                                 & "#define INTERNALS|%include ""tree.h""|#undef INTERNALS|"
                                 & "%include ""valid.h""|%include ""parser.h""|");
-      assert (Index (the_Draft.Text, "is put between a #define") /= 0,
+      assert (Index (the_Draft.Text, "#define and an #undef of the macro") /= 0,
               "the draft should tell of its '#define's ... failed !");
 
       -- As python's listobject.h, list.h defines one just ahead of an include of a header which
@@ -505,6 +505,47 @@ is
 
       check (Lines (to_Draft ([full ("given/cyc.h")])),
              "%module cyc_c|%{|#include ""cyc.h""|%}|%import  ""cyc_mid.h""     // a function|%include ""cyc.h""|");
+
+      make ("given/intr.h",      "#define externalref extern"  & LF & "#define EXTRA extern"  & LF     -- One which its code uses, but does not define,
+                               & "#include ""corew.h"""        & LF & "externalref int intr;");      -- as Xt's Intrinsic.h, ahead of Core.h,
+      make ("given/corew.h",     "externalref int core_class;" & LF                                   -- but not one which only the bodies of its
+                               & "#define CORE_REF(x) EXTRA x");                                      -- macros name, as they may be expanded elsewhere.
+
+      check (Lines (to_Draft ([full ("given/intr.h")])),
+             "%module intr_c|%{|#include ""intr.h""|%}|%define externalref extern %enddef|%import  ""corew.h""     // a variable|"
+           & "#undef externalref|%include ""intr.h""|");
+
+      make ("given/xtop.h",      "#define XREF extern"    & LF & "#include ""xmid.h"""   & LF & "int xt (void);");     -- So is one which a header further
+      make ("given/xmid.h",      "#include ""xleaf.h"""   & LF & "int xm (void);");                                    -- up has defined,
+      make ("given/xleaf.h",     "XREF int xl;");
+
+      check (Lines (to_Draft ([full ("given/xtop.h")])),
+             "%module xtop_c|%{|#include ""xtop.h""|%}|%define XREF extern %enddef|%import  ""xleaf.h""     // a variable|#undef XREF|"
+           & "%import  ""xmid.h""      // a function|%include ""xtop.h""|");
+
+      make ("given/dtop.h",      "#define DREF extern"    & LF & "#include ""dmid.h"""   & LF & "int dt (void);");     -- the nearest definition of it,
+      make ("given/dmid.h",      "#undef DREF"            & LF & "#define DREF const"    & LF
+                               & "#include ""dleaf.h"""   & LF & "int dm (void);");
+      make ("given/dleaf.h",     "DREF int dl;");
+
+      check (Lines (to_Draft ([full ("given/dtop.h")])),
+             "%module dtop_c|%{|#include ""dtop.h""|%}|%define DREF const %enddef|%import  ""dleaf.h""     // a variable|#undef DREF|"
+           & "%import  ""dmid.h""      // a function|%include ""dtop.h""|");
+
+      make ("given/stop.h",      "#define SAME extern"    & LF & "#include ""sleaf.h"""  & LF & "int st (void);");     -- but not one which the header
+      make ("given/sleaf.h",     "#undef SAME"            & LF & "#define SAME extern"   & LF & "SAME int sl;");       -- defines itself.
+
+      check (Lines (to_Draft ([full ("given/stop.h")])),
+             "%module stop_c|%{|#include ""stop.h""|%}|%import  ""sleaf.h""     // a variable|%include ""stop.h""|");
+
+      make ("given/utop.h",      "#define USED int"   & LF & "#include ""ua.h"""     & LF & "int ut (void);");     -- Nor is one which uses it
+      make ("given/ua.h",        "#ifndef UA_H"       & LF & "#define UA_H"          & LF                          -- visited again for it.
+                               & "#include ""ub.h"""  & LF & "struct UA { USED i; };" & LF & "#endif");
+      make ("given/ub.h",        "#include ""ua.h"""  & LF & "int ub (void);");
+
+      check (Lines (to_Draft ([full ("given/utop.h")])),
+             "%module utop_c|%{|#include ""utop.h""|%}|%import  ""ub.h""     // a function|%define USED int %enddef|%include ""ua.h""|"
+           & "#undef USED|%include ""utop.h""|");
    end given_Macros_Test;
 
 

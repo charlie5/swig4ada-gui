@@ -558,8 +558,15 @@ is
       -- by an include of itself from another header: Eigen's InternalHeaderCheck.h is but an '#error' where EIGEN_CORE_MODULE_H, the
       -- guard of Eigen/Core, is not defined, and Eigen/Core includes Array.h, which includes it.
       --
+      -- Of the Inherited, which have the Includer's own too, it is given those which it names
+      -- but does not test, as X11's Intrinsic.h defines 'externalref' as 'extern' ahead of
+      -- including Core.h, which uses it, though they are kept apart (Used), as they are only to be
+      -- defined around the header (Defines), and do not decide what is seen of it, so are no
+      -- cause to visit it again.
+      --
       is
-         Macros : Header.Definition_Map;     -- Those given.
+         Macros : Header.Definition_Map;     -- Those given which it tests,
+         Used   : Header.Definition_Map;     -- and those which it names, of which Defines takes those of its code.
 
 
          procedure visit_Includes (are_Late : in Boolean)
@@ -669,6 +676,11 @@ is
                Ordered.append (Filename);
                Given  .insert (Filename, Macros);
 
+               for Each in Used.iterate
+               loop
+                  Given (Filename).include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+               end loop;
+
                for Macro of the_Headers (Filename).sure_Macros
                loop
                   if not Sure_In.contains (Macro)
@@ -702,11 +714,18 @@ is
                declare
                   Name : constant String := Header.Definition_Maps.Key (Each);
                begin
-                  if         the_Headers (Filename).tested_Names.contains (Name)
-                    and then not the_Headers (Filename).Macros.contains (Name)
-                    and then not Macros.contains (Name)
+                  if        the_Headers (Filename).Macros.contains (Name)
+                    or else Macros.contains (Name)
+                  then
+                     null;
+
+                  elsif the_Headers (Filename).tested_Names.contains (Name)
                   then
                      Macros.insert (Name, Header.Definition_Maps.Element (Each));
+
+                  elsif the_Headers (Filename).Names.contains (Name)
+                  then
+                     Used.insert (Name, Header.Definition_Maps.Element (Each));
                   end if;
                end;
             end loop;
@@ -809,9 +828,14 @@ is
       -- Those of the macros given to the header (visit) which the draft is to define around it:
       -- each which decides whether more of it than its includes is seen (Header.deciding_Names),
       -- as one which but guards an include, as Qt's QGLOBAL_H, changes nothing which swig4ada
-      -- sees, as it follows no include; and which may not be defined ahead of the headers already,
-      -- nor does a header ahead of it define outside any doubtful part, as fann's floatfann.h
-      -- does FANN_INCLUDE ahead of fann.h, as to undefine it after would undo that.
+      -- sees, as it follows no include; and each which its code uses, as X11's Intrinsic.h
+      -- defines 'externalref' as 'extern' ahead of including X11/Core.h, which declares
+      -- 'externalref WidgetClass coreWidgetClass;', at which swig4ada stopped, as it comes to
+      -- Core.h first, but not one which only the bodies of its macros name, as those may be
+      -- expanded elsewhere (ICU's utf16.h names the U_IS_SURROGATE which utf.h defines ahead of
+      -- including it); and which may not be defined ahead of the headers already, nor does a
+      -- header ahead of it define outside any doubtful part, as fann's floatfann.h does
+      -- FANN_INCLUDE ahead of fann.h, as to undefine it after would undo that.
       --
       is
          function is_Defined (Macro : in String) return Boolean
@@ -835,15 +859,22 @@ is
             return False;
          end is_Defined;
 
-         Result : Header.Definition_Map;
+         the_Header : Header.Item renames the_Headers (Filename);
+         Result     : Header.Definition_Map;
       begin
          for Each in Given (Filename).iterate
          loop
-            if         the_Headers (Filename).deciding_Names.contains (Header.Definition_Maps.Key (Each))
-              and then not is_Defined (Header.Definition_Maps.Key (Each))
-            then
-               Result.insert (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
-            end if;
+            declare
+               Name : constant String := Header.Definition_Maps.Key (Each);
+            begin
+               if         (        the_Header.deciding_Names.contains (Name)
+                           or else (             the_Header.Names     .contains (Name)
+                                    and then not the_Header.body_Names.contains (Name)))
+                 and then not is_Defined (Name)
+               then
+                  Result.insert (Name, Header.Definition_Maps.Element (Each));
+               end if;
+            end;
          end loop;
 
          return Result;
@@ -3708,8 +3739,8 @@ is
 
       if (for some Each of Ordered => not Defines (Each).is_Empty)
       then
-         add_Line ("// A header which another includes with a macro defined, which it tests, is put between a #define");
-         add_Line ("// and an #undef of the macro, so that swig4ada sees of it what a compiler does.");
+         add_Line ("// A header which another includes with a macro defined, which it tests or uses, is put between a");
+         add_Line ("// #define and an #undef of the macro, so that swig4ada sees of it what a compiler does.");
       end if;
 
       if the_Standard /= ""

@@ -1572,7 +1572,25 @@ is
 
          if is_Identifier
          then
-            Result.Names.include (Piece);
+            declare
+               Position : Name_Sets.Cursor;
+               Inserted : Boolean;
+            begin
+               Result.Names.insert (Piece, Position, Inserted);
+
+               if in_Definition
+               then
+                  if Inserted
+                  then
+                     Result.body_Names.insert (Piece);
+                  end if;
+
+               elsif         not Inserted                        -- As a name new to the Names is of the code.
+                    and then not Result.body_Names.is_Empty     -- As most headers have few such names, which are looked up but in them.
+               then
+                  Result.body_Names.exclude (Piece);
+               end if;
+            end;
 
             if Piece in "struct" | "union" | "class" | "enum"     -- The latest, as in 'struct S *next (struct S *s) { ... }'.
             then
