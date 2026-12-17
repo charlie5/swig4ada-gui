@@ -416,13 +416,15 @@ is
    begin
       for Each of swig4ada_GUI.Filenames.Vector' (["UINT32_MAX", "UINTPTR_MAX", "INT64_MIN", "SIZE_MAX", "WCHAR_MAX",     -- Of <stdint.h>,
                                                     "CHAR_BIT",   "CHAR_MAX",    "LLONG_MIN", "MB_LEN_MAX",                -- of <limits.h>,
-                                                    "UINT32_C",   "INTMAX_C"])                                              -- and of their constants.
+                                                    "UINT32_C",   "INTMAX_C",                                               -- and of their constants,
+                                                    "FLT_RADIX",  "DBL_MANT_DIG", "FLT_MIN_EXP"])                           -- and those of <float.h> which are whole numbers,
       loop
          assert (Limits.contains (Each),   Each & " should be a limit ... failed !");
       end loop;
 
       for Each of swig4ada_GUI.Filenames.Vector' (["PATH_MAX", "NAME_MAX",     -- Not of POSIX,
-                                                    "__INT64_C", "__INT_MAX__", "_STDINT_H", "__GLIBC__"])     -- nor those of the library and gcc.
+                                                    "__INT64_C", "__INT_MAX__", "_STDINT_H", "__GLIBC__",      -- nor those of the library and gcc,
+                                                    "FLT_MAX", "DBL_EPSILON", "__FLT_RADIX__"])                -- nor the values of a floating type.
       loop
          assert (not Limits.contains (Each),   Each & " should not be a limit ... failed !");
       end loop;

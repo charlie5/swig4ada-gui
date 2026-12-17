@@ -1366,7 +1366,7 @@ is
    -- the system which they include define them, as swig4ada does not read those.
    --
    is
-      System : constant swig4ada_GUI.Header.Definition_Map := swig4ada_GUI.Compiler.included_Macros (["stdint.h", "limits.h"], is_CPP => False, Options => "");
+      System : constant swig4ada_GUI.Header.Definition_Map := swig4ada_GUI.Compiler.included_Macros (["stdint.h", "limits.h", "float.h"], is_CPP => False, Options => "");
       Text   : unbounded_String;
 
 
@@ -1404,6 +1404,15 @@ is
 
       Text := to_Draft ([full ("lim/lone.h")]).Text;
       assert (Comment = 0 and then Index (Text, "UINT") = 0,   "none should be defined where the system's headers do not ... failed !");
+
+      make ("lim/flt.h",      "#include <float.h>"                          & LF                                                       -- Those of <float.h> which
+                            & "#if !defined (FLT_RADIX) || FLT_RADIX != 2"  & LF & "#error ""not radix 2""" & LF & "#endif" & LF       -- are whole numbers, as
+                            & "#ifdef FLT_MAX"                              & LF & "int big (void);"        & LF & "#endif");          -- boost's cstdfloat_types.hpp
+                                                                                                                                       -- tests, but not one of a
+      Text := to_Draft ([full ("lim/flt.h")]).Text;                                                                                    -- floating type.
+      assert (has (swig4ada_GUI.Module.define_Line (System ("FLT_RADIX"))),       "FLT_RADIX should be defined ... failed !");
+      assert (has (swig4ada_GUI.Module.define_Line (System ("__FLT_RADIX__"))),   "with what its body names ... failed !");
+      assert (Index (Text, "FLT_MAX") = 0,                                        "but not a floating value ... failed !");
 
       make ("lim/conf.h",     "#define HAVE_STDINT 1");                                                                                         -- But where another
       make ("lim/conf_on.h",  "#include ""conf.h"""          & LF                                                                               -- header defines it,

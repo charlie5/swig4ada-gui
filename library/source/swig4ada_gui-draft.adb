@@ -2999,25 +2999,26 @@ is
       procedure add_Limits
       --
       -- swig4ada does not follow an include, so it has none of the limits of C which the
-      -- system's <stdint.h> and <limits.h> define ('UINT32_MAX', 'CHAR_BIT'), which a compiler
-      -- has from them. A header which tests one is read otherwise: LLVM's DataTypes.h stops it at
-      -- an '#error' where 'UINT32_MAX' is not defined, protobuf's upb at a line which is an error
-      -- on purpose where 'UINTPTR_MAX' is not, and boost's integer_traits.hpp at an '#error'
-      -- where 'WCHAR_MIN' and 'WCHAR_MAX' are not. Each which a header tests is defined ahead of
-      -- the headers, as the headers of the C and C++ libraries which they include define it
-      -- (Compiler.included_Macros: those named without a folder, or in 'sys/', as gcc would
-      -- else read whole the other libraries which a library uses, as boost's geometry does the
-      -- rest of boost, for the same drafts, and one which is quoted, where the library does not
-      -- have it, as the compiler then looks for it where it does for those between '<' and '>'),
-      -- with those which its body names; but not one which
-      -- they do not define, as 'UINTPTR_MAX' of rhash.h, which tests it but includes only
-      -- <stdio.h>, so the compiler does not see its 'uintptr_t'; nor one which a header defines,
-      -- as one which has its own where the system has none; nor one which may be defined ahead of
-      -- them already, as by the options; nor one of swig4ada's limits.i, where the draft includes
-      -- it, as where a header uses or tests one (file_Limits), whose wrapper checks that the
+      -- system's <stdint.h>, <limits.h> and <float.h> define ('UINT32_MAX', 'CHAR_BIT',
+      -- 'FLT_RADIX'; Compiler.limit_Names), which a compiler has from them. A header which tests
+      -- one is read otherwise: LLVM's DataTypes.h stops it at an '#error' where 'UINT32_MAX' is
+      -- not defined, protobuf's upb at a line which is an error on purpose where 'UINTPTR_MAX'
+      -- is not, boost's integer_traits.hpp at an '#error' where 'WCHAR_MIN' and 'WCHAR_MAX' are
+      -- not, and its cstdfloat_types.hpp at one where 'FLT_RADIX' is not. Each which a header
+      -- tests is defined ahead of the headers, as the headers of the C and C++ libraries which
+      -- they include define it (Compiler.included_Macros: those named without a folder, or in
+      -- 'sys/', as gcc would else read whole the other libraries which a library uses, as
+      -- boost's geometry does the rest of boost, for the same drafts, and one which is quoted,
+      -- where the library does not have it, as the compiler then looks for it where it does for
+      -- those between '<' and '>'), with those which its body names; but not one which they do
+      -- not define, as 'UINTPTR_MAX' of rhash.h, which tests it but includes only <stdio.h>, so
+      -- the compiler does not see its 'uintptr_t'; nor one which a header defines, as one which
+      -- has its own where the system has none; nor one which may be defined ahead of them
+      -- already, as by the options; nor one of swig4ada's limits.i, where the draft includes it,
+      -- as where a header uses or tests one (file_Limits), whose wrapper checks that the
       -- compiler agrees, though one may be named by the body of another, as 'SCHAR_MAX' is by
-      -- 'CHAR_MAX', which limits.i does not define. It comes ahead of the standard and the macros
-      -- of the platform, as an '#error' which it hides does not count for them.
+      -- 'CHAR_MAX', which limits.i does not define. It comes ahead of the standard and the
+      -- macros of the platform, as an '#error' which it hides does not count for them.
       --
       is
          Limits   : constant Header.Name_Set := Compiler.limit_Names;

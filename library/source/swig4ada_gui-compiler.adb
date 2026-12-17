@@ -1262,6 +1262,52 @@ is
             end;
          end loop;
 
+         declare
+            Floating : constant Header.Definition_Map := asked_Macros (Switches => ["-std=c11"],
+                                                                       Language => "c",
+                                                                       Input    => "#include <float.h>" & LF);
+
+            function is_Whole (Name : in String;   Depth : in Natural := 0) return Boolean
+            --
+            -- Whether the macro of the Name is a whole number ('2', '(-125)'), or names one which is.
+            --
+            is
+               Definition : constant String := (if Floating.contains (Name) then Floating (Name) else "");
+               Value      : constant String := (if Definition'Length > Name'Length     -- Less its name.
+                                                then trim (Definition (Definition'First + Name'Length .. Definition'Last), ada.Strings.Both)
+                                                else "");
+               Number     : constant String := trim (Value, ada.Strings.maps.to_Set ("(-"), ada.Strings.maps.to_Set (")"));
+            begin
+               if         Number /= ""
+                 and then (for all Each of Number => Each in '0' .. '9')
+               then
+                  return True;
+
+               elsif         Value /= ""
+                     and then Depth < 3
+                     and then (for all Each of Value => Each in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_')
+               then
+                  return is_Whole (Value, Depth + 1);
+               end if;
+
+               return False;
+            end is_Whole;
+
+         begin
+            for Each in Floating.iterate
+            loop
+               declare
+                  Name : constant String := Header.Definition_Maps.Key (Each);
+               begin
+                  if         Name (Name'First) /= '_'
+                    and then is_Whole (Name)
+                  then
+                     the_Limits.include (Name);
+                  end if;
+               end;
+            end loop;
+         end;
+
          are_Limits_Asked := True;
       end if;
 
