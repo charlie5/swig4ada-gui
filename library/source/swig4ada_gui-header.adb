@@ -85,6 +85,45 @@ is
 
 
 
+   function has_Code_Word (Text : in String;   Word : in String) return Boolean
+   --
+   -- Whether the Text has the Word, but in a literal, as tclTomMathDecls.h's macro of
+   -- TclBNInitBignumFromLong has its name only in the message of a string.
+   --
+   is
+      Cursor : Positive := Text'First;
+      Last   : Natural;
+   begin
+      while Cursor <= Text'Last
+      loop
+         Last := Cursor;
+
+         if is_Word (Text (Cursor))
+         then
+            while         Last < Text'Last
+                 and then is_Word (Text (Last + 1))
+            loop
+               Last := Last + 1;
+            end loop;
+
+            if Text (Cursor .. Last) = Word
+            then
+               return True;
+            end if;
+
+         elsif Text (Cursor) in '"' | '''
+         then
+            Last := literal_End (Text, From => Cursor);
+         end if;
+
+         Cursor := Last + 1;
+      end loop;
+
+      return False;
+   end has_Code_Word;
+
+
+
    function without_Comments (Text : in String) return String
    is
       Result : unbounded_String;
@@ -1464,6 +1503,17 @@ is
                         Name : constant String := Rest (Rest'First .. (if is_Word (Rest (Each)) then Each else Each - 1));
                      begin
                         add_Macro (Name);
+
+                        if         Name /= ""
+                          and then Rest (Each) = '('
+                        then
+                           Result.function_Macros.include (Name);
+
+                           if has_Code_Word (Rest (body_First (Rest) .. Rest'Last), Name)     -- As its own name is not expanded again within it.
+                           then
+                              Result.calling_Macros.include (Name);
+                           end if;
+                        end if;
 
                         if Name /= ""
                         then

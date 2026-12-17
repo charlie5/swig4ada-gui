@@ -84,6 +84,8 @@ is
          standard_Names  : Name_Set;             -- 'string' where the code has 'std::string'.
          Macros          : Name_Set;
          undone_Macros   : Name_Set;             -- Those which are undefined, in any part, as X11's randrproto.h does its Atom at its end.
+         function_Macros : Name_Set;             -- Those which are defined with parameters, in any part, as tcl.h's 'Tcl_DumpActiveMemory(x)',
+         calling_Macros  : Name_Set;             -- and of them, those whose body names it, as a call of the function which it hides, as HDF5's H5Gcreate_async.
          empty_Macros    : Name_Set;             -- Those which are defined as nothing, but not as something outside any doubtful part (boost's BOOST_RETHROW),
          sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
          sure_Hiding     : Definition_Map;       -- Of each defined in a part which a macro hides (not its guard), those, and a '?' for more (hiding_Names, is_Plain).

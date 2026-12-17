@@ -244,6 +244,16 @@ is
              "A B D ");
 
       declare
+         Item : constant swig4ada_GUI.Header.Item := to_Header (  "#define A(x) x"               & LF & "#define B (x)"     & LF     -- Not one whose body
+                                                                & "#ifdef X"                     & LF                                -- but begins with a '('.
+                                                                & "#define C(y) C (y, 0)"        & LF & "#endif"            & LF
+                                                                & "#define D(s) puts (""D (s)"")" & LF & "#define E");
+      begin
+         check (Image (Item.function_Macros),   "A C D ");     -- Those with parameters, in any part,
+         check (Image (Item.calling_Macros),    "C ");         -- and those which call the function of their name, but in a string.
+      end;
+
+      declare
          function Image (Names : in Name_Set) return String
          is
             Result : unbounded_String;

@@ -124,6 +124,50 @@ is
 
 
 
+   procedure hidden_Functions_Test
+   --
+   -- A function which a macro of its name hides is undefined for the wrapper, where the macro
+   -- calls it, as HDF5's do, and for swig4ada ahead of the header which declares it, where a
+   -- header ahead defines it, as tcl.h does those of tclDecls.h, which it includes late.
+   --
+   is
+   begin
+      make ("hm/hm.h",         "int hm_a (void);"     & LF & "int hm_b (void);" & LF & "int hm_c (void);" & LF
+                             & "#include ""hm_decls.h"""                                                 & LF     -- After most of its declarations.
+                             & "#define hm_dump(x)"                                                      & LF
+                             & "#define hm_open(...) hm_open (__FILE__, __VA_ARGS__)"                    & LF
+                             & "#define hm_stub(x) hm_check (x)");                                                -- One which calls another.
+      make ("hm/hm_decls.h",   "int hm_dump (const char *f);"   & LF & "int hm_open (const char *file, int n);" & LF
+                             & "int hm_stub (int x);"         & LF & "int hm_check (int x);");
+      make ("hm/hm_go.h",      "int hm_go (const char *file, int n);" & LF & "#define hm_go(...) hm_go (__FILE__, __VA_ARGS__)");
+
+      check (Lines (to_Draft ([full ("hm/hm.h"), full ("hm/hm_decls.h")])),
+             "%module hm_c|%{|#include ""hm.h""|#undef hm_open|%}|%include ""hm.h""|#undef hm_dump|#undef hm_open|#undef hm_stub|%include ""hm_decls.h""|");
+      check (Lines (to_Draft ([full ("hm/hm_go.h")])),     -- Its macro is after it, so only the wrapper sees it.
+             "%module hm_go_c|%{|#include ""hm_go.h""|#undef hm_go|%}|%include ""hm_go.h""|");
+
+      make ("hm/hm_go.hpp",    "int hm_go (const char *file, int n);" & LF & "#define hm_go(...) hm_go (__FILE__, __VA_ARGS__)");
+
+      assert (ada.Strings.fixed.Index (to_String (to_Draft ([full ("hm/hm_go.hpp")]).Text), "#undef") = 0,
+              "a draft of C++ should not be looked over ... failed !");
+
+      make ("hm/hm_imp.h",     "#include ""hm_go.h""" & LF & "int hm_imp (void);");
+
+      check (Lines (to_Draft ([full ("hm/hm_imp.h")])),     -- Not where the draft but imports it, so does not bind them.
+             "%module hm_imp_c|%{|#include ""hm_imp.h""|%}|%import  ""hm_go.h""     // a function|%include ""hm_imp.h""|");
+
+      -- A call of the macro, as LLVM's OMP.inc, a part of the body of a function, has, which
+      -- Declaration takes for a declaration.
+      --
+      make ("hm/hm_err.h",     "#define hm_unreachable(m) hm_fail (m)");
+      make ("hm/hm_frag.h",    "#include ""hm_err.h""" & LF & "hm_unreachable (""x"");");
+
+      assert (ada.Strings.fixed.Index (to_String (to_Draft ([full ("hm/hm_frag.h")]).Text), "#undef") = 0,
+              "a call of a macro at the start of a declaration should not be taken for a function ... failed !");
+   end hidden_Functions_Test;
+
+
+
    procedure late_Macros_Test
    --
    -- A header which another includes after most of its declarations comes after it, but not
@@ -1918,6 +1962,17 @@ is
       check (Libraries_of ("lb/s4gfarb/s4gfar.h"),            "-L" & full ("lb/far") & " -ls4gfar -ls4gmore");     -- Each given once.
       check (Libraries_of ("lb/s4gpresx/s4gpres.h"),          "-ls4gpres -ls4gsync");     -- Of a package which only that of the first requires.
 
+      build ("s4ghide",   "int hide_dump (const char *f) { return 14; }" & LF & "int hide_other (int x) { return x; }");
+      make  ("lb/h/s4ghide.h",   "int hide_dump (const char *f);" & LF & "int hide_init (int x);"      & LF & "int hide_other (int x);" & LF
+                               & "#define hide_dump(x)"         & LF & "#define hide_init(x) hide_other (x)");
+
+      declare
+         Text : constant String := to_String (to_Draft ([full ("lb/h/s4ghide.h")]).Text);
+      begin
+         assert (ada.Strings.fixed.Index (Text, "#undef hide_dump") /= 0,   "a function which a macro of its name hides, which the library exports, should be undefined ... failed !");
+         assert (ada.Strings.fixed.Index (Text, "#undef hide_init") =  0,   "but not one which it does not, as its macro may call another ... failed !");
+      end;
+
       restore;
 
    exception
@@ -2415,6 +2470,7 @@ is
       Framework.add_test_Routine (T, one_Header_Test         'Access, "one Header Test");
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
       Framework.add_test_Routine (T, late_Macros_Test        'Access, "late Macros Test");
+      Framework.add_test_Routine (T, hidden_Functions_Test   'Access, "hidden Functions Test");
       Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, undoing_Header_Test     'Access, "undoing Header Test");

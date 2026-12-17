@@ -808,6 +808,9 @@ is
       Umbrellas   : Header.Definition_Map;     -- The macros without which the headers stop at an '#error', each to its definition (find_Umbrellas),
       Umbrella_Of : Header.Definition_Map;     -- and of each, the header which defines it ahead of including the others.
 
+      Hidden        : Name_Set_Maps.Map;     -- Of each header which declares functions that macros of their names hide, those (find_Hidden).
+      the_Libraries : unbounded_String;      -- Those which the draft is to be linked with (Libraries).
+
 
       procedure add_defined (Filename : in String;   To : in out Header.Name_Set)
       --
@@ -3193,6 +3196,79 @@ is
 
 
 
+      procedure find_Hidden
+      --
+      -- A header may declare a function which a macro of its name, with parameters, hides, as
+      -- HDF5's H5Gpublic.h declares H5Gcreate_async, and then defines it as a macro which calls
+      -- it with more arguments ('H5Gcreate_async (__FILE__, __func__, __LINE__, __VA_ARGS__)'),
+      -- or as tcl.h defines Tcl_DumpActiveMemory and two others as nothing, after its include of
+      -- tclDecls.h, which declares them. The wrapper's call of such a function would expand the
+      -- macro, so where the libraries export the function, or the macro calls it, as HDF5's
+      -- does, the draft undefines the macro after the includes of its code, and the wrapper
+      -- calls the function; not where neither, as the macro may call another which they export,
+      -- as tcl.h's Tcl_InitStubs does Tcl_PkgInitStubsCheck. Of each of the Ordered, they are
+      -- the functions which swig4ada sees it declare (Declaration.Contents), but only where its
+      -- code (not the bodies of its macros) has the name of such a macro, as most have none.
+      --
+      -- Only a draft of C is looked over, as the headers of C++ use such macros in the bodies of
+      -- their functions, which made TensorFlow's drafts read some hundreds of headers each for
+      -- nothing, and drafting take 24% longer.
+      --
+      is
+         Macros : Header.Name_Set;     -- Those of the Ordered which have parameters.
+      begin
+         if is_CPP
+         then
+            return;
+         end if;
+
+         for Each of Ordered
+         loop
+            Macros.union (the_Headers (Each).function_Macros);
+         end loop;
+
+         if Macros.is_Empty
+         then
+            return;
+         end if;
+
+         for Each of Ordered
+         loop
+            declare
+               Named : Header.Name_Set := Header.Name_Sets.intersection (Macros, Header.Name_Sets.difference (the_Headers (Each).Names,
+                                                                                                             the_Headers (Each).body_Names));
+               Names : Header.Name_Set;
+            begin
+               for Name in the_Headers (Each).called_Names.iterate     -- A call of the macro, as LLVM's OMP.inc has 'llvm_unreachable ("...");'
+               loop                                                     -- outside the body of a function, of which it is a part.
+                  Named.exclude (Header.Definition_Maps.Key (Name));
+               end loop;
+
+               if not Named.is_Empty
+               then
+                  declare
+                     Functions : constant Filenames.Vector := Declaration.Contents (text_File.load (Each), is_CPP => False).Names (Declaration.Functions);
+                  begin
+                     for Name of Functions
+                     loop
+                        if Named.contains (Name)
+                        then
+                           Names.include (Name);
+                        end if;
+                     end loop;
+                  end;
+
+                  if not Names.is_Empty
+                  then
+                     Hidden.insert (Each, Names);
+                  end if;
+               end if;
+            end;
+         end loop;
+      end find_Hidden;
+
+
+
       procedure add_Limits
       --
       -- swig4ada does not follow an include, so it has none of the limits of C which the
@@ -3730,6 +3806,9 @@ is
       order;
       find_Missing;
       find_Umbrellas;
+      find_Hidden;
+
+      the_Libraries := to_unbounded_String (Libraries);     -- Ahead of the code, which undefines the macros of the Hidden which they export.
 
       add_Line ("%module " & library_Name & "_c");     -- As a class of the library may well have the name itself.
       add_Line;
@@ -3813,6 +3892,47 @@ is
                add_Line ("#include " & included_Name (Each));
             end if;
          end loop;
+
+         declare
+            Names    : Header.Name_Set;     -- Those of the Hidden of the headers which the draft binds,
+            Exported : Header.Name_Set;     -- and of them, those which the libraries export, or a macro calls.
+         begin
+            for Each in Hidden.iterate
+            loop
+               if not is_Imported (Name_Set_Maps.Key (Each))
+               then
+                  Names.union (Name_Set_Maps.Element (Each));
+               end if;
+            end loop;
+
+            if not Names.is_Empty
+            then
+               declare
+                  Files : constant Filenames.Vector := Files_of (to_String (the_Libraries));
+               begin
+                  for Each of Files
+                  loop
+                     Exported.union (Exports.Exported (Names, Library => Each));
+                  end loop;
+               end;
+
+               for Each of Ordered
+               loop
+                  Exported.union (Header.Name_Sets.intersection (Names, the_Headers (Each).calling_Macros));
+               end loop;
+            end if;
+
+            if not Exported.is_Empty
+            then
+               add_Line;
+               add_Line ("// The binding calls these functions, which macros of their names hide.");
+
+               for Each of Exported
+               loop
+                  add_Line ("#undef " & Each);
+               end loop;
+            end if;
+         end;
       end;
 
       add_Line ("%}");
@@ -3929,6 +4049,33 @@ is
                   end loop;
                end if;
 
+               if Hidden.contains (Each)     -- swig4ada would come to its declaration of such a function after the macro, where a header ahead defines it,
+               then                          -- as tcl.h is ahead of tclDecls.h, which it includes after most of its declarations (is_Late).
+                  declare
+                     Place : constant Positive := Ordered.find_Index (Each);
+                     Names :          Header.Name_Set;
+                  begin
+                     for Name of Hidden (Each)
+                     loop
+                        if (for some Other in Ordered.first_Index .. Place - 1 => the_Headers (Ordered (Other)).function_Macros.contains (Name))
+                        then
+                           Names.include (Name);
+                        end if;
+                     end loop;
+
+                     if not Names.is_Empty
+                     then
+                        add_Line ("// A header above defines macros of the names of these functions, which would hide their declarations.");
+
+                        for Name of Names
+                        loop
+                           add_Line ("#undef " & Name);
+                           Ahead.Names.exclude (Name);
+                        end loop;
+                     end if;
+                  end;
+               end if;
+
                if is_Imported (Each)
                then
                   declare
@@ -3970,7 +4117,7 @@ is
       return (Name      => to_unbounded_String (library_Name),
               Text      => Text,
               Options   => to_unbounded_String (Options),
-              Libraries => to_unbounded_String (Libraries));
+              Libraries => the_Libraries);
    end to_Draft;
 
 
