@@ -220,7 +220,10 @@ is
    -- Those which gcc tells that it does not know, as it compiles in C the Headers, each by its
    -- absolute name, in turn, with the '-I' folders and the '-D' macros of the Options: of a type
    -- ("unknown type name 'CARD8'"), or of a value in a declaration ("'N' undeclared here"), as
-   -- a header may use what another declares without including it. The Stops are its fatal
+   -- a header may use what another declares without including it, and the name alone on its
+   -- line ahead of what gcc expects a ';' before, as a macro which it does not know at the start
+   -- of a declaration (Xfuncproto.h's _XFUNCPROTOBEGIN, which Xaw3d's XawInit.h uses, or
+   -- fann.h's FANN_EXTERNAL, ahead of 'void'), which it reads as one. The Stops are its fatal
    -- errors ("php.h: No such file or directory"), after which it tells of nothing. Of each
    -- name which gcc tells that a header of the C library declares ("'uint64_t' is defined in
    -- header '<stdint.h>'"), of those and of the 'NULL' of the body of a function too, the

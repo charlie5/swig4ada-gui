@@ -2105,23 +2105,53 @@ is
       is (ada.Characters.handling.is_Alphanumeric (Each) or else Each = '_');
 
 
-      function has_Word (Text : in String;   Word : in String) return Boolean
+      function has_Any (Text : in String;   Words : in Header.Name_Set) return Boolean
+      --
+      -- Whether the Text has any of the Words, in one pass, as to look for each in turn took most
+      -- of the time of a draft of a header of /usr/include, whose 1,093 others are 39 MB.
+      --
       is
-         First : Natural := ada.Strings.fixed.Index (Text, Word);
-      begin
-         while First /= 0
-         loop
-            if         (First = Text'First or else not is_Word (Text (First - 1)))
-              and then (First + Word'Length > Text'Last or else not is_Word (Text (First + Word'Length)))
-            then
-               return True;
-            end if;
+         Starts   : array (Character) of Boolean := [others => False];     -- The first characters of the Words,
+         Shortest : Positive := Positive'Last;                               -- and their lengths, as most words of the Text
+         Longest  : Natural  := 0;                                           -- need not be looked up.
+         First    : Natural  := 0;                                           -- Of the word being read, else 0.
 
-            First := ada.Strings.fixed.Index (Text, Word, From => First + 1);
+
+         function is_Among (Last : in Positive) return Boolean     -- Whether the word from First to Last is.
+         is (         Starts (Text (First))
+             and then Last - First + 1 in Shortest .. Longest
+             and then Words.contains (Text (First .. Last)));
+
+      begin
+         for Each of Words
+         loop
+            Starts (Each (Each'First)) := True;
+            Shortest                   := Positive'Min (Shortest, Each'Length);
+            Longest                    := Natural'Max  (Longest,  Each'Length);
          end loop;
 
-         return False;
-      end has_Word;
+         for Each in Text'Range
+         loop
+            if is_Word (Text (Each))
+            then
+               if First = 0
+               then
+                  First := Each;
+               end if;
+
+            elsif First /= 0
+            then
+               if is_Among (Each - 1)
+               then
+                  return True;
+               end if;
+
+               First := 0;
+            end if;
+         end loop;
+
+         return First /= 0 and then is_Among (Text'Last);
+      end has_Any;
 
 
       function unfollowed_Includes return Filenames.Vector
@@ -2178,31 +2208,35 @@ is
       -- include that first: X11's protocol headers (shmproto.h) use the CARD8 of X11/Xmd.h, its
       -- client headers (XShm.h) the Display of X11/Xlib.h, and libdrm's nouveau/nvif/*.h the
       -- __u8 of the Linux headers which libdrm/drm.h includes. So gcc stops at them, and the
-      -- wrapper does not compile; nor does swig4ada know them. Where gcc tells of names which
-      -- it does not know in the chosen (Compiler.unknown_Names), the headers of the folders
-      -- from each up to its root (but one of the system's, which has those of many libraries)
-      -- are looked in, and that which declares the most of them, as a type or a macro, is
-      -- Added: XShm.h uses Display, Bool, XImage, Visual and GC, of X11/Xlib.h, rather than the
-      -- Display alone of the server's X11/extensions/XKBsrv.h, beside it. Of those which
-      -- declare as many, it is that which more of the headers of the folders include, as the
-      -- library's own headers show where a type is to be had (Xdbe.h uses Display and Status,
-      -- which both declare, and 16 include X11/Xlib.h, none XKBsrv.h), else that of the nearest
-      -- folder. It is kept where gcc then knows any of those names, and stops at no fatal error
-      -- which it did not before, else passed over, as it may declare them only on some
-      -- condition, or include what gcc does not find (php's session/php_session.h, its
-      -- "php.h"). It is tried after those Added before, and ahead of them, as one of them may
-      -- use its types too, and is put ahead where gcc then knows more of the names, and none
-      -- which it knew before is unknown: Xaw3d's DialogP.h uses the CoreClassPart of
-      -- X11/CoreP.h, which is Added, which itself uses the XtProc and the like of
-      -- X11/IntrinsicP.h, which declares them ahead of including CoreP.h. So on, while gcc
-      -- tells of names which another declares. The headers are then visited
-      -- again, the Added first, so that the draft includes them ahead of the others, in its
-      -- code and for swig4ada.
+      -- wrapper does not compile; nor does swig4ada know them. Where gcc tells of names which it
+      -- does not know in the chosen (Compiler.unknown_Names), the headers of the folders from
+      -- each up to its root (but one of the system's, which has those of many libraries, unless
+      -- the chosen is in it: fann_cascade.h, of /usr/include, uses the FANN_EXTERNAL of fann.h,
+      -- beside it) are looked in, and that which declares the most of them, as a type, or as a
+      -- macro which it defines in any part and does not undefine (clutter-macros.h defines each
+      -- of its CLUTTER_AVAILABLE_IN_* in both parts of an '#if'), is Added: XShm.h uses Display,
+      -- Bool, XImage, Visual and GC, of X11/Xlib.h, rather than the Display alone of the
+      -- server's X11/extensions/XKBsrv.h, beside it. Of those which declare as many, it is that
+      -- which more of the headers of the folders include, as the library's own headers show
+      -- where a type is to be had (Xdbe.h uses Display and Status, which both declare, and 16
+      -- include X11/Xlib.h, none XKBsrv.h), else that of the nearest folder. It is kept where
+      -- gcc then knows any of those names, and stops at no fatal error which it did not before,
+      -- else passed over, as it may declare them only on some condition, or include what gcc
+      -- does not find (php's session/php_session.h, its "php.h"). It is tried after those Added
+      -- before, and ahead of them, as one of them may use its types too, and is put ahead where
+      -- gcc then knows more of the names, and none which it knew before is unknown: Xaw3d's
+      -- DialogP.h uses the CoreClassPart of X11/CoreP.h, which is Added, which itself uses the
+      -- XtProc and the like of X11/IntrinsicP.h, which declares them ahead of including CoreP.h.
+      -- So on, while gcc tells of names which another declares. The headers are then visited
+      -- again, the Added first, so that the draft includes them ahead of the others, in its code
+      -- and for swig4ada.
       --
       -- Those which a header of the C library declares, as gcc tells ("'uint64_t' is defined in
       -- header '<stdint.h>'", as brlapi_keycodes.h, in /usr/include, uses it without including
-      -- it), are first given that header, as one of another library (Outside), which the draft
-      -- includes in its code, ahead of the others.
+      -- it), are given that header, first and after each which is Added (z3_spacer.h uses the
+      -- types of z3_api.h, which uses uint64_t), as one of another library (Outside), which the
+      -- draft includes in its code, ahead of the others, rather than the typedef of another
+      -- library, as libssh2.h's.
       --
       -- Only a draft of C is looked over, as g++ takes some 0.6 s a draft of C++, which would
       -- nearly double drafting, where gcc takes 0.014 s a draft of C.
@@ -2220,7 +2254,8 @@ is
          Folders  : Filenames.Vector;      -- Those to look in, the nearest first,
          Listed   : Folder_Maps.Map;       -- and the headers in each.
          Tried    : Filenames.Vector;
-         Declares : Name_Set_Maps.Map;     -- Of each header which has been read for them, the types and macros which it declares.
+         Declares : Name_Set_Maps.Map;     -- Of each header which has been read for them, the types and macros which it declares,
+         Lacking  : Name_Set_Maps.Map;     -- and of each which has none of them as a word, those, as it is not read again for them.
          Included : Count_Maps.Map;        -- Of each name which the headers of the Folders include, as it is written, how many do,
          Counted  : Boolean := False;      -- once they have been counted.
 
@@ -2228,19 +2263,26 @@ is
          function Declared (Filename : in String) return Header.Name_Set
          --
          -- Of the Unknown, those which the header declares, as a type, or as a macro which it
-         -- surely defines. It is read only where it has any of them as a word.
+         -- defines and does not undefine. It is read only where it has any of them as a word.
          --
          is
          begin
             if not Declares.contains (Filename)
             then
+               if         Lacking.contains (Filename)
+                 and then Unknown.is_Subset (of_Set => Lacking (Filename))
+               then
+                  return Header.Name_Sets.empty_Set;
+               end if;
+
                declare
                   Text  : constant String := text_File.load (Filename);
                   Names : Header.Name_Set;
                begin
-                  if not (for some Each of Unknown => has_Word (Text, Each))
+                  if not has_Any (Text, Unknown)
                   then
-                     return Header.Name_Sets.empty_Set;     -- And it is read again for those which are Unknown later.
+                     Lacking.include (Filename, Unknown);     -- And it is read again for those which are Unknown later.
+                     return Header.Name_Sets.empty_Set;
                   end if;
 
                   for Each of Declaration.Names (Text)
@@ -2249,7 +2291,10 @@ is
                   end loop;
 
                   load (Filename);
-                  Names.union (the_Headers (Filename).sure_Macros);     -- Not those which it undefines after, as X11's randrproto.h does its Atom.
+                  Names.union (Header.Name_Sets.difference (the_Headers (Filename).Macros,     -- In any part, as gcc tells whether it then knows them: clutter's
+                                                            the_Headers (Filename).undone_Macros));     -- clutter-macros.h defines each of its CLUTTER_AVAILABLE_IN_*
+                                                                                                        -- in both parts of an '#if'. Not those which it
+                                                                                                        -- undefines, as X11's randrproto.h does its Atom.
                   Declares.insert (Filename, Names);
                end;
             end if;
@@ -2438,6 +2483,33 @@ is
          are_Gathered  : Boolean := False;
          Dropped       : Filenames.Vector;     -- Of the Candidates, by their names, those after which gcc knew none of the Unknown.
          Outside_Files : Filenames.Vector;     -- Of the Outside, the headers which gcc finds, in turn.
+
+
+         procedure take_Standard (Standard : in Header.Definition_Map)
+         --
+         -- Gives the draft each header of the C library which gcc tells declares a name that it does
+         -- not know ("'uint64_t' is defined in header '<stdint.h>'"), as one of another library
+         -- (Outside), ahead of the others, rather than a library's own of the name.
+         --
+         is
+         begin
+            for Each in Standard.iterate
+            loop
+               declare
+                  Name : constant String := Header.Definition_Maps.Key     (Each);
+                  File : constant String := Header.Definition_Maps.Element (Each);
+               begin
+                  if not Outside_Used.contains (File)
+                  then
+                     Outside      .append (File);
+                     Outside_Files.append (File);     -- As gcc finds it where it looks for those between '<' and '>', though it is quoted.
+                     Outside_Used .insert (File, Header.Name_Sets.empty_Set);
+                  end if;
+
+                  Outside_Used (File).include (Name);
+               end;
+            end loop;
+         end take_Standard;
 
 
          procedure gather_Candidates
@@ -2803,22 +2875,7 @@ is
 
             if not Standard.is_Empty     -- Those of a header of the C library, which gcc tells of, as brlapi_keycodes.h uses <stdint.h>'s 'uint64_t'.
             then
-               for Each in Standard.iterate
-               loop
-                  declare
-                     Name : constant String := Header.Definition_Maps.Key     (Each);
-                     File : constant String := Header.Definition_Maps.Element (Each);
-                  begin
-                     if not Outside_Used.contains (File)
-                     then
-                        Outside      .append (File);
-                        Outside_Files.append (File);     -- As gcc finds it where it looks for those between '<' and '>', though it is quoted.
-                        Outside_Used .insert (File, Header.Name_Sets.empty_Set);
-                     end if;
-
-                     Outside_Used (File).include (Name);
-                  end;
-               end loop;
+               take_Standard (Standard);
 
                declare
                   Asked : Filenames.Vector := Outside_Files;
@@ -2835,6 +2892,19 @@ is
          end if;
 
          Folders := library_Folders;
+
+         for Each of Chosen     -- One of a system's folder itself, as fann_cascade.h of /usr/include, which uses the FANN_EXTERNAL of fann.h, beside it.
+         loop
+            declare
+               Folder : constant String := ada.Directories.containing_Directory (Each);
+            begin
+               if         Filenames.system_Folders.contains (Folder)
+                 and then not Folders.contains (Folder)
+               then
+                  Folders.append (Folder);
+               end if;
+            end;
+         end loop;
 
          for Ask in 2 .. most_Asks
          loop
@@ -2853,6 +2923,7 @@ is
                      Used      : array (Place) of Header.Name_Set;     -- Of those which it declares, those which gcc then knows,
                      Left      : array (Place) of Header.Name_Set;     -- and those which it does not.
                      new_Stops : array (Place) of Header.Name_Set;
+                     Standards : array (Place) of Header.Definition_Map;
                      Taken     : Place;
                   begin
                      for Each in Place
@@ -2873,7 +2944,7 @@ is
 
                            Asked.append (First_Outer);
 
-                           Left (Each) := Compiler.unknown_Names (Asked, Options, new_Stops (Each));
+                           Left (Each) := Compiler.unknown_Names (Asked, Options, new_Stops (Each), Standards (Each));
                            Used (Each) := Declared (Best);
 
                            if         new_Stops (Each).is_Subset (of_Set => Stops)
@@ -2901,6 +2972,13 @@ is
                         Used_Of.insert (Best, Used (Taken));
                         Unknown := Left      (Taken);
                         Stops   := new_Stops (Taken);
+
+                        take_Standard (Standards (Taken));     -- As z3_api.h, which z3_spacer.h uses the types of, uses <stdint.h>'s uint64_t.
+
+                        for Each in Standards (Taken).iterate
+                        loop
+                           Unknown.exclude (Header.Definition_Maps.Key (Each));
+                        end loop;
                      end if;
                   end;
                end if;

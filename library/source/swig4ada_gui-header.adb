@@ -1497,6 +1497,7 @@ is
             elsif Directive = "undef"
             then
                forget (Rest);
+               Result.undone_Macros.include (Rest);
 
                if         not is_Within (Doubtful)
                  and then not is_Within (for_C)

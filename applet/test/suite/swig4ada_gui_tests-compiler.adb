@@ -452,6 +452,14 @@ is
          check (Image (Stops),       "no_such_header.h: No such file or directory ");
          assert (Standard.is_Empty,  "nor any header of the C library ... failed !");
       end;
+
+      save (Folder & "/ahead.h",   "BEGIN_DECLS" & LF & ASCII.HT & "API_EXPORT  void f (void);" & LF & "int x y;");     -- As XawInit.h, fann_cascade.h.
+
+      declare
+         Unknown : constant swig4ada_GUI.Header.Name_Set := unknown_Names ([Folder & "/ahead.h"], Options => "", Stops => Stops, Standard => Standard);
+      begin
+         check (Image (Unknown),   "API_EXPORT BEGIN_DECLS ");     -- Of a name alone ahead of what gcc expects a ';' before, after a tab too,
+      end;                                                          -- but not 'x' of 'int x y;'.
    end Unknown_Test;
 
 

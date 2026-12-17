@@ -11,6 +11,7 @@ with
      ada.Containers.indefinite_hashed_Sets,
      ada.Directories,
      ada.environment_Variables,
+     ada.IO_Exceptions,
      ada.Strings.fixed,
      ada.Strings.Hash,
      ada.Strings.maps.constants;
@@ -1384,6 +1385,7 @@ is
       Switches.append ("LC_ALL=C");
       Switches.append ("gcc");
       Switches.append ("-fsyntax-only");
+      Switches.append ("-fdiagnostics-column-unit=byte");     -- Rather than a tab to the next stop.
 
       for Each of Words_of (Options)
       loop
@@ -1437,6 +1439,9 @@ is
          First : Positive        := Lines'First;
          Last  : Natural;
 
+         Read_File : unbounded_String;     -- That which add_Ahead read last,
+         Read_Text : unbounded_String;     -- and its text.
+
 
          procedure add_Quoted (Message : in String;   Ahead : in String;   After : in String)
          --
@@ -1460,6 +1465,76 @@ is
             end if;
          end add_Quoted;
 
+
+         procedure add_Ahead (Place : in String;   Message : in String)
+         --
+         -- Adds the name which ends just ahead of the Place ('file:line:column'), where the Message
+         -- is that something is expected, and the name is alone at the start of its line, but for
+         -- blanks: gcc reads a macro which it does not know there, as Xaw3d's XawInit.h has
+         -- Xfuncproto.h's _XFUNCPROTOBEGIN, or fann_cascade.h fann.h's FANN_EXTERNAL ahead of
+         -- 'void', as the declaration of a variable, and tells that a ';' is expected after it.
+         --
+         is
+            Expected : constant String  := "expected ";
+            Column   : constant Natural := Index (Place, ":", Going => ada.Strings.Backward);
+            Line     : constant Natural := (if Column <= Place'First then 0 else Index (Place (Place'First .. Column - 1), ":", Going => ada.Strings.Backward));
+         begin
+            if        Message'Length <= Expected'Length
+              or else Message (Message'First .. Message'First + Expected'Length - 1) /= Expected
+              or else Line <= Place'First
+            then
+               return;
+            end if;
+
+            declare
+               File : constant String := Place (Place'First .. Line - 1);
+            begin
+               if Read_File /= File
+               then
+                  Read_File := to_unbounded_String (File);
+                  Read_Text := to_unbounded_String (text_File.load (File));
+               end if;
+
+               declare
+                  Text      : constant String   := to_String (Read_Text);
+                  Number    : constant Positive := Positive'Value (Place (Line   + 1 .. Column - 1));
+                  At_Column : constant Positive := Positive'Value (Place (Column + 1 .. Place'Last));
+                  Start     :          Natural  := Text'First;
+               begin
+                  for Each in 2 .. Number
+                  loop
+                     Start := Index (Text, [1 => LF], From => Start);
+
+                     if Start = 0     -- No more lines.
+                     then
+                        return;
+                     end if;
+
+                     Start := Start + 1;
+                  end loop;
+
+                  declare
+                     Line_End : constant Natural := Index (Text, [1 => LF], From => Start);
+                     Blanks   : constant ada.Strings.Maps.Character_Set := ada.Strings.Maps.to_Set (' ' & ASCII.HT);
+                     Name     : constant String  := Trim (Text (Start .. Natural'Min (Start + At_Column - 2,
+                                                                                        (if Line_End = 0 then Text'Last else Line_End - 1))),
+                                                          Left  => Blanks,
+                                                          Right => Blanks);
+                  begin
+                     if         Name /= ""
+                       and then (for all Each of Name => Each in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_')
+                     then
+                        Result.include (Name);
+                     end if;
+                  end;
+               end;
+            end;
+
+         exception
+            when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error | ada.Strings.Index_Error | Constraint_Error =>
+               null;     -- As where the file is gone, or has not the place, or that is not of numbers.
+         end add_Ahead;
+
       begin
          while First <= Lines'Last
          loop
@@ -1479,6 +1554,7 @@ is
                then
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "unknown type name '", After => "");
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "'",                   After => " undeclared here");
+                  add_Ahead  (Lines (First .. Error - 1),           Lines (Error + Marker'Length .. Last));
 
                elsif Stop /= 0
                then

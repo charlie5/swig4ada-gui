@@ -237,6 +237,12 @@ is
                                & "#undef D").sure_Macros),
              "B C ");
 
+      check (Image (to_Header (  "#define A"   & LF & "#define B"   & LF
+                               & "#undef A"    & LF
+                               & "#ifdef X"    & LF & "#undef B"    & LF & "#endif"   & LF   -- Any which is undefined, on a condition too,
+                               & "#undef D").undone_Macros),                                  -- or not defined there.
+             "A B D ");
+
       declare
          function Image (Names : in Name_Set) return String
          is

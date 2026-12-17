@@ -1223,6 +1223,15 @@ is
       assert (has ("#include ""mt/flag.h""     // The others use its Flag without including it."),   "a macro should count ... failed !");
       assert (Index (Text, "win.h") = 0,                                                             "one which gcc does not see should not ... failed !");
 
+      make ("mt/include/mt/api.h",      "#ifdef __cplusplus" & LF & "#define MT_BEGIN extern ""C"" {" & LF & "#else" & LF & "#define MT_BEGIN"     -- As Xfuncproto.h's
+                                      & LF & "#endif");                                                                                   -- _XFUNCPROTOBEGIN.
+      make ("mt/include/mt/ext/beg.h",  "MT_BEGIN" & LF & "void beg (void);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/beg.h")]).Text;
+
+      assert (has ("#include ""mt/api.h""     // The others use its MT_BEGIN without including it."),
+              "a macro alone ahead of a declaration, defined in each part of an '#if', should count ... failed !");
+
       make ("mt/include/mt/u32.h",      "typedef unsigned int U32;");
       make ("mt/include/mt/ext/wire.h", "#include ""mt/u32.h""" & LF & "#define U32 unsigned" & LF & "struct W { U32 w; };" & LF & "#undef U32");
       make ("mt/include/mt/ext/w2.h",   "#include ""wire.h""");                                                -- More include it.
@@ -1302,6 +1311,14 @@ is
       assert (Index (Text, "%include <stdint.h>") = 0 and then Index (Text, "%import  <stdint.h>") = 0,
               "but not for swig4ada, which does not read it ... failed !");
       assert (Index (Text, "compat.h") = 0,   "nor the library's own of the name ... failed !");
+
+      make ("mt/include/mt/zapi.h",     "typedef struct { uint64_t v; } ZT;");     -- As z3_api.h, which z3_spacer.h uses the types of.
+      make ("mt/include/mt/ext/zs.h",   "ZT zs (void);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/zs.h")]).Text;
+
+      assert (Index (Text, "#include <stdint.h>") /= 0 and then Index (Text, "compat.h") = 0,
+              "the header of the C library which gcc names for one Added should be included, not the library's own ... failed !");
 
       make ("mt/include/mt/intrp.h",      "#ifndef INTRP_H"  & LF & "#define INTRP_H"  & LF & "typedef unsigned long Ver;" & LF & "typedef int Res;"     -- As X11's
                                         & LF & "#include ""mt/corep.h""" & LF & "#endif");                                                      -- IntrinsicP.h, which
