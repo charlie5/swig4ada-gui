@@ -292,6 +292,18 @@ is
 
 
 
+   function Place_of (Message : in String) return String
+   --
+   -- That of a message of a compiler which it begins with, as 'foo_wrap.c:12:28', else "".
+   --
+   is
+      Error : constant Natural := Index (Message, ": error: ");
+   begin
+      return (if Error = 0 then "" else Message (Message'First .. Error - 1));
+   end Place_of;
+
+
+
    procedure read_Messages (Messages : in String;   Context : in out Fix.Context)
    is
       First       : Positive := Messages'First;
@@ -463,6 +475,55 @@ is
          end;
       end is_Used;
 
+
+      function name_At (Message : in String;   Name : in String) return String
+      --
+      -- The name which the wrapper has at the place where the Message of its compiler tells that
+      -- the Name is not declared, where the wrapper's line does not have the Name, else "": it
+      -- may be a macro of a header whose expansion uses the Name, which to_Context takes, as gcc
+      -- tells of an error within a macro of a header of the system where the wrapper expands it,
+      -- as of a call of a function which the macro is, or of a constant which it is. X11's
+      -- Intrinsic.h declares XtIsOverrideShell, and then defines it as a macro which uses the
+      -- overrideShellWidgetClass of Shell.h, which it does not include.
+      --
+      is
+         Line   : constant String  := Line_of   (Message);
+         Column : constant Natural := Column_of (Message);
+         Start  : Natural;
+         Last   : Natural;
+      begin
+         if        Line = ""
+           or else Column = 0
+           or else Column > Line'Length
+         then
+            return "";
+         end if;
+
+         Start := Index (Line, Name);
+
+         while Start /= 0     -- Where it has the Name, it is not an expansion which uses it.
+         loop
+            if         (Start = Line'First                or else not is_Word_Part (Line (Start - 1)))
+              and then (Start + Name'Length > Line'Last   or else not is_Word_Part (Line (Start + Name'Length)))
+            then
+               return "";
+            end if;
+
+            Start := Index (Line, Name, From => Start + 1);
+         end loop;
+
+         Start := Line'First + Column - 1;
+         Last  := Start - 1;
+
+         while Last < Line'Last
+           and then is_Word_Part (Line (Last + 1))
+         loop
+            Last := Last + 1;
+         end loop;
+
+         return Line (Start .. Last);
+      end name_At;
+
    begin
       while First <= Messages'Last
       loop
@@ -503,8 +564,20 @@ is
             if Hidden /= ""     -- The compiler tells of a name again for each function which uses it.
             then
                if is_Used (Line, Hidden)
-               then   add (Hidden, To => Used);
-               else   Unused.include (Hidden);
+               then
+                  add (Hidden, To => Used);
+
+               else
+                  Unused.include (Hidden);
+
+                  declare
+                     There : constant String := name_At (Line, Hidden);
+                  begin
+                     if There /= ""
+                     then
+                        Context.Expanding.include (Place_of (Line), There);
+                     end if;
+                  end;
                end if;
             end if;
 
@@ -1107,6 +1180,14 @@ is
       end if;
 
       read_Headers (the_Module, Result);
+
+      for Each of Result.Expanding     -- Only now are the macros of the headers known, of which it is to be one.
+      loop
+         if Result.Macros.contains (Each)
+         then
+            add (Each, To => Result.hidden_Names);
+         end if;
+      end loop;
 
       if Result.is_CPP
       then
@@ -2347,7 +2428,7 @@ is
       end add_Cleared;
 
 
-      procedure add_Missing (Name : in String)
+      procedure add_Missing (Name : in String;   Why : in String := "")
       is
          -- What a library does not have must be left out, so it is ignored, even when it is a
          -- function of a class: to turn its message off would leave the binding unable to link.
@@ -2362,7 +2443,7 @@ is
          if         Name /= ""
            and then not is_There (Line, Text)
          then
-            add (Label   => "Add " & Line,
+            add (Label   => "Add " & Line & Why,
                  Ignores => Line & LF);
          end if;
       end add_Missing;
@@ -2460,12 +2541,27 @@ is
 
       if Hidden /= ""     -- Where it is that of a declaration, else of a type or of the wrapper's own, which nothing is offered for.
       then
-         if Within.hidden_Names.contains (Hidden)
-         then
-            add_Missing     (Hidden);
-            add_all_Missing (Within.hidden_Names, "declarations which the compiler of the wrapper does not see",
-                                                  One => "declaration which the compiler of the wrapper does not see");
-         end if;
+         declare
+            Expanded : constant String := (if Within.Expanding.contains (Place_of (Message)) then Within.Expanding (Place_of (Message))
+                                                                                             else "");
+         begin
+            if Within.hidden_Names.contains (Hidden)
+            then
+               add_Missing (Hidden);
+
+            elsif         Expanded /= ""     -- What the wrapper has by a macro whose expansion uses it.
+                 and then Within.hidden_Names.contains (Expanded)
+            then
+               add_Missing (Expanded, Why => " (its macro uses " & Hidden & ")");
+            end if;
+
+            if        Within.hidden_Names.contains (Hidden)
+              or else Within.hidden_Names.contains (Expanded)
+            then
+               add_all_Missing (Within.hidden_Names, "declarations which the compiler of the wrapper does not see",
+                                                     One => "declaration which the compiler of the wrapper does not see");
+            end if;
+         end;
 
          return Result;
       end if;

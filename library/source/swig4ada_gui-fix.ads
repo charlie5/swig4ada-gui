@@ -110,7 +110,8 @@ private
 
          unknown_Types : Filenames.Vector;       -- The names which the messages are about.
          missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, each once,
-         hidden_Names  : Filenames.Vector;       -- and what the compiler does not see declared, as it tells.
+         hidden_Names  : Filenames.Vector;       -- and what the compiler does not see declared, as it tells, or which a macro of the headers that uses such is,
+         Expanding     : Name_Maps.Map;          -- of the place of each message that a name is not declared, which the wrapper's line does not have, the name there.
          clashed_Names : Header.Name_Set;        -- Those which a function shares with what is not, which SWIG took for a redefinition.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 

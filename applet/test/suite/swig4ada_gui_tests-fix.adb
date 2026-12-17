@@ -818,7 +818,9 @@ is
 
       the_Fixes : Vector;
    begin
-      make ("foo.h", "#ifndef __GNUC__" & LF & "void f (int);" & LF & "void g (int);" & LF & "enum { count };" & LF & "#endif" & LF);
+      make ("foo.h", "#ifndef __GNUC__" & LF & "void f (int);" & LF & "void g (int);" & LF & "enum { count };" & LF & "#endif" & LF
+                   & "int is_shell (void *w);" & LF & "#define is_shell(w) check (w, shell_class)" & LF
+                   & "#define SHELL_KIND shell_kind" & LF);
 
       make ("foo_wrap.c",     "#include ""foo.h"""                               & LF     -- 1
                             & "void Ada_k (void * a_arg1) {"                     & LF
@@ -827,7 +829,10 @@ is
                             & "const int ada_literal_count = (int) (count);"     & LF     -- 5
                             & "  arg2 = keypair (a_arg1);"                       & LF
                             & "const kind ada_literal_red = (kind) (red);"       & LF     -- 7
-                            & "const int ada_literal_blue = (int) (blue)  "      & LF);
+                            & "const int ada_literal_blue = (int) (blue)  "      & LF
+                            & "  result = (int)is_shell(arg1);"                  & LF     -- 9
+                            & "  result = (int)not_macro (arg1);"                & LF
+                            & "const int ada_literal_SHELL_KIND = (int) (SHELL_KIND);" & LF);     -- 11
       make ("foo_wrap.cxx",   "#include ""foo.h"""                               & LF     -- 1
                             & "void Ada_f (int a_arg1) {"                        & LF
                             & "  int result = (int) shop::Shop::add (a_arg1);"   & LF     -- 3
@@ -872,6 +877,18 @@ is
       check (Labels (Fixes ("bar_wrap.cxx:8:3: error: 'scale' was not declared in this scope", Options => "-c++")),   "");     -- or is not there.
       check (Labels (Fixes (Implicit ("f"), Text => with_Ignores ("%ignore f;" & LF))),   "");     -- It is there.
       check (Labels (Fixes ("foo.h:3:3: error: implicit declaration of function 'h'")),     "");
+
+      -- Where the wrapper's line does not have the name, the function which it calls there by a
+      -- macro of a header whose expansion uses it, as X11's XtIsOverrideShell, of Intrinsic.h,
+      -- uses the overrideShellWidgetClass of Shell.h, which it does not include.
+      --
+      check (Labels (Fixes (Typed (9, 17, "shell_class"))),   "Add %ignore is_shell; (its macro uses shell_class)|");
+      check (Labels (Fixes (Typed (9, 17, "shell_class"), Besides => Implicit ("f"))),
+             "Add %ignore is_shell; (its macro uses shell_class)|Leave out all 2 declarations which the compiler of the wrapper does not see|");
+      check (Labels (Fixes (Typed (11, 43, "shell_kind"))),    "Add %ignore SHELL_KIND; (its macro uses shell_kind)|");     -- So of a constant.
+      check (Labels (Fixes (Typed (10, 17, "shell_class"))),   "");     -- Not where what is there is no macro of the headers,
+      check (Labels (Fixes (Typed (9, 3, "shell_class"))),     "");
+      check (Labels (Fixes (Typed (9, 17, "arg1"))),           "");     -- nor where the line has the name.
 
       the_Fixes := Fixes (Implicit ("f"), Besides => the_Others);
       check (Labels (the_Fixes),   "Add %ignore f;|Leave out all 3 declarations which the compiler of the wrapper does not see|");
