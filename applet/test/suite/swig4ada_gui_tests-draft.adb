@@ -1232,6 +1232,14 @@ is
       assert (has ("#include ""mt/api.h""     // The others use its MT_BEGIN without including it."),
               "a macro alone ahead of a declaration, defined in each part of an '#if', should count ... failed !");
 
+      make ("mt/include/mt/mac.h",      "#define MT_TYPE(T) typedef struct _ ## T *T");     -- As z3_macros.h's DEFINE_TYPE, which z3_api.h uses
+      make ("mt/include/mt/ext/th.h",   "MT_TYPE (Thing);" & LF & "Thing th (void);");       -- without including it.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/th.h")]).Text;
+
+      assert (has ("#include ""mt/mac.h""     // The others use its MT_TYPE without including it."),
+              "a macro which gcc reads as a function without a type should count ... failed !");
+
       make ("mt/include/mt/u32.h",      "typedef unsigned int U32;");
       make ("mt/include/mt/ext/wire.h", "#include ""mt/u32.h""" & LF & "#define U32 unsigned" & LF & "struct W { U32 w; };" & LF & "#undef U32");
       make ("mt/include/mt/ext/w2.h",   "#include ""wire.h""");                                                -- More include it.

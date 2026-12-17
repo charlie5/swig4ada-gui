@@ -1386,6 +1386,7 @@ is
       Switches.append ("gcc");
       Switches.append ("-fsyntax-only");
       Switches.append ("-fdiagnostics-column-unit=byte");     -- Rather than a tab to the next stop.
+      Switches.append ("-Werror=implicit-int");               -- As gcc before 14 but warns of it.
 
       for Each of Words_of (Options)
       loop
@@ -1554,6 +1555,12 @@ is
                then
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "unknown type name '", After => "");
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "'",                   After => " undeclared here");
+
+                  -- A macro which it does not know at the start of a declaration, with its
+                  -- arguments, as z3_api.h's 'DEFINE_TYPE (Z3_symbol);', of z3_macros.h, which
+                  -- gcc reads as a function.
+                  --
+                  add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "type defaults to 'int' in declaration of '", After => "");
                   add_Ahead  (Lines (First .. Error - 1),           Lines (Error + Marker'Length .. Last));
 
                elsif Stop /= 0
