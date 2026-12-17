@@ -1258,6 +1258,8 @@ is
 
       assert (has ("#include ""base.h""        // The others use its BASE_T without including it."),   "one at the root should be ... failed !");
       assert (has ("#include ""mt/size.h""     // The others use its PAD_N without including it."),    "and that of a value ... failed !");
+      assert (at_Line ("#include ""mt/size.h""") < at_Line ("#include ""base.h"""),                      -- That of the nearer folder first.
+              "one after which gcc knows as much ahead of the Added as after them should be after ... failed !");
 
       make ("mt/include/mt/types.i",    "%module types_c" & LF & "%include ""mt/types.h""");
 
@@ -1300,6 +1302,47 @@ is
       assert (Index (Text, "%include <stdint.h>") = 0 and then Index (Text, "%import  <stdint.h>") = 0,
               "but not for swig4ada, which does not read it ... failed !");
       assert (Index (Text, "compat.h") = 0,   "nor the library's own of the name ... failed !");
+
+      make ("mt/include/mt/intrp.h",      "#ifndef INTRP_H"  & LF & "#define INTRP_H"  & LF & "typedef unsigned long Ver;" & LF & "typedef int Res;"     -- As X11's
+                                        & LF & "#include ""mt/corep.h""" & LF & "#endif");                                                      -- IntrinsicP.h, which
+      make ("mt/include/mt/corep.h",      "#ifndef COREP_H"  & LF & "#define COREP_H"  & LF & "typedef struct { Ver v; } CorePart;"                 -- declares the types
+                                        & LF & "typedef int Part2;" & LF & "#endif");                                                         -- of CoreP.h ahead of
+      make ("mt/include/mt/ext/dlgp.h",   "typedef struct { CorePart core; } DialogPart;");                                                       -- including it.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/dlgp.h")]).Text;
+
+      assert (has ("#include ""mt/intrp.h""     // The others use its CorePart and Ver without including it."),
+              "a header which declares what one Added uses should be included ahead of it, with the names of both ... failed !");
+      assert (Index (Text, "#include ""mt/corep.h""") = 0,                                       "not that which it includes ... failed !");
+      assert (at_Line ("%import  ""mt/intrp.h""") < at_Line ("%include ""mt/corep.h"""),           "which swig4ada sees after it ... failed !");
+
+      make ("mt/include/mt/ext/dlgp2.h",  "typedef struct { CorePart core; Part2 p; Res r; } Dialog2;");      -- As Xaw's VendorEP.h, after whose ObjectP.h
+                                                                                                               -- IntrinsicP.h gives some of what it uses.
+      Text := to_Draft ([full ("mt/include/mt/ext/dlgp2.h")]).Text;
+
+      assert (has ("#include ""mt/intrp.h""     // The others use its CorePart, Part2, Res and Ver without including it."),
+              "a header after which gcc knows more ahead of the Added than after them should be ahead ... failed !");
+      assert (Index (Text, "#include ""mt/corep.h""") = 0,   "and the Added which it includes should not be included ... failed !");
+
+      make ("mt/include/mt/cyx.h",       "typedef struct { CY1 a; CY2 b; CY3 c; } CX;" & LF & "typedef int CX2;" & LF & "typedef int CZ;");
+      make ("mt/include/mt/cyy.h",       "typedef int CY1;" & LF & "typedef int CY2;" & LF & "typedef int CY3;" & LF & "typedef struct { CZ z; } CYS;");
+      make ("mt/include/mt/ext/cyu.h",   "int cyu (CX x, CX2 y);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/cyu.h")]).Text;
+
+      assert (has ("#include ""mt/cyx.h""     // The others use its CX and CX2 without including it."),   "the header of their types should be ... failed !");
+      assert (Index (Text, "cyy.h") = 0,
+              "but not one which ahead of the Added would use what they declare, as gcc would not know it ... failed !");
+
+      make ("mt/include/mt/ga.h",       "#define GA_ON" & LF & "typedef int GA_T;" & LF & "typedef int GA_U;");
+      make ("mt/include/mt/gb.h",       "#ifdef GA_ON" & LF & "#include ""nowhere.h""" & LF & "#endif" & LF & "typedef int GB_T;");
+      make ("mt/include/mt/ext/gu.h",   "int gu (GA_T a, GA_U b, GB_T c);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/gu.h")]).Text;
+
+      assert (has ("#include ""mt/gb.h""     // The others use its GB_T without including it."),
+              "one after which gcc stops at a fatal error, after the Added, should be ... failed !");
+      assert (at_Line ("#include ""mt/gb.h""") < at_Line ("#include ""mt/ga.h"""),   "ahead of them ... failed !");
    end missing_Types_Test;
 
 

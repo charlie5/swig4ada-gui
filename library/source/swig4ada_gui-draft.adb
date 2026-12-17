@@ -798,7 +798,8 @@ is
       package Name_Set_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
 
       Defined_In : Name_Set_Maps.Map;     -- The macros which each header defines (Header.defined_Names), as the draft reads them more than once.
-      Used_Of    : Name_Set_Maps.Map;     -- Of each of the Added, the names of its which the others use (find_Missing).
+      Used_Of    : Name_Set_Maps.Map;     -- Of each of the Added, the names of its which the others use (find_Missing),
+      Used_Under : Name_Set_Maps.Map;     -- and of each which the code includes, with those of the Added which it includes (order).
 
       Outside         : Filenames.Vector;      -- The includes of other libraries' headers, by their names, whose names the chosen use without including them, which are included ahead of the Added (find_Missing),
       Outside_Used    : Name_Set_Maps.Map;     -- the names of each which the others use,
@@ -2036,17 +2037,35 @@ is
             pkg_Folders.clear;
             Visited    .clear;
             Revisited  .clear;
+            Used_Under .clear;
 
             for Each of Added
             loop
                if is_Known (Each)
                then
                   Outer.append (Each);     -- As the compiler needs it, though the module has its types.
+                  Used_Under.insert (Each, Used_Of (Each));
 
                elsif not Visited.contains (Each)
                then
                   Outer.append (Each);
-                  visit (Each);
+
+                  declare
+                     Before : constant Natural := Natural (Visited.Length);
+                     Names  :          Header.Name_Set := Used_Of (Each);
+                  begin
+                     visit (Each);
+
+                     for Other of Added     -- Those which it comes to, which the code then does not include, so that its comment tells their names too.
+                     loop
+                        if Visited.find_Index (Other) > Before
+                        then
+                           Names.union (Used_Of (Other));
+                        end if;
+                     end loop;
+
+                     Used_Under.insert (Each, Names);
+                  end;
                end if;
             end loop;
 
@@ -2171,9 +2190,14 @@ is
       -- folder. It is kept where gcc then knows any of those names, and stops at no fatal error
       -- which it did not before, else passed over, as it may declare them only on some
       -- condition, or include what gcc does not find (php's session/php_session.h, its
-      -- "php.h"). So on, while gcc tells of names which another declares. The headers are then
-      -- visited again, the Added first, so that the draft includes them ahead of the others, in
-      -- its code and for swig4ada.
+      -- "php.h"). It is tried after those Added before, and ahead of them, as one of them may
+      -- use its types too, and is put ahead where gcc then knows more of the names, and none
+      -- which it knew before is unknown: Xaw3d's DialogP.h uses the CoreClassPart of
+      -- X11/CoreP.h, which is Added, which itself uses the XtProc and the like of
+      -- X11/IntrinsicP.h, which declares them ahead of including CoreP.h. So on, while gcc
+      -- tells of names which another declares. The headers are then visited
+      -- again, the Added first, so that the draft includes them ahead of the others, in its
+      -- code and for swig4ada.
       --
       -- Those which a header of the C library declares, as gcc tells ("'uint64_t' is defined in
       -- header '<stdint.h>'", as brlapi_keycodes.h, in /usr/include, uses it without including
@@ -2824,32 +2848,60 @@ is
                   Tried.append (Best);
 
                   declare
-                     Asked : Filenames.Vector := Outside_Files;     -- The headers which gcc is given, each after those whose types it uses.
-                     Used  : Header.Name_Set  := Declared (Best);
+                     type Place is (After, Ahead);     -- Of the Added, as one of them may use its types too.
+
+                     Used      : array (Place) of Header.Name_Set;     -- Of those which it declares, those which gcc then knows,
+                     Left      : array (Place) of Header.Name_Set;     -- and those which it does not.
+                     new_Stops : array (Place) of Header.Name_Set;
+                     Taken     : Place;
                   begin
-                     Asked.append (Added);
-                     Asked.append (Best);
-                     Asked.append (First_Outer);
+                     for Each in Place
+                     loop
+                        exit when Each = Ahead and then Added.is_Empty;     -- As ahead of none is after them.
 
-                     declare
-                        new_Stops : Header.Name_Set;
-                        Left      : constant Header.Name_Set := Compiler.unknown_Names (Asked, Options, new_Stops);
-                     begin
-                        if new_Stops.is_Subset (of_Set => Stops)
-                        then
-                           Used.difference (Left);
-                        else
-                           Used.clear;     -- As gcc stops in it, so tells of nothing after.
+                        declare
+                           Asked : Filenames.Vector := Outside_Files;     -- The headers which gcc is given, each after those whose types it uses.
+                        begin
+                           if Each = Ahead
+                           then
+                              Asked.append (Best);
+                              Asked.append (Added);
+                           else
+                              Asked.append (Added);
+                              Asked.append (Best);
+                           end if;
+
+                           Asked.append (First_Outer);
+
+                           Left (Each) := Compiler.unknown_Names (Asked, Options, new_Stops (Each));
+                           Used (Each) := Declared (Best);
+
+                           if         new_Stops (Each).is_Subset (of_Set => Stops)
+                             and then (Each = After or else Left (Each).is_Subset (of_Set => Unknown))     -- Ahead, it may itself use the types of the Added.
+                           then
+                              Used (Each).difference (Left (Each));
+                           else
+                              Used (Each).clear;     -- As gcc stops in it, so tells of nothing after.
+                           end if;
+                        end;
+                     end loop;
+
+                     Taken := (if         not Used (Ahead).is_Empty
+                                 and then (Used (After).is_Empty or else Natural (Left (Ahead).Length) < Natural (Left (After).Length))
+                               then Ahead
+                               else After);
+
+                     if not Used (Taken).is_Empty
+                     then
+                        if Taken = Ahead
+                        then   Added.prepend (Best);
+                        else   Added.append  (Best);
                         end if;
 
-                        if not Used.is_Empty
-                        then
-                           Added  .append (Best);
-                           Used_Of.insert (Best, Used);
-                           Unknown := Left;
-                           Stops   := new_Stops;
-                        end if;
-                     end;
+                        Used_Of.insert (Best, Used (Taken));
+                        Unknown := Left      (Taken);
+                        Stops   := new_Stops (Taken);
+                     end if;
                   end;
                end if;
             end;
@@ -3656,7 +3708,7 @@ is
 
          for Each of Outer
          loop
-            if Used_Of.contains (Each)
+            if Used_Under.contains (Each)
             then
                Width := Natural'Max (Width, included_Name (Each)'Length);
             end if;
@@ -3675,10 +3727,10 @@ is
 
          for Each of Outer
          loop
-            if Used_Of.contains (Each)
+            if Used_Under.contains (Each)
             then
                add_Line (  "#include " & included_Name (Each) & (Width - included_Name (Each)'Length + 5) * ' '
-                         & "// The others use its " & Listed (Used_Of (Each)) & " without including it.");
+                         & "// The others use its " & Listed (Used_Under (Each)) & " without including it.");
             else
                add_Line ("#include " & included_Name (Each));
             end if;
