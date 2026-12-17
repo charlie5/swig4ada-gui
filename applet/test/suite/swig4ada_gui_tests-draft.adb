@@ -1246,6 +1246,19 @@ is
 
       Text := to_Draft ([full ("mt/include/mt/ext/none.h")]).Text;
       assert (Index (Text, "without including") = 0,   "nothing should be included where no header declares it ... failed !");
+
+      make ("mt/include/mt/ext/std.h", "uint64_t big (FILE *f);");               -- Those of the C library, as gcc tells, as brlapi_keycodes.h
+      make ("mt/include/mt/compat.h",  "typedef unsigned long uint64_t;");       -- does 'uint64_t', rather than the library's own.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/std.h")]).Text;
+      assert (Index (Text, "#include <stdint.h>") /= 0 and then Index (Text, "// The others use its uint64_t without including it.") /= 0,
+              "the header of the C library which gcc names should be included, with why ... failed !");
+      assert (Index (Text, "// The others use its FILE without including it.") /= 0,     -- Each of which gcc names.
+              "so should each of them ... failed !");
+      assert (Index (Text, "#include <stdint.h>") < at_Line ("#include ""mt/ext/std.h"""),   "ahead of the code's ... failed !");
+      assert (Index (Text, "%include <stdint.h>") = 0 and then Index (Text, "%import  <stdint.h>") = 0,
+              "but not for swig4ada, which does not read it ... failed !");
+      assert (Index (Text, "compat.h") = 0,   "nor the library's own of the name ... failed !");
    end missing_Types_Test;
 
 

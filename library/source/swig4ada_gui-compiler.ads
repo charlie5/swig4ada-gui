@@ -212,16 +212,26 @@ is
    -- ('G_DEFINE_AUTOPTR_CLEANUP_FUNC'), rather than as functions which free by an attribute,
    -- as spa does its own.
 
-   function unknown_Names (Headers : in     Filenames.Vector;
-                           Options : in     String;
-                           Stops   :    out Header.Name_Set) return Header.Name_Set;
+   function unknown_Names (Headers  : in     Filenames.Vector;
+                           Options  : in     String;
+                           Stops    :    out Header.Name_Set;
+                           Standard :    out Header.Definition_Map) return Header.Name_Set;
    --
    -- Those which gcc tells that it does not know, as it compiles in C the Headers, each by its
    -- absolute name, in turn, with the '-I' folders and the '-D' macros of the Options: of a type
    -- ("unknown type name 'CARD8'"), or of a value in a declaration ("'N' undeclared here"), as
    -- a header may use what another declares without including it. The Stops are its fatal
-   -- errors ("php.h: No such file or directory"), after which it tells of nothing. There are
-   -- none of either where it can not be run.
+   -- errors ("php.h: No such file or directory"), after which it tells of nothing. Of each
+   -- name which gcc tells that a header of the C library declares ("'uint64_t' is defined in
+   -- header '<stdint.h>'"), of those and of the 'NULL' of the body of a function too, the
+   -- Standard has that header, by the name ('stdint.h'). There are none of any where it can not
+   -- be run.
+
+   function unknown_Names (Headers : in     Filenames.Vector;
+                           Options : in     String;
+                           Stops   :    out Header.Name_Set) return Header.Name_Set;
+   --
+   -- As above, without the Standard.
 
 
 end swig4ada_GUI.Compiler;

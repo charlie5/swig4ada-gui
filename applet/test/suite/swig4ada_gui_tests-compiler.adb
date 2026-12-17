@@ -406,6 +406,56 @@ is
 
 
 
+   procedure Unknown_Test
+   --
+   -- The names which gcc tells that it does not know in headers, and of those which a header
+   -- of the C library declares, that header.
+   --
+   is
+      Folder   : constant String := scratch_Folder & "/unknown";
+      Stops    : swig4ada_GUI.Header.Name_Set;
+      Standard : swig4ada_GUI.Header.Definition_Map;
+
+
+      function Image (Names : in swig4ada_GUI.Header.Name_Set) return String     -- Each after a blank.
+      is
+         Result : unbounded_String;
+      begin
+         for Each of Names
+         loop
+            append (Result, Each & " ");
+         end loop;
+
+         return to_String (Result);
+      end Image;
+
+   begin
+      save (Folder & "/use.h",   "uint64_t big (FILE *f, Own o);" & LF & "int n [N];" & LF & "static int none (void *p) { return p == NULL; }");
+      save (Folder & "/stop.h",  "#include <no_such_header.h>" & LF & "Own after (void);");
+
+      declare
+         Unknown : constant swig4ada_GUI.Header.Name_Set := unknown_Names ([Folder & "/use.h"], Options => "", Stops => Stops, Standard => Standard);
+      begin
+         check (Image (Unknown),   "FILE N Own uint64_t ");     -- Of types, and of a value in a declaration.
+         assert (Stops.is_Empty,   "there should be no stop ... failed !");
+
+         assert (Standard.contains ("uint64_t") and then Standard ("uint64_t") = "stdint.h",   "uint64_t should be of <stdint.h> ... failed !");
+         assert (Standard.contains ("FILE")     and then Standard ("FILE")     = "stdio.h",    "FILE should be of <stdio.h> ... failed !");
+         assert (not Standard.contains ("Own"),                                                 "Own should be of none ... failed !");
+         assert (Standard.contains ("NULL")     and then Standard ("NULL")     = "stddef.h",   "NULL, in the body of a function, should be of <stddef.h> ... failed !");
+      end;
+
+      declare
+         Unknown : constant swig4ada_GUI.Header.Name_Set := unknown_Names ([Folder & "/stop.h"], Options => "", Stops => Stops, Standard => Standard);
+      begin
+         assert (Unknown.is_Empty,   "nothing should be told of after a fatal error ... failed !");
+         check (Image (Stops),       "no_such_header.h: No such file or directory ");
+         assert (Standard.is_Empty,  "nor any header of the C library ... failed !");
+      end;
+   end Unknown_Test;
+
+
+
    procedure Limits_Test
    --
    -- The names of the limits of C, and the macros which the headers of the system define.
@@ -771,6 +821,7 @@ is
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
       Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
+      Framework.add_test_Routine (T, Unknown_Test   'Access, "Unknown Test");
       Framework.add_test_Routine (T, Limits_Test    'Access, "Limits Test");
       Framework.add_test_Routine (T, search_Folders_Test'Access, "search Folders Test");
       Framework.add_test_Routine (T, library_File_Test  'Access, "library File Test");

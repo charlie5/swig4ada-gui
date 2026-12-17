@@ -1365,9 +1365,10 @@ is
 
 
 
-   function unknown_Names (Headers : in     Filenames.Vector;
-                           Options : in     String;
-                           Stops   :    out Header.Name_Set) return Header.Name_Set
+   function unknown_Names (Headers  : in     Filenames.Vector;
+                           Options  : in     String;
+                           Stops    :    out Header.Name_Set;
+                           Standard :    out Header.Definition_Map) return Header.Name_Set
    is
       use GNAT.OS_Lib;
 
@@ -1378,7 +1379,8 @@ is
       Output   :         unbounded_String;
       Result   :         Header.Name_Set;
    begin
-      Stops.clear;
+      Stops   .clear;
+      Standard.clear;
       Switches.append ("LC_ALL=C");
       Switches.append ("gcc");
       Switches.append ("-fsyntax-only");
@@ -1465,10 +1467,13 @@ is
             Last := (if Last = 0 then Lines'Last else Last - 1);
 
             declare
-               Marker : constant String  := ": error: ";
-               Fatal  : constant String  := ": fatal error: ";
-               Error  : constant Natural := Index (Lines (First .. Last), Marker);
-               Stop   : constant Natural := Index (Lines (First .. Last), Fatal);
+               Marker  : constant String  := ": error: ";
+               Fatal   : constant String  := ": fatal error: ";
+               Noted   : constant String  := ": note: '";
+               Defined : constant String  := "' is defined in header '<";
+               Error   : constant Natural := Index (Lines (First .. Last), Marker);
+               Stop    : constant Natural := Index (Lines (First .. Last), Fatal);
+               Note    : constant Natural := Index (Lines (First .. Last), Noted);
             begin
                if Error /= 0
                then
@@ -1478,6 +1483,27 @@ is
                elsif Stop /= 0
                then
                   Stops.include (Lines (Stop + Fatal'Length .. Last));
+
+               elsif Note /= 0     -- Of a name of the C library: "'uint64_t' is defined in header '<stdint.h>'; this is probably fixable by ...".
+               then
+                  declare
+                     Name_First : constant Positive := Note + Noted'Length;
+                     Name_End   : constant Natural  := Index (Lines (Name_First .. Last), Defined);
+                  begin
+                     if Name_End > Name_First
+                     then
+                        declare
+                           Name     : constant String   := Lines (Name_First .. Name_End - 1);
+                           File     : constant Positive := Name_End + Defined'Length;
+                           File_End : constant Natural  := Index (Lines (File .. Last), ">'");
+                        begin
+                           if File_End > File     -- Of a name in the body of a function too, as 'NULL', as the wrapper fails at it as well.
+                           then
+                              Standard.include (Name, Lines (File .. File_End - 1));
+                           end if;
+                        end;
+                     end if;
+                  end;
                end if;
             end;
 
@@ -1486,6 +1512,17 @@ is
       end;
 
       return Result;
+   end unknown_Names;
+
+
+
+   function unknown_Names (Headers : in     Filenames.Vector;
+                           Options : in     String;
+                           Stops   :    out Header.Name_Set) return Header.Name_Set
+   is
+      Standard : Header.Definition_Map;
+   begin
+      return unknown_Names (Headers, Options, Stops, Standard);
    end unknown_Names;
 
 

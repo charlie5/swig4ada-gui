@@ -2144,6 +2144,11 @@ is
       -- visited again, the Added first, so that the draft includes them ahead of the others, in
       -- its code and for swig4ada.
       --
+      -- Those which a header of the C library declares, as gcc tells ("'uint64_t' is defined in
+      -- header '<stdint.h>'", as brlapi_keycodes.h, in /usr/include, uses it without including
+      -- it), are first given that header, as one of another library (Outside), which the draft
+      -- includes in its code, ahead of the others.
+      --
       -- Only a draft of C is looked over, as g++ takes some 0.6 s a draft of C++, which would
       -- nearly double drafting, where gcc takes 0.014 s a draft of C.
       --
@@ -2736,7 +2741,38 @@ is
             return;
          end if;
 
-         Unknown := Compiler.unknown_Names (First_Outer, Options, Stops);
+         declare
+            Standard : Header.Definition_Map;
+         begin
+            Unknown := Compiler.unknown_Names (First_Outer, Options, Stops, Standard);
+
+            if not Standard.is_Empty     -- Those of a header of the C library, which gcc tells of, as brlapi_keycodes.h uses <stdint.h>'s 'uint64_t'.
+            then
+               for Each in Standard.iterate
+               loop
+                  declare
+                     Name : constant String := Header.Definition_Maps.Key     (Each);
+                     File : constant String := Header.Definition_Maps.Element (Each);
+                  begin
+                     if not Outside_Used.contains (File)
+                     then
+                        Outside      .append (File);
+                        Outside_Files.append (File);     -- As gcc finds it where it looks for those between '<' and '>', though it is quoted.
+                        Outside_Used .insert (File, Header.Name_Sets.empty_Set);
+                     end if;
+
+                     Outside_Used (File).include (Name);
+                  end;
+               end loop;
+
+               declare
+                  Asked : Filenames.Vector := Outside_Files;
+               begin
+                  Asked.append (First_Outer);
+                  Unknown := Compiler.unknown_Names (Asked, Options, Stops);
+               end;
+            end if;
+         end;
 
          if Unknown.is_Empty
          then
