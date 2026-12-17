@@ -18,8 +18,12 @@ is
    -- system's, which many packages' are, as /usr/include), where they have it, as glibmm-2.68's
    -- have the glib.h of glib-2.0, which it requires, not that of glib 1.2; else of one whose own
    -- folders have it, where all such have it in one folder, as gio-2.0 and glib-2.0 do, and
-   -- glib-2.0's have glibconfig.h too, of /usr/lib/glib-2.0/include. Of several, those of the
-   -- package with the fewest. None where no package has it, or pkg-config is not found. The
+   -- glib-2.0's have glibconfig.h too, of /usr/lib/glib-2.0/include; or where one of the folders
+   -- is given by a package whose file is a link to another's, as pkg-config names the default
+   -- of several versions (python3.pc is a link to python-3.14.pc, whose folder has a Python.h,
+   -- as python-3.13's does), of a later version than those of any others so given (python2.pc
+   -- is a link to python-2.7.pc, whose folder has one too). Of several, those of the package
+   -- with the fewest. None where no package has it, or pkg-config is not found. The
    -- packages are read from their files once, as to ask pkg-config of each of 2,000 takes 2.7 s,
    -- and again where PKG_CONFIG_PATH, or the time of one of the folders of the files, changes,
    -- as where a library is installed.

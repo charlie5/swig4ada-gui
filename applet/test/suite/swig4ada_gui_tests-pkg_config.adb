@@ -40,7 +40,7 @@ is
 
 
 
-   procedure make_Package (Name : in String;   Lines : in String)
+   procedure make_Package (Name : in String;   Lines : in String;   Version : in String := "1.0")
    --
    -- Makes the file of a package in the folder 'pc', of the Lines, with the fields which
    -- pkg-config needs, and an 'includedir' of the folder 'include'.
@@ -49,7 +49,7 @@ is
    begin
       make ("pc/" & Name & ".pc",   "prefix=" & scratch_Folder & LF
                                   & "includedir=${prefix}/include" & LF
-                                  & "Name: " & Name & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                  & "Name: " & Name & LF & "Description: A test." & LF & "Version: " & Version & LF
                                   & Lines);
    end make_Package;
 
@@ -96,6 +96,37 @@ is
 
 
 
+   function symlink (Target : in Interfaces.C.char_array;   Name : in Interfaces.C.char_array) return Interfaces.C.int
+     with Import, Convention => C, External_Name => "symlink";
+
+
+
+   procedure link (Target : in String;   Name : in String)
+   --
+   -- Makes a link of the Name, in the scratch folder, to the Target, from the folder of the link.
+   --
+   is
+   begin
+      assert (Interfaces.C."=" (symlink (Interfaces.C.to_C (Target), Interfaces.C.to_C (full (Name))), 0),
+              "the link " & Name & " should be made ... failed !");
+   end link;
+
+
+
+   procedure unlink (Name : in String)
+   --
+   -- Deletes the link, as the scratch folder is deleted as a tree, which would follow it.
+   --
+   is
+   begin
+      if GNAT.OS_Lib.is_Symbolic_Link (full (Name))
+      then
+         ada.Directories.delete_File (full (Name));
+      end if;
+   end unlink;
+
+
+
    procedure Folders_Test
    --
    -- The folders of a header are those of the package of the library of the header which
@@ -114,6 +145,13 @@ is
          then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
          else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
          end if;
+
+         unlink ("pc/s4g_py3.pc");
+         unlink ("pc/s4g_pyold.pc");
+         unlink ("pc/s4g_lua5.1.pc");
+         unlink ("pc/s4g_lua5.4.pc");
+         unlink ("pc/s4g_tie_a.pc");
+         unlink ("pc/s4g_tie_b.pc");
       end restore;
 
 
@@ -136,6 +174,28 @@ is
       make ("include/app-2/app/app.h",                  "");
       make ("include/my lib/s4g_quoted.h",              "");
 
+      make_Package ("s4g_py-1",   "Cflags: -I${includedir}/py-1",   Version => "3.13");     -- Where one of several is the default,
+      make_Package ("s4g_py-2",   "Cflags: -I${includedir}/py-2",   Version => "3.14");     -- as an alias names it,
+      make ("include/py-1/s4g_py.h", "");
+      make ("include/py-2/s4g_py.h", "");
+      link ("s4g_py-2.pc", "pc/s4g_py3.pc");
+
+      make_Package ("s4g_lua51",  "Cflags: -I${includedir}/lua-1",  Version => "5.9");      -- or that of the latest of several
+      make_Package ("s4g_lua54",  "Cflags: -I${includedir}/lua-4",  Version => "5.10");     -- which aliases name, by number,
+      make ("include/lua-1/s4g_lua.h", "");
+      make ("include/lua-4/s4g_lua.h", "");
+      link ("s4g_lua51.pc", "pc/s4g_lua5.1.pc");
+      link ("s4g_lua54.pc", "pc/s4g_lua5.4.pc");
+      make_Package ("s4g_luax",   "Cflags: -I${includedir}/lua-1",  Version => "9.0");      -- of the aliases alone, not of another which gives
+                                                                                          -- the folder, as PyImath does python3.14's,
+
+      make_Package ("s4g_tie-a",  "Cflags: -I${includedir}/tie-a");                         -- but not where two are as late.
+      make_Package ("s4g_tie-b",  "Cflags: -I${includedir}/tie-b");
+      make ("include/tie-a/s4g_tie.h", "");
+      make ("include/tie-b/s4g_tie.h", "");
+      link ("s4g_tie-a.pc", "pc/s4g_tie_a.pc");
+      link ("s4g_tie-b.pc", "pc/s4g_tie_b.pc");
+
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
 
       check (Folders_of ("s4g_base.h",       "include/app-2/app/app.h"),     " include/app-2 include/base-1 lib/base-1/include");     -- Of the includer's library, with those which it requires.
@@ -144,6 +204,9 @@ is
       check (Folders_of ("s4g_baseconfig.h", "elsewhere/user.h"),            " include/base-1 lib/base-1/include");                   -- Of that which has it,
       check (Folders_of ("s4g_more.h",       "elsewhere/user.h"),            " include/base-1 lib/base-1/include");                   -- of the fewest where several do, not of s4g_big,
       check (Folders_of ("s4g_quoted.h",     "elsewhere/user.h"),            " include/my lib");                                      -- with a blank in its name.
+      check (Folders_of ("s4g_py.h",         "elsewhere/user.h"),            " include/py-2");                                        -- That which an alias gives,
+      check (Folders_of ("s4g_lua.h",        "elsewhere/user.h"),            " include/lua-4");                                       -- that of the latest,
+      check (Folders_of ("s4g_tie.h",        "elsewhere/user.h"),            "");                                                     -- but not of two as late.
       check (Folders_of ("s4g_nowhere.h",    "elsewhere/user.h"),            "");
       check (Folders_of ("s4g_nowhere.h",    "include/app-2/app/app.h"),     "");                                                     -- Nor of the includer's library.
       check (Folders_of ("../base-1/s4g_more.h", "include/base-0/x.h"),      "");                                                     -- One from the includer's folder is none.
@@ -246,13 +309,6 @@ is
 
       had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
       old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
-      the_Link : constant String  := full ("pc/s4glinked.pc");
-
-
-      function symlink (Target : in Interfaces.C.char_array;   Name : in Interfaces.C.char_array) return Interfaces.C.int
-        with Import, Convention => C, External_Name => "symlink";
-
-
       procedure restore
       is
       begin
@@ -261,10 +317,7 @@ is
          else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
          end if;
 
-         if GNAT.OS_Lib.is_Symbolic_Link (the_Link)     -- As the scratch folder is deleted as a tree, which would follow it.
-         then
-            ada.Directories.delete_File (the_Link);
-         end if;
+         unlink ("pc/s4glinked.pc");
       end restore;
 
    begin
@@ -278,8 +331,10 @@ is
                                                     & "Cflags: -I${prefix}/include/linked");
       make ("elsewhere/include/linked/linked.h", "");
 
-      assert (Interfaces.C."=" (symlink (Interfaces.C.to_C ("../elsewhere/lib/pkgconfig/s4glinked.pc"), Interfaces.C.to_C (the_Link)), 0),
-              "the link should be made ... failed !");
+      make_Package ("s4gother",        "Cflags: -I${includedir}/other");     -- One which has a header of the same name,
+      make ("include/other/linked.h", "");
+
+      link ("../elsewhere/lib/pkgconfig/s4glinked.pc", "pc/s4glinked.pc");
 
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
 
@@ -297,6 +352,10 @@ is
       check (Image (own_Folders_of ("s4gbare")),         "");
       check (Image (own_Folders_of ("s4gnone")),         "");
       check (Image (own_Folders_of ("s4glinked")),       " elsewhere/include/linked");     -- From the folder of the file which the link leads to.
+
+      check (Image (Folders_of ("linked.h", Includer => full ("user.h"))),   "");     -- so that it is not known which, as a link to a file
+                                                                                       -- of its own name is no alias, which would name the
+                                                                                       -- default.
 
       declare
          Packaged : constant swig4ada_GUI.Filenames.Vector := packaged_Folders;

@@ -36,6 +36,8 @@ is
    by_Name      : Folder_Maps.Map;      -- of each header asked for, the answer of a package whose own folders have it,
    Found        : Folder_Maps.Map;      -- and with the includer's folder, the answer;
    Stems        : Folder_Maps.Map;      -- of each stem of a name of a package (stem_Of), the packages which have it;
+   Aliases      : Filenames.Vector;     -- the packages whose files are links to another's, as python3.pc is to python-3.14.pc;
+   Versions     : Value_Maps.Map;       -- of each package, its version;
    Libraries    : Value_Maps.Map;       -- of each package, as pkg-config gives them, of those asked of it,
    Publics      : Folder_Maps.Map;      -- and the packages which it requires,
    Privates     : Folder_Maps.Map;      -- and those which it requires only for its library;
@@ -190,6 +192,58 @@ is
 
 
 
+   function is_Later (Version : in String;   Than : in String) return Boolean
+   --
+   -- Whether the Version is later than the other, by each part between dots, as a number where
+   -- both parts are numbers ('3.14' is later than '3.9'), and else as text.
+   --
+   is
+      function Part (Text : in String;   First : in Positive) return String
+      is
+         Dot : constant Natural := Index (Text (First .. Text'Last), ".");
+      begin
+         return Text (First .. (if Dot = 0 then Text'Last else Dot - 1));
+      end Part;
+
+
+      function is_Number (Text : in String) return Boolean
+      is (Text /= "" and then Text'Length <= 9 and then (for all Each of Text => Each in '0' .. '9'));
+
+
+      First      : Positive := Version'First;
+      Than_First : Positive := Than   'First;
+
+   begin
+      loop
+         if Than_First > Than'Last
+         then
+            return First <= Version'Last;     -- As '1.2.1' is later than '1.2'.
+
+         elsif First > Version'Last
+         then
+            return False;
+         end if;
+
+         declare
+            Mine   : constant String := Part (Version, First);
+            Theirs : constant String := Part (Than,    Than_First);
+         begin
+            if Mine /= Theirs
+            then
+               if is_Number (Mine) and then is_Number (Theirs)
+               then   return Natural'Value (Mine) > Natural'Value (Theirs);
+               else   return Mine > Theirs;
+               end if;
+            end if;
+
+            First      := First      + Mine  'Length + 1;
+            Than_First := Than_First + Theirs'Length + 1;
+         end;
+      end loop;
+   end is_Later;
+
+
+
    procedure read_Package (Filename : in String)
    --
    -- Adds the own folders of the package of the file ('glib-2.0.pc'), unless one of its name
@@ -244,6 +298,12 @@ is
       end if;
 
       Stems (stem_Of (Name)).append (Name);
+
+      if         GNAT.OS_Lib.is_Symbolic_Link (Filename)
+        and then ada.Directories.base_Name (ada.Directories.full_Name (Filename)) /= Name     -- Not vapoursynth.pc, a link to a file of its own
+      then                                                                                    -- name, in the folder of its library.
+         Aliases.append (Name);
+      end if;
       -- That of the file which a link leads to, as pkg-config takes it: vapoursynth's
       -- /usr/lib/pkgconfig/vapoursynth.pc is a link to its own folder, which its prefix is above.
       --
@@ -272,6 +332,11 @@ is
                then
                   Values.include (trim (Line (Line'First .. Equal - 1), Blanks, Blanks),
                                   expanded (trim (Line (Equal + 1 .. Line'Last), Blanks, Blanks)));
+
+               elsif         Colon /= 0
+                    and then ada.Characters.handling.to_Lower (trim (Line (Line'First .. Colon - 1), Blanks, Blanks)) = "version"
+               then
+                  Versions.include (Name, expanded (trim (Line (Colon + 1 .. Line'Last), Blanks, Blanks)));
 
                elsif         Colon /= 0
                     and then ada.Characters.handling.to_Lower (trim (Line (Line'First .. Colon - 1), Blanks, Blanks)) = "cflags"
@@ -462,6 +527,8 @@ is
          by_Name    .clear;
          Found      .clear;
          Stems      .clear;
+         Aliases    .clear;
+         Versions   .clear;
          Libraries  .clear;
          Publics    .clear;
          Privates   .clear;
@@ -521,29 +588,73 @@ is
            and then not by_Name.contains (Name)     -- As each folder of each package would be looked in again.
          then
             declare
-               Where : unbounded_String;     -- That which has it.
+               Having : Filenames.Vector;     -- The folders which have it.
+
+
+               function Version_of (Folder : in String) return String
+               --
+               -- The latest of those of the aliases which give the folder, else "", as an alias
+               -- names the default of several versions: python3.pc is a link to python-3.14.pc.
+               --
+               is
+                  Result : unbounded_String;
+               begin
+                  for Package_Name of Packages_in (Folder)
+                  loop
+                     if         Aliases .contains (Package_Name)
+                       and then Versions.contains (Package_Name)
+                       and then is_Later (Versions (Package_Name), Than => to_String (Result))
+                     then
+                        Result := to_unbounded_String (Versions (Package_Name));
+                     end if;
+                  end loop;
+
+                  return to_String (Result);
+               end Version_of;
+
+
+               Latest : unbounded_String;     -- Of the Having, the latest version,
+               Where  : unbounded_String;     -- the folder of it,
+               Count  : Natural := 0;         -- and how many are of it.
+
             begin
                for Each in Packages_in.iterate
                loop
                   if Filenames.is_Readable (Folder_Maps.Key (Each) & "/" & Name)
                   then
-                     if    Where = ""
-                     then
-                        Where := to_unbounded_String (Folder_Maps.Key (Each));
-
-                     elsif Where /= Folder_Maps.Key (Each)     -- As glib's and glib-2.0's, so it is not known which.
-                     then
-                        Best     := Filenames.Vectors.empty_Vector;
-                        has_Best := False;
-                        exit;
-                     end if;
-
-                     for Package_Name of Folder_Maps.Element (Each)
-                     loop
-                        consider (full_Folders (Package_Name));
-                     end loop;
+                     Having.append (Folder_Maps.Key (Each));
                   end if;
                end loop;
+
+               for Each of Having
+               loop
+                  if is_Later (Version_of (Each), Than => to_String (Latest))
+                  then
+                     Latest := to_unbounded_String (Version_of (Each));
+                  end if;
+               end loop;
+
+               for Each of Having
+               loop
+                  if Version_of (Each) = Latest
+                  then
+                     Where := to_unbounded_String (Each);
+                     Count := Count + 1;
+                  end if;
+               end loop;
+
+               -- Where several have it, as glib's and glib-2.0's do, it is not known which, unless
+               -- one is given by an alias of a later version than any other's, as python3's is, of
+               -- python-3.13's and python-3.14's, and rather than python2's, of python-2.7; and
+               -- lua5.4's rather than lua5.1's.
+               --
+               if Count = 1
+               then
+                  for Package_Name of Packages_in (to_String (Where))
+                  loop
+                     consider (full_Folders (Package_Name));
+                  end loop;
+               end if;
             end;
 
             by_Name.insert (Name, Best);
