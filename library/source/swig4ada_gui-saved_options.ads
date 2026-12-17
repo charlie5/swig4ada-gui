@@ -48,6 +48,12 @@ is
 
    procedure support_Folder_is (Now : in String);
 
+   function  projects_Folder   return String;
+   --
+   -- Where the projects of the support packages are written, which the project of each binding
+   -- withs ('Compiler.write_Projects'): '$XDG_DATA_HOME/swig4ada_gui', else
+   -- '~/.local/share/swig4ada_gui', as the projects of the bindings need them for good.
+
 
    subtype Zoom_Percent is Positive range 50 .. 300;
 

@@ -105,10 +105,13 @@ is
                                 & "%import ""geo.i"""      & LF     -- Found from a '-I' folder.
                                 & "%import ""base.i"""     & LF     -- Found beside it.
                                 & "%import ""missing.i"""  & LF
+                                & "%import ""nameless.i""" & LF     -- Which has no '%module', so no project.
                                 & "%import ""stdio.h"""    & LF);   -- Not a module.
 
       save (scratch_Folder & "/geo/geo.i", "%module geo_c");
-      save (Folder         & "/base.i",    "%module base_c");
+      save (Folder         & "/base.i",    "%module(directors=""1"") Base_C");     -- Whose project is named in lower case.
+      save (Folder         & "/nameless.i", "%include ""x.h""");
+      swig4ada_GUI.saved_Options.Options_are ("-outdir nameless_out", for_File => Folder & "/nameless.i");
       swig4ada_GUI.saved_Options.Options_are ("-outdir geo_out", for_File => scratch_Folder & "/geo/geo.i");
 
       for Each of Specs
@@ -126,7 +129,8 @@ is
                                                 & "   pragma Import (C, bad, ""not a name"");"                     & LF
                                                 & "   --  pragma Import (C, said, ""Ada_said"") is in a comment."   & LF
                                                 & "end shop_c.Binding;"                                             & LF);
-      save (Folder & "/out/shop_c-till.ads",      "package shop_c.Till is"                                         & LF
+      save (Folder & "/out/shop_c-till.ads",      "with swig.std_Strings;"                                         & LF
+                                                & "package shop_c.Till is"                                         & LF
                                                 & "   pragma cpp_Constructor (construct, ""ada_new_Till_Till"");"   & LF
                                                 & "   pragma Import (CPP, destruct_0, ""_ZN4shop4TillD1Ev"");"      & LF
                                                 & "   pragma Import (CPP, destruct,   ""_ZN4shop4TillD1Ev"");"      & LF
@@ -161,6 +165,7 @@ is
          begin
             assert (Plain_Plan.Switches = (if Each = "-std=c11" then ["-std=gnu11", "-I" & Folder] else ["-I" & Folder]),
                     "the switches of the wrapper of C, given '" & Each & "' ... failed !");
+            assert (not Plain_Plan.uses_Strings,   "no spec of a run which wrote none withs the strings ... failed !");
          end;
       end loop;
 
@@ -174,8 +179,17 @@ is
       assert (the_Plan.Specs = ["shop_c-binding.ads", "shop_c-till-guards.ads", "shop_c-till.ads", "shop_c.ads"],
               "the specs ... failed !");
 
-      assert (the_Plan.Folders = [Folder & "/out", scratch_Folder & "/geo/geo_out", Folder, Support],
+      assert (the_Plan.Folders = [Folder & "/out", scratch_Folder & "/geo/geo_out", Folder, Folder & "/nameless_out", Support],
               "the folders of the specs ... failed !");
+
+      check  (to_String (the_Plan.Name),    "shop_c");
+      check  (to_String (the_Plan.Support), Support);
+      assert (the_Plan.uses_Strings,   "a spec withs 'swig.std_Strings' ... failed !");
+
+      assert (the_Plan.Projects = [scratch_Folder & "/geo/geo_out/geo_c.gpr", Folder & "/base_c.gpr"],
+              "the projects of the modules ... failed !");
+
+      check (binding_Project (the_Plan), Folder & "/out/shop_c.gpr");
 
       assert (written_Specs (Folder & "/shop.i", "-c++ -outdir out", Messages, Since)
               = [Folder & "/out/shop_c-binding.ads", Folder & "/out/shop_c-till-guards.ads", Folder & "/out/shop_c-till.ads", Folder & "/out/shop_c.ads"],
@@ -202,6 +216,234 @@ is
              & "   end Compiler;"                                                                            & LF
              & "end Check;"                                                                                  & LF);
    end project_Test;
+
+
+
+   procedure binding_Project_Test
+   is
+      use ada.Strings.fixed;
+
+      the_Plan : Plan;
+   begin
+      check (binding_Project (the_Plan), "");     -- It has no module.
+
+      the_Plan.Name := to_unbounded_String ("foo_c");
+      check (binding_Project (the_Plan), "");     -- Nor folders.
+
+      the_Plan.Wrapper      := to_unbounded_String ("/a/my lib/shop_wrap.cxx");     -- Not beside the specs ('-o').
+      the_Plan.is_CPP       := True;
+      the_Plan.Switches     := ["-I/a/inc", "-DX=1", "-I/a/my lib"];
+      the_Plan.Libraries    := ["-L/a/lib", "-lshop"];
+      the_Plan.Specs        := ["shop_c-binding.ads", "shop_c.ads"];
+      the_Plan.Folders      := ["/a/my lib/out", "/b/geo_out", "/s"];
+      the_Plan.Name         := to_unbounded_String ("Shop_C");
+      the_Plan.Support      := to_unbounded_String ("/s");
+      the_Plan.Projects     := ["/b/geo_out/geo_c.gpr"];
+      the_Plan.uses_Strings := True;
+
+      check (binding_Project (the_Plan), "/a/my lib/out/shop_c.gpr");
+
+      check (binding_Project_Text (the_Plan, Folder => "/d"),
+               "-- Written by swig4ada-gui as the binding of 'Shop_C' compiles, and written again each time it does," & LF
+             & "-- so a change to it is lost."                                                                        & LF
+             & "--"                                                                                                   & LF
+             & "-- It builds the binding as a library, for the project of a program to 'with', which is then"         & LF
+             & "-- linked with the libraries which the binding was checked with. The library is static, but"          & LF
+             & "-- where LIBRARY_TYPE is 'relocatable' or 'static-pic'."                                              & LF
+             &                                                                                                          LF
+             & "with ""/d/swig4ada_support.gpr"";"                                                                    & LF
+             & "with ""/d/swig4ada_strings.gpr"";"                                                                    & LF
+             & "with ""/b/geo_out/geo_c.gpr"";"                                                                       & LF
+             &                                                                                                          LF
+             & "library project Shop_C is"                                                                            & LF
+             &                                                                                                          LF
+             & "   for Languages    use (""Ada"", ""C++"");"                                                          & LF
+             & "   for Source_Dirs  use (""."","                                                                      & LF
+             & "                         ""/a/my lib"");"                                                             & LF
+             & "   for Source_Files use (""shop_wrap.cxx"","                                                          & LF
+             & "                         ""shop_c-binding.ads"","                                                     & LF
+             & "                         ""shop_c.ads"");"                                                            & LF
+             &                                                                                                          LF
+             & "   for Library_Name use ""shop_c"";"                                                                  & LF
+             & "   for Library_Kind use swig4ada_Support.Kind;"                                                       & LF
+             & "   for Object_Dir   use ""build/shop_c/"" & swig4ada_Support.Kind & ""/objects"";"                    & LF
+             & "   for Library_Dir  use ""build/shop_c/"" & swig4ada_Support.Kind & ""/lib"";"                        & LF
+             &                                                                                                          LF
+             & "   package Naming is"                                                                                 & LF
+             & "      for Body_Suffix (""C++"") use "".cxx"";"                                                        & LF
+             & "   end Naming;"                                                                                       & LF
+             &                                                                                                          LF
+             & "   package Compiler is"                                                                               & LF
+             & "      for Default_Switches (""Ada"") use (""-gnat2022"", ""-gnatws"");"                               & LF
+             & "      for Default_Switches (""C++"") use (""-w"","                                                    & LF
+             & "                                        ""-fno-access-control"","                                     & LF
+             & "                                        ""-I/a/inc"","                                                & LF
+             & "                                        ""-DX=1"","                                                   & LF
+             & "                                        ""-I/a/my lib"");"                                            & LF
+             & "   end Compiler;"                                                                                     & LF
+             &                                                                                                          LF
+             & "   package Linker is"                                                                                 & LF
+             & "      for Linker_Options use (""-L/a/lib"","                                                          & LF
+             & "                              ""-lshop"");"                                                           & LF
+             & "   end Linker;"                                                                                       & LF
+             &                                                                                                          LF
+             & "end Shop_C;"                                                                                          & LF);
+
+      -- Of C, beside its specs, with no libraries, nor strings, nor modules.
+      --
+      the_Plan.Wrapper      := to_unbounded_String ("/a/out/foo_wrap.c");
+      the_Plan.is_CPP       := False;
+      the_Plan.Switches     := ["-I/a"];
+      the_Plan.Libraries    := [];
+      the_Plan.Specs        := ["foo_c.ads"];
+      the_Plan.Folders      := ["/a/out", "/s"];
+      the_Plan.Name         := to_unbounded_String ("foo_c");
+      the_Plan.Projects     := [];
+      the_Plan.uses_Strings := False;
+
+      declare
+         Text : constant String := binding_Project_Text (the_Plan, Folder => "/my ""data""");
+
+
+         procedure has (Part : in String;   Wanted : in Boolean := True)
+         is
+         begin
+            assert ((Index (Text, Part) /= 0) = Wanted,   "'" & Part & "' should" & (if Wanted then "" else " not") & " be in '" & Text & "' ... failed !");
+         end has;
+
+      begin
+         has ("-- It builds the binding as a library, for the project of a program to 'with'. The binding was" & LF
+            & "-- checked without its libraries, so that project must give them, else give them beside" & LF);
+         has ("with ""/my """"data""""/swig4ada_support.gpr"";" & LF & LF & "library project foo_c is");
+         has ("swig4ada_strings", Wanted => False);
+         has ("   for Languages    use (""Ada"", ""C"");");
+         has ("   for Source_Dirs  use (""."");");
+         has ("   for Source_Files use (""foo_wrap.c""," & LF & "                         ""foo_c.ads"");");
+         has ("      for Body_Suffix (""C"") use "".c"";");
+         has ("      for Default_Switches (""C"")   use (""-w""," & LF & "                                        ""-I/a"");");
+         has ("package Linker", Wanted => False);
+         has ("   end Compiler;" & LF & LF & "end foo_c;" & LF);
+      end;
+
+      the_Plan.Wrapper := to_unbounded_String ("/a/out.d/wrapper");     -- With no suffix, though its folder has a dot.
+
+      assert (Index (binding_Project_Text (the_Plan, Folder => "/d"), "package Naming") = 0,   "a wrapper with no suffix has no naming ... failed !");
+   end binding_Project_Test;
+
+
+
+   procedure support_Project_Test
+   is
+      Folder   : constant String := scratch_Folder & "/support";
+      Data     : constant String := scratch_Folder & "/data";
+      the_Plan :          Plan;
+   begin
+      for Each of swig4ada_GUI.Filenames.Vector' (["swig.ads", "swig.adb", "swig-pointers.ads", "swig-guards.adb", "swig-std_strings.ads",
+                                                  "swigx.ads",               -- Not of a child.
+                                                  "swig-.ads",
+                                                  "swig-pointers.ads-orig",
+                                                  "other.ads"])
+      loop
+         save (Folder & "/" & Each, "");
+      end loop;
+
+      assert (support_Sources (Folder) = ["swig-guards.adb", "swig-pointers.ads", "swig-std_strings.ads", "swig.adb", "swig.ads"],
+              "the support packages ... failed !");
+      assert (support_Sources (scratch_Folder & "/none").is_Empty,   "a folder which is not there has none ... failed !");
+
+      check (support_Project_Text ("/s ""x""", ["swig-exceptions.adb", "swig-std_strings.ads", "swig.ads"]),
+               "-- Written by swig4ada-gui with the projects of the bindings which it writes, each of which withs it," & LF
+             & "-- so a change to it is lost."                                                                         & LF
+             & "--"                                                                                                    & LF
+             & "-- It builds swig4ada's support packages, but 'swig.std_Strings', as a library: one for all the"       & LF
+             & "-- bindings, as a program which uses two must have them once. The library is static, but where"        & LF
+             & "-- LIBRARY_TYPE is 'relocatable' or 'static-pic', as is each binding's."                               & LF
+             &                                                                                                           LF
+             & "library project swig4ada_Support is"                                                                   & LF
+             &                                                                                                           LF
+             & "   type Library_Kinds is (""static"", ""static-pic"", ""relocatable"");"                               & LF
+             & "   Kind : Library_Kinds := external (""LIBRARY_TYPE"", ""static"");"                                   & LF
+             &                                                                                                           LF
+             & "   for Languages    use (""Ada"");"                                                                    & LF
+             & "   for Source_Dirs  use (""/s """"x"""""");"                                                           & LF
+             & "   for Source_Files use (""swig-exceptions.adb"","                                                     & LF
+             & "                         ""swig.ads"");"                                                               & LF
+             &                                                                                                           LF
+             & "   for Library_Name use ""swig4ada_support"";"                                                         & LF
+             & "   for Library_Kind use Kind;"                                                                         & LF
+             & "   for Object_Dir   use ""build/swig4ada_support/"" & Kind & ""/objects"";"                            & LF
+             & "   for Library_Dir  use ""build/swig4ada_support/"" & Kind & ""/lib"";"                                & LF
+             &                                                                                                           LF
+             & "   package Compiler is"                                                                                & LF
+             & "      for Default_Switches (""Ada"") use (""-gnat2022"", ""-gnatws"");"                                & LF
+             & "   end Compiler;"                                                                                      & LF
+             &                                                                                                           LF
+             & "end swig4ada_Support;"                                                                                 & LF);
+
+      check (strings_Project_Text ("/s", ["swig-exceptions.adb", "swig-std_strings.ads", "swig.ads"]),
+               "-- Written by swig4ada-gui with the projects of the bindings which it writes, each of which withs it"  & LF
+             & "-- where it uses 'std::string', so a change to it is lost."                                            & LF
+             & "--"                                                                                                    & LF
+             & "-- It builds 'swig.std_Strings' as a library of its own, as it calls functions which only the wrapper" & LF
+             & "-- of a binding of C++ which uses 'std::string' has, so that a program which has none may be linked"   & LF
+             & "-- with a shared library of the other support packages."                                               & LF
+             &                                                                                                           LF
+             & "with ""swig4ada_support"";"                                                                            & LF
+             &                                                                                                           LF
+             & "library project swig4ada_Strings is"                                                                   & LF
+             &                                                                                                           LF
+             & "   for Languages    use (""Ada"");"                                                                    & LF
+             & "   for Source_Dirs  use (""/s"");"                                                                     & LF
+             & "   for Source_Files use (""swig-std_strings.ads"");"                                                   & LF
+             &                                                                                                           LF
+             & "   for Library_Name use ""swig4ada_strings"";"                                                         & LF
+             & "   for Library_Kind use swig4ada_Support.Kind;"                                                        & LF
+             & "   for Object_Dir   use ""build/swig4ada_strings/"" & swig4ada_Support.Kind & ""/objects"";"           & LF
+             & "   for Library_Dir  use ""build/swig4ada_strings/"" & swig4ada_Support.Kind & ""/lib"";"               & LF
+             &                                                                                                           LF
+             & "   package Compiler renames swig4ada_Support.Compiler;"                                                & LF
+             &                                                                                                           LF
+             & "end swig4ada_Strings;"                                                                                 & LF);
+
+      -- Written, and written again, but not over the user's own, nor of a binding with no module.
+      --
+      save (scratch_Folder & "/out/foo_c.ads", "");     -- As the run wrote it.
+
+      the_Plan.Wrapper := to_unbounded_String (scratch_Folder & "/out/foo_wrap.c");
+      the_Plan.Specs   := ["foo_c.ads"];
+      the_Plan.Folders := [scratch_Folder & "/out", Folder];
+      the_Plan.Support := to_unbounded_String (Folder);
+
+      assert (not write_Projects (the_Plan, Data),   "a binding with no module has no project ... failed !");
+      assert (not ada.Directories.exists (Data),     "nothing should be written for it ... failed !");
+
+      the_Plan.Name := to_unbounded_String ("foo_c");
+
+      assert (write_Projects (the_Plan, Data),   "the projects should be written ... failed !");
+      check  (swig4ada_GUI.text_File.load (scratch_Folder & "/out/foo_c.gpr"),   binding_Project_Text (the_Plan, Data));
+      check  (swig4ada_GUI.text_File.load (Data & "/swig4ada_support.gpr"),      support_Project_Text (Folder, support_Sources (Folder)));
+      check  (swig4ada_GUI.text_File.load (Data & "/swig4ada_strings.gpr"),      strings_Project_Text (Folder, support_Sources (Folder)));
+      assert (is_Written (swig4ada_GUI.text_File.load (scratch_Folder & "/out/foo_c.gpr")),   "it should be one which is written ... failed !");
+
+      the_Plan.Libraries := ["-lm"];
+
+      assert (write_Projects (the_Plan, Data),   "the projects should be written again ... failed !");
+      check  (swig4ada_GUI.text_File.load (scratch_Folder & "/out/foo_c.gpr"),   binding_Project_Text (the_Plan, Data));
+
+      save   (scratch_Folder & "/out/foo_c.gpr", "-- Mine." & LF & "project foo_c is" & LF & "end foo_c;" & LF);
+      assert (not is_Written (swig4ada_GUI.text_File.load (scratch_Folder & "/out/foo_c.gpr")),   "the user's own is not one which is written ... failed !");
+      assert (not write_Projects (the_Plan, Data),   "the user's own project should not be written over ... failed !");
+      check  (swig4ada_GUI.text_File.load (scratch_Folder & "/out/foo_c.gpr"), "-- Mine." & LF & "project foo_c is" & LF & "end foo_c;" & LF);
+
+      -- No project of the strings where the support packages have none.
+      --
+      ada.Directories.delete_File (Folder & "/swig-std_strings.ads");
+      ada.Directories.delete_File (Data   & "/swig4ada_strings.gpr");
+      ada.Directories.delete_File (scratch_Folder & "/out/foo_c.gpr");
+
+      assert (write_Projects (the_Plan, Data),                           "the projects should be written once more ... failed !");
+      assert (not ada.Directories.exists (Data & "/swig4ada_strings.gpr"),   "there should be no project of the strings ... failed !");
+   end support_Project_Test;
 
 
 
@@ -764,6 +1006,52 @@ is
       assert (not Failed,    "the binding should link, with '" & to_String (Errors) & "' ... failed !");
       assert (Errors = "",   "there should be no errors, not '" & to_String (Errors) & "' ... failed !");
 
+      -- The projects which are written build the binding, as a static library and as a shared
+      -- one, for that of a program to 'with', which is linked with its library.
+      --
+      declare
+         the_Plan      : constant Plan   := to_Plan (Filename  => Folder & "/foo.i",
+                                                     Options   => "-I" & Folder & "/include",
+                                                     Messages  => "Creating package 'foo_c'"         & LF
+                                                                & "Creating package 'foo_c.Binding'" & LF
+                                                                & "Creating package 'foo_c.User'"    & LF,
+                                                     Since     => Since,
+                                                     Support   => Support,
+                                                     Libraries => "m");
+         Program       : constant String := scratch_Folder & "/program";
+         the_Generator :          swig4ada_GUI.Generator.Item;
+         Output        :          unbounded_String;
+      begin
+         assert (write_Projects (the_Plan, Folder => scratch_Folder & "/data"),   "the projects should be written ... failed !");
+
+         save (Program & "/program.gpr",   "with """ & Folder & "/foo_c.gpr"";"                            & LF
+                                         & "project Program is"                                           & LF
+                                         & "   for Main       use (""program.adb"");"                     & LF
+                                         & "   for Object_Dir use ""build"";"                             & LF
+                                         & "   for Exec_Dir   use ""."";"                                 & LF
+                                         & "end Program;"                                                 & LF);
+         save (Program & "/program.adb",   "with foo_c.Binding, ada.Text_IO;"                             & LF
+                                         & "procedure Program is"                                         & LF
+                                         & "begin"                                                        & LF
+                                         & "   ada.Text_IO.put_Line (Long_Float'Image (foo_c.Binding.cos (0.0)));" & LF
+                                         & "end Program;"                                                 & LF);
+
+         for Kind of swig4ada_GUI.Filenames.Vector' (["static", "relocatable"])
+         loop
+            Output := null_unbounded_String;
+            the_Generator.run ("gprbuild -q -p -P program.gpr -XLIBRARY_TYPE=" & Kind, in_Folder => Program);
+            finish (the_Generator, Output);
+
+            assert (the_Generator.exit_Status = 0,   "the program should build as " & Kind & ", not with '" & to_String (Output) & "' ... failed !");
+
+            Output := null_unbounded_String;
+            the_Generator.run (Program & "/program", in_Folder => Program);
+            finish (the_Generator, Output);
+
+            assert (Output = " 1.00000000000000E+00" & LF,   "the program should tell cos (0.0), not '" & to_String (Output) & "' ... failed !");
+         end loop;
+      end;
+
       -- A function which the header declares only where a compiler does not see it, as gc's
       -- GC_noop1, where '__GNUC__' is not defined.
       --
@@ -825,6 +1113,8 @@ is
       Framework.add_test_Routine (T, Names_Test   'Access, "Names Test");
       Framework.add_test_Routine (T, Plan_Test    'Access, "Plan Test");
       Framework.add_test_Routine (T, project_Test 'Access, "project Test");
+      Framework.add_test_Routine (T, binding_Project_Test'Access, "binding Project Test");
+      Framework.add_test_Routine (T, support_Project_Test'Access, "support Project Test");
       Framework.add_test_Routine (T, Commands_Test'Access, "Commands Test");
       Framework.add_test_Routine (T, Errors_Test  'Access, "Errors Test");
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");

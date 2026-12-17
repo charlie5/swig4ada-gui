@@ -235,6 +235,20 @@ is
 
 
 
+   function projects_Folder return String
+   is
+      package Environment renames ada.environment_Variables;
+
+      Data : constant String := Environment.Value ("XDG_DATA_HOME", Default => "");
+   begin
+      if Data /= ""
+      then   return Data                       & "/swig4ada_gui";
+      else   return Environment.Value ("HOME") & "/.local/share/swig4ada_gui";
+      end if;
+   end projects_Folder;
+
+
+
    function Zoom return Zoom_Percent
    is
       use ada.Strings.fixed;

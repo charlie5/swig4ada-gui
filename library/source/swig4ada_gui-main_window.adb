@@ -5712,6 +5712,37 @@ is
       Missing_is : constant String    := Missing'Image & (if Missing = 1 then " function or variable which it binds is" else " functions or variables which it binds are")
                                          & " not in the libraries given";
       Generated  : constant String    := (if run_Note = "" then "" else " swig4ada gave " & to_String (run_Note) & "." & bound_Status);
+
+
+      function project_Note return String
+      --
+      -- Writes the projects of the binding, which builds, and tells of it, as a sentence of the
+      -- status.
+      --
+      is
+         Project : constant String := Compiler.binding_Project (the_Plan);
+         Name    : constant String := (if Project = "" then "" else ada.Directories.simple_Name (Project));
+      begin
+         if Project = ""
+         then
+            return "";
+
+         elsif Compiler.write_Projects (the_Plan, saved_Options.projects_Folder)
+         then
+            add_Message ("Its project is " & Project & ": a program's project which withs it builds the binding as a library."
+                         & ada.Characters.latin_1.LF,
+                         Progress => True);
+            return " A program's project may 'with' " & Name & ", which builds it.";
+
+         else
+            return " " & Name & " is not written, as a file of that name is there which swig4ada-gui did not write.";
+         end if;
+
+      exception
+         when E : others =>
+            return " Its project could not be written: " & ada.Exceptions.exception_Message (E) & ".";
+      end project_Note;
+
    begin
       add_Message (Errors);
       rid_check_Folder;
@@ -5725,9 +5756,15 @@ is
       then
          add_Message ("The binding compiles" & (if is_Linked then " and links." else ".") & ada.Characters.latin_1.LF,
                       Progress => True);
-         show_Status (  (if is_Linked then "The binding compiles and links: " else "The binding compiles: ") & Specs & "."
-                      & (if is_Linked then "" else " Give its libraries to check that it links too.")
-                      & Generated);
+
+         declare
+            Note : constant String := project_Note;
+         begin
+            show_Status (  (if is_Linked then "The binding compiles and links: " else "The binding compiles: ") & Specs & "."
+                         & (if is_Linked then "" else " Give its libraries to check that it links too.")
+                         & Note
+                         & Generated);
+         end;
 
       elsif Count = 0 and Missing = 0
       then

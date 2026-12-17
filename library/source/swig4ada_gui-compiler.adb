@@ -7,6 +7,7 @@ with
      GNAT.Expect,
      GNAT.OS_Lib,
 
+     ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Containers.indefinite_hashed_Sets,
      ada.Directories,
@@ -309,17 +310,67 @@ is
 
 
 
-   function module_Folders (Filename : in String;   Options : in String) return Filenames.Vector
+   function module_Name (Text : in String) return String
    --
-   -- Where the specs of the modules which the interface file imports by their interface files
-   -- are, found as swig4ada finds those: from its own folder, else from each '-I' folder.
+   -- That which the first '%module' of the Text, of an interface file, gives, else "".
+   --
+   is
+      First : Positive := Text'First;
+      Last  : Natural;
+   begin
+      while First <= Text'Last
+      loop
+         Last := Index (Text, [1 => LF], From => First);
+
+         if Last = 0
+         then
+            Last := Text'Last + 1;
+         end if;
+
+         declare
+            Name : constant String := Module.Name_in (Text (First .. Last - 1), "%module");
+         begin
+            if Name /= ""
+            then
+               return Name;
+            end if;
+         end;
+
+         First := Last + 1;
+      end loop;
+
+      return "";
+   end module_Name;
+
+
+
+   function project_Name (Folder : in String;   Name : in String) return String
+   --
+   -- That of the project which builds the binding of the module of the Name, whose specs are
+   -- in the Folder.
+   --
+   is
+   begin
+      return Folder & "/" & ada.Characters.handling.to_Lower (Name) & ".gpr";
+   end project_Name;
+
+
+
+   procedure find_Modules (Filename : in     String;
+                           Text     : in     String;
+                           Options  : in     String;
+                           Folders  : in out Filenames.Vector;
+                           Projects :    out Filenames.Vector)
+   --
+   -- Adds to the Folders where the specs of the modules which the interface file, of the Text,
+   -- imports by their interface files are, found as swig4ada finds those: from its own folder,
+   -- else from each '-I' folder. The Projects are those which build them, as binding_Project
+   -- names them.
    --
    is
       Folder   : constant String := containing_Directory (Filename);
-      Text     : constant String := text_File.load (Filename);
 
       Includes : Filenames.Vector;
-      Result   : Filenames.Vector;
       First    : Positive := Text'First;
       Last     : Natural;
 
@@ -331,8 +382,17 @@ is
          begin
             if Filenames.is_Readable (Candidate)
             then
-               Filenames.add (specs_Folder (Candidate, saved_Options.Options (of_File => Candidate)),
-                              To => Result);
+               declare
+                  Specs : constant String := specs_Folder (Candidate, saved_Options.Options (of_File => Candidate));
+                  Name  : constant String := module_Name  (text_File.load (Candidate));
+               begin
+                  Filenames.add (Specs, To => Folders);
+
+                  if Name /= ""
+                  then
+                     Filenames.add (project_Name (Specs, Name), To => Projects);
+                  end if;
+               end;
             end if;
          end try;
 
@@ -354,6 +414,8 @@ is
       end add;
 
    begin
+      Projects.clear;
+
       for Each of Words_of (Options)
       loop
          if Each'Length > 2 and then Each (Each'First .. Each'First + 1) = "-I"
@@ -383,9 +445,27 @@ is
 
          First := Last + 1;
       end loop;
+   end find_Modules;
 
-      return Result;
-   end module_Folders;
+
+
+   function withs_Strings (Folder : in String;   Specs : in Filenames.Vector) return Boolean
+   --
+   -- Whether any of the Specs, in the Folder, withs 'swig.std_Strings'.
+   --
+   is
+      use ada.Characters.handling;
+   begin
+      for Each of Specs
+      loop
+         if Index (to_Lower (text_File.load (Folder & "/" & Each)), "with swig.std_strings") /= 0
+         then
+            return True;
+         end if;
+      end loop;
+
+      return False;
+   end withs_Strings;
 
 
 
@@ -465,37 +545,46 @@ is
 
       Filenames.add (specs_Folder (Filename, Options), To => Result.Folders);
 
-      for Each of module_Folders (Filename, Options)
-      loop
-         Filenames.add (Each, To => Result.Folders);
-      end loop;
+      declare
+         Text : constant String := text_File.load (Filename);
+      begin
+         find_Modules (Filename, Text, Options, Folders  => Result.Folders,
+                                                Projects => Result.Projects);
+         Result.Name := to_unbounded_String (module_Name (Text));
+      end;
 
       Filenames.add (Support, To => Result.Folders);
 
-      Result.Specs   := Specs_in   (specs_Folder (Filename, Options),
-                                  Packages_in  (Messages),
-                                  Since);
-      Result.Imports := Imports_in (specs_Folder (Filename, Options), Result.Specs);
+      Result.Support      := to_unbounded_String (Support);
+      Result.Specs        := Specs_in      (specs_Folder (Filename, Options),
+                                            Packages_in  (Messages),
+                                            Since);
+      Result.Imports      := Imports_in    (specs_Folder (Filename, Options), Result.Specs);
+      Result.uses_Strings := withs_Strings (specs_Folder (Filename, Options), Result.Specs);
       return Result;
    end to_Plan;
 
 
 
+   function Quoted (Text : in String) return String
+   --
+   -- As a string of a project.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each of Text
+      loop
+         append (Result, (if Each = '"' then """""" else [1 => Each]));
+      end loop;
+
+      return '"' & to_String (Result) & '"';
+   end Quoted;
+
+
+
    function project_Text (the_Plan : in Plan) return String
    is
-      function Quoted (Text : in String) return String     -- As a string of a project.
-      is
-         Result : unbounded_String;
-      begin
-         for Each of Text
-         loop
-            append (Result, (if Each = '"' then """""" else [1 => Each]));
-         end loop;
-
-         return '"' & to_String (Result) & '"';
-      end Quoted;
-
-
       Folders : unbounded_String;
    begin
       for Each of the_Plan.Folders
@@ -541,6 +630,300 @@ is
              & to_String (References)
              & "};"                                                                                                                    & LF;
    end imports_Text;
+
+
+
+   Written_Mark : constant String := "-- Written by swig4ada-gui";     -- The start of each project which these write.
+
+   Kinds : constant String := "(""static"", ""static-pic"", ""relocatable"")";     -- Those of a library.
+
+
+   function List_of (Items : in Filenames.Vector;   Indent : in Positive) return String
+   --
+   -- The Items, each Quoted, as a list of a project, one to a line after the first, each of
+   -- which is indented to the column Indent.
+   --
+   is
+      Result : unbounded_String;
+   begin
+      for Each of Items
+      loop
+         append (Result, (if Result = "" then "" else "," & LF & (Indent - 1) * ' ') & Quoted (Each));
+      end loop;
+
+      return "(" & to_String (Result) & ")";
+   end List_of;
+
+
+
+   function binding_Project (the_Plan : in Plan) return String
+   is
+   begin
+      if        the_Plan.Name = ""
+        or else the_Plan.Folders.is_Empty
+      then
+         return "";
+      end if;
+
+      return project_Name (the_Plan.Folders.first_Element, to_String (the_Plan.Name));
+   end binding_Project;
+
+
+
+   function binding_Project_Text (the_Plan : in Plan;   Folder : in String) return String
+   is
+      use ada.Characters.handling;
+
+      Name     : constant String := to_String (the_Plan.Name);
+      Lower    : constant String := to_Lower (Name);
+      Wrapper  : constant String := to_String (the_Plan.Wrapper);
+      Language : constant String := (if the_Plan.is_CPP then "C++" else "C");
+      Suffix   : constant String := (if Index (simple_Name (Wrapper), ".") = 0 then ""
+                                     else Wrapper (Index (Wrapper, ".", Going => ada.Strings.Backward) .. Wrapper'Last));
+
+      Withs    : unbounded_String;
+      Sources  : Filenames.Vector;
+      Folders  : Filenames.Vector := ["."];
+      Switches : Filenames.Vector := ["-w"];     -- As those of a file which swig4ada wrote are of no use to its user.
+      Linking  : unbounded_String;
+   begin
+      append (Withs, "with " & Quoted (Folder & "/swig4ada_support.gpr") & ";" & LF);
+
+      if the_Plan.uses_Strings
+      then
+         append (Withs, "with " & Quoted (Folder & "/swig4ada_strings.gpr") & ";" & LF);
+      end if;
+
+      for Each of the_Plan.Projects
+      loop
+         append (Withs, "with " & Quoted (Each) & ";" & LF);
+      end loop;
+
+      if containing_Directory (Wrapper) /= the_Plan.Folders.first_Element
+      then
+         Folders.append (containing_Directory (Wrapper));     -- After its own, as gprbuild takes the first of two files of one name.
+      end if;
+
+      Sources.append (simple_Name (Wrapper));
+      Sources.append (the_Plan.Specs);
+
+      if the_Plan.is_CPP
+      then
+         Switches.append ("-fno-access-control");     -- As the manual says, for members which are not public.
+      end if;
+
+      Switches.append (the_Plan.Switches);
+
+      if the_Plan.Libraries.is_Empty
+      then
+         Linking := to_unbounded_String (  "-- It builds the binding as a library, for the project of a program to 'with'. The binding was"  & LF
+                                         & "-- checked without its libraries, so that project must give them, else give them beside"         & LF
+                                         & "-- Compile, and this is written with them. The library is static, but where LIBRARY_TYPE is"     & LF
+                                         & "-- 'relocatable' or 'static-pic'."                                                               & LF);
+      else
+         Linking := to_unbounded_String (  "-- It builds the binding as a library, for the project of a program to 'with', which is then"    & LF
+                                         & "-- linked with the libraries which the binding was checked with. The library is static, but"     & LF
+                                         & "-- where LIBRARY_TYPE is 'relocatable' or 'static-pic'."                                         & LF);
+      end if;
+
+      return   Written_Mark & " as the binding of '" & Name & "' compiles, and written again each time it does,"      & LF
+             & "-- so a change to it is lost."                                                                              & LF
+             & "--"                                                                                                         & LF
+             & to_String (Linking)
+             &                                                                                                                LF
+             & to_String (Withs)
+             &                                                                                                                LF
+             & "library project " & Name & " is"                                                                            & LF
+             &                                                                                                                LF
+             & "   for Languages    use (""Ada"", """ & Language & """);"                                                   & LF
+             & "   for Source_Dirs  use " & List_of (Folders, Indent => 26) & ";"                                           & LF
+             & "   for Source_Files use " & List_of (Sources, Indent => 26) & ";"                                           & LF
+             &                                                                                                                LF
+             & "   for Library_Name use " & Quoted (Lower) & ";"                                                            & LF
+             & "   for Library_Kind use swig4ada_Support.Kind;"                                                             & LF
+             & "   for Object_Dir   use " & Quoted ("build/" & Lower & "/") & " & swig4ada_Support.Kind & ""/objects"";"    & LF
+             & "   for Library_Dir  use " & Quoted ("build/" & Lower & "/") & " & swig4ada_Support.Kind & ""/lib"";"        & LF
+             &                                                                                                                LF
+             & (if Suffix = "" then ""
+                else   "   package Naming is"                                                                               & LF
+                     & "      for Body_Suffix (""" & Language & """) use " & Quoted (Suffix) & ";"                          & LF
+                     & "   end Naming;"                                                                                     & LF
+                     &                                                                                                        LF)
+             & "   package Compiler is"                                                                                     & LF
+             & "      for Default_Switches (""Ada"") use (""-gnat2022"", ""-gnatws"");"                                     & LF
+             & "      for Default_Switches (" & Head ("""" & Language & """)", 6) & " use " & List_of (Switches, Indent => 41) & ";" & LF
+             & "   end Compiler;"                                                                                           & LF
+             &                                                                                                                LF
+             & (if the_Plan.Libraries.is_Empty then ""
+                else   "   package Linker is"                                                                               & LF
+                     & "      for Linker_Options use " & List_of (the_Plan.Libraries, Indent => 31) & ";"                   & LF
+                     & "   end Linker;"                                                                                     & LF
+                     &                                                                                                        LF)
+             & "end " & Name & ";"                                                                                          & LF;
+   end binding_Project_Text;
+
+
+
+   function is_Strings (Source : in String) return Boolean
+   --
+   -- Whether the Source is of 'swig.std_Strings'.
+   --
+   is
+   begin
+      return Source in "swig-std_strings.ads" | "swig-std_strings.adb";
+   end is_Strings;
+
+
+
+   function support_Sources (Folder : in String) return Filenames.Vector
+   is
+      package Sorting is new Filenames.Vectors.generic_Sorting;
+
+      Result : Filenames.Vector;
+
+
+      procedure add (Found : in directory_Entry_Type)
+      is
+         Name : constant String := simple_Name (Found);
+      begin
+         if        Name in "swig.ads" | "swig.adb"
+           or else (         Name'Length > 9
+                    and then Name (Name'First     .. Name'First + 4) = "swig-"
+                    and then Name (Name'Last - 3  .. Name'Last)      in ".ads" | ".adb")
+         then
+            Result.append (Name);
+         end if;
+      end add;
+
+   begin
+      if exists (Folder)
+      then
+         search (Folder, "swig*.ad?", [ordinary_File => True, others => False], add'Access);
+      end if;
+
+      Sorting.sort (Result);
+      return Result;
+   end support_Sources;
+
+
+
+   function support_Project_Text (Folder : in String;   Sources : in Filenames.Vector) return String
+   is
+      Own : Filenames.Vector;
+   begin
+      for Each of Sources
+      loop
+         if not is_Strings (Each)
+         then
+            Own.append (Each);
+         end if;
+      end loop;
+
+      return   Written_Mark & " with the projects of the bindings which it writes, each of which withs it,"          & LF
+             & "-- so a change to it is lost."                                                                              & LF
+             & "--"                                                                                                         & LF
+             & "-- It builds swig4ada's support packages, but 'swig.std_Strings', as a library: one for all the"           & LF
+             & "-- bindings, as a program which uses two must have them once. The library is static, but where"            & LF
+             & "-- LIBRARY_TYPE is 'relocatable' or 'static-pic', as is each binding's."                                    & LF
+             &                                                                                                                LF
+             & "library project swig4ada_Support is"                                                                        & LF
+             &                                                                                                                LF
+             & "   type Library_Kinds is " & Kinds & ";"                                                                    & LF
+             & "   Kind : Library_Kinds := external (""LIBRARY_TYPE"", ""static"");"                                        & LF
+             &                                                                                                                LF
+             & "   for Languages    use (""Ada"");"                                                                         & LF
+             & "   for Source_Dirs  use (" & Quoted (Folder) & ");"                                                         & LF
+             & "   for Source_Files use " & List_of (Own, Indent => 26) & ";"                                               & LF
+             &                                                                                                                LF
+             & "   for Library_Name use ""swig4ada_support"";"                                                              & LF
+             & "   for Library_Kind use Kind;"                                                                              & LF
+             & "   for Object_Dir   use ""build/swig4ada_support/"" & Kind & ""/objects"";"                                 & LF
+             & "   for Library_Dir  use ""build/swig4ada_support/"" & Kind & ""/lib"";"                                     & LF
+             &                                                                                                                LF
+             & "   package Compiler is"                                                                                     & LF
+             & "      for Default_Switches (""Ada"") use (""-gnat2022"", ""-gnatws"");"                                     & LF
+             & "   end Compiler;"                                                                                           & LF
+             &                                                                                                                LF
+             & "end swig4ada_Support;"                                                                                      & LF;
+   end support_Project_Text;
+
+
+
+   function strings_Project_Text (Folder : in String;   Sources : in Filenames.Vector) return String
+   is
+      Own : Filenames.Vector;
+   begin
+      for Each of Sources
+      loop
+         if is_Strings (Each)
+         then
+            Own.append (Each);
+         end if;
+      end loop;
+
+      return   Written_Mark & " with the projects of the bindings which it writes, each of which withs it"           & LF
+             & "-- where it uses 'std::string', so a change to it is lost."                                                 & LF
+             & "--"                                                                                                         & LF
+             & "-- It builds 'swig.std_Strings' as a library of its own, as it calls functions which only the wrapper"      & LF
+             & "-- of a binding of C++ which uses 'std::string' has, so that a program which has none may be linked"        & LF
+             & "-- with a shared library of the other support packages."                                                    & LF
+             &                                                                                                                LF
+             & "with ""swig4ada_support"";"                                                                                 & LF
+             &                                                                                                                LF
+             & "library project swig4ada_Strings is"                                                                        & LF
+             &                                                                                                                LF
+             & "   for Languages    use (""Ada"");"                                                                         & LF
+             & "   for Source_Dirs  use (" & Quoted (Folder) & ");"                                                         & LF
+             & "   for Source_Files use " & List_of (Own, Indent => 26) & ";"                                               & LF
+             &                                                                                                                LF
+             & "   for Library_Name use ""swig4ada_strings"";"                                                              & LF
+             & "   for Library_Kind use swig4ada_Support.Kind;"                                                             & LF
+             & "   for Object_Dir   use ""build/swig4ada_strings/"" & swig4ada_Support.Kind & ""/objects"";"                & LF
+             & "   for Library_Dir  use ""build/swig4ada_strings/"" & swig4ada_Support.Kind & ""/lib"";"                    & LF
+             &                                                                                                                LF
+             & "   package Compiler renames swig4ada_Support.Compiler;"                                                     & LF
+             &                                                                                                                LF
+             & "end swig4ada_Strings;"                                                                                      & LF;
+   end strings_Project_Text;
+
+
+
+   function is_Written (Project : in String) return Boolean
+   is
+   begin
+      return         Project'Length >= Written_Mark'Length
+             and then Project (Project'First .. Project'First + Written_Mark'Length - 1) = Written_Mark;
+   end is_Written;
+
+
+
+   function write_Projects (the_Plan : in Plan;   Folder : in String) return Boolean
+   is
+      Project : constant String := binding_Project (the_Plan);
+   begin
+      if        Project = ""
+        or else (         exists (Project)
+                 and then not is_Written (text_File.load (Project)))
+      then
+         return False;
+      end if;
+
+      declare
+         Support : constant String           := to_String (the_Plan.Support);
+         Sources : constant Filenames.Vector := support_Sources (Support);
+      begin
+         create_Path    (Folder);
+         text_File.save (Folder & "/swig4ada_support.gpr", support_Project_Text (Support, Sources));
+
+         if (for some Each of Sources => is_Strings (Each))
+         then
+            text_File.save (Folder & "/swig4ada_strings.gpr", strings_Project_Text (Support, Sources));
+         end if;
+      end;
+
+      text_File.save (Project, binding_Project_Text (the_Plan, Folder));
+      return True;
+   end write_Projects;
 
 
 

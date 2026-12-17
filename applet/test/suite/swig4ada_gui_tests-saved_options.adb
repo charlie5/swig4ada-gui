@@ -115,6 +115,30 @@ is
 
 
 
+   procedure projects_Test
+   is
+      package Environment renames ada.environment_Variables;
+
+      prior_Data : constant String := Environment.Value ("XDG_DATA_HOME", Default => "");
+      prior_Home : constant String := Environment.Value ("HOME");
+   begin
+      Environment.set ("XDG_DATA_HOME", "/d/data");
+      assert (projects_Folder = "/d/data/swig4ada_gui",   "the folder of the projects is '" & projects_Folder & "' ... failed !");
+
+      Environment.clear ("XDG_DATA_HOME");
+      Environment.set   ("HOME", "/home/a");
+      assert (projects_Folder = "/home/a/.local/share/swig4ada_gui",   "the folder of the projects is '" & projects_Folder & "' ... failed !");
+
+      Environment.set ("HOME", prior_Home);
+
+      if prior_Data /= ""
+      then
+         Environment.set ("XDG_DATA_HOME", prior_Data);
+      end if;
+   end projects_Test;
+
+
+
    procedure Libraries_Test
    is
    begin
@@ -373,6 +397,7 @@ is
       Framework.add_test_Routine (T, Separators_Test  'Access, "Separators Test");
       Framework.add_test_Routine (T, damaged_File_Test'Access, "damaged File Test");
       Framework.add_test_Routine (T, support_Test     'Access, "support Test");
+      Framework.add_test_Routine (T, projects_Test    'Access, "projects Test");
       Framework.add_test_Routine (T, Libraries_Test   'Access, "Libraries Test");
       Framework.add_test_Routine (T, zoom_Test        'Access, "zoom Test");
       Framework.add_test_Routine (T, recent_Test      'Access, "recent Test");

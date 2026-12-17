@@ -20,18 +20,26 @@ package swig4ada_GUI.Compiler
 -- with it, as some are not of the wrapper but of the libraries (a variable, or the destructor
 -- of a class which has virtual functions).
 --
+-- Once the binding builds, a project is written beside its specs which builds it as a library,
+-- for the project of a program to 'with', with those of swig4ada's support packages, which it
+-- withs.
+--
 is
    type Plan is
       record
-         Wrapper   : ada.Strings.unbounded.unbounded_String;     -- The full name of the wrapper file.
-         Switches  : Filenames.Vector;                           -- Those which its compiler is given, of the options of swig4ada.
-         is_CPP    : Boolean := False;
-         Libraries : Filenames.Vector;                           -- Those which it is linked with, as the linker is given them, or none.
-         Imports   : Filenames.Vector;                           -- The symbols which the specs import, but swig4ada's 'unbound'.
+         Wrapper      : ada.Strings.unbounded.unbounded_String;     -- The full name of the wrapper file.
+         Switches     : Filenames.Vector;                           -- Those which its compiler is given, of the options of swig4ada.
+         is_CPP       : Boolean := False;
+         Libraries    : Filenames.Vector;                           -- Those which it is linked with, as the linker is given them, or none.
+         Imports      : Filenames.Vector;                           -- The symbols which the specs import, but swig4ada's 'unbound'.
 
-         Specs     : Filenames.Vector;                           -- The simple names of the specs which the run wrote,
-         Folders   : Filenames.Vector;                           -- and where they, the specs of the imported modules and
-      end record;                                                -- the support packages are, in that order.
+         Specs        : Filenames.Vector;                           -- The simple names of the specs which the run wrote.
+         Folders      : Filenames.Vector;                           -- Where they, the specs of the imported modules and the support packages are, in that order.
+         Name         : ada.Strings.unbounded.unbounded_String;     -- That of the module, as its '%module' gives it, or empty where it has none.
+         Support      : ada.Strings.unbounded.unbounded_String;     -- The folder of the support packages.
+         Projects     : Filenames.Vector;                           -- Those which build the modules which it imports, as binding_Project names them.
+         uses_Strings : Boolean := False;                           -- Whether a spec withs 'swig.std_Strings'.
+      end record;
 
 
    function to_Plan (Filename  : in String;
@@ -52,7 +60,8 @@ is
    -- folder from an earlier one.
    --
    -- The modules are those which the interface file imports by their interface files
-   -- ('%import "foo.i"'). Their specs are found by the options remembered for each.
+   -- ('%import "foo.i"'). Their specs, and so their projects, are found by the options
+   -- remembered for each.
    --
    -- Raises the exceptions of ada.IO_Exceptions, when the interface file can not be read.
 
@@ -93,6 +102,51 @@ is
    function imports_Text (the_Plan : in Plan) return String;
    --
    -- That of 'imports.c', which refers to each of the Imports, to be written beside the project.
+
+
+   function binding_Project      (the_Plan : in Plan) return String;
+   --
+   -- The full name of the project which builds the binding, in the folder of its specs, and
+   -- named after its module in lower case ('fann_c.gpr'), or "" where it has no '%module'.
+
+   function binding_Project_Text (the_Plan : in Plan;   Folder : in String) return String;
+   --
+   -- That of the binding_Project, which builds the binding as a library, for the project of a
+   -- program to 'with': its wrapper, by the compiler which compiles it here and its switches,
+   -- and the specs which the run wrote, with the projects of the support packages, which are
+   -- in the Folder, and those which build the modules which it imports. A program which withs
+   -- it is linked with its libraries. The library is static, but where LIBRARY_TYPE is
+   -- 'relocatable' or 'static-pic'.
+
+   function support_Sources      (Folder   : in String) return Filenames.Vector;
+   --
+   -- The simple names of the files of the support packages in the Folder ('swig.ads', and the
+   -- specs and bodies of its children), sorted.
+
+   function support_Project_Text (Folder   : in String;   Sources : in Filenames.Vector) return String;
+   --
+   -- That of 'swig4ada_support.gpr', which builds the support packages, but 'swig.std_Strings',
+   -- as a library: one for all the bindings, as a program which uses two must have them once.
+   -- They are the Sources of the Folder, as support_Sources gives them.
+
+   function strings_Project_Text (Folder   : in String;   Sources : in Filenames.Vector) return String;
+   --
+   -- That of 'swig4ada_strings.gpr', which builds 'swig.std_Strings' as a library of its own, as
+   -- it calls functions which only the wrapper of a binding of C++ which uses 'std::string'
+   -- has, so that a program which has none may be linked with a shared library of the others.
+
+   function is_Written           (Project  : in String) return Boolean;
+   --
+   -- Whether the text of the Project is of one which these write, so that it may be written
+   -- again, as one which the user wrote must not be.
+
+   function write_Projects       (the_Plan : in Plan;   Folder : in String) return Boolean;
+   --
+   -- Writes the binding_Project and the projects of the support packages, the latter into the
+   -- Folder, and tells whether it did: not where the binding has no '%module', nor where a file
+   -- of the name of the binding_Project is there already which is not one of these.
+   --
+   -- Raises the exceptions of ada.IO_Exceptions, when a file can not be written.
 
 
    type Step is (compile_Wrapper,
