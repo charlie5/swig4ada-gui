@@ -41,6 +41,7 @@ is
    Libraries    : Value_Maps.Map;       -- of each package, as pkg-config gives them, of those asked of it,
    Publics      : Folder_Maps.Map;      -- and the packages which it requires,
    Privates     : Folder_Maps.Map;      -- and those which it requires only for its library;
+   Linked       : Filenames.Vector;     -- the folders which the Libs of all the packages give ('-L');
    read_State   : unbounded_String;     -- for the folders of the packages, and their times, when they were read (State_of),
    is_Read      : Boolean := False;     -- once they have been.
 
@@ -96,10 +97,11 @@ is
 
 
 
-   function include_Folders (Cflags : in String) return Filenames.Vector
+   function include_Folders (Cflags : in String;   Option : in String := "-I") return Filenames.Vector
    --
    -- Those of each '-I' of the Cflags, as '-I/usr/include/glib-2.0', '-I "/opt/my lib"' (as
-   -- a file of a package has it) or '-I/opt/my\ lib' (as pkg-config tells it).
+   -- a file of a package has it) or '-I/opt/my\ lib' (as pkg-config tells it); or of another
+   -- Option, as '-L' of the Libs.
    --
    is
       Result  : Filenames.Vector;
@@ -152,11 +154,11 @@ is
             Word : constant String := Words (Each);
          begin
             if         Word'Length > 2
-              and then Word (Word'First .. Word'First + 1) = "-I"
+              and then Word (Word'First .. Word'First + 1) = Option
             then
                Filenames.add (Filenames.absolute (Word (Word'First + 2 .. Word'Last)), To => Result);
 
-            elsif         Word = "-I"
+            elsif         Word = Option
                  and then Each < Words.last_Index
             then
                Filenames.add (Filenames.absolute (Words (Each + 1)), To => Result);
@@ -357,6 +359,14 @@ is
                         Filenames.add (Name, To => Packages_in (Folder));
                      end if;
                   end loop;
+
+               elsif         Colon /= 0
+                    and then ada.Characters.handling.to_Lower (trim (Line (Line'First .. Colon - 1), Blanks, Blanks)) = "libs"
+               then
+                  for Folder of include_Folders (expanded (Line (Colon + 1 .. Line'Last)), Option => "-L")
+                  loop
+                     Filenames.add (Folder, To => Linked);
+                  end loop;
                end if;
             end;
 
@@ -532,6 +542,7 @@ is
          Libraries  .clear;
          Publics    .clear;
          Privates   .clear;
+         Linked     .clear;
          read_Packages (Path);
 
          read_State := to_unbounded_String (State);
@@ -743,6 +754,25 @@ is
          end loop;
       end return;
    end packaged_Folders;
+
+
+
+   function packaged_Libraries return Filenames.Vector
+   is
+   begin
+      read_All;
+
+      return Result : Filenames.Vector
+      do
+         for Each of Linked
+         loop
+            if is_Folder (Each)     -- As a file may give a folder of its build, or a relative one.
+            then
+               Result.append (Each);
+            end if;
+         end loop;
+      end return;
+   end packaged_Libraries;
 
 
 

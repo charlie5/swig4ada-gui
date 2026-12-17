@@ -1140,9 +1140,6 @@ is
 
 
    function library_Folders return Filenames.Vector
-   --
-   -- Those in which gcc looks for a library, as it tells them.
-   --
    is
       use GNAT.OS_Lib;
 

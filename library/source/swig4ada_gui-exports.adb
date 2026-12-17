@@ -1,9 +1,13 @@
 with
      swig4ada_GUI.text_File,
 
+     GNAT.OS_Lib,
+
+     ada.Calendar,
      ada.Characters.latin_1,
      ada.Directories,
      ada.Streams.Stream_IO,
+     ada.Strings.unbounded,
      ada.Unchecked_Deallocation,
      Interfaces;
 
@@ -11,6 +15,7 @@ with
 package body swig4ada_GUI.Exports
 is
    use ada.Streams,
+       ada.Strings.unbounded,
        Interfaces;
 
    type Bytes is access Stream_Element_Array;
@@ -252,15 +257,13 @@ is
 
 
 
-   procedure add_Exports (Library : in     String;
-                          Names   : in     Header.Name_Set;
-                          Found   : in out Header.Name_Set;
-                          Depth   : in     Natural;
-                          Every   : in     Boolean := False)
+   procedure for_each_Export (Library : in String;
+                              Depth   : in Natural;
+                              act     : not null access procedure (Name : in String))
    --
-   -- Adds to the Found those of the Names, or Every name, which the Library exports, and which
-   -- those which it names do, where it is a script of the linker, but not those of a script
-   -- which they name, as a loop of them would never end.
+   -- Acts on each name which the Library exports, and those which those which it names do,
+   -- where it is a script of the linker, but not those of a script which they name, as a loop
+   -- of them would never end.
    --
    is
       use ada.Streams.Stream_IO;
@@ -305,7 +308,7 @@ is
                if         First /= 0
                  and then Text (First) = '/'
                then
-                  add_Exports (Text (First .. Each - 1), Names, Found, Depth + 1, Every);
+                  for_each_Export (Text (First .. Each - 1), Depth + 1, act);
                end if;
 
                First := 0;
@@ -388,10 +391,9 @@ is
                   declare
                      Name : constant String := plain_Name (Strings.all, First => Natural (Value (Symbols.all, First, 4)) + 1);
                   begin
-                     if         Name /= ""
-                       and then (Every or else Names.contains (Name))
+                     if Name /= ""
                      then
-                        Found.include (Name);
+                        act (Name);
                      end if;
                   end;
                end if;
@@ -404,6 +406,30 @@ is
    exception
       when others =>
          clean;     -- As a file which can not be read exports nothing more.
+   end for_each_Export;
+
+
+
+   procedure add_Exports (Library : in     String;
+                          Names   : in     Header.Name_Set;
+                          Found   : in out Header.Name_Set;
+                          Every   : in     Boolean := False)
+   --
+   -- Adds to the Found those of the Names, or Every name, which the Library exports.
+   --
+   is
+      procedure add (Name : in String)
+      is
+      begin
+         if        Every
+           or else Names.contains (Name)
+         then
+            Found.include (Name);
+         end if;
+      end add;
+
+   begin
+      for_each_Export (Library, Depth => 0, act => add'Access);
    end add_Exports;
 
 
@@ -413,7 +439,7 @@ is
    begin
       return Found : Header.Name_Set
       do
-         add_Exports (Library, Names, Found, Depth => 0);
+         add_Exports (Library, Names, Found);
       end return;
    end Exported;
 
@@ -424,9 +450,341 @@ is
    begin
       return Found : Header.Name_Set
       do
-         add_Exports (Library, Header.Name_Sets.empty_Set, Found, Depth => 0, Every => True);
+         add_Exports (Library, Header.Name_Sets.empty_Set, Found, Every => True);
       end return;
    end Names_of;
+
+
+
+   -- The index of what the libraries of some folders export (Exporters): of each name which a
+   -- library exports, a key of the hash of the name, but in its last bits, which tell the
+   -- library, sorted. The 2,860,000 names of the 5,600 libraries of /usr/lib, of its folders and
+   -- of /opt/cuda/lib take 23 MB.
+   --
+   type Key_Array   is array (Positive range <>) of Unsigned_64;
+   type Keys_Access is access Key_Array;
+
+   procedure free is new ada.Unchecked_Deallocation (Key_Array, Keys_Access);
+
+   library_Bits  : constant                  := 16;
+   Low           : constant Unsigned_64      := 2 ** library_Bits - 1;     -- The bits of the library.
+   Keys          :          Keys_Access;
+   Key_Count     :          Natural          := 0;
+   the_Libraries :          Filenames.Vector;                              -- Each, by its number from 0 (Low),
+   index_State   :          unbounded_String;                              -- and the folders, and their times, which they were read from (State_of).
+
+
+   function Hash_of (Name : in String) return Unsigned_64
+   --
+   -- That of the Name, FNV-1a of 64 bits, less its last bits.
+   --
+   is
+      Result : Unsigned_64 := 16#CBF2_9CE4_8422_2325#;
+   begin
+      for Each of Name
+      loop
+         Result := (Result xor Character'Pos (Each)) * 16#0000_0100_0000_01B3#;
+      end loop;
+
+      return Result and not Low;
+   end Hash_of;
+
+
+   function State_of (Folders : in Filenames.Vector) return String
+   --
+   -- Each of the Folders, with the time it was last changed, as when a library is installed.
+   --
+   is
+      Result : unbounded_String;
+      Start  : constant ada.Calendar.Time := ada.Calendar.time_Of (2000, 1, 1);
+   begin
+      for Each of Folders
+      loop
+         append (Result, Each);
+
+         begin
+            append (Result, Duration'Image (ada.Calendar."-" (ada.Directories.modification_Time (Each), Start)));
+         exception
+            when others =>
+               null;     -- As one which is not there has none.
+         end;
+
+         append (Result, ada.Characters.latin_1.LF);
+      end loop;
+
+      return to_String (Result);
+   end State_of;
+
+
+   function real_Name (Name : in String) return String
+   is (GNAT.OS_Lib.normalize_Pathname (Name, resolve_Links => True));
+
+
+   function Libraries_in (Folders : in Filenames.Vector) return Filenames.Vector
+   --
+   -- Each shared library of the Folders ('lib*.so'), and then of the folders within them, each
+   -- folder once by its real name, as gcc's /usr/lib/../lib, and each file once, by the
+   -- shortest of its names, as /usr/lib/libtcl.so is a link to libtcl8.6.so; at most as many as
+   -- most_Libraries.
+   --
+   is
+      package Number_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+
+      most_Libraries : constant := 2 ** library_Bits;
+
+      Result : Filenames.Vector;
+      Done   : Header.Name_Set;      -- The real names of the folders read,
+      Files  : Number_Maps.Map;      -- and of the files found, with their numbers in the Result.
+      Within : Filenames.Vector;     -- The folders within the Folders.
+
+
+      procedure add_File (Each : in ada.Directories.Directory_Entry_Type)
+      is
+         Name : constant String := ada.Directories.full_Name (Each);
+         Real : constant String := real_Name (Name);
+      begin
+         if not Files.contains (Real)
+         then
+            if Natural (Result.Length) < most_Libraries
+            then
+               Result.append (Name);
+               Files .insert (Real, Result.last_Index);
+            end if;
+
+         elsif ada.Directories.simple_Name (Name)'Length < ada.Directories.simple_Name (Result (Files (Real)))'Length
+         then
+            Result.replace_Element (Files (Real), Name);
+         end if;
+      end add_File;
+
+
+      procedure add_Folder (Each : in ada.Directories.Directory_Entry_Type)
+      is
+         Name : constant String := ada.Directories.simple_Name (Each);
+      begin
+         if Name /= "." and then Name /= ".."
+         then
+            Within.append (ada.Directories.full_Name (Each));
+         end if;
+      end add_Folder;
+
+
+      procedure read (Folder : in String;   with_Folders : in Boolean)
+      --
+      -- By its real name, as gcc tells /usr/lib as /usr/lib/gcc/x86_64-pc-linux-gnu/16/../../../../lib.
+      --
+      is
+         use ada.Directories;
+      begin
+         if         Folder /= ""
+           and then exists (Folder)
+           and then Kind (Folder) = Directory
+           and then not Done.contains (real_Name (Folder))
+         then
+            Done.insert (real_Name (Folder));
+            search (real_Name (Folder), "lib*.so", [ordinary_File => True, others => False], add_File'Access);
+
+            if with_Folders
+            then
+               search (real_Name (Folder), "", [Directory => True, others => False], add_Folder'Access);
+            end if;
+         end if;
+
+      exception
+         when ada.Directories.Name_Error | ada.Directories.Use_Error =>
+            null;     -- As one which can not be read has none.
+      end read;
+
+   begin
+      for Each of Folders
+      loop
+         read (Each, with_Folders => True);
+      end loop;
+
+      for Each of Within
+      loop
+         read (Each, with_Folders => False);
+      end loop;
+
+      return Result;
+   end Libraries_in;
+
+
+   procedure read_Index (Folders : in Filenames.Vector)
+   is
+      Number : Unsigned_64;
+
+
+      procedure add (Name : in String)
+      is
+      begin
+         if Key_Count = Keys'Length
+         then
+            declare
+               Larger : constant Keys_Access := new Key_Array (1 .. 2 * Keys'Length);
+            begin
+               Larger (1 .. Key_Count) := Keys (1 .. Key_Count);
+               free (Keys);
+               Keys := Larger;
+            end;
+         end if;
+
+         Key_Count        := Key_Count + 1;
+         Keys (Key_Count) := Hash_of (Name) or Number;
+      end add;
+
+
+      Count : Natural := 0;
+
+   begin
+      free (Keys);
+      the_Libraries := Libraries_in (Folders);
+      Keys          := new Key_Array (1 .. 1_048_576);
+      Key_Count     := 0;
+
+      for Each in the_Libraries.first_Index .. the_Libraries.last_Index
+      loop
+         Number := Unsigned_64 (Each - the_Libraries.first_Index);
+         for_each_Export (the_Libraries (Each), Depth => 0, act => add'Access);
+      end loop;
+
+      -- By the first bits of the hash, into buckets (a counting sort), and then each bucket by
+      -- insertion, as a heap sort of the whole took half of the time. A bucket has some 44 keys,
+      -- and those of a name, as '_init' of each library, come in order already.
+      --
+      declare
+         type Bucket_Array  is array (Natural range 0 .. 2 ** 16) of Positive;
+         type Buckets_Access is access Bucket_Array;
+
+         procedure free is new ada.Unchecked_Deallocation (Bucket_Array, Buckets_Access);
+
+         Sorted : constant Keys_Access    := new Key_Array (1 .. Key_Count);
+         Starts : Buckets_Access := new Bucket_Array'(others => 1);     -- Of each bucket, where it starts in the Sorted, as the last does after them,
+         Next   : Buckets_Access := new Bucket_Array;                   -- and where its next key goes.
+
+
+         function Bucket_of (Key : in Unsigned_64) return Natural
+         is (Natural (Shift_Right (Key, 48)));
+
+      begin
+         for Each in 1 .. Key_Count
+         loop
+            Starts (Bucket_of (Keys (Each)) + 1) := Starts (Bucket_of (Keys (Each)) + 1) + 1;
+         end loop;
+
+         for Each in 1 .. Starts'Last
+         loop
+            Starts (Each) := Starts (Each) + Starts (Each - 1) - 1;
+         end loop;
+
+         Next.all := Starts.all;
+
+         for Each in 1 .. Key_Count
+         loop
+            Sorted (Next (Bucket_of (Keys (Each)))) := Keys (Each);
+            Next   (Bucket_of (Keys (Each)))        := Next (Bucket_of (Keys (Each))) + 1;
+         end loop;
+
+         for Each in 0 .. Starts'Last - 1
+         loop
+            for Last in Starts (Each) + 1 .. Starts (Each + 1) - 1
+            loop
+               declare
+                  Key   : constant Unsigned_64 := Sorted (Last);
+                  Place :          Positive    := Last;
+               begin
+                  while     Place > Starts (Each)
+                    and then Sorted (Place - 1) > Key
+                  loop
+                     Sorted (Place) := Sorted (Place - 1);
+                     Place          := Place - 1;
+                  end loop;
+
+                  Sorted (Place) := Key;
+               end;
+            end loop;
+         end loop;
+
+         free (Keys);
+         free (Starts);
+         free (Next);
+         Keys := Sorted;
+      end;
+
+      for Each in 1 .. Key_Count     -- Each once, as a library may export a name in several versions.
+      loop
+         if Count = 0 or else Keys (Each) /= Keys (Count)
+         then
+            Count        := Count + 1;
+            Keys (Count) := Keys (Each);
+         end if;
+      end loop;
+
+      Key_Count := Count;
+   end read_Index;
+
+
+
+   function Exporters (Names : in Header.Name_Set;   Folders : in Filenames.Vector) return Count_Maps.Map
+   is
+      State : constant String := State_of (Folders);
+   begin
+      if        Keys = null
+        or else index_State /= State
+      then
+         read_Index (Folders);
+         index_State := to_unbounded_String (State);
+      end if;
+
+      declare
+         type Count_Array is array (Natural range <>) of Natural;
+         type Counts_Access is access Count_Array;
+         procedure free is new ada.Unchecked_Deallocation (Count_Array, Counts_Access);
+
+         Counts : Counts_Access := new Count_Array'(0 .. Natural (the_Libraries.Length) => 0);     -- On the heap, as there may be 65,536.
+         Result : Count_Maps.Map;
+      begin
+         for Name of Names
+         loop
+            declare
+               Hash  : constant Unsigned_64 := Hash_of (Name);
+               First : Positive             := 1;
+               Last  : Positive             := Key_Count + 1;
+               Mid   : Positive;
+            begin
+               while First < Last     -- The first key of the Hash, or after it.
+               loop
+                  Mid := (First + Last) / 2;
+
+                  if Keys (Mid) < Hash
+                  then
+                     First := Mid + 1;
+                  else
+                     Last  := Mid;
+                  end if;
+               end loop;
+
+               while         First <= Key_Count
+                 and then (Keys (First) and not Low) = Hash
+               loop
+                  Counts (Natural (Keys (First) and Low)) := Counts (Natural (Keys (First) and Low)) + 1;
+                  First := First + 1;
+               end loop;
+            end;
+         end loop;
+
+         for Each in Counts'Range
+         loop
+            if Counts (Each) > 0
+            then
+               Result.insert (the_Libraries (the_Libraries.first_Index + Each), Counts (Each));
+            end if;
+         end loop;
+
+         free (Counts);
+         return Result;
+      end;
+   end Exporters;
 
 
 end swig4ada_GUI.Exports;

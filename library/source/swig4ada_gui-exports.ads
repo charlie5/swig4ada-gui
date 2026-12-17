@@ -1,5 +1,8 @@
 with
-     swig4ada_GUI.Header;
+     swig4ada_GUI.Filenames,
+     swig4ada_GUI.Header,
+
+     ada.Containers.indefinite_ordered_Maps;
 
 
 package swig4ada_GUI.Exports
@@ -21,6 +24,17 @@ is
    function Names_of (Library : in String) return Header.Name_Set;
    --
    -- All those which the Library exports, alike.
+
+
+   package Count_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+
+   function Exporters (Names : in Header.Name_Set;   Folders : in Filenames.Vector) return Count_Maps.Map;
+   --
+   -- Each shared library of the Folders, and of the folders within them, which exports any of
+   -- the Names, alike, with how many of them: each file named 'lib*.so' once, by the shortest
+   -- of its names, as /usr/lib/libtcl.so is a link to libtcl8.6.so. What they export is read
+   -- once, and again where the Folders, or their times, change, into an index of the hashes of
+   -- the names, as to read the 5,600 libraries of /usr/lib and its folders takes 1 s.
 
 
    function plain_Name (Symbol : in String) return String;

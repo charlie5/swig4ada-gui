@@ -172,6 +172,11 @@ is
    --
    -- The arguments of the Options, as swig4ada, or the linker, is given them.
 
+   function library_Folders return Filenames.Vector;
+   --
+   -- Those in which gcc looks for a library, as it tells them ('-print-search-dirs'), with those
+   -- of LIBRARY_PATH; asked once of each such path.
+
    function library_File (Name : in String;   Folders : in Filenames.Vector) return String;
    --
    -- The shared library which the linker takes for '-l' and the Name, as libxml2.so of '-lxml2':

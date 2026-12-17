@@ -53,6 +53,12 @@ is
    -- The own folders of all the packages, alike, in order.
 
 
+   function packaged_Libraries return Filenames.Vector;
+   --
+   -- The folders which the Libs of the packages give ('-L'), each once, in the order of the
+   -- packages read: /opt/cuda/lib of cudart.
+
+
    function stem_Of (Name : in String) return String;
    --
    -- The Name less case, any 'lib' ahead, and any version after it: 'png' of 'libpng16' and of

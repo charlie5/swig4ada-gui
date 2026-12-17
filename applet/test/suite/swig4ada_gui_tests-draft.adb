@@ -1873,7 +1873,8 @@ is
    -- Those to link the binding with are of the package, or the library, which exports the most
    -- of what the chosen headers declare, of those whose folders have them, or whose names are
    -- theirs. Of several which have that library, the package with the fewest others. Then
-   -- those of what the other headers which the draft binds declare, which the first lack.
+   -- those of what the other headers which the draft binds declare, which the first lack. Where
+   -- no name leads to one, of the libraries of the folders in which the linker looks.
    --
    is
       Saved : constant Paths := saved_Paths;
@@ -1972,6 +1973,72 @@ is
          assert (ada.Strings.fixed.Index (Text, "#undef hide_dump") /= 0,   "a function which a macro of its name hides, which the library exports, should be undefined ... failed !");
          assert (ada.Strings.fixed.Index (Text, "#undef hide_init") =  0,   "but not one which it does not, as its macro may call another ... failed !");
       end;
+
+      -- Where the name of no package nor library leads to one, of the libraries of the folders
+      -- in which the linker looks and of those within them, that which exports the most of the
+      -- functions and variables which the chosen headers declare, but those of the C library,
+      -- where it exports half of them at least, and more than the C library does. Of several,
+      -- one of a folder of a name of the headers, then the nearest by name, then one of a
+      -- folder in which the linker looks.
+      --
+      build ("s4gidx",   "int idx_alpha (void) { return 15; }" & LF & "int idx_beta (void) { return 16; }" & LF & "int idx_gamma (void) { return 17; }");
+      build ("s4gsub",   "int sub_f (void) { return 18; }",  Folder => "lib/s4gv2");
+      build ("s4gsub",   "int sub_f (void) { return 18; }",  Folder => "lib/s4gv3");
+      build ("s4gsub",   "int sub_other (void) { return 18; }");     -- One of its name which the linker finds first.
+      build ("s4gln",    "int ln_f (void) { return 19; }");
+      build ("s4gl",     "int ln_f (void) { return 19; }",   Folder => "lib/zz");
+      build ("s4gnr_lib_long", "int nr_f (void) { return 20; }");
+      build ("s4gxnr",   "int nr_f (void) { return 20; }");
+      build ("s4gpkl",   "int pkl_f (void) { return 21; }",  Folder => "far2");
+      build ("s4gshort", "int sh_f (void) { return 22; }");
+      build ("s4gshortlonger", "int sh_f (void) { return 22; }");
+
+      make_Package ("s4gunrelated", "Libs: -L${prefix}/far2 -ls4gpkl");
+
+      make ("lb/y1/s4gunnamed.h",   "int idx_alpha (void);" & LF & "int idx_beta (void);");
+      make ("lb/y1/s4gpartial.h",   "int idx_alpha (void);" & LF & "int y_none_1 (void);" & LF & "int y_none_2 (void);");
+      make ("lb/y1/s4gwithc.h",     "int puts (const char *s);"  & LF & "int putchar (int c);"  & LF & "int idx_alpha (void);" & LF & "int idx_beta (void);"
+                                  & LF & "int idx_gamma (void);" & LF & "int y_none_1 (void);"  & LF & "int y_none_2 (void);");
+      make ("lb/y1/s4gmostc.h",     "int puts (const char *s);"  & LF & "int putchar (int c);"  & LF & "int idx_alpha (void);");
+      make ("lb/s4gv3/s4gsubapi.h", "int sub_f (void);");
+      make ("lb/y1/s4gq.h",         "int ln_f (void);");
+      make ("lb/y1/s4gnr_cascade.h", "int nr_f (void);");
+      make ("lb/y1/s4gzz.h",        "int pkl_f (void);");
+      make ("lb/y1/zq_api.h",       "int sh_f (void);");
+      make ("lb/w/s4gwrong2.h",     "int idx_alpha (void);");
+
+      check (Libraries_of ("lb/y1/s4gunnamed.h"),     "-ls4gidx");
+      check (Libraries_of ("lb/y1/s4gpartial.h"),     "");                                         -- Not where it exports less than half,
+      check (Libraries_of ("lb/y1/s4gwithc.h"),       "-ls4gidx");                                 -- of what the C library does not,
+      check (Libraries_of ("lb/y1/s4gmostc.h"),       "");                                         -- nor where the C library exports more.
+      check (Libraries_of ("lb/s4gv3/s4gsubapi.h"),   "-L" & full ("lb/lib/s4gv3") & " -ls4gsub");     -- Its folder, which the linker does not look in.
+      check (Libraries_of ("lb/y1/s4gq.h"),           "-ls4gln");
+      check (Libraries_of ("lb/y1/s4gnr_cascade.h"),  "-ls4gnr_lib_long");
+      check (Libraries_of ("lb/y1/s4gzz.h"),          "-L" & full ("lb/far2") & " -ls4gpkl");     -- Of a folder which a package gives.
+      check (Libraries_of ("lb/y1/zq_api.h"),         "-ls4gshort");
+      check (Libraries_of ("lb/w/s4gwrong2.h"),       "-ls4gidx");                                 -- Where that of its name exports none of it.
+
+      build ("s4glate",  "int late_f (void) { return 23; }");     -- Read again, as it changes the folder.
+      make  ("lb/y1/zlater.h",      "int late_f (void);");
+      check (Libraries_of ("lb/y1/zlater.h"),         "-ls4glate");
+
+      -- Those of the others which the draft binds alike, where the first were so found. Not of
+      -- what a header defines, as an inline function, but of a function which has the name of a
+      -- structure which it defines.
+      --
+      build ("s4gtopl",  "int top_f (void) { return 24; }");
+      build ("s4gbasel", "int base_f (void) { return 25; }");
+      build ("s4ginlib", "int inl_f (void) { return 26; }");
+      build ("s4gtagl",  "struct tg_f { int a; };" & LF & "int tg_f (struct tg_f *x) { return x->a; }");
+
+      make ("lb/y2/s4gtop.h",       "#include ""s4gbase.h""" & LF & "int top_f (void);");
+      make ("lb/y2/s4gbase.h",      "struct base { int a; };" & LF & "int base_f (void);");
+      make ("lb/y2/s4ginl.h",       "int inl_f (void);" & LF & "static inline int inl_a (void) { return 1; }" & LF & "static inline int inl_b (void) { return 2; }");
+      make ("lb/y2/s4gtag.h",       "struct tg_f { int a; };" & LF & "int tg_f (struct tg_f *x);");
+
+      check (Libraries_of ("lb/y2/s4gtop.h"),         "-ls4gtopl -ls4gbasel");
+      check (Libraries_of ("lb/y2/s4ginl.h"),         "-ls4ginlib");
+      check (Libraries_of ("lb/y2/s4gtag.h"),         "-ls4gtagl");
 
       restore;
 

@@ -961,7 +961,9 @@ is
       -- library has no package. Not where a header of which they export some declares what they
       -- do not, as a function for another platform or an inline one, which another version of
       -- the library may export: SDL2's SDL_system.h has those of Windows and Android, which
-      -- libSDL3 exports.
+      -- libSDL3 exports. Where those of their names export none of what the chosen headers
+      -- declare, the libraries of the system are looked in (add_Exporter), and then for the
+      -- others too.
       --
       is
          use type ada.Containers.Count_Type;
@@ -983,7 +985,8 @@ is
          Declared     : Header.Name_Set;               -- What the chosen headers declare,
          all_Names    : Header.Name_Set;               -- and what all which the draft binds do.
          Scoped       : Natural := 0;                  -- How many of the Declared are of declarations.
-         its_Names    : Name_Set_Vectors.Vector;       -- Those which each header which the draft binds declares.
+         its_Names    : Name_Set_Vectors.Vector;       -- Those which each header which the draft binds declares,
+         its_Files    : Filenames.Vector;              -- and that header.
          its_Exports  : Export_Maps.Map;               -- Those of the all_Names which each file of the Candidates exports.
 
 
@@ -1093,6 +1096,7 @@ is
             Scoped := Scoped + Natural (Scopes.Length);
             To.union (Scopes);
             its_Names.append (Scopes);
+            its_Files.append (Filename);
 
             if with_Words
             then
@@ -1209,10 +1213,231 @@ is
          end read_Others;
 
 
+         is_Sought  : Boolean := False;     -- Whether the libraries of the system have been looked in (add_Exporter),
+         Content_Of : Name_Set_Maps.Map;   -- and of each header looked in for it, the functions and variables which it declares.
+
+
+         procedure add_Exporter (Headers : in Filenames.Vector)
+         --
+         -- The library of the folders in which the linker looks, those which the packages give
+         -- ('-L', as /opt/cuda/lib), and those within them, which exports the most of the
+         -- functions and variables which the Headers declare, as swig4ada sees them
+         -- (Declaration.Contents), but those which they define, as an inline function, which no
+         -- library exports (most of upb's), and those which the C library exports, as every program links
+         -- with it, where it exports at least half of them, and more than the C library does, as
+         -- the name of no package nor library leads to it: H5Gpublic.h's are in libhdf5,
+         -- tclIntDecls.h's in libtcl, and those of mbedtls3/mbedtls/aes.h in /usr/lib/mbedtls3's
+         -- libmbedcrypto (Exports.Exporters); but glibc's argp.h is of none, though man-db's own
+         -- copy of argp exports the three inline functions of it which glibc does not. Of those
+         -- which export as many, one of a folder of a name of the chosen headers (chosen_Names), as
+         -- libmbedcrypto of mbedtls 2 and 4 export as many as that of /usr/lib/mbedtls3; then the
+         -- nearest by name (Nearness), as libdoublefann exports as many as libfann of
+         -- fann_cascade.h; then one of a folder in which the linker looks, rather than of one
+         -- within it, which may be a program's own, as /usr/lib/man-db; then that of the shortest
+         -- name. It is given with its folder ('-L') where the linker would find another of its
+         -- name first, or none.
+         --
+         is
+            Sought : Header.Name_Set;
+
+
+            function in_Named (File : in String) return Boolean
+            --
+            -- Whether the library is in a folder of a name of the chosen headers, case ignored.
+            --
+            is
+               Folder : constant String := ada.Characters.handling.to_Lower (ada.Directories.simple_Name (ada.Directories.containing_Directory (File)));
+            begin
+               return (for some Each of chosen_Names => ada.Characters.handling.to_Lower (Each) = Folder);
+            end in_Named;
+
+
+            function Nearness (File : in String) return Natural
+            --
+            -- The most characters which the stem of the name of the library (pkg_Config.stem_Of)
+            -- and that of a name of the chosen headers begin alike.
+            --
+            is
+               Stem : constant String  := pkg_Config.stem_Of (ada.Directories.base_Name (File));
+               Most :          Natural := 0;
+            begin
+               for Each of chosen_Names
+               loop
+                  declare
+                     its_Stem : constant String  := pkg_Config.stem_Of (Each);
+                     Count    :          Natural := 0;
+                  begin
+                     while     Count < Stem'Length
+                       and then Count < its_Stem'Length
+                       and then Stem (Stem'First + Count) = its_Stem (its_Stem'First + Count)
+                     loop
+                        Count := Count + 1;
+                     end loop;
+
+                     Most := Natural'Max (Most, Count);
+                  end;
+               end loop;
+
+               return Most;
+            end Nearness;
+
+
+            Linked        : constant Filenames.Vector := Compiler.library_Folders;
+
+
+            function is_Linked (File : in String) return Boolean
+            --
+            -- Whether the File is in a folder in which the linker looks.
+            --
+            is
+               Folder : constant String := ada.Directories.full_Name (ada.Directories.containing_Directory (File));
+            begin
+               return (for some Each of Linked => ada.Directories.exists (Each)
+                                          and then ada.Directories.full_Name (Each) = Folder);
+            end is_Linked;
+
+
+            best_File     : unbounded_String;
+            best_Count    : Natural := 0;
+            best_Named    : Boolean := False;
+            best_Nearness : Natural := 0;
+            best_Linked   : Boolean := False;
+            C_Count       : Natural;
+
+         begin
+            is_Sought := True;
+
+            for Each of Headers
+            loop
+               if not Content_Of.contains (Each)
+               then
+                  declare
+                     Text        : constant String              := text_File.load (Each);
+                     the_Content : constant Declaration.Content := Declaration.Contents (Text, is_CPP);
+                     Names       :          Header.Name_Set;
+                     Tags        :          Header.Name_Set;     -- Of its structures and enumerations,
+                     Defined     :          Header.Name_Set;     -- and of what else it defines, as an inline function, which no library exports.
+                  begin
+                     for Kind in Declaration.Structures .. Declaration.Enumerations
+                     loop
+                        for Name of the_Content.Names (Kind)
+                        loop
+                           Tags.include (Name);
+                        end loop;
+                     end loop;
+
+                     for Each of Declaration.Uses (Text)
+                     loop
+                        if Each.is_Definition
+                        then
+                           for Name of Each.Names
+                           loop
+                              if not Tags.contains (to_String (Each.Scope) & Name)     -- As C keeps their names apart from those of functions:
+                              then                                                       -- nlist.h's 'struct nlist {' and function nlist.
+                                 Defined.include (to_String (Each.Scope) & Name);
+                              end if;
+                           end loop;
+                        end if;
+                     end loop;
+
+                     for Kind in Declaration.Functions .. Declaration.Variables
+                     loop
+                        for Name of the_Content.Names (Kind)
+                        loop
+                           if not Defined.contains (Name)
+                           then
+                              Names.include (Name);
+                           end if;
+                        end loop;
+                     end loop;
+
+                     Content_Of.insert (Each, Names);
+                  end;
+               end if;
+
+               Sought.union (Content_Of (Each));
+            end loop;
+
+            declare
+               of_C : constant Header.Name_Set := Exports.Exported (Sought, Library => Compiler.library_File ("c", Folders => Filenames.Vectors.empty_Vector));
+            begin
+               C_Count := Natural (of_C.Length);
+               Sought.difference (of_C);
+            end;
+
+            if Sought.is_Empty
+            then
+               return;
+            end if;
+
+            declare
+               use type Filenames.Vector;
+
+               the_Counts : constant Exports.Count_Maps.Map := Exports.Exporters (Sought, Folders => Linked & pkg_Config.packaged_Libraries);
+            begin
+               for Each in the_Counts.iterate
+               loop
+                  declare
+                     File      : constant String  := Exports.Count_Maps.Key     (Each);
+                     Count     : constant Natural := Exports.Count_Maps.Element (Each);
+                     is_Named  : constant Boolean := in_Named  (File);
+                     is_Near   : constant Natural := Nearness  (File);
+                     in_Linked : constant Boolean := is_Linked (File);
+
+
+                     function is_Better return Boolean
+                     --
+                     -- Whether it is to be chosen ahead of the best so far.
+                     --
+                     is
+                     begin
+                        if    Count     /= best_Count    then   return Count > best_Count;
+                        elsif is_Named  /= best_Named    then   return is_Named;
+                        elsif is_Near   /= best_Nearness then   return is_Near > best_Nearness;
+                        elsif in_Linked /= best_Linked   then   return in_Linked;
+                        else                                    return   ada.Directories.simple_Name (File)'Length
+                                                                       < ada.Directories.simple_Name (to_String (best_File))'Length;
+                        end if;
+                     end is_Better;
+
+                  begin
+                     if         2 * Count >= Natural (Sought.Length)
+                       and then is_Better
+                     then
+                        best_File     := to_unbounded_String (File);
+                        best_Count    := Count;
+                        best_Named    := is_Named;
+                        best_Nearness := is_Near;
+                        best_Linked   := in_Linked;
+                     end if;
+                  end;
+               end loop;
+            end;
+
+            if best_Count > C_Count     -- And so more than none.
+            then
+               declare
+                  File  : constant String := to_String (best_File);
+                  Name  : constant String := ada.Directories.base_Name (File) (ada.Directories.base_Name (File)'First + 3 .. ada.Directories.base_Name (File)'Last);     -- Less 'lib'.
+                  Found : constant String := Compiler.library_File (Name, Folders => Filenames.Vectors.empty_Vector);
+               begin
+                  if         Found /= ""
+                    and then ada.Directories.full_Name (Found) = ada.Directories.full_Name (File)     -- As each follows links.
+                  then
+                     add ("-l" & Name);
+                  else
+                     add ("-L" & ada.Directories.containing_Directory (File) & " -l" & Name);
+                  end if;
+               end;
+            end if;
+         end add_Exporter;
+
+
          Result       : unbounded_String;     -- The words of the libraries chosen so far,
          Taken        : Header.Name_Set;      -- their files,
          Given        : Header.Name_Set;      -- what these export,
-         Wanted       : Header.Name_Set;      -- and what the headers declare none of which they export.
+         Wanted       : Header.Name_Set;      -- and what the headers declare none of which they export,
+         Unserved     : Filenames.Vector;     -- and those headers.
          Best         : Natural;
 
       begin
@@ -1225,7 +1450,12 @@ is
 
          if Candidates.is_Empty
          then
-            return "";     -- And the headers need not be read for it.
+            add_Exporter (Chosen);
+
+            if Candidates.is_Empty
+            then
+               return "";     -- And the headers need not be read more for it.
+            end if;
          end if;
 
          for Each of Chosen
@@ -1252,6 +1482,14 @@ is
          all_Names.union (Declared);
          read_Exports;
          Best := best_Of (Declared);
+
+         if         Best = 0     -- None of those of their names exports any of it.
+           and then not is_Sought
+         then
+            add_Exporter (Chosen);
+            read_Exports;
+            Best := best_Of (Declared);
+         end if;
 
          while Best /= 0
          loop
@@ -1285,9 +1523,14 @@ is
                end;
             end if;
 
-            -- Where none more may be given, the others need not be read.
+            -- Where none more may be given, the others need not be read; but where the first were
+            -- looked for in the libraries of the system (add_Exporter), as where the names of the
+            -- headers lead to none of theirs, they may lead to none of those of the headers which
+            -- they include: those of mbedtls3/mbedtls/x509.h are in libmbedx509, and those of
+            -- bignum.h, which it includes, in libmbedcrypto.
             --
-            exit when (for all Each of Candidates => (for all File of Each.Files => Taken.contains (File)));
+            exit when         not is_Sought
+                     and then (for all Each of Candidates => (for all File of Each.Files => Taken.contains (File)));
 
             read_Others;
             read_Exports;
@@ -1299,17 +1542,28 @@ is
                Given.union (its_Exports (File));
             end loop;
 
-            Wanted.clear;
+            Wanted  .clear;
+            Unserved.clear;
 
-            for Names of its_Names
+            for Each in its_Names.first_Index .. its_Names.last_Index
             loop
-               if not (for some Name of Names => Given.contains (Name))
+               if not (for some Name of its_Names (Each) => Given.contains (Name))
                then
-                  Wanted.union (Names);
+                  Wanted  .union  (its_Names (Each));
+                  Unserved.append (its_Files (Each));
                end if;
             end loop;
 
             Best := best_Of (Wanted);
+
+            if         Best = 0
+              and then is_Sought
+              and then not Unserved.is_Empty
+            then
+               add_Exporter (Unserved);
+               read_Exports;
+               Best := best_Of (Wanted);
+            end if;
          end loop;
 
          return to_String (Result);
