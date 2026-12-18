@@ -1666,18 +1666,15 @@ is
 
       procedure add_Macros
       --
-      -- Those which SWIG must take as nothing, to read the headers.
+      -- Those which SWIG must take as nothing, to read the headers. Not '__attribute__', which
+      -- swig4ada passes over wherever it stands, and reads for the layout of a structure, as of
+      -- '__attribute__ ((packed))', which a definition of it as nothing would hide.
       --
       is
          used_Names   :          Header.Name_Set;     -- Of the headers so far.
          the_Macros   :          Header.Name_Set;
          prior_Length : constant Natural         := Length (Text);
       begin
-         if are_Used (["__attribute__"])
-         then
-            add_Line ("#define __attribute__(x)");
-         end if;
-
          -- A header may use a macro which is defined by the one which includes it, and so comes after it here.
          --
          for Each of Ordered
@@ -4218,7 +4215,7 @@ is
       end if;
 
       ahead_of_Headers := modules_Ahead;                                           -- Those which may be defined ahead of the headers,
-      ahead_of_Headers.Names.union (Header.defined_Names (to_String (Text)));     -- and by the draft, as '#define __attribute__(x)'.
+      ahead_of_Headers.Names.union (Header.defined_Names (to_String (Text)));     -- and by the draft, as '#define FOO_API'.
 
       add_Limits;     -- Ahead of the standard and the platform, as an '#error' which it hides does not count for them.
       add_Declaring;

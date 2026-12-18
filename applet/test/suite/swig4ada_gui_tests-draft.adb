@@ -2117,7 +2117,7 @@ is
       make ("too.h",     "#define FOO_API");
 
       check (Lines (to_Draft ([full ("foo.h"), full ("too.h")])),
-               "%module foo_c|%{|#include ""foo.h""|#include ""too.h""|%}|#define __attribute__(x)|#define FOO_API|"
+               "%module foo_c|%{|#include ""foo.h""|#include ""too.h""|%}|#define FOO_API|"     -- Not '__attribute__', which swig4ada reads.
              & "%import  ""parts.h""     // a function|%include ""foo.h""|%include ""too.h""|");
 
       make ("cfg.h",     "#include ""cfg_val.h""" & LF & "#include ""cfg_mac.h""" & LF & "int cfg (void);");     -- Not one which a header
