@@ -2845,21 +2845,17 @@ is
       end add;
 
    begin
-      for Each in Kind
+      for Each in included_Kind
       loop
          add (Natural (the_Content.Names (Each).Length),
               One   => (case Each is
-                           when Functions    => "a function",
-                           when Variables    => "a variable",
-                           when Constants    => "a constant",
-                           when Structures   => "a structure",
-                           when Enumerations => "an enumeration"),
+                           when Functions => "a function",
+                           when Variables => "a variable",
+                           when Constants => "a constant"),
               Many  => (case Each is
-                           when Functions    => "functions",
-                           when Variables    => "variables",
-                           when Constants    => "constants",
-                           when Structures   => "structures",
-                           when Enumerations => "enumerations"),
+                           when Functions => "functions",
+                           when Variables => "variables",
+                           when Constants => "constants"),
               Names => the_Content.Names (Each));
       end loop;
 

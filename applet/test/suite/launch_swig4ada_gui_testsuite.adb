@@ -12,7 +12,6 @@ with
      swig4ada_GUI_Tests.Generator,
      swig4ada_GUI_Tests.Header,
      swig4ada_GUI_Tests.History,
-     swig4ada_GUI_Tests.Hollow,
      swig4ada_GUI_Tests.Macro,
      swig4ada_GUI_Tests.Message,
      swig4ada_GUI_Tests.Module,
@@ -48,7 +47,6 @@ begin
    the_Suite.add_Test (new swig4ada_GUI_Tests.Generator    .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Header       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.History      .Test);
-   the_Suite.add_Test (new swig4ada_GUI_Tests.Hollow       .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Macro        .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Message      .Test);
    the_Suite.add_Test (new swig4ada_GUI_Tests.Module       .Test);

@@ -236,10 +236,14 @@ is
 
    type Kind is (Functions, Variables, Constants, Structures, Enumerations);
    --
-   -- Of what an '%include' of a header binds, and an '%import' of it does not: its functions,
-   -- its variables, the constants of its macros, the members of its structures, unions and
-   -- classes, and the literals of its enumerations. An '%import' gives its types, but each
-   -- structure with no members and each enumeration with no literals.
+   -- Of what a header declares: its functions, its variables, the constants of its macros, its
+   -- structures, unions and classes, and its enumerations.
+
+   subtype included_Kind is Kind range Functions .. Constants;
+   --
+   -- Of what an '%include' of a header binds, and an '%import' of it does not, as an '%import'
+   -- binds the types of a header in full (but one of a module, which binds them itself), with
+   -- the members of its classes.
 
    type Kind_Names is array (Kind) of Filenames.Vector;
 
@@ -263,8 +267,10 @@ is
 
    function Summary (the_Content : in Content;   most_Names : in Natural := 0) return String;
    --
-   -- As '3 functions (a, b, c), a structure (s) and 2 enumerations (e, ...)': how many there
-   -- are of each kind, with up to most_Names of their names. "" where there are none.
+   -- As '3 functions (a, b, c), a variable (v) and 2 constants (K, ...)': how many there are
+   -- of each included_Kind, and of declarations by macros, with up to most_Names of their
+   -- names, so what an '%include' of the header binds which an '%import' does not. "" where
+   -- there are none.
 
 
 end swig4ada_GUI.Declaration;

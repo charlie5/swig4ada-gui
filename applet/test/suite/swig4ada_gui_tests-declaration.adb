@@ -1083,6 +1083,10 @@ is
 
 
    procedure Summary_Test
+   --
+   -- What an '%include' binds which an '%import' does not, so not the types, which an
+   -- '%import' binds in full.
+   --
    is
       the_Content : Content;
    begin
@@ -1097,22 +1101,28 @@ is
       the_Content.Names (Functions)   .append ("h");
       the_Content.Names (Variables)   .append ("x");
       the_Content.Names (Enumerations).append ("e");
-      check (Summary (the_Content),                 "3 functions, a variable and an enumeration");
-      check (Summary (the_Content, most_Names => 2), "3 functions (f, g, ...), a variable (x) and an enumeration (e)");
-      check (Summary (the_Content, most_Names => 3), "3 functions (f, g, h), a variable (x) and an enumeration (e)");
+      check (Summary (the_Content),                 "3 functions and a variable");
+      check (Summary (the_Content, most_Names => 2), "3 functions (f, g, ...) and a variable (x)");
+      check (Summary (the_Content, most_Names => 3), "3 functions (f, g, h) and a variable (x)");
 
       the_Content := (Names => [Constants  => ["A", "B"],
                                 Structures => ["s"],
                                 others     => []],
                       others => <>);
-      check (Summary (the_Content),                 "2 constants and a structure");
+      check (Summary (the_Content),                 "2 constants");
 
       the_Content.by_Macros := 1;
       the_Content.Macros.append ("PNG_EXPORT");
-      check (Summary (the_Content, most_Names => 1), "2 constants (A, ...), a structure (s) and a declaration by a macro (PNG_EXPORT)");
+      check (Summary (the_Content, most_Names => 1), "2 constants (A, ...) and a declaration by a macro (PNG_EXPORT)");
 
       the_Content.by_Macros := 3;
-      check (Summary (the_Content),                 "2 constants, a structure and 3 declarations by macros");
+      check (Summary (the_Content),                 "2 constants and 3 declarations by macros");
+
+      the_Content := (Names => [Structures   => ["s"],
+                                Enumerations => ["e"],
+                                others       => []],
+                      others => <>);
+      check (Summary (the_Content),                 "");     -- Of types alone, nothing.
    end Summary_Test;
 
 

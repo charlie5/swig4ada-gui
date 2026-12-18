@@ -778,10 +778,12 @@ is
 
       function is_Imported (Filename : in String) return Boolean
       --
-      -- The record of a structure has no members when its header is imported, so is of the wrong
-      -- size for any other which has one within it, and an enumeration has no literal but 'nil',
-      -- so that no value of it fits a member or a result of its type. Its header must be bound,
-      -- then.
+      -- A header which was not chosen, and which defines no structure nor enumeration with a
+      -- name. One which does is bound, with its functions, as those which go with the types of
+      -- the library (fann.h's fann_data.h and fann_train.h). An '%import' binds its types in
+      -- full, with the members of its classes; swig4ada before 2026-12-18 bound the record of
+      -- such a structure with no members, and such an enumeration with no literal but 'nil',
+      -- which was the first reason for the rule.
       --
       is
       begin
