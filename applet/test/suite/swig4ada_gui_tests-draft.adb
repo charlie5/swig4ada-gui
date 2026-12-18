@@ -992,6 +992,34 @@ is
 
       assert (Index (to_Draft ([full ("dec/plain.h")]).Text, "define __") = 0,   "where none is odd, none should be ... failed !");
       assert (Index (to_Draft ([full ("dec/none.h")]) .Text, "gcc defines") = 0,  "none should be where none is odd ... failed !");
+
+      -- Nor does gcc undefine them by an include which but undefines macros, as each header of
+      -- the other library includes it after its declarations, as upb's do port/undef.inc, whose
+      -- UPB_INLINE grpc's '.upb.h' use.
+      --
+      make ("undo_ext/up/port/def.inc",     "#define UP_INLINE static inline");
+      make ("undo_ext/up/port/undef.inc",   "#undef UP_INLINE");
+      make ("undo_ext/up/arena.h",          "#include ""up/port/def.inc""" & LF & "UP_INLINE int arena (void);" & LF & "#include ""up/port/undef.inc""");
+      make ("undo/gen.h",                   "#include ""up/port/def.inc""" & LF & "UP_INLINE int gen (void);"   & LF & "#include ""up/port/undef.inc""" & LF
+                                          & "#include ""up/arena.h""");
+      make ("undo/m.i",                     "%module m_c");
+
+      assert (Index (to_Draft (Headers => [full ("undo/gen.h")],
+                               Modules => [module_From ("undo/m.i", "-I" & full ("undo_ext"))]).Text,
+                     "UP_INLINE static inline") /= 0,
+              "a macro which a header of another library undefines but by an include which does nothing else should be defined ... failed !");
+
+      -- An include which the draft does not follow, as a macro which a header ahead defines hides
+      -- it (boost's def_params_tail.hpp, whose include of filter_params.hpp
+      -- BOOST_MPL_CFG_NO_OWN_PP_PRIMITIVES hides), is read apart for it.
+      --
+      make ("undo/cfg.h",   "#define NO_OWN 1");
+      make ("undo/mid.h",   "#if !defined (NO_OWN)" & LF & "#include ""own.h""" & LF & "#endif" & LF & "int mid (void);");
+      make ("undo/own.h",   "int own (void);");
+      make ("undo/top.h",   "#include <sys/cdefs.h>" & LF & "#include ""cfg.h""" & LF & "#include ""mid.h""" & LF & "int top (void) __wur;");
+
+      assert (Index (to_Draft ([full ("undo/top.h")]).Text, "define __wur") /= 0,
+              "an include which the draft does not follow should be read apart ... failed !");
    end Declaring_Test;
 
 

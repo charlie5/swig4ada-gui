@@ -279,7 +279,8 @@ is
    function included_Macros (Includes : in Filenames.Vector;
                              is_CPP   : in Boolean;
                              Options  : in String;
-                             as_GNU   : in Boolean := True) return Header.Definition_Map;
+                             as_GNU   : in Boolean          := True;
+                             Undoing  : in Filenames.Vector := []) return Header.Definition_Map;
    --
    -- Those which gcc, or g++ where is_CPP, defines after the Includes, each of a header which
    -- an '#include' names between '<' and '>' ('stdint.h'), which it looks for in the '-I'
@@ -290,7 +291,11 @@ is
    -- own macros ('__GNUC__', '__GNUG__'), and with none of its attributes and builtins, as
    -- '__has_attribute' and '__has_builtin' tell. GLib then defines its cleanups as nothing
    -- ('G_DEFINE_AUTOPTR_CLEANUP_FUNC'), rather than as functions which free by an attribute,
-   -- as spa does its own.
+   -- as spa does its own. Each of the Undoing, the names of includes which but undefine macros
+   -- ('upb/port/undef.inc'), is read as an empty file, which gcc finds ahead of the other, as
+   -- a draft does not follow it, and each header of upb's which gcc reads includes it after its
+   -- declarations, which use the macros of port/def.inc ('UPB_INLINE'); but not one which is
+   -- absolute or goes up a folder.
 
    function unknown_Names (Headers  : in     Filenames.Vector;
                            Options  : in     String;

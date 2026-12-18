@@ -2467,6 +2467,113 @@ is
 
 
 
+      Undoing     : Header.Name_Set;     -- The includes which but undefine macros, by their names where the draft does not follow them, else by their files,
+      not_Undoing : Header.Name_Set;     -- and those which do more, or are not found, as each is looked for once,
+      gcc_Folders : Filenames.Vector;    -- in those in which gcc looks for them, once one is.
+
+
+      function is_Undone (the_Include : in Header.Include;   Includer : in String) return Boolean
+      --
+      -- Whether the header of the Include but undefines macros (Header.Item.is_Undoing), as upb's
+      -- port/undef.inc: that which the draft finds, else that which gcc does, in the '-I' folders
+      -- of the options, then in its own. One which the draft has not read is read only where its
+      -- text has an 'undef', and is not kept with those which it has, as the includes of the
+      -- Includer are being gone through.
+      --
+      is
+         Name  : constant String := to_String (the_Include.Name);
+         Found : constant String := found_Header (the_Include, Includer => Includer);
+         Key   : constant String := (if Found = "" then Name else Found);
+
+
+         procedure judge (Path : in String)
+         is
+            Text : constant String := text_File.load (Path);
+         begin
+            if         ada.Strings.fixed.Index (Text, "undef") /= 0
+              and then Header.to_Header (Text).is_Undoing
+            then
+               not_Undoing.exclude (Key);
+               Undoing    .include (Key);
+            end if;
+         end judge;
+
+      begin
+         if         Found /= ""
+           and then the_Headers.contains (Found)
+         then
+            return the_Headers (Found).is_Undoing;
+         end if;
+
+         if         not Undoing    .contains (Key)
+           and then not not_Undoing.contains (Key)
+         then
+            not_Undoing.include (Key);     -- Unless it is found to.
+
+            if Found /= ""
+            then
+               judge (Found);
+
+            else
+               if gcc_Folders.is_Empty
+               then
+                  for Each of Compiler.Words_of (Options)
+                  loop
+                     if         Each'Length > 2
+                       and then Each (Each'First .. Each'First + 1) = "-I"
+                     then
+                        gcc_Folders.append (Each (Each'First + 2 .. Each'Last));
+                     end if;
+                  end loop;
+
+                  gcc_Folders.append (Compiler.search_Folders (as_CPP));
+               end if;
+
+               for Folder of gcc_Folders
+               loop
+                  if is_Readable (absolute (Name, Folder => Folder))
+                  then
+                     judge (absolute (Name, Folder => Folder));
+                     exit;     -- As gcc takes the first.
+                  end if;
+               end loop;
+            end if;
+         end if;
+
+         return Undoing.contains (Key);
+      end is_Undone;
+
+
+
+      function undoing_Includes return Filenames.Vector
+      --
+      -- The names of the includes which the headers make that but undefine macros, so that gcc,
+      -- asked of the macros of those which the draft does not follow (Compiler.included_Macros),
+      -- reads them as empty, as the draft does not follow them: each of grpc's '.upb.h' includes
+      -- upb's port/def.inc ahead of its declarations, which use its UPB_INLINE, and
+      -- port/undef.inc after them, as does each header of upb's which gcc reads, so it told of
+      -- none of the macros of port/def.inc, however they were asked.
+      --
+      is
+         Result : Filenames.Vector;
+      begin
+         for Each of Ordered
+         loop
+            for the_Include of the_Headers (Each).Includes
+            loop
+               if         is_Made   (the_Include, Includer => Each)
+                 and then is_Undone (the_Include, Includer => Each)
+               then
+                  Filenames.add (to_String (the_Include.Name), To => Result);
+               end if;
+            end loop;
+         end loop;
+
+         return Result;
+      end undoing_Includes;
+
+
+
       function library_Folders return Filenames.Vector
       --
       -- Those of each chosen header (add_Folders), the deepest first.
@@ -3726,7 +3833,7 @@ is
       begin
          if not is_Elsewhere_Asked
          then
-            the_Elsewhere      := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options);
+            the_Elsewhere      := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options, Undoing => undoing_Includes);
             is_Elsewhere_Asked := True;
          end if;
 
@@ -3861,7 +3968,8 @@ is
          end if;
 
          declare
-            Elsewhere : constant Header.Definition_Map := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options, as_GNU => False);
+            Elsewhere : constant Header.Definition_Map := Compiler.included_Macros (unfollowed_Includes, as_CPP, Options, as_GNU  => False,
+                                                                                                                          Undoing => undoing_Includes);
             Defined   : Header.Name_Set;     -- Of the Names, those which gcc so defines,
             Chosen    : Header.Name_Set;     -- and those which their bodies name, but those which the headers define or may be defined ahead.
          begin

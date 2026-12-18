@@ -1298,7 +1298,9 @@ is
    --
    -- Those which gcc defines in the Language ('c', 'c++') with the Switches ('-std=c11'), after
    -- the Input, each to its definition, by its name, as gcc tells them ('-dM'), though it tells
-   -- of an error ('#error'); none where it can not be run, or stops.
+   -- of an error ('#error'); none where it can not be run, or stops. What it tells of errors and
+   -- warnings is read with them, as it may be more than a pipe holds: protobuf's port_def.inc,
+   -- read again where its port_undef.inc is empty (included_Macros), tells of each of its macros.
    --
    is
       use GNAT.OS_Lib;
@@ -1320,8 +1322,9 @@ is
       then
          begin
             Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
-                                                                           Input  => Input,
-                                                                           Status => Status'Access));
+                                                                           Input      => Input,
+                                                                           Status     => Status'Access,
+                                                                           Err_To_Out => True));     -- Else it is not read, and gcc stops once it fills a pipe.
          exception
             when GNAT.Expect.Invalid_Process =>
                null;     -- So there are none.
@@ -1842,14 +1845,53 @@ is
    function included_Macros (Includes : in Filenames.Vector;
                              is_CPP   : in Boolean;
                              Options  : in String;
-                             as_GNU   : in Boolean := True) return Header.Definition_Map
+                             as_GNU   : in Boolean          := True;
+                             Undoing  : in Filenames.Vector := []) return Header.Definition_Map
    is
       Switches : Filenames.Vector;
       Input    : unbounded_String;
+      Emptied  : constant String := check_Folder & "-undoing";     -- Where each of the Undoing is an empty file, which gcc finds ahead of
+      is_Made  :          Boolean := False;                        -- the other, as the headers name it from a folder of the options or of
+                                                                   -- its own ('upb/port/undef.inc'); not the check_Folder, which a run of
+                                                                   -- Compile may be using.
+
+      function is_Below (Name : in String) return Boolean
+      --
+      -- Whether the Name is of a file below a folder, so that its empty file is in the Emptied.
+      --
+      is
+         Parts : constant Filenames.Vector := Words_of (ada.Strings.fixed.Translate (Name, ada.Strings.maps.to_Mapping ("/", " ")));
+      begin
+         return         Name /= ""
+                and then Name (Name'First) /= '/'
+                and then not Parts.contains ("..")
+                and then ada.Strings.fixed.Index (Name, " ") = 0;
+      end is_Below;
+
    begin
       if Includes.is_Empty
       then
          return Header.Definition_Maps.empty_Map;
+      end if;
+
+      for Each of Undoing
+      loop
+         if is_Below (Each)
+         then
+            begin
+               ada.Directories.create_Path (ada.Directories.containing_Directory (Emptied & "/" & Each));
+               text_File.save (Emptied & "/" & Each, "");
+               is_Made := True;
+            exception
+               when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                  null;     -- So it is read as it is.
+            end;
+         end if;
+      end loop;
+
+      if is_Made
+      then
+         Switches.append ("-I" & Emptied);     -- Ahead of those of the options.
       end if;
 
       if not as_GNU
@@ -1883,7 +1925,14 @@ is
                         & "#endif"                             & LF);
       end loop;
 
-      return asked_Macros (Switches, Language => (if is_CPP then "c++" else "c"), Input => to_String (Input));
+      return Result : constant Header.Definition_Map := asked_Macros (Switches, Language => (if is_CPP then "c++" else "c"),
+                                                                                Input    => to_String (Input))
+      do
+         if ada.Directories.exists (Emptied)
+         then
+            ada.Directories.delete_Tree (Emptied);
+         end if;
+      end return;
    end included_Macros;
 
 

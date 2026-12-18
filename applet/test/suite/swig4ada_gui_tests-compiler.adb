@@ -865,6 +865,64 @@ is
          assert (Other.contains ("NO_ATTRIBUTE") and Other.contains ("NO_BUILTIN"),   "as each is told as 0, not undefined ... failed !");     -- as they are 0.
          assert (not (GNU.contains ("NO_ATTRIBUTE") or GNU.contains ("NO_BUILTIN")),    "where gcc has them ... failed !");
       end;
+
+      -- The undefinitions of a file which one of the Undoing names are passed over, as a draft
+      -- does not follow it, and each header of the library which gcc reads includes it after its
+      -- declarations, as upb's do its port/undef.inc.
+      --
+      save (Folder & "/up/port/def.inc",     "#define UP_INLINE static inline" & LF & "#define UP_GONE 1");
+      save (Folder & "/up/port/undef.inc",   "#undef UP_INLINE" & LF & "#undef UP_GONE");
+      save (Folder & "/up/arena.h",          "#include ""up/port/def.inc""" & LF & "UP_INLINE int f (void);" & LF & "#include ""up/port/undef.inc""" & LF
+                                           & "#define UP_TEMPORARY 1"     & LF & "#undef UP_TEMPORARY");
+      declare
+         Options : constant String := "-I" & Folder;
+         Plain   : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["up/port/def.inc", "up/arena.h"], is_CPP => False, Options => Options);
+         Passed  : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["up/port/def.inc", "up/arena.h"], is_CPP => False, Options => Options,
+                                                                                    Undoing => ["up/port/undef.inc"]);
+         Other   : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["up/port/def.inc", "up/arena.h"], is_CPP => False, Options => Options,
+                                                                                    Undoing => ["port/other.inc"]);
+      begin
+         assert (not Plain.contains ("UP_INLINE"),                    "a later header undefines it ... failed !");
+         assert (Passed.contains ("UP_INLINE") and then Passed ("UP_INLINE") = "UP_INLINE static inline",
+                 "but not where its file is undoing ... failed !");
+         assert (Passed.contains ("UP_GONE"),                         "each of its undefinitions should be passed over ... failed !");
+         assert (not Passed.contains ("UP_TEMPORARY"),                "but not those of another file ... failed !");
+         assert (        Natural (Passed.Length) = Natural (Plain.Length) + 2     -- As gcc tells them at the end ('-dM'), its own too ('__INT_MAX__').
+                 and then (for all Each in Plain.iterate =>          Passed.contains (swig4ada_GUI.Header.Definition_Maps.Key (Each))
+                                                           and then Passed (swig4ada_GUI.Header.Definition_Maps.Key (Each))
+                                                                    = swig4ada_GUI.Header.Definition_Maps.Element (Each)),
+                 "and the rest should be told as before ... failed !");
+         assert (not Other.contains ("UP_INLINE"),                    "nor where another is named ... failed !");
+      end;
+
+      declare
+         Above   : constant String := ada.Directories.containing_Directory (check_Folder) & "/s4g_above.inc";
+         Defined : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["up/port/def.inc", "up/arena.h"], is_CPP => False, Options => "-I" & Folder,
+                                                                                    Undoing => ["../s4g_above.inc", "/s4g_absolute.inc", "up/port/undef.inc"]);
+      begin
+         assert (Defined.contains ("UP_INLINE"),                                  "one name should be emptied with others which can not be ... failed !");
+         assert (not ada.Directories.exists (Above),                              "a name which goes up a folder should not be written ... failed !");
+         assert (not ada.Directories.exists (check_Folder & "-undoing"),          "the empty files should be removed after ... failed !");
+      end;
+
+      declare
+         Loud : unbounded_String;     -- A header of which gcc tells more than a pipe holds, as of protobuf's port_def.inc read again.
+      begin
+         for Each in 1 .. 1_000
+         loop
+            declare
+               Name : constant String := "LOUD_" & ada.Strings.fixed.trim (Each'Image, ada.Strings.Left);
+            begin
+               append (Loud,   "#error ""this header tells of much""" & LF
+                             & "#define " & Name & " 1"                & LF
+                             & "#define " & Name & " 2"                & LF);     -- Which gcc tells is redefined.
+            end;
+         end loop;
+
+         save (Folder & "/loud.h",   to_String (Loud) & "#define AFTER_LOUD 1");
+         assert (included_Macros (["loud.h"], is_CPP => False, Options => "-I" & Folder).contains ("AFTER_LOUD"),
+                 "gcc should be read to its end, though it tells much ... failed !");
+      end;
    end Limits_Test;
 
 
