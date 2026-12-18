@@ -428,4 +428,23 @@ is
    end Zoom_is;
 
 
+
+   function only_Chosen return Boolean
+   is
+      use ada.Strings.fixed;
+   begin
+      return          exists (Filename ("drafts"))
+             and then trim (trim (text_File.load (Filename ("drafts")), Separators, Separators), ada.Strings.Both) = "only chosen";
+   end only_Chosen;
+
+
+
+   procedure only_Chosen_is (Now : in Boolean)
+   is
+   begin
+      create_Path    (Folder);
+      text_File.save (Filename ("drafts"), (if Now then "only chosen" & LF else ""));
+   end only_Chosen_is;
+
+
 end swig4ada_GUI.saved_Options;

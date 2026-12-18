@@ -1237,6 +1237,18 @@ is
 
 
 
+   procedure on_only_Chosen_toggled (Self : access gtk.Toggle_Button.Gtk_Toggle_Button_Record'Class)
+   is
+   begin
+      saved_Options.only_Chosen_is (Self.Get_Active);     -- For the draft, and the next time.
+
+   exception
+      when E : others =>
+         show_Error ("The choice could not be remembered: " & ada.Exceptions.exception_Message (E));
+   end on_only_Chosen_toggled;
+
+
+
    function chosen_Headers return Filenames.Vector
    --
    -- The headers which the user picks, or none when the dialog is cancelled, or a package is
@@ -1258,6 +1270,7 @@ is
       package_Row   : Gtk_Box;
       package_Title : Gtk_Label;
       draft_Button  : Gtk_Button;
+      only_Check    : gtk.Check_Button.Gtk_Check_Button;
       Completion    : gtk.Entry_Completion.Gtk_Entry_Completion;
       Packages      : gtk.List_Store.Gtk_List_Store;     -- Those of pkg-config, which the entry completes the names of.
       Packaged      : constant Filenames.Vector := pkg_Config.all_Packages;
@@ -1313,9 +1326,17 @@ is
       package_Row.Pack_Start (package_Entry, Expand => False);
       package_Row.Pack_Start (draft_Button,  Expand => False);
 
+      gtk.Check_Button.Gtk_New (only_Check, "Bind the functions of the chosen headers alone");
+      only_Check.Set_Active       (saved_Options.only_Chosen);     -- Ahead of the handler, which remembers it.
+      only_Check.Set_Tooltip_Text (  "Import each other header of the library which they include, as an %import binds its types in full, but not"
+                                   & " its functions. Else one which defines a structure or an enumeration with a name is included, so that"
+                                   & " the draft binds the functions which go with the library's types too.");
+      only_Check.On_Toggled       (on_only_Chosen_toggled'Access);
+
       Gtk_New (Column, gtk.Enums.Orientation_Vertical, Spacing => 6);
       Column.Pack_Start (Row,         Expand => False);
       Column.Pack_Start (package_Row, Expand => False);
+      Column.Pack_Start (only_Check,  Expand => False);
       Column.Show_All;
 
       gtk.File_Chooser.Set_Extra_Widget (+Dialog, Column);
@@ -1937,7 +1958,8 @@ is
    --
    is
    begin
-      show_Draft (Draft.to_Draft (Headers, the_Modules), Source => Image (Headers));
+      show_Draft (Draft.to_Draft (Headers, the_Modules, only_Chosen => saved_Options.only_Chosen),
+                  Source => Image (Headers));
    end draft_from;
 
 
@@ -1949,7 +1971,7 @@ is
    is
       Headers : constant Filenames.Vector := Draft.package_Headers (Package_Name);
    begin
-      show_Draft (Draft.package_Draft (Package_Name, Headers, the_Modules),
+      show_Draft (Draft.package_Draft (Package_Name, Headers, the_Modules, only_Chosen => saved_Options.only_Chosen),
                   Source => Image (Headers) & " of the package '" & Package_Name & "'");
    end draft_Package;
 

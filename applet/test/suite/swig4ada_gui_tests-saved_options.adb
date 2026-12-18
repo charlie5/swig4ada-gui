@@ -268,6 +268,36 @@ is
 
 
 
+   procedure only_Chosen_Test
+   is
+      drafts_File : constant String := scratch_Folder & "/swig4ada_gui/drafts";
+
+      procedure check_Only (Saved : in String;   Expected : in Boolean)
+      is
+      begin
+         swig4ada_GUI.text_File.save (drafts_File, Saved);
+         assert (only_Chosen = Expected,   "'" & Saved & "' is" & only_Chosen'Image & " ... failed !");
+      end check_Only;
+
+   begin
+      assert (not only_Chosen,   "the functions of the other headers should be bound at first ... failed !");
+
+      only_Chosen_is (True);
+      assert (only_Chosen,   "the choice should be remembered ... failed !");
+
+      Zoom_is (120);
+      assert (only_Chosen,   "it should be kept apart from the zoom ... failed !");
+
+      only_Chosen_is (False);
+      assert (not only_Chosen,   "the choice should be remembered again ... failed !");
+
+      check_Only (" only chosen " & CR & LF,  True);      -- With blanks and a line end of DOS.
+      check_Only ("only",                     False);     -- Damaged.
+      check_Only ("",                         False);
+   end only_Chosen_Test;
+
+
+
    procedure recent_Test
    is
       use type swig4ada_GUI.Filenames.Vector;
@@ -400,6 +430,7 @@ is
       Framework.add_test_Routine (T, projects_Test    'Access, "projects Test");
       Framework.add_test_Routine (T, Libraries_Test   'Access, "Libraries Test");
       Framework.add_test_Routine (T, zoom_Test        'Access, "zoom Test");
+      Framework.add_test_Routine (T, only_Chosen_Test 'Access, "only Chosen Test");
       Framework.add_test_Routine (T, recent_Test      'Access, "recent Test");
       Framework.add_test_Routine (T, place_Test       'Access, "place Test");
       Framework.add_test_Routine (T, layout_Test      'Access, "layout Test");

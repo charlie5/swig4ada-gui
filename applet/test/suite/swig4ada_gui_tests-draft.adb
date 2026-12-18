@@ -127,6 +127,35 @@ is
 
 
 
+   procedure only_Chosen_Test
+   --
+   -- Where the functions of the chosen headers alone are asked for, each other header is
+   -- imported, though it defines a structure, but those which a chosen header but gathers
+   -- together.
+   --
+   is
+      the_Draft : Item;
+   begin
+      make ("types.h",    "typedef int T;");
+      make ("shapes.h",   "#include ""types.h""" & LF & "struct S { T t; };" & LF & "int area (struct S *s);");
+      make ("foo.h",      "#include ""shapes.h""" & LF & "struct S f (void);");
+
+      check (Lines (to_Draft ([full ("foo.h")])),     -- As before, the functions of shapes.h go with its structure.
+             "%module foo_c|%{|#include ""foo.h""|%}|%import  ""types.h""     // nothing|%include ""shapes.h""|%include ""foo.h""|");
+
+      the_Draft := to_Draft ([full ("foo.h")], only_Chosen => True);
+      check (Lines (the_Draft),
+             "%module foo_c|%{|#include ""foo.h""|%}|%import  ""types.h""      // nothing|%import  ""shapes.h""     // a function|%include ""foo.h""|");
+      assert (ada.Strings.fixed.Index (to_String (the_Draft.Text), "// Each header which was not chosen is imported") /= 0,
+              "the draft should tell why ... failed !");
+
+      make ("all.h",      "#include ""shapes.h""" & LF & "#include ""foo.h""");     -- One which but gathers them together.
+      check (Lines (to_Draft ([full ("all.h")], only_Chosen => True)),
+             "%module all_c|%{|#include ""all.h""|%}|%import  ""types.h""     // nothing|%include ""shapes.h""|%include ""foo.h""|%include ""all.h""|");
+   end only_Chosen_Test;
+
+
+
    procedure hidden_Functions_Test
    --
    -- A function which a macro of its name hides is undefined for the wrapper, where the macro
@@ -1962,8 +1991,8 @@ is
       end restore;
 
 
-      function Libraries_of (Header : in String) return String
-      is (to_String (to_Draft ([full (Header)]).Libraries));
+      function Libraries_of (Header : in String;   only_Chosen : in Boolean := False) return String
+      is (to_String (to_Draft ([full (Header)], only_Chosen => only_Chosen).Libraries));
 
 
    begin
@@ -2035,6 +2064,15 @@ is
       --
       check (Libraries_of ("lb/include/zorb-1/s4gpriv.h"),    "-ls4gpriv -ls4gzorb");
       check (Libraries_of ("lb/include/zorb-1/s4gtwo.h"),     "-ls4gzorb -ls4gcommon");
+
+      -- Where the functions of the chosen headers alone are bound, those of C which are
+      -- imported need no library, but those of C++ which define a structure do, as an %import
+      -- binds the functions of its classes, whose code may call the library's.
+      --
+      make ("lb/include/zorb-1/s4gtwo.hpp",                "#include ""s4gcommon/common.hpp""" & LF & "int zorb_open (void);");
+      make ("lb/include/zorb-1/s4gcommon/common.hpp",      "int common_f (void);" & LF & "class common_c { public: int get () { return common_f (); } };");
+      check (Libraries_of ("lb/include/zorb-1/s4gtwo.h",   only_Chosen => True),   "-ls4gzorb");
+      check (Libraries_of ("lb/include/zorb-1/s4gtwo.hpp", only_Chosen => True),   "-ls4gzorb -ls4gcommon");
       check (Libraries_of ("lb/s4gfarb/s4gfar.h"),            "-L" & full ("lb/far") & " -ls4gfar -ls4gmore");     -- Each given once.
       check (Libraries_of ("lb/s4gpresx/s4gpres.h"),          "-ls4gpres -ls4gsync");     -- Of a package which only that of the first requires.
 
@@ -2621,6 +2659,7 @@ is
 
       Framework.add_test_Routine (T, one_Header_Test         'Access, "one Header Test");
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
+      Framework.add_test_Routine (T, only_Chosen_Test        'Access, "only Chosen Test");
       Framework.add_test_Routine (T, late_Macros_Test        'Access, "late Macros Test");
       Framework.add_test_Routine (T, hidden_Functions_Test   'Access, "hidden Functions Test");
       Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");

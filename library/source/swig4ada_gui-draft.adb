@@ -288,9 +288,10 @@ is
 
 
 
-   function to_Draft (Headers : in Filenames.Vector;
-                      Modules : in Module.Vector := [];
-                      Named   : in String        := "") return Item
+   function to_Draft (Headers     : in Filenames.Vector;
+                      Modules     : in Module.Vector := [];
+                      Named       : in String        := "";
+                      only_Chosen : in Boolean       := False) return Item
    is
       package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.item, "=" => Header."=");
       package Given_Maps  is new ada.Containers.indefinite_ordered_Maps (String, Header.Definition_Map, "=" => Header.Definition_Maps."=");
@@ -780,16 +781,17 @@ is
       --
       -- A header which was not chosen, and which defines no structure nor enumeration with a
       -- name. One which does is bound, with its functions, as those which go with the types of
-      -- the library (fann.h's fann_data.h and fann_train.h). An '%import' binds its types in
-      -- full, with the members of its classes; swig4ada before 2026-12-18 bound the record of
-      -- such a structure with no members, and such an enumeration with no literal but 'nil',
-      -- which was the first reason for the rule.
+      -- the library (fann.h's fann_data.h and fann_train.h), but where only_Chosen. An
+      -- '%import' binds its types in full, with the members of its classes; swig4ada before
+      -- 2026-12-18 bound the record of such a structure with no members, and such an
+      -- enumeration with no literal but 'nil', which was the first reason for the rule.
       --
       is
       begin
          return not (        Bound.contains (Filename)
-                     or else the_Headers (Filename).has_Structures
-                     or else the_Headers (Filename).has_Enumerations);
+                     or else (        not only_Chosen
+                              and then (        the_Headers (Filename).has_Structures
+                                        or else the_Headers (Filename).has_Enumerations)));
       end is_Imported;
 
 
@@ -1186,8 +1188,15 @@ is
 
 
          function is_Other (Filename : in String) return Boolean
+         --
+         -- A header which the draft binds, but the chosen: one which it includes, or in C++ one
+         -- which it imports that defines a structure, as an '%import' binds the functions of its
+         -- classes, whose code may call the library's, as where only the chosen headers' own are
+         -- bound (Bullet3Common's b3ProfileZone, whose destructor calls b3LeaveProfileZone).
+         --
          is (        not Chosen.contains (Filename)
-             and then not is_Imported     (Filename));
+             and then (        not is_Imported (Filename)
+                       or else (as_CPP and then the_Headers (Filename).has_Structures)));
 
 
          procedure read_Others (with_Words : in Boolean := False)
@@ -4300,6 +4309,11 @@ is
       then
          add_Line ("// An %import gives the types and macros of a header, but does not bind its functions, variables");
          add_Line ("// or constants, which the comment after it counts. Change it to an %include to bind them too.");
+
+         if only_Chosen
+         then
+            add_Line ("// Each header which was not chosen is imported, as the functions of the chosen alone were asked for.");
+         end if;
       end if;
 
       if (for some Each of Ordered => not Defines (Each).is_Empty)
@@ -5354,7 +5368,8 @@ is
 
    function package_Draft (Package_Name : in String;
                            Headers      : in Filenames.Vector;
-                           Modules      : in Module.Vector := []) return Item
+                           Modules      : in Module.Vector := [];
+                           only_Chosen  : in Boolean       := False) return Item
    is
       Dash : constant Natural := ada.Strings.fixed.Index (Package_Name, "-", Going => ada.Strings.Backward);
    begin
@@ -5370,7 +5385,8 @@ is
                                                     and then Dash < Package_Name'Last
                                                     and then (for all Each of Package_Name (Dash + 1 .. Package_Name'Last) => Each in '0' .. '9' | '.')
                                                   then Package_Name (Package_Name'First .. Dash - 1)     -- Less its version.
-                                                  else Package_Name))
+                                                  else Package_Name),
+                                        only_Chosen => only_Chosen)
       do
          if Result.Libraries = ""     -- As where its headers declare its functions by a macro which hides them from the rule.
          then

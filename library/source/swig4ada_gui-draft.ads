@@ -21,15 +21,18 @@ is
          Libraries : ada.Strings.unbounded.unbounded_String;     -- Those to link the binding with ('-lxml2'), else "".
       end record;
 
-   function to_Draft (Headers : in Filenames.Vector;
-                      Modules : in Module.Vector := [];
-                      Named   : in String        := "") return Item;
+   function to_Draft (Headers     : in Filenames.Vector;
+                      Modules     : in Module.Vector := [];
+                      Named       : in String        := "";
+                      only_Chosen : in Boolean       := False) return Item;
    --
    -- The other headers of the library which these include are put in too, and all are in the
    -- order which swig4ada needs them, each after those whose types it uses. Where one is
    -- needed but for its simple types and macros, and defines no structure nor enumeration
    -- with a name, it is by an '%import', which binds its types but not its functions, with a
-   -- comment of what an '%include' would bind (Declaration.Summary). One which is included
+   -- comment of what an '%include' would bind (Declaration.Summary); where only_Chosen, each
+   -- which was not chosen is, so that the draft binds the functions of the chosen alone, and
+   -- of those which a chosen header but gathers together (gtk.h's). One which is included
    -- only on some condition is put in as a comment.
    --
    -- The Modules are imported, and the headers which they have are left out.
@@ -43,11 +46,13 @@ is
 
    function package_Draft (Package_Name : in String;
                            Headers      : in Filenames.Vector;
-                           Modules      : in Module.Vector := []) return Item;
+                           Modules      : in Module.Vector := [];
+                           only_Chosen  : in Boolean       := False) return Item;
    --
    -- Of the Headers of the package of pkg-config (package_Headers), named after it less its
    -- version ('libxml' of libxml-2.0), and to be linked with the Libraries which to_Draft
    -- finds, else with those of the package. Raises 'nothing_to_Bind' where there are none.
+   -- The Headers are those chosen, for only_Chosen.
 
 
    function package_Headers (Package_Name : in String;

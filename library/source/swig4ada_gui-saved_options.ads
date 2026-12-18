@@ -66,6 +66,15 @@ is
    procedure Zoom_is (Now : in Zoom_Percent);
 
 
+   function  only_Chosen    return Boolean;
+   --
+   -- Whether a draft is to bind the functions of the chosen headers alone, and import each of
+   -- the others (Draft.to_Draft), as the user last chose; False where it is not remembered or
+   -- is damaged. It is kept in 'swig4ada_gui/drafts', as the line 'only chosen'.
+
+   procedure only_Chosen_is (Now : in Boolean);
+
+
    type Fraction is delta 0.0001 digits 5 range 0.0 .. 1.0;
 
    type Layout is
