@@ -755,6 +755,95 @@ is
 
 
 
+   procedure Users_Test
+   --
+   -- An inline function of a header whose code the wrapper has, and which refers to what the
+   -- libraries lack, as the linker tells, can not be linked either, so it is ignored too, but
+   -- not the wrapper's own function, nor a destructor, nor one of namespace std.
+   --
+   is
+      In_Upb : constant String := "/usr/bin/ld: wrapper.o: in function `upb_Empty':";
+      Empty  : constant String := "foo_wrap.cxx:(.text.upb_Empty[upb_Empty]+0x7): undefined reference to `_kUpb_Empty'";
+      Again  : constant String := "/usr/bin/ld: foo_wrap.cxx:(.text.upb_Empty[upb_Empty]+0x9): undefined reference to `_kUpb_Empty'";     -- In the same function.
+      Own    : constant String := "foo_wrap.cxx:(.text+0x40): undefined reference to `take'";
+      Data   : constant String := "/usr/bin/ld: imports.o:(.data.rel+0x8): undefined reference to `lost_count'";
+      Raised : constant String := "foo_wrap.cxx:(.text._ZN3ErrC2EPKc[_ZN3ErrC5EPKc]+0x61): undefined reference to `Image<char>::assign(unsigned int)'";
+      Till   : constant String := "foo_wrap.cxx:(.text._ZN4TillD2Ev[_ZN4TillD5Ev]+0x13): undefined reference to `vtable for Till'";
+      Copy   : constant String := "foo_wrap.cxx:(.text._ZNSt6vectorI4ItemE9push_backERKS0_[_ZNSt6vectorI4ItemE9push_backERKS0_]+0x2a): undefined reference to `Item::Item(Item const&)'";
+      Value  : constant String := "foo_wrap.cxx:(.text._ZN16SwigValueWrapperI4ItemEaSERKS0_[_ZN16SwigValueWrapperI4ItemEaSERKS0_]+0x1c): undefined reference to `Item::Item(Item const&)'";
+
+      Messages : constant String :=   In_Upb                                                                         & LF
+                                    & Empty                                                                          & LF
+                                    & Again                                                                          & LF
+                                    & Data                                                                           & LF     -- Which may follow, in no function.
+                                    & "/usr/bin/ld: wrapper.o: in function `Ada_take':"                              & LF     -- The wrapper's own.
+                                    & Own                                                                            & LF
+                                    & "/usr/bin/ld: wrapper.o: in function `Err::Err(char const*)':"                 & LF     -- A constructor.
+                                    & Raised                                                                         & LF
+                                    & "/usr/bin/ld: wrapper.o: in function `Till::~Till()':"                         & LF     -- A destructor.
+                                    & Till                                                                           & LF
+                                    & "/usr/bin/ld: wrapper.o: in function `std::vector<Item>::push_back(Item const&)':" & LF
+                                    & Copy                                                                           & LF
+                                    & "/usr/bin/ld: wrapper.o: in function `SwigValueWrapper<Item>::operator=(Item const&)':" & LF     -- Of the wrapper's own.
+                                    & Value                                                                          & LF
+                                    & "collect2: error: ld returned 1 exit status"                                   & LF;
+
+      All_of : constant String := "Leave out all 7 functions and variables which the libraries lack, or whose code uses what they lack|";
+      Ignore : constant String := "%ignore _kUpb_Empty;" & LF & "%include ""foo.h""" & LF;     -- As a round of 'Fix all' before leaves it.
+
+
+      function Fixes_of (Message : in String;   Text : in String := Plain) return Vector
+      is
+      begin
+         make ("foo.i", Text);
+
+         return Fixes_for (Message, Within => to_Context (full ("foo.i"), "-c++", Messages => Messages),
+                                    Text   => Text);
+      end Fixes_of;
+
+
+      the_Fixes : Vector;
+
+   begin
+      make ("foo.h", "int f (int i);" & LF);
+
+      the_Fixes := Fixes_of (Empty);
+      check (Labels (the_Fixes),   "Add %ignore _kUpb_Empty;|Add %ignore upb_Empty; (its code uses _kUpb_Empty, which the libraries lack)|" & All_of);
+      check (applied (the_Fixes (2), Plain),   Head & "%ignore upb_Empty;" & LF & LF & "%include ""foo.h""" & LF);
+      check (applied (the_Fixes (3), Plain),   Head & "%ignore _kUpb_Empty;"           & LF
+                                                    & "%ignore upb_Empty;"             & LF
+                                                    & "%ignore lost_count;"            & LF
+                                                    & "%ignore take;"                  & LF
+                                                    & "%ignore Image<char>::assign;"   & LF
+                                                    & "%ignore Err::Err;"              & LF
+                                                    & "%ignore Item::Item;"            & LF
+                                                    & LF & "%include ""foo.h""" & LF);
+
+      check (Labels (Fixes_of (Again)),    "Add %ignore _kUpb_Empty;|Add %ignore upb_Empty; (its code uses _kUpb_Empty, which the libraries lack)|" & All_of);
+      check (Labels (Fixes_of (Data)),     "Add %ignore lost_count;|" & All_of);     -- Not in the function before it.
+      check (Labels (Fixes_of (Own)),      "Add %ignore take;|"       & All_of);
+      check (Labels (Fixes_of (Raised)),   "Add %ignore Image<char>::assign;|Add %ignore Err::Err; (its code uses Image<char>::assign, which the libraries lack)|" & All_of);
+      check (Labels (Fixes_of (Till)),     All_of);
+      check (Labels (Fixes_of (Copy)),     "Add %ignore Item::Item;|" & All_of);
+      check (Labels (Fixes_of (Value)),    "Add %ignore Item::Item;|" & All_of);
+
+      -- Where what the libraries lack is ignored already, the function which uses it is still
+      -- offered, and Fix all takes it.
+      --
+      check (Labels (Fixes_of (Empty, Text => Head & Ignore)),
+             "Add %ignore upb_Empty; (its code uses _kUpb_Empty, which the libraries lack)|Leave out 6 of the 7 functions and variables which the libraries lack, or whose code uses what they lack|");
+
+      declare
+         Two     : constant String := In_Upb & LF & Empty & LF;
+         the_Fix : constant Item   := sure_Fix (Two, Within => to_Context (full ("foo.i"), "-c++", Messages => Two),
+                                                     Text   => Head & Ignore);
+      begin
+         check (to_String (the_Fix.Label),   "Add %ignore upb_Empty; (its code uses _kUpb_Empty, which the libraries lack)");
+      end;
+   end Users_Test;
+
+
+
    procedure Hidden_Test
    --
    -- What the wrapper uses but the compiler does not see declared, as swig4ada sees a part of
@@ -1209,6 +1298,7 @@ is
       Framework.add_test_Routine (T, Ignores_Test         'Access, "Ignores Test");
       Framework.add_test_Routine (T, Links_Test           'Access, "Links Test");
       Framework.add_test_Routine (T, all_Links_Test       'Access, "all Links Test");
+      Framework.add_test_Routine (T, Users_Test           'Access, "Users Test");
       Framework.add_test_Routine (T, Hidden_Test          'Access, "Hidden Test");
       Framework.add_test_Routine (T, Stopped_Test         'Access, "Stopped Test");
       Framework.add_test_Routine (T, sure_Fix_Test        'Access, "sure Fix Test");

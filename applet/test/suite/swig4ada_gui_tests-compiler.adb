@@ -546,6 +546,11 @@ is
       check (missing_Symbol ("foo_wrap.c:(.text+0xc3): undefined reference to 'ns::g() const'"), "ns::g() const");     -- As newer linkers quote.
       check (missing_Symbol ("/usr/bin/ld: wrapper.o: in function `Ada_f':"),                    "");
 
+      check (referring_Function ("/usr/bin/ld: wrapper.o: in function `upb_gmalloc':"),                 "upb_gmalloc");
+      check (referring_Function ("/usr/bin/ld: wrapper.o: in function 'ns::C::C(char const*, int)':"),   "ns::C::C(char const*, int)");     -- As newer linkers quote.
+      check (referring_Function ("foo_wrap.c:(.text+0xc3): undefined reference to `f'"),                "");
+      check (referring_Function ("foo_wrap.c: In function 'Ada_f':"),                                   "");     -- Of the compiler.
+
       assert (missing_Count (Errors) = 2,   "the missing symbols are counted as" & missing_Count (Errors)'Image & " ... failed !");
       assert (error_Count   (Errors) = 0,   "a missing symbol is not an error of a compiler ... failed !");
 

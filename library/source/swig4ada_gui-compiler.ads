@@ -177,6 +177,13 @@ is
    -- That which the Line, of the linker, tells that the libraries do not have, as it names it
    -- (C++ names are demangled), or "" when it tells of none.
 
+   function referring_Function (Line : in String) return String;
+   --
+   -- That which the Line, of the linker, tells the references to what the libraries do not have
+   -- that it tells of after it are in, as it names it ('wrapper.o: in function `upb_gmalloc':'
+   -- gives 'upb_gmalloc'; C++ names are demangled, 'gmic_exception::gmic_exception(char const*,
+   -- char const*)'), or "" when it tells of none.
+
    function undeclared_Name (Line : in String) return String;
    --
    -- That which the Line, of the compiler of the wrapper, tells that the wrapper uses though it

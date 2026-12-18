@@ -1078,6 +1078,39 @@ is
 
 
 
+   function referring_Function (Line : in String) return String
+   is
+      Phrase : constant String  := "in function ";
+      First  :          Natural := Index (Line, Phrase);
+      Last   :          Natural := Line'Last;
+   begin
+      if First = 0
+      then
+         return "";
+      end if;
+
+      First := First + Phrase'Length;
+
+      if First <= Last and then Line (First) in '`' | '''     -- Within quotes, as `foo': or 'foo':.
+      then
+         First := First + 1;
+      end if;
+
+      if Last >= First and then Line (Last) = ':'
+      then
+         Last := Last - 1;
+      end if;
+
+      if Last >= First and then Line (Last) = '''
+      then
+         Last := Last - 1;
+      end if;
+
+      return Line (First .. Last);
+   end referring_Function;
+
+
+
    function undeclared_Name (Line : in String) return String
    is
       Marker  : constant String  := ": error: ";

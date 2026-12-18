@@ -241,6 +241,33 @@ is
 
 
 
+   function user_Name (Referrer : in String) return String
+   --
+   -- That by which an '%ignore' leaves out the function which the linker tells refers to what
+   -- the libraries lack, as it names it (Compiler.referring_Function): an inline function of a
+   -- header, whose code the wrapper has, as upb's 'upb_gmalloc'; else "", as of the wrapper's
+   -- own ('Ada_f', 'SwigValueWrapper<T>::operator='), of namespace std, or of a destructor,
+   -- which is bound with its class.
+   --
+   is
+      Name : constant String := linked_Name (Referrer);
+   begin
+      if        Name = ""
+        or else begins_with (Name, "SWIG_")
+        or else begins_with (Name, "swig_")
+        or else begins_with (Name, "SwigValueWrapper<")
+        or else begins_with (Name, "std::")
+        or else begins_with (Name, "__gnu_cxx::")
+        or else Index (Name, "~") /= 0
+      then
+         return "";
+      end if;
+
+      return Name;
+   end user_Name;
+
+
+
    function is_Word_Part (Each : in Character) return Boolean
    is (Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_');
 
@@ -307,6 +334,8 @@ is
       the_Wrapper : unbounded_String;     -- The name of the file which the compiler told of last, as it is in the messages,
       Text        : unbounded_String;     -- its text,
       Starts      : Place_Vectors.Vector; -- and where each of its lines begins.
+
+      the_User    : unbounded_String;     -- That by which an '%ignore' leaves out the function which the linker told the references after are in.
 
 
       function Line_of (Message : in String) return String
@@ -532,10 +561,28 @@ is
             Symbol : constant String := Compiler.missing_Symbol (Line);
             Linked : constant String := (if Symbol = "" then "" else linked_Name (Symbol));
             Hidden : constant String := Compiler.undeclared_Name (Line);
+            User   : constant String := Compiler.referring_Function (Line);
          begin
+            if User /= ""     -- The linker tells the function which each reference after the line is in, once for those which follow each other.
+            then
+               the_User := to_unbounded_String (user_Name (User));
+
+            elsif Symbol = ""
+            then
+               the_User := null_unbounded_String;
+            end if;
+
             if Linked /= ""     -- The linker tells of a symbol again for each object which refers to it, and of each overload of a function.
             then
                add (Linked, To => Context.missing_Names);
+            end if;
+
+            if         Symbol   /= ""     -- A function of the headers which uses it can not be linked either, though the wrapper does not refer to it.
+              and then the_User /= ""
+              and then Index (Line, ":(.text") /= 0     -- Not one of data, as of imports.o, which is in no function, though it may follow those which are.
+            then
+               Context.Users.include (Line, to_String (the_User));
+               add (to_String (the_User), To => Context.missing_Names);
             end if;
 
             if Hidden /= ""     -- The compiler tells of a name again for each function which uses it.
@@ -2519,8 +2566,19 @@ is
 
       if Missing /= ""
       then
-         add_Missing     (linked_Name (Missing));
-         add_all_Missing (Within.missing_Names, "functions and variables which the libraries lack",
+         add_Missing (linked_Name (Missing));
+
+         if Within.Users.contains (Message)     -- That of an inline function of a header, whose code the wrapper has.
+         then
+            declare
+               Linked : constant String := linked_Name (Missing);
+            begin
+               add_Missing (Within.Users (Message), Why => " (its code uses " & (if Linked = "" then Missing else Linked) & ", which the libraries lack)");
+            end;
+         end if;
+
+         add_all_Missing (Within.missing_Names, (if Within.Users.is_Empty then "functions and variables which the libraries lack"
+                                                                          else "functions and variables which the libraries lack, or whose code uses what they lack"),
                                                 One => "function or variable which the libraries lack");
          return Result;
       end if;
