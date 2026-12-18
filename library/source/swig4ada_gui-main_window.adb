@@ -5679,6 +5679,7 @@ is
 
    fixing        : Boolean := False;     -- While 'Fix all' goes on, from one run to the next,
    fixing_Rounds : Natural := 0;         -- how many rounds of fixes it has made,
+   edited_Rounds : Natural := 0;         -- how many of them changed the text, as one may change but the options, which undo does not take back,
    fixing_Log    : unbounded_String;     -- and what each was, as each run clears the messages.
 
    max_Rounds    : constant := 10;
@@ -7864,6 +7865,10 @@ is
       Ending : constant String := (if    Built   then "after which the binding builds"
                                    elsif at_Most then "the most which it makes, and the binding does not build yet"
                                    else               "after which nothing more which the run tells of is sure to fix");
+      Undone : constant String := (if    edited_Rounds = fixing_Rounds then (if fixing_Rounds = 1 then "one undo" else "each one undo")
+                                   elsif edited_Rounds = 0             then "of the options alone, which undo does not take back"
+                                   else                                     ada.Strings.fixed.trim (edited_Rounds'Image, ada.Strings.Left)
+                                                                          & " of which changed the text, each one undo");
    begin
       fixing := False;
 
@@ -7874,7 +7879,7 @@ is
       else
          add_Message (to_String (fixing_Log) & "Fix all made " & Rounds & " of fixes, " & Ending & "." & LF,
                       Progress => True);
-         show_Status (  "Fix all made " & Rounds & " of fixes, each one undo, " & Ending & "."
+         show_Status (  "Fix all made " & Rounds & " of fixes, " & Undone & ", " & Ending & "."
                       & (if Built then "" else " Right click a message for what else may be done."));
       end if;
    end end_Fixing;
@@ -7920,6 +7925,12 @@ is
       end if;
 
       fixing_Rounds := fixing_Rounds + 1;
+
+      if not Sure.Pieces.is_Empty
+      then
+         edited_Rounds := edited_Rounds + 1;
+      end if;
+
       the_Text.Begin_User_Action;     -- So that one undo takes back the whole round.
 
       begin
@@ -8008,6 +8019,7 @@ is
 
       fixing        := True;
       fixing_Rounds := 0;
+      edited_Rounds := 0;
       fixing_Log    := null_unbounded_String;
 
       if        the_Filename  = ""
