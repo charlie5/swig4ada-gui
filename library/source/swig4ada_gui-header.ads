@@ -169,7 +169,7 @@ is
          is_Whole    : Boolean  := False;       -- and whether they are all of them, so that no other is.
          CPP_Version : Positive := 199711;      -- The value of '__cplusplus' in a module of C++, which '-std=c++11' and the like change,
          C_Version   : Natural  := 0;           -- and that of '__STDC_VERSION__' in one of C, which '-std=c99' and the like define, else 0.
-         Predefined  : Definition_Map;          -- Those which swig4ada defines of itself where '-platform-macros' has it, each to its definition.
+         Predefined  : Definition_Map;          -- Those which swig4ada defines of itself where '-platform-macros' has it, each to its definition, which are among the Names too.
       end record;
 
    function as_Seen (Text : in String;   is_CPP : in Boolean;

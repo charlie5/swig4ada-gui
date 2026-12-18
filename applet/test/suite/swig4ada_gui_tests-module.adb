@@ -184,9 +184,9 @@ is
       make ("a/foo.i", "%module foo");
 
       the_Module := to_Module (full ("a/foo.i"),
-                               Options => "-c++ -outdir ../out -o ""x y.cxx"" -DA -DB=""c d"" -I. -I/usr/include -I""../my inc"" -w302 -namespace lace -cpperraswarn -std=c++17");
+                               Options => "-c++ -outdir ../out -o ""x y.cxx"" -DA -DB=""c d"" -I. -I/usr/include -I""../my inc"" -w302 -namespace lace -cpperraswarn -std=c++17 -platform-macros");
 
-      check  (the_Module.Options,   "-DA|-DB=c d|-namespace|lace|-cpperraswarn|-std=c++17|");
+      check  (the_Module.Options,   "-DA|-DB=c d|-namespace|lace|-cpperraswarn|-std=c++17|-platform-macros|");
       check  (the_Module.Folders,   "~/a|/usr/include|~/my inc|");
       assert (the_Module.is_CPP,    "'-c++' is given ... failed !");
    end Options_Test;
@@ -733,6 +733,8 @@ is
          assert (Natural (Given.Predefined.Length) = 2,                              "both should be defined with it ... failed !");
          assert (Given.Predefined ("__SIZEOF_LONG__") = "__SIZEOF_LONG__ 8",         "each of its value ... failed !");
          assert (Given.is_Whole,                                                     "they should be whole ... failed !");
+         assert (Given.Names.contains ("__SIZEOF_LONG__") and then not Plain.Names.contains ("__SIZEOF_LONG__"),
+                 "each should be among those which may be defined ahead ... failed !");
          assert (not Defined.Predefined.contains ("__linux__"),                      "one which '-D' defines should be left to it ... failed !");
          assert (Defined.Names.contains ("__linux__") and then Defined.Predefined.contains ("__SIZEOF_LONG__"),
                  "the others should be defined ... failed !");
@@ -780,6 +782,12 @@ is
       check (with_Standard ("-std=c++11 -I/x -std=c++14 ",   "-std=c++17"),   "-std=c++17 -I/x ");                   -- with no other,
       check (with_Standard ("-I/x -std=c99",                 "-std=c11"),     "-I/x -std=c11");
       check (with_Standard ("-I/x/-std=c99 -D-std=c99",      "-std=c11"),     "-I/x/-std=c99 -D-std=c99 -std=c11");  -- nor a word which has it within.
+
+      check (with_Platform (""),                                 "-platform-macros");                         -- '-platform-macros' after them,
+      check (with_Platform ("-c++ -I/x  "),                      "-c++ -I/x -platform-macros");
+      check (with_Platform ("-platform-macros -c++"),            "-platform-macros -c++");                    -- where they have it not,
+      check (with_Platform ("-D-platform-macros ""-I/a -platform-macros"""),
+                                                                 "-D-platform-macros ""-I/a -platform-macros"" -platform-macros");     -- as a word.
    end Standard_Test;
 
 

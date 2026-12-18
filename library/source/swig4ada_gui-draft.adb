@@ -795,6 +795,7 @@ is
 
       ahead_of_Headers : Header.Known_Macros;     -- The macros which may be defined ahead of the headers, by the options, the draft and its modules.
       the_Standard     : unbounded_String;        -- The option of the standard of the language which swig4ada is to be given (choose_Standard), or "".
+      of_Platform      : constant Boolean := not Compiler.swig_platform_Macros.is_Empty;     -- Whether swig4ada is to be given '-platform-macros', as it knows it.
 
 
       package Name_Set_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
@@ -1726,6 +1727,11 @@ is
             append (Result, the_Standard & " ");
          end if;
 
+         if of_Platform     -- So that swig4ada sees what the headers test of the platform as gcc, which compiles the wrapper, does.
+         then
+            append (Result, "-platform-macros ");
+         end if;
+
          for Each of Ordered
          loop
             add (Root_of (Each), To => the_Folders);
@@ -1758,11 +1764,20 @@ is
 
          for Each of Modules     -- A module must be read here as it is when its own binding is generated.
          loop
-            if not Given.contains (Image (Each.Options))
-            then
-               Given.append (Image (Each.Options));
-               append (Result, Image (Each.Options));
-            end if;
+            declare
+               Own : Filenames.Vector := Each.Options;
+            begin
+               if of_Platform and then Own.contains ("-platform-macros")     -- Which the draft is given already.
+               then
+                  Own.delete (Own.find_Index ("-platform-macros"));
+               end if;
+
+               if not Given.contains (Image (Own))
+               then
+                  Given.append (Image (Own));
+                  append (Result, Image (Own));
+               end if;
+            end;
          end loop;
 
          return ada.Strings.fixed.trim (to_String (Result), ada.Strings.Right);
@@ -1981,13 +1996,19 @@ is
       -- its own where gcc has none, nor one which may be defined ahead of them already, as by
       -- the options or as a limit of C. It comes ahead of the standard and the macros of the
       -- platform, which take these for macros which may be defined, so that an '#error' which
-      -- turns on one is not one which swig4ada is sure to see, and does not count for them.
+      -- turns on one is not one which swig4ada is sure to see, and does not count for them. Not
+      -- where swig4ada is given '-platform-macros', which defines them itself.
       --
       is
          Own    : Header.Name_Set;     -- Those which the headers define,
          Tested : Header.Name_Set;     -- and those which they test.
          Chosen : Header.Name_Set;
       begin
+         if of_Platform
+         then
+            return;
+         end if;
+
          for Each of Ordered
          loop
             Own   .union (the_Headers (Each).Macros);
@@ -2043,7 +2064,8 @@ is
       -- fewest under which it sees the fewest '#error's of it, with those which their bodies
       -- name, as '__BYTE_ORDER__' does '__ORDER_LITTLE_ENDIAN__', else a condition on its value
       -- would compare 0 with 0. Only a header which has an '#error' and tests one of them is
-      -- read for it, under the standard which is chosen.
+      -- read for it, under the standard which is chosen. Not where swig4ada is given
+      -- '-platform-macros', which defines them itself.
       --
       is
          Platform : Header.Definition_Map;
@@ -2077,7 +2099,8 @@ is
          Last : Natural := 0;     -- The last of the Ordered which may need them.
 
       begin
-         if not (for some Each of Ordered => the_Headers (Each).has_Errors)     -- As gcc need not be asked.
+         if        of_Platform
+           or else not (for some Each of Ordered => the_Headers (Each).has_Errors)     -- As gcc need not be asked.
          then
             return;
          end if;
@@ -3546,13 +3569,20 @@ is
       -- 'CHAR_MAX', which limits.i does not define. It comes ahead of the standard and the
       -- macros of the platform, as an '#error' which it hides does not count for them.
       --
+      -- Where swig4ada is given '-platform-macros', it defines the limits of <limits.h> and
+      -- <stdint.h> itself, whatever the headers include, so each of those which a header tests
+      -- but the headers of the system which they include do not define, as 'UINTPTR_MAX' of
+      -- rhash.h, is undefined ahead of the headers, so that swig4ada sees what the compiler sees.
+      --
       is
          Limits   : constant Header.Name_Set := Compiler.limit_Names;
          of_File  : constant Header.Name_Set := (if are_Used (file_Limits) then file_Limits else Header.Name_Sets.empty_Set);     -- As limits.i is included.
          Own      : Header.Name_Set;      -- Those which the headers define,
          Tested   : Header.Name_Set;      -- and those of the Limits which they test,
+         Given    : Header.Name_Set;      -- and of those, the ones which '-platform-macros' defines,
          Includes : Filenames.Vector;     -- and the headers of the system which they include ('stdint.h'),
-         Chosen   : Header.Name_Set;      -- and the Tested which those define, with what their bodies name.
+         Chosen   : Header.Name_Set;      -- and the Tested which those define, with what their bodies name,
+         Undone   : Header.Name_Set;      -- and the Given which they do not.
       begin
          for Each of Ordered
          loop
@@ -3561,10 +3591,19 @@ is
          end loop;
 
          Tested.difference (Own);
-         Tested.difference (ahead_of_Headers.Names);
          Tested.difference (of_File);
 
-         if Tested.is_Empty     -- As gcc need not be asked.
+         for Each of Tested
+         loop
+            if ahead_of_Headers.Predefined.contains (Each)
+            then
+               Given.include (Each);
+            end if;
+         end loop;
+
+         Tested.difference (ahead_of_Headers.Names);
+
+         if Tested.is_Empty and then Given.is_Empty     -- As gcc need not be asked.
          then
             return;
          end if;
@@ -3608,6 +3647,29 @@ is
                   Chosen.include (Each);
                end if;
             end loop;
+
+            for Each of Given
+            loop
+               if not System.contains (Each)
+               then
+                  Undone.include (Each);
+               end if;
+            end loop;
+
+            if not Undone.is_Empty
+            then
+               add_Line ("// swig4ada defines these limits of C, which the headers test, by -platform-macros, but the system's");
+               add_Line ("// headers which they include do not, so a compiler does not see them.");
+
+               for Each of Undone
+               loop
+                  add_Line ("#undef " & Each);
+                  ahead_of_Headers.Predefined.exclude (Each);
+                  ahead_of_Headers.Names     .exclude (Each);
+               end loop;
+
+               add_Line;
+            end if;
 
             if not Chosen.is_Empty
             then
@@ -4249,6 +4311,11 @@ is
       if the_Standard /= ""
       then
          add_Line ("// swig4ada is given " & to_String (the_Standard) & ", as the headers stop it at an #error under an earlier standard.");
+      end if;
+
+      if (for some Each of Ordered => (for some Name of the_Headers (Each).tested_Names => ahead_of_Headers.Predefined.contains (Name)))
+      then
+         add_Line ("// swig4ada is given -platform-macros, which defines gcc's macros of the platform, as the headers test some of them.");
       end if;
 
       add_Line ("//");

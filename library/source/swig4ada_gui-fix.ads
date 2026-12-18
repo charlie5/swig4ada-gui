@@ -35,7 +35,8 @@ is
       record
          Label    : ada.Strings.unbounded.unbounded_String;     -- What the fix does, on one line (but that of sure_Fix).
          Pieces   : Piece_Vector;                               -- The last place first, so that none moves the place of the next.
-         Standard : ada.Strings.unbounded.unbounded_String;     -- The option of a standard of the language ('-std=c++17') to give swig4ada in place of any other, else none.
+         Standard : ada.Strings.unbounded.unbounded_String;     -- The option of a standard of the language ('-std=c++17') to give swig4ada in place of any other, else none,
+         Platform : Boolean := False;                           -- and whether to give it '-platform-macros', which defines gcc's macros of the platform.
       end record;
 
    package Vectors is new ada.Containers.Vectors (Positive, Item);
@@ -68,8 +69,8 @@ is
    -- The fixes of the Messages which can not be wrong, as one, which has no Pieces where there
    -- are none: an '%ignore' of each name which the libraries lack, or which the compiler of the
    -- wrapper does not see declared, as the binding builds only without them; and, of each
-   -- '#error' of a header, the first fix which clears it, a standard of the language else the
-   -- macros of the platform, as swig4ada stops at it. Its Label tells each, on a line of its
+   -- '#error' of a header, the first fix which clears it, a standard of the language, else
+   -- '-platform-macros', else the macros of the platform, as swig4ada stops at it. Its Label tells each, on a line of its
    -- own, with no line end after the last.
 
 

@@ -3,8 +3,11 @@ with
      swig4ada_GUI.Fix,
      swig4ada_GUI.text_File,
 
+     GNAT.OS_Lib,
+
      ada.Characters.latin_1,
      ada.Directories,
+     ada.Environment_Variables,
      ada.Strings.fixed,
      ada.Strings.unbounded;
 
@@ -31,6 +34,9 @@ is
 
    function full (Name : in String) return String
    is (scratch_Folder & '/' & Name);
+
+
+   prior_Path : unbounded_String;     -- The PATH ahead of the stand-in for swig4ada which set_Up puts first.
 
 
    procedure make (Name : in String;   Text : in String)
@@ -861,6 +867,23 @@ is
 
 
 
+   procedure knowing_Platform
+   --
+   -- Puts first on the PATH a script which stands in for swig4ada, that knows '-platform-macros'
+   -- and defines '__BYTE_ORDER__' with it, as gcc does on most platforms.
+   --
+   is
+   begin
+      make ("platform_bin/swig4ada", "#!/bin/sh"                                                  & LF
+                                   & "for Each; do Probe=$Each; done"                             & LF
+                                   & "sed -e 's/@ __BYTE_ORDER__$/@ __ORDER_LITTLE_ENDIAN__/' \" & LF
+                                   & "    -e 's/@ __ORDER_LITTLE_ENDIAN__$/@ 1234/' ""$Probe""");
+      GNAT.OS_Lib.set_Executable (full ("platform_bin/swig4ada"));
+      ada.Environment_Variables.set ("PATH", full ("platform_bin") & ":" & to_String (prior_Path));
+   end knowing_Platform;
+
+
+
    procedure Stopped_Test
    --
    -- An '#error' which a later standard of the language, or a macro of the platform as gcc
@@ -929,6 +952,20 @@ is
       check (applied (Fixes (Error (2), Text => Head & "#define INSIDE" & LF & "%include ""need.h""" & LF) (1),     -- Ahead of what goes with the header.
                       Head & "#define INSIDE" & LF & "%include ""need.h""" & LF),
              Head & Platform & LF & "#define INSIDE" & LF & "%include ""need.h""" & LF);
+
+      knowing_Platform;     -- Where swig4ada knows '-platform-macros', that is offered first.
+
+      the_Fixes := Fixes (Error (2), Text => Text);
+      check (Labels (the_Fixes),   "Generate with -platform-macros, which defines gcc's macros of the platform, under which swig4ada does not see this #error|"
+                                 & "Define __BYTE_ORDER__ ahead of the headers, as gcc does|");
+      assert (the_Fixes (1).Platform and then the_Fixes (1).Pieces.is_Empty,   "the option should be no piece of the text ... failed !");
+      assert (not the_Fixes (2).Platform,                                       "the macros should not give the option ... failed !");
+
+      check (Labels (Fixes (Error (2), Options => "-platform-macros", Text => Text)),   "");     -- Not where it is given, as swig4ada then
+      check (Labels (Fixes (Error (8), Options => "-c++",             Text => Text)),   "");     -- does not see the '#error', nor where it does not clear one.
+      check (Labels (Fixes (Error (2), Options => "-D__BYTE_ORDER__", Text => Text)),   "");     -- Nor where the options define the macro.
+
+      ada.Environment_Variables.set ("PATH", to_String (prior_Path));
    end Stopped_Test;
 
 
@@ -1022,6 +1059,21 @@ is
       the_Fix := Sure (Error (2, Kind => "Warning 205"), Text => Text);     -- As under '-cpperraswarn'.
       check (to_String (the_Fix.Label),   "Define __BYTE_ORDER__ ahead of the headers, as gcc does");
 
+      knowing_Platform;     -- Where swig4ada knows '-platform-macros', that is taken, after a standard.
+
+      the_Fix := Sure (Error (2), Text => Text);
+      check (to_String (the_Fix.Label),   "Generate with -platform-macros, which defines gcc's macros of the platform, under which swig4ada does not see this #error");
+      assert (the_Fix.Platform and then the_Fix.Pieces.is_Empty,   "the option alone should be taken ... failed !");
+
+      the_Fix := Sure (Error (8), Options => "-c++", Text => Text);
+      check (to_String (the_Fix.Standard),   "-std=c++11");
+      assert (not the_Fix.Platform,   "the standard alone should be taken ... failed !");
+
+      the_Fix := Sure (Error (2) & LF & Missing ("a"), Text => Text);     -- The option is kept, though the fix after has none.
+      assert (the_Fix.Platform,   "the option should be kept ... failed !");
+
+      ada.Environment_Variables.set ("PATH", to_String (prior_Path));
+
       the_Fix := Sure (unknown ("Thing"));     -- Of the text which binds foo.h, as its fix above.
       check (to_String (the_Fix.Label),   "");
       assert (the_Fix.Pieces.is_Empty,   "There should be no fix which is sure ... failed !");
@@ -1110,10 +1162,19 @@ is
 
    overriding
    procedure set_Up (T : in out Test)
+   --
+   -- A script stands in for swig4ada, which knows no '-platform-macros'; the tests never run
+   -- the real swig4ada.
+   --
    is
       pragma Unreferenced (T);
    begin
+      prior_Path := to_unbounded_String (ada.Environment_Variables.Value ("PATH"));
       make_scratch_Folder;
+
+      make ("no_platform/swig4ada", "#!/bin/sh" & LF & "echo ""swig4ada: Unrecognized option -platform-macros"" >&2" & LF & "exit 1");
+      GNAT.OS_Lib.set_Executable (full ("no_platform/swig4ada"));
+      ada.Environment_Variables.set ("PATH", full ("no_platform") & ":" & to_String (prior_Path));
    end set_Up;
 
 
@@ -1123,6 +1184,7 @@ is
    is
       pragma Unreferenced (T);
    begin
+      ada.Environment_Variables.set ("PATH", to_String (prior_Path));
       rid_scratch_Folder;
    end tear_Down;
 

@@ -31,6 +31,9 @@ is
    is (scratch_Folder & '/' & Name);
 
 
+   prior_Path : unbounded_String;     -- The PATH ahead of the stand-in for swig4ada which set_Up puts first (platform_Option_Test).
+
+
    procedure make (Name : in String;   Text : in String)
    --
    -- Makes a header in the scratch folder.
@@ -755,6 +758,78 @@ is
 
       assert (Index (Text, "#define") = 0 and Index (Text, "%define") = 0,   "none should be defined where none clears an #error ... failed !");
    end Platform_Test;
+
+
+
+   procedure platform_Option_Test
+   --
+   -- Where swig4ada knows '-platform-macros', which defines gcc's macros of the platform, the
+   -- draft gives it that, in place of defining those which the headers need, but for those
+   -- which it does not define, as the limits of <float.h>. A script stands in for swig4ada,
+   -- which defines some of them.
+   --
+   is
+      Folder    : constant String := full ("po_bin");
+      the_Draft : Item;
+      Text      : unbounded_String;
+      Options   : unbounded_String;
+   begin
+      make ("po_bin/swig4ada", "#!/bin/sh"                                              & LF
+                             & "for Each; do Probe=$Each; done"                         & LF     -- The last argument, as Compiler.swig_platform_Macros gives it.
+                             & "sed -e 's/@ __SIZEOF_LONG__$/@ 8/'                      \" & LF
+                             & "    -e 's/@ __BYTE_ORDER__$/@ __ORDER_LITTLE_ENDIAN__/' \" & LF
+                             & "    -e 's/@ __ORDER_LITTLE_ENDIAN__$/@ 1234/'           \" & LF
+                             & "    -e 's/@ __ORDER_BIG_ENDIAN__$/@ 4321/'              \" & LF
+                             & "    -e 's/@ __linux__$/@ 1/'                            \" & LF
+                             & "    -e 's/@ UINTPTR_MAX$/@ 0xffffffffffffffffUL/'       \" & LF
+                             & "    -e 's/@ UINT32_MAX$/@ 0xffffffffU/' ""$Probe""");
+      GNAT.OS_Lib.set_Executable (Folder & "/swig4ada");
+      ada.Environment_Variables.set ("PATH", Folder & ":" & to_String (prior_Path));
+
+      make ("po/order.h",   "#if defined (__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__" & LF & "#define LITTLE 1" & LF
+                          & "#elif defined (__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__"  & LF & "#define BIG 1"    & LF
+                          & "#else" & LF & "#error ""Unable to determine byte order!""" & LF & "#endif" & LF
+                          & "#ifdef __linux__" & LF & "int on_linux (void);" & LF & "#endif" & LF
+                          & "int order (void);");
+      make ("po/lim.h",     "#ifndef UINT32_MAX" & LF & "#error ""no UINT32_MAX""" & LF & "#endif" & LF     -- As LLVM's DataTypes.h,
+                          & "#ifndef FLT_RADIX"  & LF & "#error ""no FLT_RADIX"""  & LF & "#endif" & LF     -- and boost's cstdfloat_types.hpp.
+                          & "#include <stdint.h>" & LF & "#include <float.h>" & LF
+                          & "#if __SIZEOF_LONG__ == 8" & LF & "int wide (void);" & LF & "#endif");
+      make ("po/top.h",     "#include ""order.h""" & LF & "#include ""lim.h""" & LF & "int top (void);");
+      make ("po/base.i",    "%module base_c");
+      make ("po/ptr.h",     "#include <stdio.h>" & LF & "#ifdef UINTPTR_MAX" & LF & "typedef uintptr_t uptr;" & LF & "#endif" & LF     -- As rhash.h.
+                          & "#ifdef UINT32_MAX"  & LF & "int sized (void);" & LF & "#endif" & LF
+                          & "int ptr (void);");
+
+      the_Draft := to_Draft ([full ("po/top.h")], Modules => [module_From ("po/base.i", "-platform-macros -DX")]);
+      Text      := the_Draft.Text;
+      Options   := the_Draft.Options;
+
+      declare
+         Undone : constant String := to_String (to_Draft ([full ("po/ptr.h"), full ("po/lim.h")]).Text);     -- The second includes <stdint.h>,
+         Kept   : constant String := to_String (to_Draft ([full ("po/ptr.h")]).Text);                         -- which the first does not.
+      begin
+         assert (ada.Strings.fixed.Index (Kept, LF & "#undef UINTPTR_MAX" & LF)    /= 0,   "a limit which the system's headers which they include do not define should be undefined ... failed !");
+         assert (ada.Strings.fixed.Index (Kept, "#undef UINT32_MAX")                /= 0,   "so should one which is tested in a part which swig4ada sees ... failed !");
+         assert (ada.Strings.fixed.Index (Kept, "// swig4ada defines these limits") /= 0,   "and the draft should tell why ... failed !");
+         assert (ada.Strings.fixed.Index (Undone, "#undef")                          = 0,   "but not one which they define ... failed !");
+      end;
+
+      ada.Environment_Variables.set ("PATH", to_String (prior_Path));
+
+      assert (Count (Options, "-platform-macros") = 1,                                    "swig4ada should be given -platform-macros once ... failed !");     -- Though the module has it too,
+      assert (Index (Options, "-DX") /= 0,                                                "and the module's other options ... failed !");
+      assert (Index (Text, "// swig4ada is given -platform-macros") /= 0,                  "the draft should tell why ... failed !");
+
+      for Each of swig4ada_GUI.Filenames.Vector' (["__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__", "__ORDER_BIG_ENDIAN__", "__linux__", "UINT32_MAX", "__SIZEOF_LONG__"])
+      loop
+         assert (Index (Text, "define " & Each) = 0,   Each & " should not be defined by the draft ... failed !");
+      end loop;
+
+      assert (Index (Text, "define FLT_RADIX ") /= 0,                                     "a limit which swig4ada does not define should be ... failed !");
+      assert (Index (Text, """order.h""     // 2 functions") /= 0,                         "the comment of order.h should count on_linux too ... failed !");
+      assert (Index (Text, """lim.h""       // a function") /= 0,                          "the comment of lim.h should count wide ... failed !");
+   end platform_Option_Test;
 
 
 
@@ -2510,10 +2585,19 @@ is
 
    overriding
    procedure set_Up (T : in out Test)
+   --
+   -- A script stands in for swig4ada, which knows no '-platform-macros', so that a draft makes
+   -- its own definitions of the macros of the platform; the tests never run the real swig4ada.
+   --
    is
       pragma Unreferenced (T);
    begin
+      prior_Path := to_unbounded_String (ada.Environment_Variables.Value ("PATH"));
       make_scratch_Folder;
+
+      make ("no_platform/swig4ada", "#!/bin/sh" & LF & "echo ""swig4ada: Unrecognized option -platform-macros"" >&2" & LF & "exit 1");
+      GNAT.OS_Lib.set_Executable (full ("no_platform/swig4ada"));
+      ada.Environment_Variables.set ("PATH", full ("no_platform") & ":" & to_String (prior_Path));
    end set_Up;
 
 
@@ -2523,6 +2607,7 @@ is
    is
       pragma Unreferenced (T);
    begin
+      ada.Environment_Variables.set ("PATH", to_String (prior_Path));
       rid_scratch_Folder;
    end tear_Down;
 
@@ -2546,6 +2631,7 @@ is
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
+      Framework.add_test_Routine (T, platform_Option_Test    'Access, "platform Option Test");
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");

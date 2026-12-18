@@ -60,7 +60,8 @@ is
                add (absolute (Tail (Argument, Argument'Length - 2), Folder), To => Module.Folders);
 
             elsif        is_For ("-D")
-                 or else is_For ("-std=")     -- As the standard decides what the headers have, as of '__cplusplus'.
+                 or else is_For ("-std=")     -- As the standard decides what the headers have, as of '__cplusplus',
+                 or else Argument = "-platform-macros"     -- as do the macros of the platform.
                  or else Argument = "-cpperraswarn"
             then
                Module.Options.append (Argument);
@@ -788,6 +789,7 @@ is
                if not Result.Names.contains (Header.Definition_Maps.Key (Each))     -- As a '-D' takes the place of one.
                then
                   Result.Predefined.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+                  Result.Names     .include (Header.Definition_Maps.Key (Each));     -- As it is among those which may be defined ahead.
                end if;
             end loop;
          end;
@@ -884,6 +886,29 @@ is
 
       return to_String (Result) & " " & Option;
    end with_Standard;
+
+
+
+   function with_Platform (Options : in String) return String
+   is
+      use
+           GNAT.OS_Lib,
+           ada.Strings;
+
+      Option    : constant String := "-platform-macros";
+      the_Words : Argument_List   := Generator.to_Arguments (Options);
+      is_Given  : Boolean         := False;
+   begin
+      for Each of the_Words
+      loop
+         is_Given := is_Given or else Each.all = Option;
+         free (Each);
+      end loop;
+
+      return (if    is_Given                        then Options
+              elsif trim (Options, Both) = ""      then Option
+              else                                      trim (Options, Right) & " " & Option);
+   end with_Platform;
 
 
 

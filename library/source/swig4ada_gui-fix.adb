@@ -1849,13 +1849,15 @@ is
                                           Ignores   : in String    := "";
                                           Instances : in Place_Map := [];
                                           Bases     : in Place_Map := [];
-                                          Standard  : in String    := "")
+                                          Standard  : in String    := "";
+                                          Platform  : in Boolean   := False)
       --
-      -- Each is of whole lines, but the Standard, which is an option.
+      -- Each is of whole lines, but the Standard and the Platform, which are options.
       --
       is
          the_Fix : Item := (Label    => to_unbounded_String (Label),
                             Standard => to_unbounded_String (Standard),
+                            Platform => Platform,
                             others   => <>);
 
 
@@ -2296,14 +2298,16 @@ is
       procedure add_Cleared (Filename : in String;   Line : in Positive)
       is
          -- swig4ada's own standard of the language is C++98, or C90, and it defines no macro of
-         -- a compiler, so the '#error' of the Line of a header may stop it where a later
-         -- standard, as abseil's "C++ versions less than C++17 are not supported", or a macro
-         -- of the platform, as Qt's "Unable to determine byte order!", would pass it over. The
-         -- least such standard is given in the options, and those macros, as gcc defines them
-         -- (Compiler.platform_Macros), ahead of the headers, as a draft has them: of those which
-         -- the header tests, the fewest which clear the '#error' (Header.clearing_Macros). The
-         -- header is read with the macros which may be defined ahead of it, as swig4ada first
-         -- comes to it (Module.Macros_before), as the interface file is now.
+         -- a compiler but where it is given '-platform-macros', so the '#error' of the Line of a
+         -- header may stop it where a later standard, as abseil's "C++ versions less than C++17
+         -- are not supported", or a macro of the platform, as Qt's "Unable to determine byte
+         -- order!", would pass it over. The least such standard is given in the options, or
+         -- '-platform-macros', where swig4ada knows it (Compiler.swig_platform_Macros), or those
+         -- macros, as gcc defines them (Compiler.platform_Macros), ahead of the headers, as a
+         -- draft has them: of those which the header tests, the fewest which clear the '#error'
+         -- (Header.clearing_Macros). The header is read with the macros which may be defined
+         -- ahead of it, as swig4ada first comes to it (Module.Macros_before), as the interface
+         -- file is now.
          --
          function defined_In (File : in String) return Header.Name_Set
          is (Header.defined_Names (text_File.load (File)));
@@ -2359,6 +2363,30 @@ is
                end if;
             end loop;
          end;
+
+         if Ahead.Predefined.is_Empty     -- As where the options have no '-platform-macros'.
+         then
+            declare
+               Platform    : constant Header.Definition_Map := Compiler.swig_platform_Macros;
+               on_Platform :          Header.Known_Macros   := Ahead;
+            begin
+               for Each in Platform.iterate
+               loop
+                  if not Ahead.Names.contains (Header.Definition_Maps.Key (Each))     -- As where the options or the interface file define it.
+                  then
+                     on_Platform.Predefined.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+                     on_Platform.Names     .include (Header.Definition_Maps.Key (Each));
+                  end if;
+               end loop;
+
+               if         not Platform.is_Empty
+                 and then is_Unseen (on_Platform)
+               then
+                  add (Label    => "Generate with -platform-macros, which defines gcc's macros of the platform, under which swig4ada does not see this #error",
+                       Platform => True);
+               end if;
+            end;
+         end if;
 
          declare
             Platform : constant Header.Definition_Map := Compiler.platform_Macros;
@@ -2574,6 +2602,7 @@ is
       is
       begin
          if         the_Fix.Standard = ""
+           and then not the_Fix.Platform
            and then not the_Fix.Pieces.is_Empty
            and then (for all Each of the_Fix.Pieces => Result.Pieces.contains (Each))
          then
@@ -2603,6 +2632,8 @@ is
             Result.Standard := the_Fix.Standard;
          end if;
 
+         Result.Platform := Result.Platform or else the_Fix.Platform;
+
          if not Labels.contains (to_String (the_Fix.Label))
          then
             Labels.append (to_String (the_Fix.Label));
@@ -2629,7 +2660,7 @@ is
                begin
                   if not Fixes.is_Empty
                   then
-                     take (if Stopped then Fixes.first_Element     -- That of a standard, where there is one.
+                     take (if Stopped then Fixes.first_Element     -- That of a standard, else of '-platform-macros', where there is one.
                                       else Fixes.last_Element);    -- That of all which are left out, where there is more than its own.
                   end if;
                end;

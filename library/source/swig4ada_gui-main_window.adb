@@ -2108,9 +2108,18 @@ is
          options_Entry.Set_Text (Module.with_Standard (options_Entry.Get_Text, to_String (the_Fix.Standard)));
       end if;
 
+      if the_Fix.Platform
+      then
+         options_Entry.Set_Text (Module.with_Platform (options_Entry.Get_Text));
+      end if;
+
       if the_Fix.Pieces.is_Empty
       then
-         show_Status ("The options now have " & to_String (the_Fix.Standard) & ". Generate again to see what it does.");
+         show_Status (  "The options now have "
+                      & (if    the_Fix.Standard = "" then "-platform-macros"
+                         elsif the_Fix.Platform      then to_String (the_Fix.Standard) & " and -platform-macros"
+                         else                             to_String (the_Fix.Standard))
+                      & ". Generate again to see what it does.");
          return;
       end if;
 
@@ -7883,8 +7892,9 @@ is
       Sure    : constant Fix.Item := Fix.sure_Fix (whole_Text (the_Messages), Within => run_Context,
                                                                               Text   => whole_Text (the_Text));
       Options : constant String   := options_Entry.Get_Text;
-      Changed : constant Boolean  :=         Sure.Standard /= ""
-                                     and then Module.with_Standard (Options, to_String (Sure.Standard)) /= Options;
+      Changed : constant Boolean  :=        (         Sure.Standard /= ""
+                                              and then Module.with_Standard (Options, to_String (Sure.Standard)) /= Options)
+                                     or else (Sure.Platform and then Module.with_Platform (Options) /= Options);
    begin
       if Sure.Pieces.is_Empty and then not Changed
       then
