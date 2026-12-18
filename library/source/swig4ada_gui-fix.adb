@@ -241,15 +241,6 @@ is
 
 
 
-   function is_of_Function (Message : in String;   Name : in String) return Boolean
-   --
-   -- Whether the Message of a redefinition (warning 302) tells that the Name is of a function,
-   -- by its parameters: "... of 's' as s(struct s *) ...", where another kind has none.
-   --
-   is (Index (Message, " as " & Name & "(") /= 0);
-
-
-
    function is_Word_Part (Each : in Character) return Boolean
    is (Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_');
 
@@ -308,8 +299,6 @@ is
    is
       First       : Positive := Messages'First;
       Last        : Natural;
-      Redefined   : unbounded_String;     -- The name which the line before tells that SWIG took for a redefinition,
-      is_Function : Boolean := False;     -- and whether that was of a function.
 
       Used        : Filenames.Vector;     -- The names which the compiler does not see declared, where the wrapper uses each,
       Unused      : Header.Name_Set;      -- where it does not, at any place which the compiler tells of,
@@ -543,19 +532,7 @@ is
             Symbol : constant String := Compiler.missing_Symbol (Line);
             Linked : constant String := (if Symbol = "" then "" else linked_Name (Symbol));
             Hidden : constant String := Compiler.undeclared_Name (Line);
-            Again  : constant String := Quoted (Line, "Warning 302: Redefinition of identifier");
-            Prior  : constant String := Quoted (Line, "Warning 302: previous definition of");     -- Which the line after the redefinition tells of.
          begin
-            if         Prior /= ""
-              and then Prior  = Redefined
-              and then is_Function /= is_of_Function (Line, Prior)
-            then
-               Context.clashed_Names.include (Prior);
-            end if;
-
-            Redefined   := to_unbounded_String (Again);
-            is_Function := is_of_Function (Line, Again);
-
             if Linked /= ""     -- The linker tells of a symbol again for each object which refers to it, and of each overload of a function.
             then
                add (Linked, To => Context.missing_Names);
@@ -2487,26 +2464,7 @@ is
       end add_all_Missing;
 
 
-      procedure add_Rename (Name : in String)
-      is
-         -- A function of C may have the name of a structure, a union or an enumeration, as
-         -- those have names apart, but SWIG takes the second for a redefinition of the first and
-         -- leaves it out, so that the binding lacks the function or the type. To rename the
-         -- function binds both, in C++ too, where the constructors of the structure keep theirs.
-         --
-         Line : constant String := "%rename (""%s_f"", %$isfunction) " & Name & ';';
-      begin
-         if not is_There (Line, Text)
-         then
-            add (Label   => "Add " & Line,
-                 Ignores => Line & LF);
-         end if;
-      end add_Rename;
-
-
       Operator  : constant String  := Quoted (Message, "Can't wrap", After => " unless renamed");
-      Clashed   : constant String  :=   Quoted (Message, "Warning 302: Redefinition of identifier")
-                                      & Quoted (Message, "Warning 302: previous definition of");
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
       Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have,
       Hidden    : constant String  := Compiler.undeclared_Name (Message);        -- or which the compiler does not see declared.
@@ -2581,11 +2539,6 @@ is
                   or else Index (Message, "using %template.") /= 0)
       then
          add_all_Instances;
-      end if;
-
-      if Within.clashed_Names.contains (Clashed)
-      then
-         add_Rename (Clashed);
       end if;
 
       if begins_with (Operator, "operator ")
