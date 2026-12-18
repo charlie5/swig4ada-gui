@@ -4,8 +4,11 @@ with
      swig4ada_GUI.Module,
      swig4ada_GUI.text_File,
 
+     GNAT.OS_Lib,
+
      ada.Characters.latin_1,
      ada.Directories,
+     ada.environment_Variables,
      ada.IO_Exceptions,
      ada.Strings.fixed,
      ada.Strings.maps,
@@ -705,6 +708,41 @@ is
 
 
 
+   procedure platform_Option_Test
+   --
+   -- With '-platform-macros' swig4ada defines its macros of the platform, as it tells them, but
+   -- one which a '-D' defines. A script stands in for swig4ada, which defines two of them.
+   --
+   is
+      Folder     : constant String := scratch_Folder & "/platform_option";
+      prior_Path : constant String := ada.environment_Variables.Value ("PATH");
+   begin
+      ada.Directories.create_Path (Folder);
+      swig4ada_GUI.text_File.save (Folder & "/swig4ada", "#!/bin/sh"                                                        & LF
+                                                        & "for Each; do Probe=$Each; done"                                   & LF
+                                                        & "sed -e 's/@ __SIZEOF_LONG__$/@ 8/' -e 's/@ __linux__$/@ 1/' ""$Probe""" & LF);
+      GNAT.OS_Lib.set_Executable (Folder & "/swig4ada");
+      ada.environment_Variables.set ("PATH", Folder & ":/usr/bin:/bin");
+
+      declare
+         Plain   : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-I/x");
+         Given   : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-platform-macros -I/x");
+         Defined : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-D__linux__=2 -platform-macros");
+      begin
+         assert (Plain.Predefined.is_Empty,                                          "none should be defined without the option ... failed !");
+         assert (Natural (Given.Predefined.Length) = 2,                              "both should be defined with it ... failed !");
+         assert (Given.Predefined ("__SIZEOF_LONG__") = "__SIZEOF_LONG__ 8",         "each of its value ... failed !");
+         assert (Given.is_Whole,                                                     "they should be whole ... failed !");
+         assert (not Defined.Predefined.contains ("__linux__"),                      "one which '-D' defines should be left to it ... failed !");
+         assert (Defined.Names.contains ("__linux__") and then Defined.Predefined.contains ("__SIZEOF_LONG__"),
+                 "the others should be defined ... failed !");
+      end;
+
+      ada.environment_Variables.set ("PATH", prior_Path);
+   end platform_Option_Test;
+
+
+
    procedure Standard_Test
    --
    -- The standards of the language, and the option of one in place of another.
@@ -793,6 +831,7 @@ is
       Framework.add_test_Routine (T, Name_in_Test         'Access, "Name_in Test");
       Framework.add_test_Routine (T, Switched_Test        'Access, "Switched Test");
       Framework.add_test_Routine (T, Macros_Test          'Access, "Macros Test");
+      Framework.add_test_Routine (T, platform_Option_Test'Access, "platform Option Test");
       Framework.add_test_Routine (T, Standard_Test        'Access, "Standard Test");
       Framework.add_test_Routine (T, define_Line_Test     'Access, "define Line Test");
    end initialize;

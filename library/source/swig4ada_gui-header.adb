@@ -5,7 +5,9 @@ with
      ada.Containers.indefinite_Vectors,
      ada.Strings.fixed,
      ada.Strings.Hash,
-     ada.Strings.maps;
+     ada.Strings.maps,
+     ada.unchecked_Conversion,
+     interfaces;
 
 
 package body swig4ada_GUI.Header
@@ -2189,7 +2191,193 @@ is
          end Number_of;
 
 
-         function parse_Conditional return Value;
+         function Character_of (Token : in String) return Value
+         --
+         -- Of a character constant, as 'A', '\n', 'ab' or L'a', as swig4ada gives it, which is as
+         -- gcc does: a plain one of one byte is a 'char', which has a sign, one of several bytes
+         -- an 'int' of the last four, and one with a prefix the number of its last character, as
+         -- a 'wchar_t' after 'L', and without a sign, of 16, 32 and 8 bits, after 'u', 'U' and
+         -- 'u8'. An escape is the byte which it stands for, and a universal character name
+         -- ('é') the bytes of UTF-8 of its character, where the constant has no prefix.
+         --
+         is
+            Quote  : constant Positive := Index (Token, "'");
+            Prefix : constant String   := Token (Token'First .. Quote - 1);
+            Last   : constant Natural  := (if Token (Token'Last) = ''' and then Token'Last > Quote then Token'Last - 1
+                                                                                                 else Token'Last);
+            Codes  : array (1 .. Token'Length) of Long_Long_Integer;     -- Of its bytes, or of its characters where it has a Prefix.
+            Count  : Natural  := 0;
+            Each   : Positive := Quote + 1;
+
+
+            procedure add (Code : in Long_Long_Integer)
+            is
+            begin
+               Count         := Count + 1;
+               Codes (Count) := Code;
+            end add;
+
+
+            procedure add_Character (Code : in Long_Long_Integer)
+            --
+            -- As its bytes of UTF-8, where the constant has no Prefix.
+            --
+            is
+            begin
+               if    Prefix /= "" or else Code < 16#80#
+               then
+                  add (Code);
+
+               elsif Code < 16#800#
+               then
+                  add (16#C0# + Code / 64);
+                  add (16#80# + Code mod 64);
+
+               elsif Code < 16#10000#
+               then
+                  add (16#E0# + Code / 4096);
+                  add (16#80# + Code / 64 mod 64);
+                  add (16#80# + Code mod 64);
+
+               else
+                  add (16#F0# + Code / 262144 mod 8);
+                  add (16#80# + Code / 4096 mod 64);
+                  add (16#80# + Code / 64 mod 64);
+                  add (16#80# + Code mod 64);
+               end if;
+            end add_Character;
+
+
+            function Digit_of (Item : in Character) return Natural
+            is (case Item is
+                   when '0' .. '9' => Character'Pos (Item) - Character'Pos ('0'),
+                   when 'a' .. 'f' => Character'Pos (Item) - Character'Pos ('a') + 10,
+                   when 'A' .. 'F' => Character'Pos (Item) - Character'Pos ('A') + 10,
+                   when others     => 16);
+
+         begin
+            while Each <= Last
+            loop
+               if Token (Each) = '\' and then Each < Last
+               then
+                  Each := Each + 1;
+
+                  case Token (Each)
+                  is
+                     when '0' .. '7' =>     -- Of up to three octal figures.
+                        declare
+                           Code    : Long_Long_Integer := 0;
+                           Figures : Natural           := 0;
+                        begin
+                           while Each <= Last and then Figures < 3 and then Token (Each) in '0' .. '7'
+                           loop
+                              Code    := Code * 8 + Long_Long_Integer (Digit_of (Token (Each)));
+                              Figures := Figures + 1;
+                              Each    := Each + 1;
+                           end loop;
+
+                           add (Code mod 256);
+                        end;
+
+                     when 'x' | 'u' | 'U' =>     -- Of hexadecimal figures, any number of them, four or eight.
+                        declare
+                           Kind    : constant Character         := Token (Each);
+                           Longest : constant Natural           := (case Kind is
+                                                                       when 'u'    => 4,
+                                                                       when 'U'    => 8,
+                                                                       when others => Natural'Last);
+                           Code    :          Long_Long_Integer := 0;
+                           Figures :          Natural           := 0;
+                        begin
+                           Each := Each + 1;
+
+                           while Each <= Last and then Figures < Longest and then Digit_of (Token (Each)) < 16
+                           loop
+                              Code    := (Code * 16 + Long_Long_Integer (Digit_of (Token (Each)))) mod 2 ** 32;
+                              Figures := Figures + 1;
+                              Each    := Each + 1;
+                           end loop;
+
+                           if Kind = 'x'
+                           then
+                              add (Code mod 256);
+                           else
+                              add_Character (Code);
+                           end if;
+                        end;
+
+                     when others =>
+                        add (case Token (Each) is
+                                when 'n'    => 10,
+                                when 't'    =>  9,
+                                when 'v'    => 11,
+                                when 'b'    =>  8,
+                                when 'r'    => 13,
+                                when 'f'    => 12,
+                                when 'a'    =>  7,
+                                when 'e'    => 27,
+                                when others => Character'Pos (Token (Each)));
+                        Each := Each + 1;
+                  end case;
+
+               elsif Prefix /= "" and then Character'Pos (Token (Each)) >= 16#C0#     -- A character of UTF-8, of several bytes.
+               then
+                  declare
+                     Lead  : constant Natural := Character'Pos (Token (Each));
+                     Bytes : constant Positive := (if Lead >= 16#F0# then 4 elsif Lead >= 16#E0# then 3 else 2);
+                     Code  : Long_Long_Integer := Long_Long_Integer (Lead mod 2 ** (7 - Bytes));
+                  begin
+                     for Next in Each + 1 .. Natural'Min (Each + Bytes - 1, Last)
+                     loop
+                        Code := Code * 64 + Long_Long_Integer (Character'Pos (Token (Next)) mod 64);
+                     end loop;
+
+                     add (Code);
+                     Each := Each + Bytes;
+                  end;
+
+               else
+                  add (Character'Pos (Token (Each)));
+                  Each := Each + 1;
+               end if;
+            end loop;
+
+            if Count = 0
+            then
+               raise not_Read;     -- As ''.
+            end if;
+
+            if Prefix = ""
+            then
+               if Count = 1
+               then
+                  return (True, (if Codes (1) > 127 then Codes (1) - 256 else Codes (1)));
+               end if;
+
+               declare
+                  Result : Long_Long_Integer := 0;
+               begin
+                  for Each in Integer'Max (1, Count - 3) .. Count
+                  loop
+                     Result := Result * 256 + Codes (Each);
+                  end loop;
+
+                  return (True, (if Result >= 2 ** 31 then Result - 2 ** 32 else Result));
+               end;
+            end if;
+
+            declare
+               Code : constant Long_Long_Integer := Codes (Count);
+            begin
+               return (True, (if    Prefix = "L"  then (if Code mod 2 ** 32 >= 2 ** 31 then Code mod 2 ** 32 - 2 ** 32 else Code mod 2 ** 32)
+                              elsif Prefix = "u"  then Code mod 2 ** 16
+                              elsif Prefix = "u8" then Code mod 2 ** 8
+                              else                     Code mod 2 ** 32));
+            end;
+         end Character_of;
+
+
+         function parse_Expression return Value;
 
 
          function parse_Primary return Value
@@ -2206,7 +2394,7 @@ is
             if Token = "("
             then
                declare
-                  Result : constant Value := parse_Conditional;
+                  Result : constant Value := parse_Expression;
                begin
                   if Next /= ")"
                   then
@@ -2254,6 +2442,10 @@ is
                                 when Maybe => Unknown);
                   end;
                end;
+
+            elsif Index (Token, "'") /= 0
+            then
+               return Character_of (Token);
 
             elsif Token (Token'First) in '0' .. '9'
             then
@@ -2307,7 +2499,7 @@ is
 
                return (if is_Defined (Token) = No then (True, 0) else Unknown);
 
-            elsif Token in "'" | """"
+            elsif Token = """"     -- A string, which is no value.
             then
                raise not_Worked;
             end if;
@@ -2360,6 +2552,31 @@ is
              else                                             0);
 
 
+         use type interfaces.Unsigned_64;
+
+         function to_Bits   is new ada.unchecked_Conversion (Long_Long_Integer,     interfaces.Unsigned_64);
+         function to_Number is new ada.unchecked_Conversion (interfaces.Unsigned_64, Long_Long_Integer);
+
+
+         function shifted (Number : in Long_Long_Integer;   By : in Long_Long_Integer) return Value
+         --
+         -- The Number shifted left By so many bits, or right where By is negative, as gcc's
+         -- preprocessor shifts it: right, with its sign, and to 0 or -1 by a count beyond its bits.
+         --
+         is
+         begin
+            if By >= 0
+            then
+               return (if    Number = 0                                                   then (True, 0)
+                       elsif By >= 62 or else abs Number > Most / 2 ** Natural (By)       then Unknown
+                       else                                                                    to_Value (Number * 2 ** Natural (By)));
+            end if;
+
+            return (if -By >= 63 then (True, (if Number < 0 then -1 else 0))
+                    else              (True, to_Number (interfaces.shift_Right_arithmetic (to_Bits (Number), Natural (-By)))));
+         end shifted;
+
+
          function applied (Operator : in String;   Left, Right : in Value) return Value
          is
             A : Long_Long_Integer renames Left .Number;
@@ -2393,10 +2610,15 @@ is
                     elsif Operator = "+"  then to_Value (A + B)
                     elsif Operator = "-"  then to_Value (A - B)
                     elsif Operator = "*"  then (if A /= 0 and then abs B > Most / abs A then Unknown else to_Value (A * B))
-                    elsif B = 0           then Unknown
+                    elsif Operator = "&"  then to_Value (to_Number (to_Bits (A) and to_Bits (B)))
+                    elsif Operator = "|"  then to_Value (to_Number (to_Bits (A) or  to_Bits (B)))
+                    elsif Operator = "^"  then to_Value (to_Number (to_Bits (A) xor to_Bits (B)))
+                    elsif Operator = "<<" then shifted (A, By =>  B)
+                    elsif Operator = ">>" then shifted (A, By => -B)
+                    elsif B = 0           then Unknown     -- A division by zero, which swig4ada refuses, but where a '&&' or a '||' decides without it.
                     elsif Operator = "/"  then (True, A / B)
                     elsif Operator = "%"  then (True, A rem B)
-                    else                       Unknown);     -- Of the bits, as of 'FLAGS & 4', which are not worked out.
+                    else                       Unknown);
          end applied;
 
 
@@ -2424,16 +2646,56 @@ is
 
 
          function parse_Conditional return Value
+         --
+         -- Of the conditional operator too, whose condition decides which operand is its value,
+         -- else both, where they have the same.
+         --
          is
-            Result : constant Value := parse_Binary (1);
+            Condition : constant Value := parse_Binary (1);
          begin
-            if Next = "?"
+            if Next /= "?"
             then
-               raise not_Worked;
+               return Condition;
             end if;
 
-            return Result;
+            Cursor := Cursor + 1;
+
+            declare
+               if_True : constant Value := parse_Expression;
+            begin
+               if Next /= ":"
+               then
+                  raise not_Read;
+               end if;
+
+               Cursor := Cursor + 1;
+
+               declare
+                  if_False : constant Value := parse_Conditional;
+               begin
+                  return (if    Condition.is_Known  then (if Condition.Number /= 0 then if_True else if_False)
+                          elsif if_True = if_False then if_True
+                          else                          Unknown);
+               end;
+            end;
          end parse_Conditional;
+
+
+         function parse_Expression return Value
+         --
+         -- Of the comma operator too, whose value is that of what follows it.
+         --
+         is
+            Result : Value := parse_Conditional;
+         begin
+            while Next = ","
+            loop
+               Cursor := Cursor + 1;
+               Result := parse_Conditional;
+            end loop;
+
+            return Result;
+         end parse_Expression;
 
 
          procedure add_Tokens (Text : in String;   Expanding : in Name_Set)
@@ -2456,8 +2718,16 @@ is
                   declare
                      Word : constant String  := first_Word (Text (Each .. Text'Last));
                      Last : constant Natural := Tokens.last_Index;
+                     Next : constant Natural := Each + Word'Length;
                   begin
-                     if         Bodies.contains (Word)
+                     if         Word in "L" | "u" | "U" | "u8"     -- The prefix of a character constant, as of L'a'.
+                       and then Next <= Text'Last
+                       and then Text (Next) = '''
+                     then
+                        Tokens.append (Text (Each .. literal_End (Text, From => Next)));
+                        Each := literal_End (Text, From => Next) + 1;
+
+                     elsif      Bodies.contains (Word)
                        and then not Expanding.contains (Word)
                        and then not (         Last >= 1
                                      and then (        Tokens (Last) = "defined"
@@ -2469,14 +2739,20 @@ is
                            Inner.insert (Word);
                            add_Tokens (Bodies (Word), Inner);
                         end;
+
+                        Each := Next;
                      else
                         Tokens.append (Word);
+                        Each := Next;
                      end if;
-
-                     Each := Each + Word'Length;
                   end;
 
-               elsif Text (Each) in ''' | '"'     -- A literal, whose quote alone is kept.
+               elsif Text (Each) = '''     -- A character constant, which is kept whole.
+               then
+                  Tokens.append (Text (Each .. literal_End (Text, From => Each)));
+                  Each := literal_End (Text, From => Each) + 1;
+
+               elsif Text (Each) = '"'     -- A string, whose quote alone is kept.
                then
                   Tokens.append (String' [1 => Text (Each)]);
                   Each := literal_End (Text, From => Each) + 1;
@@ -2498,7 +2774,7 @@ is
          add_Tokens (Condition, Expanding => Name_Sets.empty_Set);
 
          declare
-            Result : constant Value := parse_Conditional;
+            Result : constant Value := parse_Expression;
          begin
             if Cursor <= Tokens.last_Index
             then
@@ -2593,6 +2869,17 @@ is
       Joined     : Boolean  := False;          -- Whether it goes on from the line before, which ends in a backslash.
 
    begin
+      for Each in Ahead.Predefined.iterate     -- Which are defined as surely as those which the header defines where it is sure to be seen.
+      loop
+         declare
+            Key        : constant String := Definition_Maps.Key     (Each);
+            Definition : constant String := Definition_Maps.Element (Each);
+         begin
+            States.include (Key, Yes);
+            Bodies.include (Key, Definition (Definition'First + Key'Length .. Definition'Last));
+         end;
+      end loop;
+
       while First <= Result'Last
       loop
          Last := Index (Result, [1 => LF], From => First);

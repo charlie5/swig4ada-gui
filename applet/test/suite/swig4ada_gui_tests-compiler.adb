@@ -27,6 +27,7 @@ is
         swig4ada_GUI.Filenames.Vector;
 
    LF : constant Character := ada.Characters.latin_1.LF;
+   CR : constant Character := ada.Characters.latin_1.CR;
 
 
 
@@ -648,6 +649,77 @@ is
 
 
 
+   procedure swig_Platform_Test
+   --
+   -- Those which swig4ada defines where it is given '-platform-macros', as its preprocessor
+   -- tells what it makes of each name. A script stands in for swig4ada, which expands one name.
+   --
+   is
+      use swig4ada_GUI.Header;
+
+      Probes     : constant String := scratch_Folder & "/swig_platform";
+      prior_Path : constant String := ada.environment_Variables.Value ("PATH");
+      Told       : constant Definition_Map := platform_Definitions (  "@@ ""__SIZEOF_LONG__"" @ 8"                       & LF
+                                                                   & "@@ ""__linux__"" @ 1  "                   & CR     & LF     -- Less blanks and a CR,
+                                                                   & "@@ ""INT64_MIN"" @ (-9223372036854775807L-1)"      & LF
+                                                                   & "@@ ""EMPTY"" @"                                    & LF     -- One of no body,
+                                                                   & "@@ ""_WIN32"" @ _WIN32"                            & LF     -- not one which it leaves as it is,
+                                                                   & "int @@ ""X"" @ 1"                                  & LF     -- nor what is not of a probe.
+                                                                   & "@@ ""Y"" 1"                                        & LF
+                                                                   & "@@ """" @ 1");
+
+
+      procedure stand_in (Folder : in String;   Name : in String;   Status : in Natural := 0)
+      --
+      -- A script in the Folder which stands in for swig4ada, of which only the Name is defined, as
+      -- 8, and which ends with the Status.
+      --
+      is
+      begin
+         save (Folder & "/swig4ada", "#!/bin/sh"                                       & LF
+                                    & "for Each; do Probe=$Each; done"                  & LF     -- The last argument.
+                                    & "sed 's/@ " & Name & "$/@ 8/' ""$Probe"""         & LF
+                                    & "exit" & Status'Image                             & LF);
+         GNAT.OS_Lib.set_Executable (Folder & "/swig4ada");
+         ada.environment_Variables.set ("PATH", Folder & ":/usr/bin:/bin");
+      end stand_in;
+
+   begin
+      assert (Natural (Told.Length) = 4,                                                  "four should be told ... failed !");
+      check  (Told ("__SIZEOF_LONG__"), "__SIZEOF_LONG__ 8");
+      check  (Told ("__linux__"),       "__linux__ 1");
+      check  (Told ("INT64_MIN"),       "INT64_MIN (-9223372036854775807L-1)");
+      check  (Told ("EMPTY"),           "EMPTY");
+
+      stand_in (Probes & "/a", "__SIZEOF_LONG__");
+
+      declare
+         Macros : constant Definition_Map := swig_platform_Macros;
+      begin
+         assert (Natural (Macros.Length) = 1 and then Macros.contains ("__SIZEOF_LONG__"),   "that which swig4ada defines should be asked of it ... failed !");
+         check  (Macros ("__SIZEOF_LONG__"), "__SIZEOF_LONG__ 8");
+         assert (not ada.Directories.exists (check_Folder & "-platform"),          "the probe should be removed ... failed !");
+      end;
+
+      stand_in (Probes & "/b", "__CHAR_BIT__");     -- Another swig4ada is asked again.
+
+      declare
+         Macros : constant Definition_Map := swig_platform_Macros;
+      begin
+         assert (Natural (Macros.Length) = 1 and then Macros.contains ("__CHAR_BIT__"),      "another swig4ada should be asked again ... failed !");
+      end;
+
+      stand_in (Probes & "/c", "__CHAR_BIT__", Status => 1);
+      assert (swig_platform_Macros.is_Empty,                                       "where swig4ada fails, there are none ... failed !");
+
+      ada.environment_Variables.set ("PATH", Probes & "/none");
+      assert (swig_platform_Macros.is_Empty,                                       "where there is no swig4ada, there are none ... failed !");
+
+      ada.environment_Variables.set ("PATH", prior_Path);
+   end swig_Platform_Test;
+
+
+
    procedure Unknown_Test
    --
    -- The names which gcc tells that it does not know in headers, and of those which a header
@@ -1120,6 +1192,7 @@ is
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
       Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
+      Framework.add_test_Routine (T, swig_Platform_Test'Access, "swig Platform Test");
       Framework.add_test_Routine (T, Unknown_Test   'Access, "Unknown Test");
       Framework.add_test_Routine (T, Limits_Test    'Access, "Limits Test");
       Framework.add_test_Routine (T, search_Folders_Test'Access, "search Folders Test");

@@ -216,6 +216,20 @@ is
    -- tests it to use the type, nor the limits of a floating type, whose values have suffixes
    -- which it does not parse ('3.40282346638528859811704183484516925e+38F32').
 
+   function swig_platform_Macros return Header.Definition_Map;
+   --
+   -- Those which swig4ada defines where it is given '-platform-macros', each to its definition
+   -- ('__SIZEOF_LONG__ 8'): of the data, the system and the processor of the platform on which
+   -- it was built, and the limits of <limits.h> and <stdint.h> ('INT_MAX'). It is asked of
+   -- each which gcc defines with those two included, by what its preprocessor makes of the
+   -- name ('-E', which leaves one that it does not define as it is), once for each swig4ada of
+   -- the PATH and time of it; there are none where it can not be run.
+
+   function platform_Definitions (Output : in String) return Header.Definition_Map;
+   --
+   -- Those which the Output of swig4ada's preprocessor tells, as swig_platform_Macros asks it:
+   -- of each line '@@ "NAME" @ EXPANSION' whose expansion is not the name, 'NAME EXPANSION'.
+
    function search_Folders (is_CPP : in Boolean) return Filenames.Vector;
    --
    -- Those in which gcc, or g++ where is_CPP, looks for a header ('#include <...>'), as it tells

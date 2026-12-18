@@ -1447,6 +1447,115 @@ is
 
 
 
+   function platform_Definitions (Output : in String) return Header.Definition_Map
+   is
+      Marker : constant String := "@@ """;
+      Result :          Header.Definition_Map;
+      First  :          Positive := Output'First;
+      Last   :          Natural;
+   begin
+      while First <= Output'Last
+      loop
+         Last := Index (Output, [1 => LF], From => First);
+         Last := (if Last = 0 then Output'Last else Last - 1);
+
+         declare
+            Line   : constant String  := trim (Output (First .. Last), ada.Strings.maps.Null_Set, ada.Strings.maps.to_Set (" " & ASCII.CR));
+            Ending : constant Natural := (if         Line'Length > Marker'Length
+                                            and then Line (Line'First .. Line'First + Marker'Length - 1) = Marker
+                                          then Index (Line, """ @", From => Line'First + Marker'Length)
+                                          else 0);     -- Of the name, at its closing quote.
+         begin
+            if Ending > Line'First + Marker'Length
+            then
+               declare
+                  Name      : constant String := Line (Line'First + Marker'Length .. Ending - 1);
+                  Expansion : constant String := trim (Line (Ending + 3 .. Line'Last), ada.Strings.Both);
+               begin
+                  if Expansion /= Name
+                  then
+                     Result.include (Name, (if Expansion = "" then Name else Name & ' ' & Expansion));     -- As gcc gives one of no body ('-dM').
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      return Result;
+   end platform_Definitions;
+
+
+
+   the_swig_Platform : Header.Definition_Map;     -- As swig4ada told them (swig_platform_Macros),
+   swig_Asked        : unbounded_String;          -- which swig4ada it was,
+   swig_Time         : GNAT.OS_Lib.OS_Time;       -- and of what time.
+
+
+   function swig_platform_Macros return Header.Definition_Map
+   is
+      use GNAT.OS_Lib;
+
+      Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("swig4ada");
+   begin
+      if Program = null
+      then
+         return Header.Definition_Maps.empty_Map;
+      end if;
+
+      if        Program.all /= swig_Asked
+        or else File_Time_Stamp (Program.all) /= swig_Time
+      then
+         declare
+            Folder    : constant String := check_Folder & "-platform";     -- Not the check_Folder itself, which a run of Compile may be using.
+            Probe     : constant String := Folder & "/probe.i";
+            Text      :          unbounded_String := to_unbounded_String ("%module probe" & LF);
+            Arguments :          Argument_List    := [new String'("-ada"), new String'("-platform-macros"), new String'("-E"), new String'(Probe)];
+            Status    : aliased  Integer          := 1;
+            Output    :          unbounded_String;
+         begin
+            for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector,
+                                      Language => "c",
+                                      Input    => "#include <limits.h>" & LF & "#include <stdint.h>" & LF).iterate
+            loop
+               append (Text, "@@ """ & Header.Definition_Maps.Key (Each) & """ @ " & Header.Definition_Maps.Key (Each) & LF);
+            end loop;
+
+            begin
+               ada.Directories.create_Path (Folder);
+               text_File.save (Probe, to_String (Text));
+               Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
+                                                                              Input  => "",
+                                                                              Status => Status'Access));
+            exception
+               when GNAT.Expect.Invalid_Process | ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                  Status := 1;
+            end;
+
+            if ada.Directories.exists (Folder)
+            then
+               ada.Directories.delete_Tree (Folder);
+            end if;
+
+            for Each of Arguments
+            loop
+               free (Each);
+            end loop;
+
+            the_swig_Platform := (if Status = 0 then platform_Definitions (to_String (Output))
+                                                else Header.Definition_Maps.empty_Map);
+            swig_Asked        := to_unbounded_String (Program.all);
+            swig_Time         := File_Time_Stamp (Program.all);
+         end;
+      end if;
+
+      free (Program);
+      return the_swig_Platform;
+   end swig_platform_Macros;
+
+
+
    the_Folders      : array (Boolean) of Filenames.Vector;     -- As gcc told them, of C and of C++ (search_Folders),
    are_Folders_Told : array (Boolean) of Boolean := [others => False];
 

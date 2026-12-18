@@ -101,9 +101,10 @@ is
    function option_Macros (Options : in String) return Header.Known_Macros;
    --
    -- Those which swig4ada defines, given the Options, ahead of an interface file: of each '-D'
-   -- option, and the values of '__cplusplus' and '__STDC_VERSION__' which a '-std=c++11' or a
-   -- '-std=c11' option, or the like, gives. They are whole, as swig4ada defines no other but its
-   -- own.
+   -- option, the values of '__cplusplus' and '__STDC_VERSION__' which a '-std=c++11' or a
+   -- '-std=c11' option, or the like, gives, and with '-platform-macros' those of the platform,
+   -- as it tells them (Compiler.swig_platform_Macros), but one which a '-D' defines. They are
+   -- whole, as swig4ada defines no other but its own.
 
 
    type Standard is

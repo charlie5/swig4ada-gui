@@ -1,4 +1,5 @@
 with
+     swig4ada_GUI.Compiler,
      swig4ada_GUI.Generator,
      swig4ada_GUI.Syntax,
      swig4ada_GUI.text_File,
@@ -726,6 +727,7 @@ is
 
       the_Arguments : Argument_List       := Generator.to_Arguments (Options);
       Result        : Header.Known_Macros := (is_Whole => True, others => <>);
+      of_Platform   : Boolean             := False;     -- Whether swig4ada is to define its macros of the platform.
    begin
       for Each of the_Arguments
       loop
@@ -745,6 +747,10 @@ is
             if Defined /= ""
             then
                Result.Names.include (if Equals = 0 then Defined else Defined (Defined'First .. Equals - 1));
+
+            elsif Argument = "-platform-macros"
+            then
+               of_Platform := True;
 
             elsif after ("-std=c++") /= ""
             then
@@ -771,6 +777,21 @@ is
       loop
          free (Each);
       end loop;
+
+      if of_Platform
+      then
+         declare
+            Platform : constant Header.Definition_Map := Compiler.swig_platform_Macros;
+         begin
+            for Each in Platform.iterate
+            loop
+               if not Result.Names.contains (Header.Definition_Maps.Key (Each))     -- As a '-D' takes the place of one.
+               then
+                  Result.Predefined.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+               end if;
+            end loop;
+         end;
+      end if;
 
       return Result;
    end option_Macros;

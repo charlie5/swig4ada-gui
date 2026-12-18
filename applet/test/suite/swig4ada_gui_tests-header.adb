@@ -879,18 +879,30 @@ is
    -- and the result is the words of the lines left, but for those of a directive.
    --
    is
-      function Seen (Text    : in String;
-                     is_CPP  : in Boolean  := False;
-                     Names   : in String   := "";     -- Those which may be defined ahead, each followed by a blank.
-                     Whole   : in Boolean  := True;
-                     Version : in Positive := 199711;
-                     C       : in Natural  := 0) return String
+      e_Acute : constant String := Character'Val (16#C3#) & Character'Val (16#A9#);     -- Of UTF-8.
+
+
+      function Seen (Text     : in String;
+                     is_CPP   : in Boolean  := False;
+                     Names    : in String   := "";     -- Those which may be defined ahead, each followed by a blank.
+                     Whole    : in Boolean  := True;
+                     Version  : in Positive := 199711;
+                     C        : in Natural  := 0;
+                     Platform : in Boolean  := False) return String     -- Whether swig4ada defines some of its macros of the platform.
       is
          Ahead  : Known_Macros := (is_Whole => Whole, CPP_Version => Version, C_Version => C, others => <>);
          Lines  : String       := Text;
          Result : unbounded_String;
          First  : Positive     := Names'First;
       begin
+         if Platform
+         then
+            Ahead.Predefined.include ("__SIZEOF_LONG__",         "__SIZEOF_LONG__ 8");
+            Ahead.Predefined.include ("__linux__",               "__linux__ 1");
+            Ahead.Predefined.include ("__BYTE_ORDER__",          "__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__");
+            Ahead.Predefined.include ("__ORDER_LITTLE_ENDIAN__", "__ORDER_LITTLE_ENDIAN__ 1234");
+         end if;
+
          for Each in Names'Range
          loop
             if Names (Each) = ' '
@@ -970,6 +982,15 @@ is
       check (Seen ("#ifdef __STDC__$s$#else$n$#endif"),                     "s");
       check (Seen ("#ifdef SWIG_OTHER$o$#endif"),                           "o");          -- and of those of its library.
 
+      check (Seen ("#if __SIZEOF_LONG__ == 8$l$#else$s$#endif"),                   "s");   -- Its macros of the platform, where it is given '-platform-macros',
+      check (Seen ("#if __SIZEOF_LONG__ == 8$l$#else$s$#endif", Platform => True), "l");
+      check (Seen ("#ifdef __linux__$x$#endif$#ifdef _WIN32$w$#endif", Platform => True), "x");
+      check (Seen ("#ifndef __linux__$n$#endif", Platform => True),                                   "");
+      check (Seen ("#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__$b$#else$l$#endif"),                   "b");     -- of their values,
+      check (Seen ("#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__$b$#else$l$#endif", Platform => True), "l");
+      check (Seen ("#undef __linux__$#ifdef __linux__$x$#endif", Platform => True),                   "");      -- but where a header undefines one,
+      check (Seen ("#define __SIZEOF_LONG__ 4$#if __SIZEOF_LONG__ == 8$l$#endif", Platform => True),  "");      -- or defines it itself.
+
       check (Seen ("#define D$#ifdef D$d$#else$n$#endif"),                  "d");          -- The header's own macros.
       check (Seen ("#define D$#undef D$#ifdef D$d$#endif"),                 "");
       check (Seen ("#define D$#if 0$#undef D$#endif$#ifdef D$d$#else$n$#endif"),            "d");
@@ -1017,15 +1038,42 @@ is
       check (Seen ("#if V || 1$v$#endif$#if !V$n$#else$e$#endif", Names => "V "), "v n e");
       check (Seen ("#if 1 && V$v$#else$e$#endif",     Names => "V "),       "v e");
       check (Seen ("#if 1 + V > 5$v$#else$e$#endif",  Names => "V "),       "v e");
-      check (Seen ("#if 1 & 1$b$#endif$#if 1 / 0$d$#endif"),                "b d");        -- as of bits, and of a division by zero,
+      check (Seen ("#if 1 / 0$d$#endif"),                                   "d");          -- as of a division by zero,
       check (Seen ("#if 2305843009213693952 + 2305843009213693952 < 0$o$#endif"), "o");    -- or which would be too large.
       check (Seen ("#if 2305843009213693952 * 2 < 0$o$#endif"),             "o");
       check (Seen ("#if 2305843009213693952 * 2305843009213693952 < 0$o$#endif"), "o");
       check (Seen ("#if 9223372036854775807 < 0$o$#endif"),                 "o");
+      check (Seen ("#if (1 << 62) > 0$o$#endif$#if (2305843009213693952 << 1) > 0$p$#endif"), "o p");
+      check (Seen ("#if 0 && 1 / 0$z$#endif$#if 1 || 1 / 0$o$#endif"),     "o");          -- An operand which decides needs no other.
 
-      check (Seen ("#if 1 ? 1 : 0$t$#else$e$#endif"),                       "e");          -- What swig4ada can not work out is false:
-      check (Seen ("#if 'a' == 97$c$#else$e$#endif"),                       "e");          -- a literal,
-      check (Seen ("#if __has_include (<a.h>)$h$#else$e$#endif"),           "e");          -- or a macro of parameters which is not defined,
+      check (Seen ("#if (6 & 3) == 2 && (4 | 1) == 5 && (6 ^ 3) == 5 && (-1 & 7) == 7$b$#endif"), "b");     -- Bits,
+      check (Seen ("#if (6 & 3) != 2$a$#endif$#if (4 | 1) != 5$o$#endif$#if (6 ^ 3) != 5$x$#endif"), "");
+      check (Seen ("#if (1 << 4) == 16 && (-16 >> 2) == -4 && (1 << -1) == 0 && (4 >> -1) == 8$s$#endif"), "s");     -- and shifts, as gcc's,
+      check (Seen ("#if (1 >> 70) == 0 && (-1 >> 70) == -1 && (0 << 70) == 0$s$#endif"), "s");     -- by any count,
+      check (Seen ("#if (1000 << 61) > 0$o$#endif"),                        "o");          -- but one which would be too large.
+
+      check (Seen ("#if 1 ? 1 : 0$t$#else$e$#endif"),                       "t");          -- The conditional operator,
+      check (Seen ("#if 0 ? 1 : 0$t$#else$e$#endif"),                       "e");
+      check (Seen ("#if 1 ? 0 ? 1 : 2 : 3$t$#else$e$#endif"),               "t");
+      check (Seen ("#if (defined X ? X : 0) < 201112$t$#else$e$#endif"),    "t");
+      check (Seen ("#if V ? 2 : 2$t$#else$e$#endif",  Names => "V "),       "t");          -- whose operands decide where it does not,
+      check (Seen ("#if V ? 1 : 0$t$#else$e$#endif",  Names => "V "),       "t e");
+      check (Seen ("#if 1 ? 2$t$#endif$#if 1 ? 2 : $u$#endif"),             "t u");
+      check (Seen ("#if (0, 1)$t$#else$e$#endif$#if 1, 0$o$#endif"),        "t");          -- and the comma operator.
+
+      check (Seen ("#if 'A' == 65 && '\n' == 10 && '\0' == 0 && '\'' == 39 && '\e' == 27$c$#endif"), "c");     -- Characters,
+      check (Seen ("#if '\377' < 0 && '\xff' == -1 && '\101' == 'A' && '\x41' == 65$c$#endif"), "c");          -- which have a sign,
+      check (Seen ("#if 'ab' == 24930 && 'abcde' == 1650680933$c$#endif"),  "c");                               -- of several bytes,
+      check (Seen ("#if '\377\377\377\377' == -1 && '\1011' == 16689$c$#endif"), "c");                          -- an escape of up to three figures,
+      check (Seen ("#if '" & e_Acute & "' == 50089$c$#endif"),              "c");                               -- as of one of UTF-8,
+      check (Seen ("#if L'\xff' == 255 && u8'a' == 97 && U'\U0001F600' == 128512$c$#endif"),   "c");          -- and of a prefix,
+      check (Seen ("#if u8'a' != 97$c$#endif$#if u'\U0001F600' == 62976$d$#endif"),   "d");     -- of its own bits,
+      check (Seen ("#if u'" & e_Acute & "' == 233 && L'" & e_Acute & "' == 233 && u'\u00e9' == 233$c$#endif"), "c");
+      check (Seen ("#if '\u00e9' == 50089 && '\u00e9a' == 12822881$c$#endif"), "c");          -- a universal name as its bytes of UTF-8.
+      check (Seen ("#if ''$c$#endif"),                                      "c");          -- What is no character is not read.
+
+      check (Seen ("#if ""a""$s$#else$e$#endif"),                           "e");          -- What swig4ada can not work out is false:
+      check (Seen ("#if __has_include (<a.h>)$h$#else$e$#endif"),           "e");          -- a string, or a macro of parameters which is not defined,
       check (Seen ("#if __has_include (<a.h>)$h$#else$e$#endif", Whole => False), "h e");
       check (Seen ("#if F (1, (2))$f$#else$e$#endif", Names => "F "),       "f e");        -- else its value is not known.
       check (Seen ("#define F(x) x$#if F ((1)) || 1$f$#else$e$#endif"),     "f");
@@ -1221,7 +1269,7 @@ is
                                   & "#if 0"                     & LF
                                   & "/* c */ int c;"            & LF
                                   & "#endif"                    & LF
-                                  & "#define V (4 & 6)"         & LF     -- Whose value is not worked out.
+                                  & "#define V (1 << 62)"       & LF     -- Whose value is not worked out, as it is too large.
                                   & "#if V > 1"                 & LF     -- 20
                                   & "int v;"                    & LF
                                   & "#endif"                    & LF;
