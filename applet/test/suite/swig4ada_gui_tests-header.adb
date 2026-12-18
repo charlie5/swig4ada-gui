@@ -780,6 +780,8 @@ is
       Macros.insert ("_GLIB_EXTERN",                     "_GLIB_EXTERN __attribute__((visibility(""default""))) extern");
       Macros.insert ("G_DEPRECATED_FOR",                 "G_DEPRECATED_FOR(f) __attribute__((__deprecated__(""Use '"" #f ""' instead"")))");
       Macros.insert ("SELF",                             "SELF SELF");
+      Macros.insert ("PACKED",                           "PACKED __attribute__ ((__packed__))");
+      Macros.insert ("ALIGNED",                          "ALIGNED(n) __attribute__ ((aligned (n)))");
 
       check (declaring_Definition ("G_GNUC_PURE __attribute__((__pure__))", Macros),                    "G_GNUC_PURE");          -- An attribute,
       check (declaring_Definition ("__THROW __attribute__ ((__nothrow__ __LEAF))", Macros),             "__THROW");
@@ -801,8 +803,15 @@ is
       check (declaring_Definition ("__END_DECLS }", Macros),                                           "__END_DECLS }");
       check (declaring_Definition ("__THROW noexcept (true)", Macros),                                 "__THROW noexcept (true)");
 
-      check (declaring_Definition ("PACKED __attribute__ ((__packed__))", Macros),                     "");     -- But not one of the layout of a structure,
-      check (declaring_Definition ("ALIGNED(n) __attribute__ ((aligned (n)))", Macros),               "");
+      -- An attribute of the layout of a structure is kept, as swig4ada reads it,
+      --
+      check (declaring_Definition ("PACKED __attribute__ ((__packed__))", Macros),                     "PACKED __attribute__ ((__packed__))");
+      check (declaring_Definition ("ALIGNED(n) __attribute__ ((aligned (n)))", Macros),               "ALIGNED(n) __attribute__ ((aligned (n)))");
+      check (declaring_Definition ("EXPORT_PACKED __attribute__((visibility(""default""))) PACKED extern", Macros),     -- by a macro too,
+                                                                                                        "EXPORT_PACKED __attribute__ ((__packed__)) extern");
+      check (declaring_Definition ("BY_ALIGNED(n) ALIGNED (n)", Macros),                               "");     -- but not by one of parameters,
+      check (declaring_Definition ("WIDE __attribute__ ((mode (TI)))", Macros),                        "");     -- nor one which swig4ada does not read,
+      check (declaring_Definition ("CPP_ALIGNED [[gnu::aligned (8)]]", Macros),                        "");     -- nor another than '__attribute__',
       check (declaring_Definition ("TRUE 1", Macros),                                                   "");     -- nor one of a value,
       check (declaring_Definition ("bool _Bool", Macros),                                               "");     -- nor of a type,
       check (declaring_Definition ("G_STATIC_ASSERT_EXPR(e) ((void) sizeof (char[(e) ? 1 : -1]))", Macros),

@@ -2198,7 +2198,7 @@ is
          -- an 'int' of the last four, and one with a prefix the number of its last character, as
          -- a 'wchar_t' after 'L', and without a sign, of 16, 32 and 8 bits, after 'u', 'U' and
          -- 'u8'. An escape is the byte which it stands for, and a universal character name
-         -- ('é') the bytes of UTF-8 of its character, where the constant has no prefix.
+         -- ('\u00e9') the bytes of UTF-8 of its character, where the constant has no prefix.
          --
          is
             Quote  : constant Positive := Index (Token, "'");
@@ -3140,11 +3140,22 @@ is
                                                      | "mode"   | "__mode__"   | "vector_size" | "__vector_size__");
 
 
-      function reduced (Text : in String;   Depth : in Natural) return Boolean
+      function is_Read (Text : in String) return Boolean
       --
-      -- Whether the Text, of the body of a macro, is but what swig4ada may do without and the
-      -- keywords of a declaration, which are added to Kept. The Depth counts the macros which
-      -- have been expanded to it, as a body may name its own macro.
+      -- Whether the Text, of an attribute of the layout of a structure, is one which swig4ada
+      -- reads, as 'packed' and 'aligned', not 'mode' nor 'vector_size'.
+      --
+      is (for all Each of Names_of (Text) => Each not in "mode" | "__mode__" | "vector_size" | "__vector_size__");
+
+
+      function reduced (Text : in String;   Depth  : in Natural;
+                                            Within : in Boolean) return Boolean
+      --
+      -- Whether the Text, of the body of a macro, is but what swig4ada may do without, the
+      -- keywords of a declaration and the attributes of a layout which it reads, which are
+      -- added to Kept. The Depth counts the macros which have been expanded to it, as a body may
+      -- name its own macro, and it is Within one of parameters where any of them has some,
+      -- whose arguments are not put in its body, so such an attribute is not kept there.
       --
       is
          Cursor : Positive := Text'First;
@@ -3193,9 +3204,19 @@ is
                      then
                         if        Opening = 0
                           or else closing (Text, Opening) = 0
-                          or else is_of_Layout (Text (Opening .. closing (Text, Opening)))
                         then
                            return False;
+
+                        elsif is_of_Layout (Text (Opening .. closing (Text, Opening)))     -- Which swig4ada reads, as a structure would be laid out otherwise.
+                        then
+                           if        Word not in "__attribute__" | "__attribute"
+                             or else Within
+                             or else not is_Read (Text (Opening .. closing (Text, Opening)))
+                           then
+                              return False;
+                           end if;
+
+                           append (Kept, " " & Word & " " & Text (Opening .. closing (Text, Opening)));
                         end if;
 
                         Cursor := closing (Text, Opening) + 1;
@@ -3251,7 +3272,8 @@ is
                               Cursor := closing (Text, Opening) + 1;
                            end if;
 
-                           if not reduced (its_Definition (body_First (its_Definition) .. its_Definition'Last), Depth + 1)
+                           if not reduced (its_Definition (body_First (its_Definition) .. its_Definition'Last), Depth + 1,
+                                           Within => Within or else has_Parameters)
                            then
                               return False;
                            end if;
@@ -3303,7 +3325,7 @@ is
       First : constant Positive := body_First (Definition);
 
    begin
-      if not reduced (Definition (First .. Definition'Last), Depth => 0)
+      if not reduced (Definition (First .. Definition'Last), Depth => 0, Within => False)
       then
          return "";
       end if;

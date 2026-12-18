@@ -248,11 +248,15 @@ is
    -- may do without is an attribute ('__attribute__ (...)', '__declspec (...)', '[[...]]'), a
    -- pragma ('_Pragma (...)'), '__extension__' (GLib's 'G_GNUC_EXTENSION', ahead of a
    -- structure of GTK 4's) or a static assertion ('_Static_assert (...)', 'static_assert
-   -- (...)', GLib's 'G_STATIC_ASSERT (e)', which leaves but its ';', as swig4ada parses no
-   -- '_Static_assert'), but an attribute of the layout of a structure ('packed', 'aligned'), as
-   -- it would be laid out otherwise; a macro of the Macros which the body names counts as its
-   -- own body does, so glibc's '__wur', whose body is '__attribute_warn_unused_result__', is
-   -- but an attribute. Else the result is "".
+   -- (...)', GLib's 'G_STATIC_ASSERT (e)', which leaves but its ';'). An attribute of the
+   -- layout of a structure ('packed', 'aligned') is kept, as swig4ada reads it, and the
+   -- structure would be laid out otherwise (CUDA's '__CUDA_ALIGN__(n) __attribute__ ((aligned
+   -- (n)))'), but where it is not of '__attribute__', nor one which swig4ada reads ('mode',
+   -- 'vector_size'), nor reached by a macro of parameters, whose arguments are not put in its
+   -- body. A macro of the Macros which the body names counts as its own body does, so glibc's
+   -- '__wur', whose body is '__attribute_warn_unused_result__', is but an attribute. Else the
+   -- result is "". swig4ada now parses '__extension__', '_Pragma', '__inline' and static
+   -- assertions too, but an older one did not, and it does no harm to define them away.
 
    function clearing_Macros (Text       : in String;
                              is_CPP     : in Boolean;
