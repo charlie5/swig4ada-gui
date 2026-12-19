@@ -40,9 +40,14 @@ is
                                                                      -- of '#ifdef FOO', each after a blank, and a blank after the last (hides).
 
          needed_Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful but for whether a macro is defined, as within '#ifdef FOO',
-      end record;                                                    -- or after the '#else' of '#ifndef FOO', that macro, else "", or several, any of
+                                                                     -- or after the '#else' of '#ifndef FOO', that macro, else "", or several, any of
                                                                      -- which will do, each after a blank but the first ('A B', of '#if defined (A) ||
                                                                      -- defined (B)'), as needed_Names gives them.
+
+         value_Condition : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful for but one part, which turns on more than whether a
+      end record;                                                       -- macro is defined, the condition of that part ('(LIMIT == 256)'), with
+                                                                        -- those of the parts ahead of an '#elif' or '#else' negated ('!(LIMIT ==
+                                                                        -- 256) && (LIMIT == 512)'), else "" (is_Likely).
 
    package Include_Vectors is new ada.Containers.Vectors (Positive, Include);
    subtype Include_Vector  is     Include_Vectors.Vector;
@@ -54,6 +59,15 @@ is
    function needed_Names (the_Include : in Include) return Name_Set;
    --
    -- The macros of its needed_Macro, any of which makes the Include likely.
+
+   function is_Likely (the_Include : in Include;   Values : in Definition_Map;
+                                                   is_CPP : in Boolean) return Boolean;
+   --
+   -- Whether swig4ada is sure to take the value_Condition of the Include for true, where the
+   -- macros of the Values are defined so, as as_Seen works it out: boost's auto_rec.hpp
+   -- includes limits/auto_rec_256.hpp within '#if BOOST_PP_LIMIT_MAG == 256', which its
+   -- config/limits.hpp defines as 256. A name which the Values have not may be defined, so
+   -- a condition which turns on one is not.
 
    function hiding_Names (the_Include : in Include) return Name_Set;
    --
@@ -89,6 +103,7 @@ is
          empty_Macros    : Name_Set;             -- Those which are defined as nothing, but not as something outside any doubtful part (boost's BOOST_RETHROW),
          sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
          sure_Hiding     : Definition_Map;       -- Of each defined in a part which a macro hides (not its guard), those, and a '?' for more (hiding_Names, is_Plain).
+         sure_Values     : Definition_Map;       -- Of the sure_Macros without parameters, each to its latest definition outside any doubtful part ('LIMIT 256').
 
          deciding_Names    : Name_Set;                      -- Those of the tested_Names which decide whether more than includes are seen.
          given_Definitions : given_Definition_Maps.Map;     -- Of each macro which is defined ahead of an include, its definitions (given_Macros).

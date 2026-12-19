@@ -585,6 +585,12 @@ is
 
       the_Macros : Macro_Vectors.Vector;
 
+      -- The condition of each part ('(A == 1)', 'defined (A)'), and those of the parts of its
+      -- '#if' ahead of it, each negated, between '&&' (value_Condition).
+      --
+      the_Tested : Macro_Vectors.Vector;
+      the_Priors : Macro_Vectors.Vector;
+
       -- The macros which the header has defined, and not undefined since, in the parts which the
       -- latest line is within, each with the number of the first include after its definition,
       -- and the names of those defined in each part, each after a blank, by its depth, where that
@@ -871,6 +877,35 @@ is
 
          return (if Count = 1 then to_String (Found) else "");
       end needed_Macro;
+
+
+      function value_Condition return String
+      --
+      -- That of the only part which the line is within that is doubtful, where it turns on more
+      -- than whether a macro is defined (needed_Macro), with those ahead of it negated, else "".
+      --
+      is
+         Count : Natural  := 0;
+         Found : Positive := 1;
+      begin
+         for Each in the_Conditions.first_Index .. the_Conditions.last_Index
+         loop
+            if the_Conditions (Each) = Doubtful
+            then
+               Count := Count + 1;
+               Found := Each;
+            end if;
+         end loop;
+
+         if Count /= 1 or else the_Macros (Found) /= ""
+         then
+            return "";
+         end if;
+
+         return to_String (the_Priors (Found)
+                           & (if the_Priors (Found) = "" or else the_Tested (Found) = "" then "" else " && ")
+                           & the_Tested (Found));
+      end value_Condition;
 
 
       function hidden_By (but_Of : in String := "") return String
@@ -1408,6 +1443,10 @@ is
                   end if;
 
                   the_Macros.append (to_unbounded_String (tested_Macro (Directive, Rest)));     -- Of use but where the part is doubtful.
+                  the_Tested.append (to_unbounded_String (if    Directive = "ifdef"  then  "defined (" & Rest & ")"
+                                                          elsif Directive = "ifndef" then "!defined (" & Rest & ")"
+                                                          else  "(" & Rest & ")"));
+                  the_Priors.append (null_unbounded_String);
                   Defined_in.append (null_unbounded_String);
                end;
 
@@ -1433,6 +1472,16 @@ is
                then
                   the_Macros (the_Macros.last_Index) := null_unbounded_String;
                end if;
+
+               if the_Tested.last_Element /= ""     -- Not after an '#else'.
+               then
+                  the_Priors (the_Priors.last_Index) := the_Priors.last_Element
+                                                        & (if the_Priors.last_Element = "" then "" else " && ")
+                                                        & "!(" & the_Tested.last_Element & ")";
+               end if;
+
+               the_Tested (the_Tested.last_Index) := (if Directive = "elif" then to_unbounded_String ("(" & Rest & ")")
+                                                                            else null_unbounded_String);
 
                forget_Part;
 
@@ -1467,6 +1516,8 @@ is
 
                   the_Conditions.delete_last;
                   the_Macros    .delete_last;
+                  the_Tested    .delete_last;
+                  the_Priors    .delete_last;
 
                   forget_Part;
                   Defined_in.delete_last;
@@ -1529,6 +1580,17 @@ is
                            then
                               seen_Bodies.include (Name);
                            end if;
+
+                           if         not is_Within (Doubtful)     -- Its latest outside any doubtful part, as of the sure_Macros:
+                             and then not is_Within (for_C)            -- boost's config/limits.hpp defines BOOST_PP_LIMIT_VARIADIC
+                           then                                        -- again within '# if defined (BOOST_PP_LIMIT_TUPLE)'.
+                              if Rest (Each) = '('
+                              then
+                                 Result.sure_Values.exclude (Name);
+                              else
+                                 Result.sure_Values.include (Name, Rest);
+                              end if;
+                           end if;
                         end if;
                      end;
 
@@ -1556,6 +1618,7 @@ is
                then
                   Result.sure_Macros.exclude (Rest);
                   Result.sure_Hiding.exclude (Rest);
+                  Result.sure_Values.exclude (Rest);
                end if;
 
             elsif         Directive = "include"
@@ -1588,13 +1651,14 @@ is
                            end loop;
                         end if;
 
-                        Result.Includes.append (Include' (Name           => to_unbounded_String (Name),
-                                                          is_Quoted      => is_Quoted,
-                                                          is_Doubtful    => is_Within (Doubtful) and then not Sure,
-                                                          is_Late        => False,     -- Set when the declarations have been counted.
-                                                          in_Declaration => Index (Braces, ada.Strings.maps.to_Set ("12")) /= 0,
-                                                          needed_Macro   => to_unbounded_String (needed_Macro),
-                                                          hiding_Macros  => (if Hiding = "" then Hiding else Hiding & " ")));
+                        Result.Includes.append (Include' (Name            => to_unbounded_String (Name),
+                                                          is_Quoted       => is_Quoted,
+                                                          is_Doubtful     => is_Within (Doubtful) and then not Sure,
+                                                          is_Late         => False,     -- Set when the declarations have been counted.
+                                                          in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("12")) /= 0,
+                                                          needed_Macro    => to_unbounded_String (needed_Macro),
+                                                          value_Condition => to_unbounded_String (value_Condition),
+                                                          hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " ")));
                         prior_Counts.append (declaration_Count);
 
                         if         not is_Quoted
@@ -1867,6 +1931,28 @@ is
    begin
       return Names_of (to_String (the_Include.needed_Macro));
    end needed_Names;
+
+
+   function is_Likely (the_Include : in Include;   Values : in Definition_Map;
+                                                   is_CPP : in Boolean) return Boolean
+   is
+      Condition : constant String := to_String (the_Include.value_Condition);
+      Ahead     : Known_Macros;
+   begin
+      if Condition = ""
+      then
+         return False;
+      end if;
+
+      Ahead.Predefined := Values;
+
+      for Each in Values.iterate
+      loop
+         Ahead.Names.include (Definition_Maps.Key (Each));
+      end loop;
+
+      return doubtful_Parts ("#if " & Condition & LF & "x" & LF & "#endif" & LF, is_CPP, Ahead) (2).Part = 0;     -- Where the 'x' is sure to be seen.
+   end is_Likely;
 
 
 

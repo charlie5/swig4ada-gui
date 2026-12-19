@@ -502,6 +502,72 @@ is
       end is_Defined;
 
 
+      function is_CPP return Boolean;     -- Whether the draft is of C++, as the headers ordered so far tell (below).
+
+
+      function is_Likely (the_Include : in Header.Include;   Includer : in String;
+                                                           Given    : in Header.Definition_Map) return Boolean
+      --
+      -- Whether the Includer's include is likely by the value of macros (Header.is_Likely): as
+      -- those Given to the Includer are defined, or as a header which has been ordered defines
+      -- them surely (is_Defined), the latest (Header.Item.sure_Values), with the macros which
+      -- their bodies name. boost's auto_rec.hpp includes limits/auto_rec_256.hpp within '#if
+      -- BOOST_PP_LIMIT_MAG == 256', which its config/limits.hpp defines as 256, and each of its
+      -- headers of limits is included so, without which swig4ada did not expand its macros whole
+      -- (BOOST_MPL_AUX_NA_SPEC), and stopped at what was left of them.
+      --
+      is
+         Values : Header.Definition_Map := Given;
+
+
+         procedure add (Name : in String;   Depth : in Natural)
+         is
+         begin
+            if        Values.contains (Name)
+              or else Depth > 9
+              or else not is_Defined (Name, Includer => Includer)
+            then
+               return;
+            end if;
+
+            for Each of reverse Sure_In (Name)     -- The latest, as an earlier definition does not hold after it.
+            loop
+               if Each /= Includer
+               then
+                  if the_Headers (Each).sure_Values.contains (Name)     -- Not where it defines it with parameters, or again where it may not.
+                  then
+                     declare
+                        Definition : constant String := the_Headers (Each).sure_Values (Name);
+                     begin
+                        Values.insert (Name, Definition);
+
+                        for Other of Header.Names_of (Definition (Definition'First + Name'Length .. Definition'Last))
+                        loop
+                           add (Other, Depth + 1);
+                        end loop;
+                     end;
+                  end if;
+
+                  return;
+               end if;
+            end loop;
+         end add;
+
+      begin
+         if the_Include.value_Condition = ""
+         then
+            return False;
+         end if;
+
+         for Each of Header.Names_of (to_String (the_Include.value_Condition))
+         loop
+            add (Each, Depth => 0);
+         end loop;
+
+         return Header.is_Likely (the_Include, Values, is_CPP => is_CPP);
+      end is_Likely;
+
+
       function is_Made (the_Include : in Header.Include;   Includer : in String) return Boolean
       --
       -- Whether the Includer's include is made where swig4ada and a compiler read the headers,
@@ -525,7 +591,8 @@ is
          declare
             Needed : constant Header.Name_Set := Header.needed_Names (the_Include);
          begin
-            return (for some Name of Needed => is_Defined (Name, Includer => Includer));
+            return         (for some Name of Needed => is_Defined (Name, Includer => Includer))
+                   or else is_Likely (the_Include, Includer, Given => Header.Definition_Maps.empty_Map);
          end;
       end is_Made;
 
@@ -538,8 +605,10 @@ is
       -- some condition is not, unless it is chosen, or it is but whether a macro is defined and
       -- a header visited defines it: fann.h has its declarations, and includes the others, only
       -- where FANN_INCLUDE is defined, and else includes floatfann.h, which defines it and then
-      -- includes fann.h again. Nor is one which it includes within the braces of a declaration,
-      -- as LLVM's Attributes.inc is a part of 'enum AttrKind' of Attributes.h.
+      -- includes fann.h again; or swig4ada is sure to take it for true by the values which the
+      -- headers visited define (is_Likely), as boost's '# if BOOST_PP_LIMIT_MAG == 256'. Nor is
+      -- one which it includes within the braces of a declaration, as LLVM's Attributes.inc is a
+      -- part of 'enum AttrKind' of Attributes.h.
       --
       -- Of the macros which the Includer has defined ahead of the Include, by its number, it is
       -- given those which it tests (Header.given_Macros), as a compiler reads it with them: an
@@ -635,6 +704,7 @@ is
                              and then not Chosen.contains (Found)
                              and then not (for some Name of Header.needed_Names (Each) =>        Macros.contains (Name)
                                                                                   or else is_Defined (Name, Includer => Filename))
+                             and then not is_Likely (Each, Includer => Filename, Given => Macros)
                         then
                            if Each.is_Late = are_Late
                            then

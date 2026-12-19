@@ -408,6 +408,40 @@ is
 
 
 
+   procedure value_Include_Test
+   --
+   -- An include on the value of a macro is followed where swig4ada is sure to take its condition
+   -- for true, by the values which the headers that have been ordered define surely, with the
+   -- macros which those name: boost's auto_rec.hpp includes limits/auto_rec_256.hpp within '#if
+   -- BOOST_PP_LIMIT_MAG == 256', which its config/limits.hpp defines as 256. Not one whose
+   -- condition is false, nor one on a macro which no header defines, as it may be defined ahead.
+   --
+   is
+   begin
+      make ("rec.h",         "#include ""pp_limits.h"""                            & LF
+                           & "#if MAG == 256"    & LF & "#include ""rec_256.h"""   & LF
+                           & "#elif MAG == 512"  & LF & "#include ""rec_512.h"""   & LF
+                           & "#endif"                                              & LF
+                           & "#if WHILE == 256"  & LF & "#include ""while_256.h""" & LF     -- As its body names MAG.
+                           & "#endif"                                              & LF
+                           & "#if OTHER == 1"    & LF & "#include ""other.h"""     & LF
+                           & "#endif"                                              & LF
+                           & "int r (void);");
+      make ("pp_limits.h",   "#define MAG 256" & LF & "#define WHILE MAG");
+      make ("rec_256.h",     "int r256 (void);");
+      make ("rec_512.h",     "int r512 (void);");
+      make ("while_256.h",   "int w256 (void);");
+      make ("other.h",       "int o (void);");
+
+      check (Lines (to_Draft ([full ("rec.h")])),
+             "%module rec_c|%{|#include ""rec.h""|%}|"
+           & "%import  ""pp_limits.h""     // 2 constants|%import  ""rec_256.h""       // a function|%import  ""while_256.h""     // a function|"
+           & "%include ""rec.h""|"
+           & "// %include ""rec_512.h""|// %include ""other.h""|");
+   end value_Include_Test;
+
+
+
    procedure given_Macros_Test
    --
    -- A header which another includes with a macro defined, which it tests, is put between a
@@ -2721,6 +2755,7 @@ is
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, undoing_Header_Test     'Access, "undoing Header Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
+      Framework.add_test_Routine (T, value_Include_Test      'Access, "value Include Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");

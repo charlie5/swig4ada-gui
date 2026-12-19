@@ -308,6 +308,63 @@ is
 
 
 
+   procedure value_Conditions_Test
+   --
+   -- The condition of the only doubtful part which an include is within, where that turns on
+   -- more than whether a macro is defined, with those of the parts ahead of an '#elif' negated;
+   -- whether swig4ada is sure to take it for true, by the values of the macros which are
+   -- defined, as boost's auto_rec.hpp includes limits/auto_rec_256.hpp within '#if
+   -- BOOST_PP_LIMIT_MAG == 256', which its config/limits.hpp defines as 256; and the values of
+   -- those which the header defines surely, by their latest definitions outside any doubtful
+   -- part.
+   --
+   is
+      the_Header : constant Item := to_Header (  "#if LIMIT == 256"     & LF & "#include ""a_256.h"""   & LF
+                                               & "#elif LIMIT == 512"   & LF & "#include ""a_512.h"""   & LF
+                                               & "#endif"               & LF
+                                               & "#ifdef A"             & LF & "#include ""b.h"""       & LF     -- Not of a macro's definition alone,
+                                               & "#endif"               & LF
+                                               & "#if X > 1"            & LF
+                                               & "#if Y > 1"            & LF & "#include ""c.h"""       & LF     -- nor within two doubtful parts,
+                                               & "#endif"               & LF
+                                               & "#endif"               & LF
+                                               & "#ifndef G"            & LF
+                                               & "#if FOO"              & LF & "#include ""d.h"""       & LF     -- but within a likely one too.
+                                               & "#endif"               & LF
+                                               & "#endif");
+      Values : Definition_Map;
+      Mag    : Definition_Map;
+      Sure   : constant Item := to_Header (  "#define A 1"     & LF
+                                           & "#define F(x) x"  & LF                                            -- Not one with parameters,
+                                           & "#ifdef X"        & LF & "#define B 2"   & LF & "#endif" & LF     -- nor one defined where it may not be,
+                                           & "#define C 3"     & LF
+                                           & "#ifdef Y"        & LF & "#define C 4"   & LF & "#endif" & LF     -- which does not count again so,
+                                           & "#define D 5"     & LF & "#undef D"      & LF                     -- nor one undefined,
+                                           & "#define E 6"     & LF & "#define E 7");                          -- and of one defined again, the latest.
+   begin
+      check (to_String (the_Header.Includes (1).value_Condition),   "(LIMIT == 256)");
+      check (to_String (the_Header.Includes (2).value_Condition),   "!((LIMIT == 256)) && (LIMIT == 512)");
+      check (to_String (the_Header.Includes (3).value_Condition),   "");
+      check (to_String (the_Header.Includes (4).value_Condition),   "");
+      check (to_String (the_Header.Includes (5).value_Condition),   "(FOO)");
+
+      Values.include ("LIMIT", "LIMIT MAG");     -- With the macros which their bodies name.
+      Values.include ("MAG",   "MAG 256");
+      Mag   .include ("MAG",   "MAG 256");
+
+      assert (    is_Likely (the_Header.Includes (1), Values, is_CPP => True),   "LIMIT == 256 should be likely ... failed !");
+      assert (not is_Likely (the_Header.Includes (2), Values, is_CPP => True),   "LIMIT == 512 should not be likely ... failed !");
+      assert (not is_Likely (the_Header.Includes (3), Values, is_CPP => True),   "an '#ifdef' should not be likely by value ... failed !");
+      assert (not is_Likely (the_Header.Includes (1), Mag,    is_CPP => True),   "LIMIT may be anything ... failed !");
+
+      assert (Natural (Sure.sure_Values.Length) = 3,   "three should have sure values ... failed !");
+      check (Sure.sure_Values ("A"),   "A 1");
+      check (Sure.sure_Values ("C"),   "C 3");
+      check (Sure.sure_Values ("E"),   "E 7");
+   end value_Conditions_Test;
+
+
+
    procedure given_Macros_Test
    --
    -- The macros which the header has defined ahead of each include, in the parts which it is
@@ -1350,6 +1407,7 @@ is
       Framework.add_test_Routine (T, Enumerations_Test     'Access, "Enumerations Test");
       Framework.add_test_Routine (T, needed_Macros_Test    'Access, "needed Macros Test");
       Framework.add_test_Routine (T, sure_Macros_Test      'Access, "sure Macros Test");
+      Framework.add_test_Routine (T, value_Conditions_Test 'Access, "value Conditions Test");
       Framework.add_test_Routine (T, given_Macros_Test     'Access, "given Macros Test");
       Framework.add_test_Routine (T, deciding_Names_Test   'Access, "deciding Names Test");
       Framework.add_test_Routine (T, bare_Test             'Access, "bare Test");
