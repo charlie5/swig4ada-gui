@@ -706,6 +706,7 @@ is
                                & "S_API static int s (void);"                                  & LF
                                & "UPB_INLINE size_t f (void);"                                 & LF     -- Of three names in a row, or two ahead
                                & "CURL_EXTERN CURL *g (void);"                                 & LF     -- of a '*', or after a type or a '*', a
+                               & "UPB_API const upb_Def *g2 (void);"                           & LF     -- (a 'const' between them passed over)
                                & "int ZEXPORT h (void);"                                       & LF     -- group, of which one is,
                                & "char * G_X i (void);"                                        & LF
                                & "void j (string_view s S_ATTR, T& arg A_ATTR);"               & LF
@@ -739,6 +740,8 @@ is
                                  & "struct S2 typedef T2;"                                     & LF     -- nor ahead of a keyword after a type.
                                  & "ns::T3 extern t3;"                                         & LF
                                  & "int u (int a) const noexcept { if (a) x = 1; return y; }"  & LF
+                                 & "static T const *tc;"                                       & LF
+                                 & "T const *tc2;"                                             & LF
                                  & "#define X(a) a b c"                                        & LF     -- nor of a macro,
                                  & "class E final : public F { int o () const { if (p) q (); return 0; } };" & LF
                                  & "enum G : unsigned int { H };"                              & LF
@@ -770,7 +773,7 @@ is
                                   & "#endif";
    begin
       check (Image (to_Header (Odd)   .odd_Names),               "CB_ATTR CONST_F DEPRECATED GPR_INLINE G_GNUC_PURE H5CPP_DLL H5_DLLVAR LAST NS_API S_API T_ATTR W_ATTR __BEGIN_DECLS ");
-      check (Image (to_Header (Odd)   .odd_Groups, Between => "; "),   "CURL_EXTERN CURL; G_X i; UPB_INLINE size_t f; ZEXPORT h; arg A_ATTR; string_view s S_ATTR; ");
+      check (Image (to_Header (Odd)   .odd_Groups, Between => "; "),   "CURL_EXTERN CURL; G_X i; UPB_API upb_Def; UPB_INLINE size_t f; ZEXPORT h; arg A_ATTR; string_view s S_ATTR; ");
       check (Image (to_Header (Plain) .odd_Names),               "");
       check (Image (to_Header (Plain) .odd_Groups),              "");
 

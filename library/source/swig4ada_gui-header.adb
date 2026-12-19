@@ -1053,7 +1053,8 @@ is
       -- and the odd_Groups, of which one must be a macro: three names in a row ('UPB_INLINE size_t
       -- f', 'size_t DNNL_API f', 'string_view s ABSL_ATTRIBUTE_LIFETIME_BOUND'), two which follow a
       -- fundamental type, or a '*' or '&' ('int ZEXPORT f', 'T& arg ABSL_ATTRIBUTE_LIFETIME_BOUND'),
-      -- or two ahead of a '*' or '&' ('CURL_EXTERN CURL *f'). Not within the body of a function,
+      -- or two ahead of a '*' or '&' ('CURL_EXTERN CURL *f', 'UPB_INLINE const upb_MessageDef *f',
+      -- as a 'const' or 'volatile' after a name is passed over). Not within the body of a function,
       -- which has names in other places, nor within the arguments of a macro which is used at the
       -- start of a declaration, or after another or a keyword which begins one ('EIGEN_STATIC_ASSERT
       -- (X, YOU MADE A MISTAKE)', Eigen's 'M (sqrt, ...) M (exp, the exponential)', 'typedef M (x)
@@ -1071,6 +1072,12 @@ is
          opens_Body := False;
 
          if Index (Braces, body_Brace) /= 0     -- Within the body of a function.
+         then
+            return;
+         end if;
+
+         if         Piece in "const" | "volatile"     -- Between two names, as upb's 'UPB_INLINE const upb_MessageDef *f', two names ahead of
+           and then code_Latest = Name                -- a '*', as no type has two, and not after the ')' of parameters ('f (x) const').
          then
             return;
          end if;
