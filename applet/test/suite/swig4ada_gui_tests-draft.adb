@@ -257,7 +257,9 @@ is
    -- A header which but undefines macros is left out, as upb's port/undef.inc, which undoes the
    -- port/def.inc that each header includes ahead of its declarations, which use its macros:
    -- swig4ada reads a file once, so they would be gone before the first header. One chosen is
-   -- kept.
+   -- kept. Its macros are undefined after the last header which includes one which defines
+   -- them, as boost's function_types/detail/pp_loop.hpp includes aliases_def.hpp, which defines
+   -- 'member', at its start, and aliases_undef.hpp at its end, and nothing else does.
    --
    is
    begin
@@ -267,9 +269,20 @@ is
       make ("b_api.h",     "#include ""def.inc""" & LF & "API int g (void);" & LF & "#include ""undef.inc""");
       make ("ab_api.h",    "#include ""a_api.h""" & LF & "#include ""b_api.h""");
 
+      make ("aliases_def.hpp",     "#define member BOOST_member_pointer");
+      make ("aliases_undef.hpp",   "#undef member");
+      make ("loop.hpp",            "#include ""aliases_def.hpp""" & LF & "#include ""aliases_undef.hpp""");
+      make ("base.hpp",            "struct base { int member; };");
+      make ("top.hpp",             "#include ""loop.hpp""" & LF & "#include ""base.hpp""");
+
       check (Lines (to_Draft ([full ("ab_api.h")])),
              "%module ab_api_c|%{|#include ""ab_api.h""|%}|"
-           & "%import  ""def.inc""     // nothing|%include ""a_api.h""|%include ""b_api.h""|%include ""ab_api.h""|");
+           & "%import  ""def.inc""     // nothing|%include ""a_api.h""|%include ""b_api.h""|#undef API|%include ""ab_api.h""|");
+
+      check (Lines (to_Draft ([full ("top.hpp")])),
+             "%module top_c|%{|#include ""top.hpp""|%}|"
+           & "%include ""aliases_def.hpp""|%include ""loop.hpp""|#undef member|"
+           & "%include ""base.hpp""|%include ""top.hpp""|");
 
       check (Lines (to_Draft ([full ("undef.inc")])),
              "%module undef_c|%{|#include ""undef.inc""|%}|%include ""undef.inc""|");

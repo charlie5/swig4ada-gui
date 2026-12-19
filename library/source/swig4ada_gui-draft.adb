@@ -303,8 +303,10 @@ is
 
       package Undone_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
 
-      Undone   : Undone_Maps.Map;     -- Of each header which leaves macros to an include which undefines them, those (load),
-      Undoings : Undone_Maps.Map;     -- and of each file which such an include comes to, the macros which it undefines.
+      Undone    : Undone_Maps.Map;     -- Of each header which leaves macros to an include which undefines them, those (load),
+      Undoings  : Undone_Maps.Map;     -- and of each file which such an include comes to, the macros which it undefines.
+      Left_out  : Undone_Maps.Map;     -- Of each header, its includes which but undefine macros, which the draft does not follow (visit),
+      Includers : Undone_Maps.Map;     -- and of each which it follows, the headers which include it.
 
       All_Chosen  : Filenames.Vector;
       Chosen      : Filenames.Vector;     -- Less any which the modules bind.
@@ -555,6 +557,21 @@ is
 
          return Undoings (File).contains (Macro);
       end undoes;
+
+
+      procedure note (Name : in String;   Under : in String;   Within : in out Undone_Maps.Map)
+      --
+      -- Adds the Name to those of the key Under.
+      --
+      is
+      begin
+         if not Within.contains (Under)
+         then
+            Within.insert (Under, Header.Name_Sets.empty_Set);
+         end if;
+
+         Within (Under).include (Name);
+      end note;
 
 
       procedure load (Filename : in String)
@@ -853,12 +870,17 @@ is
                               add (Found, To => Doubtful);
                            end if;
 
-                        elsif         is_Undoing (Found)              -- After the doubtful, as a header which is not followed need not be read.
-                              or else is_Late (Found) /= are_Late
+                        elsif is_Undoing (Found)     -- After the doubtful, as a header which is not followed need not be read.
+                        then
+                           note (Found, Under => Filename, Within => Left_out);
+
+                        elsif is_Late (Found) /= are_Late
                         then
                            null;
 
                         else
+                           note (Filename, Under => Found, Within => Includers);
+
                            declare
                               Passed : Header.Definition_Map := Inherited;     -- With those which this header defines ahead of the include, in place of any of their names.
                            begin
@@ -4699,6 +4721,91 @@ is
          Defined : Header.Definition_Map;     -- By the draft, around the latest headers which are given the same (Defines).
 
 
+         function undone_By (File : in String) return Header.Name_Set
+         --
+         -- The macros which the File undefines (undoes).
+         --
+         is
+         begin
+            if undoes (File, "")
+            then
+               null;     -- As Undoings has the File now.
+            end if;
+
+            return Undoings (File);
+         end undone_By;
+
+
+         function to_closed_At return Header.Place_Maps.Map
+         --
+         -- Of each macro which an include that the draft does not follow undefines (Left_out), as a
+         -- compiler reads it, the place in Ordered of the last header which defines it, or includes
+         -- a header which does, after which it may be undefined, as nothing which swig4ada reads
+         -- defines it again: boost's function_types/detail/pp_loop.hpp includes aliases_def.hpp,
+         -- which defines 'member' and the like, at its start, and aliases_undef.hpp, which undefines
+         -- them, at its end, and nothing else of a draft includes aliases_def.hpp, so that 'member'
+         -- was still defined at base_from_member.hpp's 'member' (line 128); but each of upb's headers
+         -- includes port/def.inc and port/undef.inc around its declarations, which use the macros,
+         -- and swig4ada reads port/def.inc once, so the macros are wanted up to its last header.
+         --
+         is
+            Result    : Header.Place_Maps.Map;
+            Names     : Header.Name_Set;
+            Positions : Header.Place_Maps.Map;
+         begin
+            for Each of Left_out
+            loop
+               for File of Each
+               loop
+                  Names.union (undone_By (File));
+               end loop;
+            end loop;
+
+            for Each in Ordered.first_Index .. Ordered.last_Index
+            loop
+               Positions.include (Ordered (Each), Each);
+            end loop;
+
+            for Each in Ordered.first_Index .. Ordered.last_Index
+            loop
+               declare
+                  Defining : constant String := Ordered (Each);
+                  Last     :          Positive := Each;     -- Of it and those which include it.
+               begin
+                  if Includers.contains (Defining)
+                  then
+                     for Includer of Includers (Defining)
+                     loop
+                        if Positions.contains (Includer)
+                        then
+                           Last := Positive'Max (Last, Positions (Includer));
+                        end if;
+                     end loop;
+                  end if;
+
+                  for Name of Names
+                  loop
+                     if the_Headers (Defining).Macros.contains (Name)
+                     then
+                        if not Result.contains (Name)
+                        then
+                           Result.insert (Name, Last);
+                        else
+                           Result.replace (Name, Positive'Max (Result (Name), Last));
+                        end if;
+                     end if;
+                  end loop;
+               end;
+            end loop;
+
+            return Result;
+         end to_closed_At;
+
+
+         closed_At : constant Header.Place_Maps.Map := (if Left_out.is_Empty then Header.Place_Maps.empty_Map else to_closed_At);
+         Closed    :          Header.Name_Set;     -- Those which the draft has undefined so.
+
+
          procedure undefine
          --
          -- Ends the latest headers which the draft defines macros around. Its '#undef' ends any
@@ -4794,6 +4901,39 @@ is
                      add_Line ("#undef " & Name);
                      Ahead.Names.exclude (Name);
                   end loop;
+               end if;
+
+               if Left_out.contains (Each)
+               then
+                  declare
+                     Place : constant Positive := Ordered.find_Index (Each);
+                     Names :          Header.Name_Set;
+                  begin
+                     for File of Left_out (Each)
+                     loop
+                        for Name of undone_By (File)
+                        loop
+                           if         closed_At.contains (Name)
+                             and then closed_At (Name) <= Place
+                             and then not Closed.contains (Name)
+                           then
+                              Names .include (Name);
+                              Closed.include (Name);
+                           end if;
+                        end loop;
+                     end loop;
+
+                     if not Names.is_Empty
+                     then
+                        add_Line ("// The header undefines these by an include which the draft does not follow.");
+
+                        for Name of Names
+                        loop
+                           add_Line ("#undef " & Name);
+                           Ahead.Names.exclude (Name);
+                        end loop;
+                     end if;
+                  end;
                end if;
             end;
          end loop;
