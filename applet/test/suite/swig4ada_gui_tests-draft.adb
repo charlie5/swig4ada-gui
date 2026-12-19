@@ -635,6 +635,18 @@ is
              "%module fwd_c|%{|#include ""fwd.h""|%}|#define NODE(N) struct N##Node;|%import  ""nodes.inc""     // nothing|#undef NODE|"
            & "%include ""fwd.h""|");
 
+      make ("given/kinds.h",     "enum Kind {"                     & LF & "#define KIND(N) N##_kind,"      & LF     -- A macro which a header leaves to an
+                               & "#include ""kinds.def"""        & LF & "};"                             & LF     -- include to undefine, as clang's
+                               & "int kinds (void);"             & LF & "#define KIND(N) int is_##N (void);" & LF     -- TypeBase.h does to its X-macro
+                               & "#include ""kinds.def"""        & LF & "static int (*table[]) (void) = {"   & LF     -- files, is undefined after it, so
+                               & "#define KIND(N) is_##N,"       & LF & "#include ""kinds.def"""         & LF     -- that one placed after it is given
+                               & "};");                                                                              -- its own.
+      make ("given/kinds.def",   "KIND (one)"                      & LF & "#undef KIND");
+
+      check (Lines (to_Draft ([full ("given/kinds.h")])),
+             "%module kinds_c|%{|#include ""kinds.h""|%}|%include ""kinds.h""|#undef KIND|#define KIND(N) int is_##N (void);|"
+           & "%include ""kinds.def""|#undef KIND|");
+
       make ("given/xtop.h",      "#define XREF extern"    & LF & "#include ""xmid.h"""   & LF & "int xt (void);");     -- So is one which a header further
       make ("given/xmid.h",      "#include ""xleaf.h"""   & LF & "int xm (void);");                                    -- up has defined,
       make ("given/xleaf.h",     "XREF int xl;");

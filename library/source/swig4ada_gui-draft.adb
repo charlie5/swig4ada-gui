@@ -301,6 +301,11 @@ is
 
       the_Headers : Header_Maps.Map;     -- Those of the library which have been read, by their absolute names.
 
+      package Undone_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
+
+      Undone   : Undone_Maps.Map;     -- Of each header which leaves macros to an include which undefines them, those (load),
+      Undoings : Undone_Maps.Map;     -- and of each file which such an include comes to, the macros which it undefines.
+
       All_Chosen  : Filenames.Vector;
       Chosen      : Filenames.Vector;     -- Less any which the modules bind.
       Roots       : Filenames.Vector;     -- Of the chosen,
@@ -456,12 +461,149 @@ is
       end found_Header;
 
 
+      function undoes (File : in String;   Macro : in String) return Boolean
+      --
+      -- Whether the File undefines the Macro, by an '#undef' in any part, after which it does not
+      -- define it again, as m1.h does where it gives its includes another definition.
+      --
+      is
+      begin
+         if File = ""
+         then
+            return False;
+         end if;
+
+         if not Undoings.contains (File)
+         then
+            declare
+               use ada.Strings.fixed;
+
+               Text  : constant String := text_File.load (File);
+               Names : Header.Name_Set;
+               First : Positive := Text'First;
+               Last  : Natural;
+
+
+               function skipped (From : in Positive;   Upto : in Natural) return Positive
+               --
+               -- The first of the Text from From which is no blank, else past Upto.
+               --
+               is
+                  Cursor : Positive := From;
+               begin
+                  while Cursor <= Upto and then Text (Cursor) in ' ' | ASCII.HT
+                  loop
+                     Cursor := Cursor + 1;
+                  end loop;
+
+                  return Cursor;
+               end skipped;
+
+            begin
+               while First <= Text'Last
+               loop
+                  Last := Index (Text, [1 => ASCII.LF], From => First);
+                  Last := (if Last = 0 then Text'Last else Last - 1);
+
+                  declare
+                     Cursor : Positive := skipped (First, Last);
+                  begin
+                     if Cursor <= Last and then Text (Cursor) = '#'
+                     then
+                        Cursor := skipped (Cursor + 1, Last);
+
+                        if         Cursor + 6 <= Last
+                          and then Text (Cursor .. Cursor + 4) in "undef" | "defin"
+                          and then (       Text (Cursor .. Cursor + 5) = "undef "
+                                   or else Text (Cursor .. Cursor + 5) = "undef" & ASCII.HT
+                                   or else (         Cursor + 6 <= Last
+                                            and then Text (Cursor .. Cursor + 5) = "define"
+                                            and then Text (Cursor + 6) in ' ' | ASCII.HT))
+                        then
+                           declare
+                              is_Undef   : constant Boolean  := Text (Cursor) = 'u';
+                              Name_First : constant Positive := skipped (Cursor + (if is_Undef then 5 else 6), Last);
+                              Name_Last  :          Natural  := Name_First - 1;
+                           begin
+                              while Name_Last < Last and then Header.is_Word (Text (Name_Last + 1))
+                              loop
+                                 Name_Last := Name_Last + 1;
+                              end loop;
+
+                              if Name_Last < Name_First
+                              then
+                                 null;
+
+                              elsif is_Undef
+                              then
+                                 Names.include (Text (Name_First .. Name_Last));
+
+                              else
+                                 Names.exclude (Text (Name_First .. Name_Last));
+                              end if;
+                           end;
+                        end if;
+                     end if;
+                  end;
+
+                  First := Last + 2;
+               end loop;
+
+               Undoings.insert (File, Names);
+            end;
+         end if;
+
+         return Undoings (File).contains (Macro);
+      end undoes;
+
+
       procedure load (Filename : in String)
+      --
+      -- A macro which the header defines ahead of an include, which a compiler reads, and leaves
+      -- to it to undefine is not sure of it, as swig4ada follows no include: clang's TypeBase.h
+      -- defines IMAGE_TYPE ahead of each include of its X-macro file OpenCLImageTypes.def, which
+      -- undefines it, so that swig4ada read the file under its last definition, which is within
+      -- the body of a function, where the draft places it after TypeBase.h, and that file had too
+      -- the GENERIC_IMAGE_TYPE of Specifiers.h, which includes it within an enumeration. The
+      -- draft undefines such a macro after the header (Undone).
+      --
       is
       begin
          if not the_Headers.contains (Filename)
          then
-            the_Headers.insert (Filename, Header.to_Header (text_File.load (Filename)));
+            declare
+               the_Header : Header.Item := Header.to_Header (text_File.load (Filename));
+               Undoing    : Header.Name_Set;
+            begin
+               for Each in the_Header.handed_Macros.iterate
+               loop
+                  declare
+                     Macro : constant String := Header.Place_Maps.Key (Each);
+                  begin
+                     if (for some Include in Header.Place_Maps.Element (Each) .. the_Header.Includes.last_Index
+                         => not the_Header.Includes (Include).is_Doubtful
+                            and then undoes (found_Header (the_Header.Includes (Include), Filename), Macro))
+                     then
+                        Undoing.include (Macro);
+                     end if;
+                  end;
+               end loop;
+
+               if not Undoing.is_Empty
+               then
+                  the_Header.sure_Macros.difference (Undoing);
+
+                  for Each of Undoing
+                  loop
+                     the_Header.sure_Values.exclude (Each);
+                     the_Header.sure_Hiding.exclude (Each);
+                  end loop;
+
+                  Undone.insert (Filename, Undoing);
+               end if;
+
+               the_Headers.insert (Filename, the_Header);
+            end;
          end if;
       end load;
 
@@ -912,7 +1054,8 @@ is
       -- 'externalref WidgetClass coreWidgetClass;', at which swig4ada stopped, as it comes to
       -- Core.h first, but not one which only the bodies of its macros name, as those may be
       -- expanded elsewhere (ICU's utf16.h names the U_IS_SURROGATE which utf.h defines ahead of
-      -- including it); and which may not be defined ahead of the headers already, nor does a
+      -- including it), unless its own code expands them (Header.Item.body_Names, as of clang's
+      -- DeclNodes.inc); and which may not be defined ahead of the headers already, nor does a
       -- header ahead of it define outside any doubtful part, as fann's floatfann.h does
       -- FANN_INCLUDE ahead of fann.h, as to undefine it after would undo that.
       --
@@ -4641,6 +4784,17 @@ is
                end if;
 
                add_defined (Each, To => Ahead.Names);
+
+               if Undone.contains (Each)     -- As a compiler has them undefined by the includes, which swig4ada does not follow (load).
+               then
+                  add_Line ("// The header leaves these to an include which undefines them.");
+
+                  for Name of Undone (Each)
+                  loop
+                     add_Line ("#undef " & Name);
+                     Ahead.Names.exclude (Name);
+                  end loop;
+               end if;
             end;
          end loop;
 

@@ -1594,6 +1594,15 @@ is
                               else
                                  Result.sure_Values.include (Name, Rest);
                               end if;
+
+                              if not (         not the_Conditions.is_Empty                       -- As its guard, or a default which it
+                                      and then the_Conditions.last_Element = Likely              -- gives within '#ifndef NAME', not one
+                                      and then to_String (the_Macros.last_Element) = Name)     -- which an include undefines, which a
+                              then                                                             -- compiler keeps after the includes.
+                                 Result.handed_Macros.include (Name, Result.Includes.last_Index + 1);
+                              else
+                                 Result.handed_Macros.exclude (Name);
+                              end if;
                            end if;
                         end if;
                      end;
@@ -1625,9 +1634,10 @@ is
                if         not is_Within (Doubtful)
                  and then not is_Within (for_C)
                then
-                  Result.sure_Macros.exclude (Rest);
-                  Result.sure_Hiding.exclude (Rest);
-                  Result.sure_Values.exclude (Rest);
+                  Result.sure_Macros  .exclude (Rest);
+                  Result.sure_Hiding  .exclude (Rest);
+                  Result.sure_Values  .exclude (Rest);
+                  Result.handed_Macros.exclude (Rest);
                end if;
 
             elsif         Directive = "include"
@@ -2040,6 +2050,25 @@ is
       Result.is_Undoing := has_Undefines and not has_More;
       Result.erring_Names.difference (Result.Macros);     -- As its guard, which would hide it.
       Result.empty_Macros.difference (seen_Bodies);       -- As a draft's definition of one as nothing would clash with that which swig4ada sees.
+
+      declare
+         Handed : Place_Maps.Map renames Result.handed_Macros;
+         Cursor : Place_Maps.Cursor := Handed.first;
+         Next   : Place_Maps.Cursor;
+      begin
+         while Place_Maps.has_Element (Cursor)
+         loop
+            Next := Place_Maps.next (Cursor);
+
+            if        Place_Maps.Element (Cursor) > Result.Includes.last_Index     -- As none follows its latest definition,
+              or else not Result.sure_Macros.contains (Place_Maps.Key (Cursor))     -- or it is not sure, as where it is defined again in a part.
+            then
+               Handed.delete (Cursor);
+            end if;
+
+            Cursor := Next;
+         end loop;
+      end;
 
       while not Defined.is_Empty
       loop

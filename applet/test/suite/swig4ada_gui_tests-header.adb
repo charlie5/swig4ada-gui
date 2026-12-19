@@ -304,6 +304,21 @@ is
          check (Image (hiding_Names (Hidden.Includes (3))),   "");
          check (Image (hiding_Names (Hidden.Includes (4))),   "A ");
       end;
+
+      declare
+         Handing : constant Item := to_Header (  "#ifndef H"          & LF & "#define H"      & LF     -- Those defined ahead of an include,
+                                               & "#define A 1"        & LF & "#define B(x) x" & LF     -- each to the first after its latest
+                                               & "#include ""x.h"""   & LF & "#define C 3"    & LF     -- definition, but one undefined after,
+                                               & "#undef A"           & LF & "#ifdef Z"       & LF     -- or defined after the last, and the
+                                               & "#define C 30"       & LF & "#endif"         & LF     -- guard, or a default within '#ifndef'
+                                               & "#ifndef E"          & LF & "#define E 5"    & LF     -- of itself.
+                                               & "#endif"             & LF & "#include ""y.h""" & LF
+                                               & "#define D 4"        & LF & "#endif");
+      begin
+         assert (    natural (Handing.handed_Macros.length) = 2
+                 and Handing.handed_Macros ("B") = 1
+                 and Handing.handed_Macros ("C") = 2,   "B and C should be handed to the includes 1 and 2 ... failed !");
+      end;
    end sure_Macros_Test;
 
 

@@ -24,6 +24,10 @@ is
    package line_Name_Maps is new ada.Containers.indefinite_ordered_Maps (Positive, Name_Set, "=" => Name_Sets."=");
    subtype line_Name_Map  is     line_Name_Maps.Map;
 
+   -- Of the name of a macro to the number of an include.
+   --
+   package Place_Maps is new ada.Containers.indefinite_ordered_Maps (String, Positive);
+
 
    type Include is
       record
@@ -104,6 +108,7 @@ is
          sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
          sure_Hiding     : Definition_Map;       -- Of each defined in a part which a macro hides (not its guard), those, and a '?' for more (hiding_Names, is_Plain).
          sure_Values     : Definition_Map;       -- Of the sure_Macros without parameters, each to its latest definition outside any doubtful part ('LIMIT 256').
+         handed_Macros   : Place_Maps.Map;       -- Of the sure_Macros whose latest such definition is ahead of an include, each to the first include after it.
 
          deciding_Names    : Name_Set;                      -- Those of the tested_Names which decide whether more than includes are seen.
          given_Definitions : given_Definition_Maps.Map;     -- Of each macro which is defined ahead of an include, its definitions (given_Macros).
