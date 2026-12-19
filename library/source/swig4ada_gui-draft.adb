@@ -330,7 +330,11 @@ is
       Doubtful    : Filenames.Vector;     -- Those which are included only on some condition.
       Given       : Given_Maps.Map;       -- Of each which is ordered, the macros which the header that includes it gives it (visit).
       Sure_In     : Sure_Maps.Map;        -- Of each macro which one that is ordered defines surely (Header.sure_Macros), those which do.
-      pkg_Folders : Filenames.Vector;     -- Of pkg-config's packages, those of headers which the ordered include (find_Folders).
+      pkg_Folders : Filenames.Vector;     -- Of pkg-config's packages, those of headers which the ordered include (find_Folders),
+                                          -- and the folders of the library's tree which have those which neither gcc nor pkg-config finds (folder_Within).
+
+      the_Tree     : unbounded_String;     -- That which folder_Within looked in last,
+      tree_Folders : Filenames.Vector;     -- and its folders.
 
 
       function Root_of (Filename : in String;   of_Chosen : in Boolean := False) return String
@@ -2470,7 +2474,8 @@ is
       -- and grpc's root the "src/core/util/json/json.h" of src/core/xds/..., which its own build
       -- gives the compiler by '-I', else "". Not one elsewhere in the tree, which may be of
       -- another library: Qt's QtTextToSpeech headers include <QString>, of QtCore, beside it in
-      -- /usr/include/qt, which pkg-config gives (find_Folders).
+      -- /usr/include/qt, which pkg-config gives (find_Folders), else the tree as another
+      -- library's (folder_Within).
       --
       is
          Folders : Filenames.Vector;
@@ -2537,6 +2542,163 @@ is
 
 
 
+      function folder_Within (Name : in String;   Includer : in String) return String
+      --
+      -- The folder of the tree which the Includer is within, below a folder of the system's (else
+      -- below likely_Root), which has the include of the Name, the nearest to the Includer, else
+      -- "", as where several are as near: TensorFlow's xla headers include
+      -- <highwayhash/arch_specific.h>, of /usr/include/tensorflow/external/highwayhash, and its
+      -- ynnpack headers <slinky/base/ref_count.h>, of its external/slinky, which its own build
+      -- gives the compiler, and which neither gcc nor pkg-config finds (find_Folders). Not of a
+      -- tree of more than most_Folders, which would be of many libraries.
+      --
+      is
+         use ada.Directories;
+
+         most_Folders : constant := 10_000;
+         most_Depth   : constant := 12;     -- As a link to a folder above would else be followed for ever.
+
+
+         function Tree return String
+         is
+         begin
+            for System of system_Folders
+            loop
+               if is_Within (Includer, Folder => System)
+               then
+                  declare
+                     Rest  : constant String  := Includer (Includer'First + System'Length + 1 .. Includer'Last);
+                     Slash : constant Natural := ada.Strings.fixed.Index (Rest, "/");
+                  begin
+                     return (if Slash = 0 then ""     -- As a header of the system's own folder is of no tree.
+                                          else System & '/' & Rest (Rest'First .. Slash - 1));
+                  end;
+               end if;
+            end loop;
+
+            return likely_Root (Includer);
+         end Tree;
+
+
+         procedure list (Folder : in String;   Depth : in Positive := 1)
+         is
+            the_Search : Search_Type;
+            the_Entry  : Directory_Entry_Type;
+            Inner      : Filenames.Vector;
+         begin
+            tree_Folders.append (Folder);
+            start_Search (the_Search, Folder, "", [Directory => True, others => False]);
+
+            while more_Entries (the_Search)
+            loop
+               get_next_Entry (the_Search, the_Entry);
+
+               declare
+                  the_Name : constant String := simple_Name (the_Entry);
+               begin
+                  if the_Name /= "." and then the_Name /= ".."
+                  then
+                     Inner.append (Folder & "/" & the_Name);
+                  end if;
+               end;
+            end loop;
+
+            end_Search (the_Search);
+            Sorting.sort (Inner);
+
+            for Each of Inner
+            loop
+               exit when Natural (tree_Folders.Length) > most_Folders or else Depth = most_Depth;
+               list (Each, Depth + 1);
+            end loop;
+
+         exception
+            when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+               null;
+         end list;
+
+
+         function Shared (Folder : in String;   Other : in String) return Natural
+         --
+         -- The length of what the names of the two folders begin with alike, of whole folders.
+         --
+         is
+            Least  : constant Natural := Natural'Min (Folder'Length, Other'Length);
+            Result :          Natural := 0;
+         begin
+            for Each in 0 .. Least - 1
+            loop
+               exit when Folder (Folder'First + Each) /= Other (Other'First + Each);
+
+               if Folder (Folder'First + Each) = '/'
+               then
+                  Result := Each;
+               end if;
+            end loop;
+
+            if         Folder (Folder'First .. Folder'First + Least - 1) = Other (Other'First .. Other'First + Least - 1)
+              and then (        Folder'Length = Other'Length
+                        or else (if Folder'Length > Least then Folder (Folder'First + Least) else Other (Other'First + Least)) = '/')
+            then
+               Result := Least;
+            end if;
+
+            return Result;
+         end Shared;
+
+
+         the_Root : constant String := Tree;
+         Here     : constant String := containing_Directory (Includer);
+         Best     :          unbounded_String;
+         Nearest  :          Integer := -1;
+         is_Tied  :          Boolean := False;
+      begin
+         if        the_Root = ""
+           or else Name = ""
+           or else Name (Name'First) = '/'
+           or else ada.Strings.fixed.Index (Name, "..") /= 0
+         then
+            return "";
+         end if;
+
+         if the_Root /= the_Tree
+         then
+            the_Tree := to_unbounded_String (the_Root);
+            tree_Folders.clear;
+            list (the_Root);
+         end if;
+
+         if Natural (tree_Folders.Length) > most_Folders
+         then
+            return "";
+         end if;
+
+         for Each of tree_Folders
+         loop
+            if is_Readable (absolute (Name, Folder => Each))
+            then
+               declare
+                  Near : constant Natural := Shared (Each, Here);
+               begin
+                  if Near > Nearest
+                  then
+                     Best    := to_unbounded_String (Each);
+                     Nearest := Near;
+                     is_Tied := False;
+
+                  elsif Near = Nearest
+                  then
+                     is_Tied := True;
+                  end if;
+               end;
+            end if;
+         end loop;
+
+         return (if is_Tied then "" else to_String (Best));
+      end folder_Within;
+
+
+
       procedure find_Folders (Rooted : out Boolean)
       --
       -- Of each include of the ordered which a compiler follows (not doubtful nor within a
@@ -2546,8 +2708,10 @@ is
       -- are then to be ordered again; else the folders which pkg-config gives
       -- (pkg_Config.Folders_of), as of the package of the header which has it: glibmm.h
       -- includes glib.h, of /usr/include/glib-2.0, and glibmmconfig.h, of
-      -- /usr/lib/glibmm-2.68/include, without which its wrapper does not compile. pkg-config is
-      -- not asked where none is missing. One which gcc finds only in its own folders is the
+      -- /usr/lib/glibmm-2.68/include, without which its wrapper does not compile; else the
+      -- folder of the library's tree which has it (folder_Within), as of another library which
+      -- the library's own build gives the compiler, which the draft does not follow either, as
+      -- one of pkg-config's. pkg-config is not asked where none is missing. One which gcc finds only in its own folders is the
       -- library's where a folder above the root of its header has it (folder_Beyond), which is
       -- then made a root too.
       --
@@ -2615,13 +2779,24 @@ is
                            begin
                               if Above = ""
                               then
-                                 for Folder of pkg_Config.Folders_of (Name, Includer => Each)
-                                 loop
-                                    if not Searched.contains (Folder)
+                                 declare
+                                    Packaged : constant Filenames.Vector := pkg_Config.Folders_of (Name, Includer => Each);
+                                    Within   : constant String           := (if Packaged.is_Empty then folder_Within (Name, Includer => Each)
+                                                                                                   else "");
+                                 begin
+                                    for Folder of Packaged
+                                    loop
+                                       if not Searched.contains (Folder)
+                                       then
+                                          add (Folder, To => pkg_Folders);
+                                       end if;
+                                    end loop;
+
+                                    if Within /= ""
                                     then
-                                       add (Folder, To => pkg_Folders);
+                                       add (Within, To => pkg_Folders);
                                     end if;
-                                 end loop;
+                                 end;
 
                               elsif not Found_Roots.contains (Above)     -- As a header which found_Header does not take, as one that a module
                               then                                       -- binds, would else be found again and again.

@@ -2357,7 +2357,10 @@ is
    -- is followed from that folder, which the options give; and one which a compiler finds only
    -- in its own folders, where a folder above the root of its header has it, below which the
    -- header is, as TensorFlow's copy of pybind11 has the <pybind11/pytypes.h> of its
-   -- detail/internals.h, of which /usr/include has another version.
+   -- detail/internals.h, of which /usr/include has another version. One which nothing else
+   -- finds, where a folder of the tree has it, as TensorFlow's xla headers include
+   -- <highwayhash/arch_specific.h>, of its external/highwayhash, is not followed, as another
+   -- library's, but the options give the folder.
    --
    is
       the_Draft : Item;
@@ -2373,9 +2376,24 @@ is
       check (Lines (the_Draft),               "%module v_c|%{|#include ""vtls/v.h""|%}|%include ""setup.h""|%include ""oth.h""|%include ""vtls/v.h""|");
 
       make ("li/include/php/ext/x/a.h",      "#include ""zend.h""" & LF & "int a (void);");     -- Nor one elsewhere in the tree, which may
-      make ("li/include/php/Zend/zend.h",   "typedef struct Z { int z; } Z;");                  -- be of another library.
+      make ("li/include/php/Zend/zend.h",   "typedef struct Z { int z; } Z;");                  -- be of another library, though the options
 
-      the_Draft := to_Draft ([full ("li/include/php/ext/x/a.h")]);
+      the_Draft := to_Draft ([full ("li/include/php/ext/x/a.h")]);                              -- give its folder, where nothing else finds it.
+      check (to_String (the_Draft.Options),   "-I" & full ("li/include") & " -I" & full ("li/include/php/Zend"));
+      check (Lines (the_Draft),               "%module a_c|%{|#include ""php/ext/x/a.h""|%}|%include ""php/ext/x/a.h""|");
+
+      make ("li/include/tw/x/b.h",          "#include <dep/d.h>" & LF & "int b (void);");     -- The nearest folder which has it,
+      make ("li/include/tw/one/dep/d.h",    "int d1;");
+      make ("li/include/tw/x/in/dep/d.h",   "int d2;");
+
+      the_Draft := to_Draft ([full ("li/include/tw/x/b.h")]);
+      check (to_String (the_Draft.Options),   "-I" & full ("li/include") & " -I" & full ("li/include/tw/x/in"));
+
+      make ("li/include/tv/x/c.h",          "#include <dep/d.h>" & LF & "int c (void);");     -- and none where two are as near.
+      make ("li/include/tv/one/dep/d.h",    "int d1;");
+      make ("li/include/tv/two/dep/d.h",    "int d2;");
+
+      the_Draft := to_Draft ([full ("li/include/tv/x/c.h")]);
       check (to_String (the_Draft.Options),   "-I" & full ("li/include"));
 
       make ("li/include/am/x/a.h",          "#include <stdio.h>" & LF                                       -- Nor one which a compiler finds,
