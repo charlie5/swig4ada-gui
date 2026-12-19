@@ -802,6 +802,9 @@ is
       check (declaring_Definition ("__BEGIN_DECLS extern ""C"" {", Macros),                            "__BEGIN_DECLS extern ""C"" {");
       check (declaring_Definition ("__END_DECLS }", Macros),                                           "__END_DECLS }");
       check (declaring_Definition ("__THROW noexcept (true)", Macros),                                 "__THROW noexcept (true)");
+      check (declaring_Definition ("PROTOBUF_FINAL final", Macros),                                    "PROTOBUF_FINAL final");     -- protobuf's,
+      check (declaring_Definition ("PROTOBUF_OVERRIDE override", Macros),                              "PROTOBUF_OVERRIDE override");
+      check (declaring_Definition ("PROTOBUF_VIRTUAL virtual", Macros),                                "PROTOBUF_VIRTUAL virtual");
 
       -- An attribute of the layout of a structure is kept, as swig4ada reads it,
       --

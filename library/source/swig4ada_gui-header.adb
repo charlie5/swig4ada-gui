@@ -3238,6 +3238,10 @@ is
                      then
                         append (Kept, " " & (if Word in "__inline" | "__inline__" then "inline" else Word));     -- Which swig4ada does not know.
 
+                     elsif Word in "virtual" | "override" | "final"     -- As protobuf's 'PROTOBUF_FINAL', after the ')' of a destructor.
+                     then
+                        append (Kept, " " & Word);
+
                      elsif Word in "noexcept" | "throw"     -- As 'noexcept (true)', 'throw ()'.
                      then
                         append (Kept, " " & Word);
