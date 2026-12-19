@@ -31,7 +31,14 @@ is
    --
    -- The folder which a header is included from, as shown by what the header itself includes.
    -- That is the nearest above it which has the likes of "foo/bar.h", or "" when it includes
-   -- none such.
+   -- none such. But not one of the system's, which has the headers of many libraries, unless
+   -- the header is within the first folder of the name there, as /usr/include/foo/bar.h is of
+   -- <foo/baz.h>: TensorFlow's tensorflow/core/platform/profile_utils/
+   -- android_armv7a_cpu_utils_helper.h includes <sys/types.h> first, which made /usr/include
+   -- its root, so that the draft followed the system's absl, and gave it '-I/usr/include'
+   -- ahead of '-I/usr/include/tensorflow', which swig4ada took, and gcc ignored, as it is its
+   -- own, so that the wrapper used the system's absl::lts_20260817 where gcc read TensorFlow's
+   -- absl::lts_20260526.
    --
    is
       use ada.Directories;
@@ -63,8 +70,11 @@ is
             then
                declare
                   Folder : constant String := nearest_Above (containing_Directory (Filename), Name);
+                  First  : constant String := Name (Name'First .. ada.Strings.fixed.Index (Name, "/") - 1);
                begin
-                  if Folder /= ""
+                  if         Folder /= ""
+                    and then (        not Filenames.system_Folders.contains (Folder)
+                              or else Filenames.is_Within (Filename, Folder => Folder & '/' & First))
                   then
                      return Folder;
                   end if;
