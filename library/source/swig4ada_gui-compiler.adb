@@ -1332,7 +1332,8 @@ is
 
 
 
-   most_Missing : constant := 10;     -- The most headers which gcc does not find that asked_Macros makes empty files of.
+   most_Missing : constant := 10;     -- The most headers which gcc does not find that asked_Macros makes empty files of, one at a time,
+   most_Emptied : constant := 500;    -- and all at once.
 
 
    function asked_Macros (Switches : in Filenames.Vector;
@@ -1346,7 +1347,8 @@ is
    -- does not find, and the Emptied names a folder, the header is made an empty file in it,
    -- which gcc is given ahead of the other folders ('-I'), and it is asked again, and so on, for
    -- at most most_Missing headers: TensorFlow's tsl/platform/fingerprint.h includes
-   -- '<farmhash.h>'. Where it stops still, it tells of none, so it is asked again for each
+   -- '<farmhash.h>'. Where it stops at a second, each which it does not find is made so at
+   -- once (empty_All). Where it stops still, it tells of none, so it is asked again for each
    -- definition and each undefinition as it comes ('-dD'), and those which it has defined by
    -- then are taken.
    --
@@ -1359,9 +1361,10 @@ is
       Result  :         Header.Definition_Map;
 
 
-      function Output (Dump : in String) return String
+      function Output (Dump : in String;   More : in String := "") return String
       --
-      -- What gcc writes, asked by the Dump ('-dM' or '-dD'). What it tells of errors and warnings
+      -- What gcc writes, asked by the Dump ('-dM', '-dD' or '-M'), with More ('-MG') where it is
+      -- not "". What it tells of errors and warnings
       -- is read with it, in plain words ('LC_ALL=C'), as it may be more than a pipe holds:
       -- protobuf's port_def.inc, read again where its port_undef.inc is empty (included_Macros),
       -- tells of each of its macros. But for '-dD', which it is run for by a shell which leaves
@@ -1381,7 +1384,14 @@ is
          end if;
 
          Words.append_Vector (Given);
-         Words.append_Vector ([Dump, "-E", "-x", Language, "-"]);
+         Words.append (Dump);
+
+         if More /= ""
+         then
+            Words.append (More);
+         end if;
+
+         Words.append_Vector (["-E", "-x", Language, "-"]);
 
          declare
             Arguments : Argument_List (1 .. Natural (Words.Length));
@@ -1437,6 +1447,71 @@ is
             return (if Ending = 0 then "" else Line (Line'First .. Ending - 1));
          end;
       end missing_Header;
+
+
+      procedure empty_All
+      --
+      -- Makes in the Emptied an empty file of each header which gcc does not find, as it tells
+      -- them all at once where it takes them for files which are to be made ('-M -MG'), by
+      -- their names as the includes have them, of the rule of its input ('-: '), where it would
+      -- else stop at each in turn: TensorFlow's copy of envoy's .upb.h include some dozens of
+      -- .upb_minitable.h which it lacks, at 0.3 s a run.
+      --
+      is
+         Told  : constant String  := Output ("-M", More => "-MG");
+         Rule  : constant Natural := (if Told'Length >= 3 and then Told (Told'First .. Told'First + 2) = "-: " then Told'First
+                                                                                                             else Index (Told, LF & "-: "));
+         First :          Natural := (if Rule = 0 then Told'Last + 1 else Index (Told, ": ", From => Rule) + 2);
+         Last  :          Natural;
+         Made  :          Natural := 0;
+      begin
+         while First <= Told'Last
+         loop
+            if    Told (First) = LF     -- As one which goes on ends in a '\' ahead of it, which is passed over below.
+            then
+               exit;
+
+            elsif Told (First) = ' '
+            then
+               First := First + 1;
+
+            elsif         Told (First) = '\'
+              and then First < Told'Last
+              and then Told (First + 1) = LF
+            then
+               First := First + 2;
+
+            else
+               Last := First;
+
+               while         Last < Told'Last
+                 and then Told (Last + 1) not in ' ' | LF
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               declare
+                  Name : constant String := Told (First .. Last);
+               begin
+                  if         Name (Name'First) /= '/'     -- As one which gcc finds is named in full, from the folders which it is given.
+                    and then not ada.Directories.exists (Name)
+                    and then is_Below (Name)
+                    and then not ada.Directories.exists (Emptied & "/" & Name)
+                    and then made_Empty (Emptied, Name)
+                  then
+                     Made := Made + 1;
+                  end if;
+
+               exception
+                  when ada.IO_Exceptions.Name_Error =>
+                     null;     -- As it is no name of a file.
+               end;
+
+               exit when Made = most_Emptied;
+               First := Last + 1;
+            end if;
+         end loop;
+      end empty_All;
 
 
       procedure take (Lines : in String)
@@ -1522,6 +1597,11 @@ is
                   if not Given.contains ("-I" & Emptied)
                   then
                      Given.prepend ("-I" & Emptied);
+                  end if;
+
+                  if Round = 1     -- As a second suggests more, and each run tells but one.
+                  then
+                     empty_All;
                   end if;
 
                else

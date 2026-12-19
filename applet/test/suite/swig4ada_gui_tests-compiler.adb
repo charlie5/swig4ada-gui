@@ -962,7 +962,8 @@ is
       end;
 
       -- A header which one of them includes and gcc does not find is read as an empty file, as is
-      -- each after it, of a folder too, at most 10 of them, but not one which is absolute.
+      -- each after it, of a folder too, those after the second all at once, as gcc tells them all
+      -- where it takes them for files to be made ('-M -MG'), but not one which is absolute.
       --
       save (Folder & "/gaps.h",   "#define BEFORE_GAP 1"           & LF
                                 & "#include <s4g_gap_one.h>"       & LF
@@ -1018,7 +1019,7 @@ is
             Told : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["many_gaps.h"], is_CPP => False, Options => "-I" & Folder);
          begin
             assert (Told.contains ("GAP_10") and Told.contains ("GAP_11"),        "those ahead of the 11th should be told ... failed !");
-            assert (not Told.contains ("PAST_GAPS"),                              "but none after it, as gcc stops there ... failed !");
+            assert (Told.contains ("PAST_GAPS"),                                  "and those after it, as all are made at once ... failed !");
          end;
       end;
 
