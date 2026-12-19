@@ -2268,6 +2268,33 @@ is
       check (Lines (to_Draft ([full ("cfg.h")])),
              "%module cfg_c|%{|#include ""cfg.h""|%}|%import  ""cfg_val.h""     // a constant|%import  ""cfg_mac.h""     // nothing|"
            & "%include ""cfg.h""|");
+
+      make ("own_def.h",    "#ifdef OWN_API"                          & LF     -- Not one which the header which uses it defines
+                          & "#error OWN_API was previously defined"   & LF     -- itself, in each part, as protobuf's port_def.inc
+                          & "#endif"                                  & LF     -- does PROTOBUF_EXPORT, as it is an '#error' to
+                          & "#if defined (_WIN32)"                    & LF     -- swig4ada where it is defined ahead.
+                          & "#define OWN_API __declspec(dllexport)"   & LF
+                          & "#else"                                   & LF
+                          & "#define OWN_API"                         & LF
+                          & "#endif"                                  & LF
+                          & "OWN_API int own (void);");
+      make ("own_use.h",    "#include ""own_def.h""" & LF & "OWN_API int use (void);");     -- Nor where one ahead of it defines it.
+      make ("own_desc.h",   "#include ""own_use.h""" & LF & "#ifdef SWIG" & LF & "#define OWN_API" & LF & "#endif" & LF & "OWN_API int desc (void);");
+
+      check (Lines (to_Draft ([full ("own_desc.h")])),
+             "%module own_desc_c|%{|#include ""own_desc.h""|%}|%import  ""own_def.h""     // a function|%import  ""own_use.h""     // a function|"
+           & "%include ""own_desc.h""|");
+
+      make ("uni_norm.h",   "#if 1"                                   & LF     -- But one which it defines only where swig4ada
+                          & "# include <s4g_uni_dll.h>"               & LF     -- does not see it, as libunistring's uninorm.h
+                          & "#else"                                   & LF     -- does LIBUNISTRING_DLL_VARIABLE, which it has of
+                          & "# define UNI_VAR"                        & LF     -- <unistring/woe32dll.h>.
+                          & "#endif"                                  & LF
+                          & "extern UNI_VAR int uni_v;");
+      make ("uni_case.h",   "#include ""uni_norm.h""" & LF & "#define UNI_VAR" & LF & "extern UNI_VAR int uni_w;");
+
+      check (Lines (to_Draft ([full ("uni_case.h")])),
+             "%module uni_case_c|%{|#include ""uni_case.h""|%}|#define UNI_VAR|%import  ""uni_norm.h""     // a variable|%include ""uni_case.h""|");
    end Macros_Test;
 
 

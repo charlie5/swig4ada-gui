@@ -1676,37 +1676,6 @@ is
       end add_library_Files;
 
 
-      procedure add_Macros
-      --
-      -- Those which SWIG must take as nothing, to read the headers. Not '__attribute__', which
-      -- swig4ada passes over wherever it stands, and reads for the layout of a structure, as of
-      -- '__attribute__ ((packed))', which a definition of it as nothing would hide.
-      --
-      is
-         used_Names   :          Header.Name_Set;     -- Of the headers so far.
-         the_Macros   :          Header.Name_Set;
-         prior_Length : constant Natural         := Length (Text);
-      begin
-         -- A header may use a macro which is defined by the one which includes it, and so comes after it here.
-         --
-         for Each of Ordered
-         loop
-            the_Macros.union (the_Headers (Each).empty_Macros.intersection (used_Names));
-            used_Names.union (the_Headers (Each).Names);
-         end loop;
-
-         for Each of the_Macros
-         loop
-            add_Line ("#define " & Each);
-         end loop;
-
-         if Length (Text) > prior_Length
-         then
-            add_Line;
-         end if;
-      end add_Macros;
-
-
       function Image (Options : in Filenames.Vector) return String
       is
          Result : unbounded_String;
@@ -1858,6 +1827,73 @@ is
             end;
          end loop;
       end read_Ahead;
+
+
+      procedure add_Macros
+      --
+      -- Those which SWIG must take as nothing, to read the headers. Not '__attribute__', which
+      -- swig4ada passes over wherever it stands, and reads for the layout of a structure, as of
+      -- '__attribute__ ((packed))', which a definition of it as nothing would hide.
+      --
+      -- A header may use a macro which is defined by the one which includes it, and so comes
+      -- after it here. Not one which it, or a header ahead of it, defines where swig4ada may see
+      -- it, as protobuf's port_def.inc does PROTOBUF_EXPORT, in each part of an '#if', ahead of
+      -- the headers of protobuf which use it, after which descriptor.h defines it as nothing
+      -- again for SWIG: to define it ahead set off port_def.inc's '#error' where it is defined
+      -- already, at which 175 of the 2,000 drafts of the sample stopped (TensorFlow's). But one
+      -- which it defines only where swig4ada does not see it is: libunistring's uninorm.h
+      -- includes <unistring/woe32dll.h>, which defines LIBUNISTRING_DLL_VARIABLE, within '#if 1',
+      -- and defines it itself in the '#else' of that. A header which defines such a macro is
+      -- read for it as swig4ada sees it, with the macros which may be defined ahead of it.
+      --
+      is
+         Candidates   :          Header.Name_Set;     -- Those which a header defines as nothing, and one ahead of it uses,
+         Defined      :          Header.Name_Set;     -- and those of them which the headers so far define where swig4ada may see it,
+         used_Names   :          Header.Name_Set;     -- and the names which they use where none has defined them,
+         the_Macros   :          Header.Name_Set;     -- and of the Candidates, those which one so uses.
+         prior_Length : constant Natural         := Length (Text);
+
+
+         procedure take (Filename : in String;   Ahead : in Header.Known_Macros)
+         is
+            the_Header : Header.Item renames the_Headers (Filename);
+         begin
+            the_Macros.union (the_Header.empty_Macros.intersection (used_Names));
+
+            if the_Header.Macros.overlap (Candidates)
+            then
+               Defined.union (Header.defined_Names (Header.as_Seen (text_File.load (Filename), as_CPP, Ahead)).intersection (Candidates));
+            end if;
+
+            used_Names.union (Header.Name_Sets.difference (the_Header.Names, Defined));
+         end take;
+
+
+      begin
+         for Each of Ordered
+         loop
+            Candidates.union (the_Headers (Each).empty_Macros.intersection (used_Names));
+            used_Names.union (the_Headers (Each).Names);
+         end loop;
+
+         if Candidates.is_Empty
+         then
+            return;
+         end if;
+
+         used_Names.clear;
+         read_Ahead (Ordered.last_Index, take'Access);
+
+         for Each of the_Macros
+         loop
+            add_Line ("#define " & Each);
+         end loop;
+
+         if Length (Text) > prior_Length
+         then
+            add_Line;
+         end if;
+      end add_Macros;
 
 
       procedure choose_Standard
