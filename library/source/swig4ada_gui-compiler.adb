@@ -1298,51 +1298,118 @@ is
    --
    -- Those which gcc defines in the Language ('c', 'c++') with the Switches ('-std=c11'), after
    -- the Input, each to its definition, by its name, as gcc tells them ('-dM'), though it tells
-   -- of an error ('#error'); none where it can not be run, or stops. What it tells of errors and
-   -- warnings is read with them, as it may be more than a pipe holds: protobuf's port_def.inc,
-   -- read again where its port_undef.inc is empty (included_Macros), tells of each of its macros.
+   -- of an error ('#error'); none where it can not be run. Where it stops, as at an include which
+   -- it does not find, it tells of none, so it is asked again for each definition and each
+   -- undefinition as it comes ('-dD'), and those which it has defined by then are taken: of
+   -- 2,000 drafts of '/usr/include', 19 of TensorFlow's so get past protobuf's '#error' of its
+   -- version, as gcc stopped at '<farmhash.h>', which tsl/platform/fingerprint.h includes.
    --
    is
       use GNAT.OS_Lib;
 
-      Program   :         GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
-      Arguments :         Argument_List (1 .. Natural (Switches.Length) + 5);
-      Status    : aliased Integer := 1;
-      Output    :         unbounded_String;
-      Result    :         Header.Definition_Map;
-   begin
-      for Each in 1 .. Natural (Switches.Length)
-      loop
-         Arguments (Each) := new String'(Switches (Each));
-      end loop;
+      Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
+      Status  : aliased Integer           := 1;
+      Result  :         Header.Definition_Map;
 
-      Arguments (Arguments'Last - 4 .. Arguments'Last) := [new String'("-dM"), new String'("-E"), new String'("-x"), new String'(Language), new String'("-")];
 
-      if Program /= null
-      then
+      function Output (Dump : in String) return String
+      --
+      -- What gcc writes, asked by the Dump ('-dM' or '-dD'). What it tells of errors and warnings
+      -- is read with it, as it may be more than a pipe holds: protobuf's port_def.inc, read again
+      -- where its port_undef.inc is empty (included_Macros), tells of each of its macros. But for
+      -- '-dD', which it is run for by a shell which leaves them out, as they would come within the
+      -- lines of its output, which it writes by the block, as it comes to them.
+      --
+      is
+         Quiet : constant Boolean                   := Dump = "-dD";
+         Shell :          GNAT.OS_Lib.String_Access := (if Quiet then Locate_Exec_On_Path ("sh") else null);
+         Words :                      Filenames.Vector;
+         Text  :                      unbounded_String;
+      begin
+         if         Quiet
+           and then Shell = null
+         then
+            return "";
+         end if;
+
+         if Quiet
+         then
+            Words.append ("-c");
+            Words.append ("exec ""$0"" ""$@"" 2>/dev/null");
+            Words.append (Program.all);
+         end if;
+
+         Words.append_Vector (Switches);
+         Words.append_Vector ([Dump, "-E", "-x", Language, "-"]);
+
+         declare
+            Arguments : Argument_List (1 .. Natural (Words.Length));
          begin
-            Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
-                                                                           Input      => Input,
-                                                                           Status     => Status'Access,
-                                                                           Err_To_Out => True));     -- Else it is not read, and gcc stops once it fills a pipe.
-         exception
-            when GNAT.Expect.Invalid_Process =>
-               null;     -- So there are none.
+            for Each in Arguments'Range
+            loop
+               Arguments (Each) := new String'(Words (Each));
+            end loop;
+
+            begin
+               Text := to_unbounded_String (GNAT.Expect.Get_Command_Output (String'(if Quiet then Shell.all else Program.all), Arguments,
+                                                                            Input      => Input,
+                                                                            Status     => Status'Access,
+                                                                            Err_To_Out => True));     -- Else it is not read, and gcc stops once it fills a pipe.
+            exception
+               when GNAT.Expect.Invalid_Process =>
+                  null;     -- So there are none.
+            end;
+
+            for Each of Arguments
+            loop
+               free (Each);
+            end loop;
          end;
-      end if;
 
-      free (Program);
+         free (Shell);
+         return to_String (Text);
+      end Output;
 
-      for Each of Arguments
-      loop
-         free (Each);
-      end loop;
 
-      declare
-         Marker : constant String := "#define ";
-         Lines  : constant String := to_String (Output);
-         First  : Positive        := Lines'First;
-         Last   : Natural;
+      procedure take (Lines : in String)
+      --
+      -- Into the Result, each definition of the Lines ('#define N 1'), in turn, and out of it, each
+      -- undefinition ('#undef N'), as '-dD' tells them.
+      --
+      is
+         Defining   : constant String := "#define ";
+         Undefining : constant String := "#undef ";
+
+         First : Positive := Lines'First;
+         Last  : Natural;
+
+
+         function Name_of (Definition : in String) return String
+         --
+         -- That which the Definition ('N(x) x', 'N') begins with.
+         --
+         is
+            Name_Last : Natural := Definition'First - 1;
+         begin
+            while         Name_Last < Definition'Last
+                 and then Definition (Name_Last + 1) not in ' ' | '('     -- As one of parameters has no blank ahead of them.
+            loop
+               Name_Last := Name_Last + 1;
+            end loop;
+
+            return Definition (Definition'First .. Name_Last);
+         end Name_of;
+
+
+         function begins (Line   : in String;
+                          Marker : in String) return Boolean
+         is
+         begin
+            return         Line'Length > Marker'Length
+                   and then Line (Line'First .. Line'First + Marker'Length - 1) = Marker;
+         end begins;
+
+
       begin
          while First <= Lines'Last
          loop
@@ -1352,27 +1419,38 @@ is
             declare
                Line : constant String := Lines (First .. Last);
             begin
-               if         Line'Length > Marker'Length
-                 and then Line (Line'First .. Line'First + Marker'Length - 1) = Marker
+               if begins (Line, Defining)
                then
                   declare
-                     Definition : constant String  := Line (Line'First + Marker'Length .. Line'Last);
-                     Name_Last  : Natural          := Definition'First - 1;
+                     Definition : constant String := Line (Line'First + Defining'Length .. Line'Last);
                   begin
-                     while         Name_Last < Definition'Last
-                          and then Definition (Name_Last + 1) not in ' ' | '('     -- As one of parameters has no blank ahead of them.
-                     loop
-                        Name_Last := Name_Last + 1;
-                     end loop;
-
-                     Result.include (Definition (Definition'First .. Name_Last), Definition);
+                     Result.include (Name_of (Definition), Definition);
                   end;
+
+               elsif begins (Line, Undefining)
+               then
+                  Result.exclude (Name_of (Line (Line'First + Undefining'Length .. Line'Last)));
                end if;
             end;
 
             First := Last + 2;
          end loop;
-      end;
+      end take;
+
+
+   begin
+      if Program /= null
+      then
+         take (Output ("-dM"));
+
+         if         Result.is_Empty
+           and then Status /= 0
+         then
+            take (Output ("-dD"));     -- As it stopped.
+         end if;
+
+         free (Program);
+      end if;
 
       return Result;
    end asked_Macros;

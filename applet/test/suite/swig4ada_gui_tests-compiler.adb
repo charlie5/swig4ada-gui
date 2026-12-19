@@ -923,6 +923,42 @@ is
          assert (included_Macros (["loud.h"], is_CPP => False, Options => "-I" & Folder).contains ("AFTER_LOUD"),
                  "gcc should be read to its end, though it tells much ... failed !");
       end;
+
+      -- Where gcc stops, at an include which it does not find, those which it has defined by then
+      -- are told, as it defined them last, but none after.
+      --
+      declare
+         function Name (Each : in Positive) return String
+         is ("STOP_" & ada.Strings.fixed.trim (Each'Image, ada.Strings.Left));
+
+         function Value (Each : in Positive) return String
+         is (Name (Each) & " " & Name (Each) & "_which_is_long_enough_to_fill_a_block");
+
+         Stopping : unbounded_String;     -- Which gcc tells of errors amid, as it writes the definitions, which must not come within one.
+      begin
+         for Each in 1 .. 1_000
+         loop
+            append (Stopping,   "#error ""this header tells of much""" & LF
+                              & "#define " & Value (Each)               & LF);
+         end loop;
+
+         save (Folder & "/stops.h",   "#define UNDONE 1" & LF & "#undef UNDONE" & LF & "#define REDONE 1" & LF & "#undef REDONE" & LF & "#define REDONE 2" & LF
+                                    & to_String (Stopping)
+                                    & "#include <s4g_no_such_header.h>"     & LF
+                                    & "#define PAST_STOP 1");
+         declare
+            Told : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["stops.h"], is_CPP => False, Options => "-I" & Folder);
+         begin
+            assert (Told.contains ("STOP_1"),                                     "those ahead of where gcc stops should be told ... failed !");
+            assert ((for all Each in 1 .. 1_000 =>          Told.contains (Name (Each))
+                                                   and then Told (Name (Each)) = Value (Each)),
+                    "each whole, though gcc tells of errors meanwhile ... failed !");
+            assert (not Told.contains ("UNDONE"),                                 "an undefinition should be heeded ... failed !");
+            assert (Told.contains ("REDONE") and then Told ("REDONE") = "REDONE 2",   "as should the last definition ... failed !");
+            assert (not Told.contains ("PAST_STOP"),                              "but none after ... failed !");
+            assert (Told.contains ("__INT_MAX__"),                                "and gcc's own too ... failed !");
+         end;
+      end;
    end Limits_Test;
 
 
