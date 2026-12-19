@@ -238,6 +238,11 @@ is
              "B C ");
 
       check (Image (to_Header (  "#define A"   & LF & "#define B"   & LF
+                               & "#undef A"    & LF                                           -- Those so defined, though undefined after,
+                               & "#ifdef X"    & LF & "#define C"   & LF & "#endif").outright_Macros),     -- but not on a condition.
+             "A B ");
+
+      check (Image (to_Header (  "#define A"   & LF & "#define B"   & LF
                                & "#undef A"    & LF
                                & "#ifdef X"    & LF & "#undef B"    & LF & "#endif"   & LF   -- Any which is undefined, on a condition too,
                                & "#undef D").undone_Macros),                                  -- or not defined there.
@@ -827,6 +832,9 @@ is
                                   & "#endif"                                                & LF
                                   & "enum Ops { None = 0, Lower = 1, MARK_BITS (Lower) };"  & LF     -- Where an enumerator begins,
                                   & "struct R { enum class Q { ENUM_FIRST (1), P }; };"     & LF     -- first too,
+                                  & "POPPING"                                               & LF     -- After a name, where a 'using'
+                                  & "NS_BEGIN (n)"                                          & LF     -- follows its ')'.
+                                  & "using T = int;"                                        & LF
                                   & "G_END_DECLS";
 
       Plain : constant String :=   "typedef GType (*F) (void);"                             & LF     -- None which is a type,
@@ -844,8 +852,8 @@ is
                                  & "enum V { W = SHIFT (2), X = (Y) (3) };"                 & LF     -- nor a value of an enumerator.
                                  & "void n (void);";
    begin
-      check (Image (to_Header (Called).called_Names),   "BRACED ENUM_FIRST EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS OUTER POINTED SPA_DEFINE STATIC_TYPE TAGGED WHOLE WRAP ");
-      check (Image (to_Header (Called).odd_Names),      "AVAIL ");     -- Ahead of those after a name, in several parts.
+      check (Image (to_Header (Called).called_Names),   "BRACED ENUM_FIRST EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED SPA_DEFINE STATIC_TYPE TAGGED WHOLE WRAP ");
+      check (Image (to_Header (Called).odd_Names),      "AVAIL POPPING ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
    end called_Names_Test;
 

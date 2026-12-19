@@ -1169,6 +1169,96 @@ is
 
 
 
+   procedure odd_Definition_Test
+   --
+   -- Of the names which a header has where only a macro may be, one which another library
+   -- defines as a whole declaration is defined ahead of the headers as gcc defines it, as
+   -- Python's 'PyObject_HEAD', which pybind11's common.h has ahead of the other members of a
+   -- structure, and one which the header defines only where swig4ada does not see it, as for
+   -- compilers which it is not, is defined as nothing, as pybind11's PYBIND11_WARNING_PUSH, or
+   -- with any arguments where the header calls it, as mad.h's MAD_DEPRECATED_MSG; but not one
+   -- which a header tests.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+   begin
+      make ("wh_pc/s4g_whole.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_whole" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                  & "Cflags: -I${prefix}/wh_oth");
+      make ("wh_oth/s4g_whole.h",   "typedef struct obj { long refs; } obj;"    & LF     -- Another library.
+                                  & "#define OBJ_HEAD obj ob_base;"             & LF
+                                  & "#define OBJ_TYPE obj");
+      make ("wh/use.h",             "#include <s4g_whole.h>"                                & LF
+                                  & "#ifdef __cplusplus"                                    & LF     -- Which swig4ada does not see
+                                  & "extern ""C"" {"                                        & LF     -- of a header of C.
+                                  & "#endif"                                                & LF
+                                  & "#ifdef _MSC_VER"                                       & LF
+                                  & "#   define USE_DEPR(m) __declspec (deprecated (m))"    & LF
+                                  & "#   define USE_SIZE long"                              & LF
+                                  & "#endif"                                                & LF
+                                  & "USE_DEPR (""old"")"                                    & LF
+                                  & "extern int old_count;"                                 & LF
+                                  & "typedef USE_SIZE (use_fn) (int);"                      & LF
+                                  & "#if defined (USE_STATIC) && !defined (USE_STATIC_ON)"  & LF
+                                  & "#   define USE_STATIC_ON"                              & LF
+                                  & "#   define USE_LIST(X) X (one) X (two)"                & LF
+                                  & "typedef enum { USE_LIST (USE_ITEM) } use_list;"        & LF
+                                  & "#endif"                                                & LF
+                                  & "#if defined (_MSC_VER)"                                & LF
+                                  & "#   define USE_PUSH __pragma (warning (push))"         & LF
+                                  & "#elif defined (__GNUC__)"                              & LF
+                                  & "#   define USE_PUSH _Pragma (""GCC diagnostic push"")" & LF
+                                  & "#endif"                                                & LF
+                                  & "#ifdef _MSC_VER"                                       & LF
+                                  & "#   define USE_SEEN __declspec (dllexport)"            & LF
+                                  & "#else"                                                 & LF
+                                  & "#   define USE_SEEN"                                   & LF
+                                  & "#endif"                                                & LF
+                                  & "USE_PUSH"                                              & LF
+                                  & "struct instance {"                                     & LF
+                                  & "   OBJ_HEAD"                                           & LF
+                                  & "   union { void *p; long l; } u;"                      & LF
+                                  & "};"                                                    & LF
+                                  & "USE_SEEN struct other { int o; };"                     & LF
+                                  & "#ifdef _MSC_VER"                                       & LF
+                                  & "#   define USE_INLINE __inline"                        & LF
+                                  & "#endif"                                                & LF
+                                  & "#ifdef USE_INLINE"                                     & LF
+                                  & "USE_INLINE int twice (int x) { return 2 * x; }"        & LF
+                                  & "#endif"                                                & LF
+                                  & "USE_INLINE struct third { int t; };"                   & LF
+                                  & "OBJ_TYPE *make (void);"                                & LF
+                                  & "#ifdef __cplusplus"                                    & LF
+                                  & "}"                                                     & LF
+                                  & "#endif");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("wh_pc"));
+      Text := to_Draft ([full ("wh/use.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (has ("#define USE_PUSH"),                       "one which swig4ada does not see defined should be nothing ... failed !");
+      assert (Index (Text, "define USE_SEEN") = 0,            "one which it sees defined should not be ... failed !");
+      assert (Index (Text, "define USE_INLINE") = 0,          "nor one which a header tests ... failed !");
+      assert (has ("#define USE_DEPR(...)"),                  "one called should be nothing, with any arguments ... failed !");
+      assert (Index (Text, "define USE_SIZE") = 0,            "but not one called which it defines without parameters ... failed !");
+      assert (Index (Text, "define USE_LIST") = 0,            "nor one which swig4ada does not see used ... failed !");
+      assert (has ("%define OBJ_HEAD obj ob_base; %enddef"),  "a whole declaration should be as gcc defines it ... failed !");
+      assert (Index (Text, "define OBJ_TYPE") = 0,            "but not one which is no declaration ... failed !");
+      assert (Index (Text, "#define USE_PUSH") < Index (Text, "%include ""use.h"""),   "they should be ahead of the headers ... failed !");
+   end odd_Definition_Test;
+
+
+
    procedure Clearing_Test
    --
    -- A macro of another library which the parts around an '#error' of a header test, which
@@ -2789,6 +2879,7 @@ is
       Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, undoing_Header_Test     'Access, "undoing Header Test");
+      Framework.add_test_Routine (T, odd_Definition_Test     'Access, "odd Definition Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, value_Include_Test      'Access, "value Include Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");

@@ -4131,6 +4131,17 @@ is
       -- UINTPTR_MAX', which is a limit, or one which needs a macro that neither the draft nor the
       -- headers define, as LLVM's '__int64' within '#ifdef _MSC_VER'.
       --
+      -- Of those where only a macro may be, one which gcc defines as a whole declaration, which
+      -- ends in a ';', is defined so too, as Python's 'PyObject_HEAD PyObject ob_base;', which
+      -- pybind11's common.h has ahead of the other members of 'struct instance'. And one which the
+      -- headers define, but only where swig4ada does not see it, as for compilers which it is not,
+      -- is defined as nothing, as they would else have it undefined: pybind11's common.h defines
+      -- PYBIND11_WARNING_PUSH and PYBIND11_WARNING_POP only for MSVC, Intel's, clang and gcc, as
+      -- pragmas, and has them where only a macro may be. But not one which a header tests, as
+      -- to define it changes what swig4ada sees: gmp.h has its inline functions only where
+      -- __GMP_EXTERN_INLINE is defined, and protobuf's port_def.inc stops at an '#error' where
+      -- PROTOBUF_NOINLINE is defined ahead of it.
+      --
       is
          Own      : Header.Name_Set;           -- Those which the headers define,
          Used     : Header.Name_Set;           -- and those which they name,
@@ -4147,6 +4158,243 @@ is
          function is_Unseen (Where : in String) return Boolean
          is (not Header.may_See (Where, Ahead => ahead_of_Headers.Names, Defined => Own));
 
+
+         function is_Whole (Definition : in String) return Boolean
+         --
+         -- Whether the Definition, as a Definition_Map has it, is of a macro without parameters
+         -- whose body is a whole declaration, which ends in a ';'.
+         --
+         is
+            use ada.Strings.fixed;
+
+            Blank : constant Natural := Index (Definition, " ");
+            Last  : constant Natural := Index_non_Blank (Definition, Going => ada.Strings.Backward);
+         begin
+            return     Blank /= 0
+              and then Index (Definition (Definition'First .. Blank - 1), "(") = 0
+              and then Last > Blank
+              and then Definition (Last) = ';';
+         end is_Whole;
+
+
+         procedure hide_Own
+         --
+         -- Defines as nothing those of the Odd, and of the names which the headers call where a
+         -- declaration begins (Header.Item.called_Names), with any arguments, which the headers
+         -- define only where swig4ada does not see it, of which a header which defines one is read
+         -- as swig4ada sees it: mad.h's 'MAD_DEPRECATED_MSG ("...")' ahead of 'extern char const
+         -- mad_version[];', which it defines for gcc, MSVC and C23 alone. Not one which the headers
+         -- have both ways, as either definition would leave the other's uses as they are, nor one
+         -- called which they define without parameters, as curl's 'ssize_t' for Windows, which its
+         -- 'typedef ssize_t (Curl_send) (...)' has as a type, nor one which a header defines outside
+         -- any doubtful part, though it may undefine it after (Header.Item.outright_Macros). Then,
+         -- of those which no header so read defines, the uses too are read as swig4ada sees the
+         -- header (Header.may_See takes a part for one which may be seen where it can not tell, as
+         -- lz4frame.h's '#if defined (LZ4F_STATIC_LINKING_ONLY) && ...'), as words of its code,
+         -- outside directives, as the text which Header.as_Seen gives has the directive which
+         -- begins a part for C++ alone, but not that which ends it, so is no header to read again.
+         --
+         is
+            Called     : Header.Definition_Map;
+            Functions  : Header.Name_Set;     -- Those which the headers define with parameters.
+            Candidates : Header.Name_Set;     -- Of the Odd,
+            as_Called  : Header.Name_Set;     -- and of the Called,
+            Seen       : Header.Name_Set;     -- and of both, those which a header defines where swig4ada may see it,
+            Used       : Header.Name_Set;     -- and those which it has where swig4ada may see it.
+
+
+            procedure add_Code_Words (Text : in String;   Words : in Header.Name_Set)
+            --
+            -- Adds to the Used those of the Words which the Text has as words, on lines which are
+            -- not directives, nor go on from one which ends in a backslash.
+            --
+            is
+               at_Start     : Boolean   := True;      -- Of a line, but for blanks.
+               in_Directive : Boolean   := False;
+               First        : Natural   := 0;         -- Of the word being read, else 0.
+               Previous     : Character := ' ';       -- The latest character but blanks.
+
+               procedure end_Word (Last : in Natural)
+               is
+               begin
+                  if         First /= 0
+                    and then not in_Directive
+                    and then Words.contains (Text (First .. Last))
+                  then
+                     Used.include (Text (First .. Last));
+                  end if;
+
+                  First := 0;
+               end end_Word;
+
+            begin
+               for Each in Text'Range
+               loop
+                  declare
+                     Char : constant Character := Text (Each);
+                  begin
+                     if is_Word (Char)
+                     then
+                        if First = 0
+                        then
+                           First := Each;
+                        end if;
+                     else
+                        end_Word (Each - 1);
+                     end if;
+
+                     if Char = ASCII.LF
+                     then
+                        in_Directive := in_Directive and then Previous = '\';
+                        at_Start     := True;
+                        Previous     := ' ';
+
+                     elsif Char not in ' ' | ASCII.HT | ASCII.CR
+                     then
+                        if at_Start and then Char = '#'
+                        then
+                           in_Directive := True;
+                        end if;
+
+                        at_Start := False;
+                        Previous := Char;
+                     end if;
+                  end;
+               end loop;
+
+               end_Word (Text'Last);
+            end add_Code_Words;
+
+
+            function is_Candidate (Name : in String;   Where : in String) return Boolean
+            is (        Own.contains (Name)
+                and then not ahead_of_Headers.Names.contains (Name)
+                and then not is_Unseen (Where)
+                and then not (for some File of Ordered =>         the_Headers (File).outright_Macros.contains (Name)      -- As it is seen there,
+                                                          or else the_Headers (File).tested_Names   .contains (Name)));   -- or decides what is.
+
+
+            for_Uses : Boolean := False;     -- Whether the headers are read for the uses of the candidates, else for their definitions.
+
+
+            function is_Concerned (Filename : in String) return Boolean     -- Whether the header defines one, or uses one, as for_Uses.
+            is
+               the_Header : Header.Item renames the_Headers (Filename);
+            begin
+               if for_Uses
+               then
+                  return        (for some Each of Candidates => the_Header.odd_Names   .contains (Each))
+                        or else (for some Each of as_Called  => the_Header.called_Names.contains (Each));
+               end if;
+
+               return the_Header.Macros.overlap (Candidates) or else the_Header.Macros.overlap (as_Called);
+            end is_Concerned;
+
+
+            procedure take (Filename : in String;   Ahead : in Header.Known_Macros)
+            is
+            begin
+               if is_Concerned (Filename)
+               then
+                  declare
+                     Text : constant String := Header.as_Seen (text_File.load (Filename), as_CPP, Ahead);
+                  begin
+                     if for_Uses
+                     then   add_Code_Words (Text, Candidates.union (as_Called));
+                     else   Seen.union (Header.defined_Names (Text));
+                     end if;
+                  end;
+               end if;
+            end take;
+
+
+            procedure read_Concerned     -- Each header up to the last which is concerned, as those after it need not be read.
+            is
+               Last : Natural := 0;
+            begin
+               for Each in Ordered.first_Index .. Ordered.last_Index
+               loop
+                  if is_Concerned (Ordered (Each))
+                  then
+                     Last := Each;
+                  end if;
+               end loop;
+
+               read_Ahead (Last, take'Access);
+            end read_Concerned;
+
+         begin
+            for Each of Ordered
+            loop
+               merge (the_Headers (Each).called_Names, To => Called);
+               Functions.union (the_Headers (Each).function_Macros);
+            end loop;
+
+            for Each in Odd.Iterate
+            loop
+               if         is_Candidate (Header.Definition_Maps.Key (Each), Odd (Each))
+                 and then not Called   .contains (Header.Definition_Maps.Key (Each))
+                 and then not Functions.contains (Header.Definition_Maps.Key (Each))
+               then
+                  Candidates.include (Header.Definition_Maps.Key (Each));
+               end if;
+            end loop;
+
+            for Each in Called.Iterate
+            loop
+               if         is_Candidate (Header.Definition_Maps.Key (Each), Called (Each))
+                 and then not Odd.contains       (Header.Definition_Maps.Key (Each))
+                 and then     Functions.contains (Header.Definition_Maps.Key (Each))
+               then
+                  as_Called.include (Header.Definition_Maps.Key (Each));
+               end if;
+            end loop;
+
+            if Candidates.is_Empty and as_Called.is_Empty
+            then
+               return;
+            end if;
+
+            -- The definitions are read first, as most are seen somewhere, as absl's ABSL_NAMESPACE_BEGIN, which each of its
+            -- headers uses, and the uses only of the rest.
+            --
+            read_Concerned;
+
+            Candidates.difference (Seen);
+            as_Called .difference (Seen);
+
+            if Candidates.is_Empty and as_Called.is_Empty
+            then
+               return;
+            end if;
+
+            for_Uses := True;
+            read_Concerned;
+
+            Candidates.intersection (Used);
+            as_Called .intersection (Used);
+
+            if not (Candidates.is_Empty and as_Called.is_Empty)
+            then
+               add_Line ("// The headers define these only where swig4ada does not see it, as for compilers which it is not,");
+               add_Line ("// and have them where only a macro may be, so they are defined as nothing.");
+
+               for Each of Candidates
+               loop
+                  add_Line ("#define " & Each);
+               end loop;
+
+               for Each of as_Called
+               loop
+                  add_Line ("#define " & Each & "(...)");
+               end loop;
+
+               add_Line;
+               ahead_of_Headers.Names.union (Candidates);
+               ahead_of_Headers.Names.union (as_Called);
+            end if;
+         end hide_Own;
+
       begin
          for Each of Ordered
          loop
@@ -4155,6 +4403,8 @@ is
             merge (the_Headers (Each).odd_Names,  To => Odd);
             merge (the_Headers (Each).odd_Groups, To => Groups);
          end loop;
+
+         hide_Own;
 
          if         (for all Each in Odd   .Iterate => is_Known  (Header.Definition_Maps.Key (Each)) or else is_Unseen (Odd    (Each)))
            and then (for all Each in Groups.Iterate => any_Known (Header.Definition_Maps.Key (Each)) or else is_Unseen (Groups (Each)))
@@ -4183,6 +4433,53 @@ is
                   Defined.include (Each);
                end if;
             end loop;
+
+            declare
+               Whole : Header.Name_Set;     -- Of the Odd, those which gcc defines as a whole declaration,
+               Named : Header.Name_Set;     -- and those which their bodies name, which it defines.
+            begin
+               for Each in Odd.Iterate
+               loop
+                  declare
+                     Name : constant String := Header.Definition_Maps.Key (Each);
+                  begin
+                     if         Elsewhere.contains (Name)
+                       and then not is_Known        (Name)
+                       and then not Defined.contains (Name)
+                       and then not is_Unseen (Odd (Each))
+                       and then is_Whole (Elsewhere (Name))
+                     then
+                        Whole.include (Name);
+                     end if;
+                  end;
+               end loop;
+
+               for Each of Header.with_Bodies (Whole, Elsewhere)
+               loop
+                  if not (is_Known (Each) or else Defined.contains (Each))
+                  then
+                     Named.include (Each);
+                  end if;
+               end loop;
+
+               if not Named.is_Empty
+               then
+                  if Defined.is_Empty
+                  then
+                     add_Line ("// swig4ada reads no header of the system nor of another library, so these, which the headers have");
+                     add_Line ("// where only a macro may be, are defined as gcc defines them, as each is a whole declaration.");
+                  else
+                     add_Line ("// So are these, which the headers have where only a macro may be, as each is a whole declaration.");
+                  end if;
+
+                  for Each of Named
+                  loop
+                     add_Line (Module.define_Line (Elsewhere (Each)));
+                  end loop;
+
+                  Defined.union (Named);
+               end if;
+            end;
 
             if not Defined.is_Empty
             then

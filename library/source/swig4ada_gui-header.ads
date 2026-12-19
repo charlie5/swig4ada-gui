@@ -105,7 +105,8 @@ is
          function_Macros : Name_Set;             -- Those which are defined with parameters, in any part, as tcl.h's 'Tcl_DumpActiveMemory(x)',
          calling_Macros  : Name_Set;             -- and of them, those whose body names it, as a call of the function which it hides, as HDF5's H5Gcreate_async.
          empty_Macros    : Name_Set;             -- Those which are defined as nothing, but not as something outside any doubtful part (boost's BOOST_RETHROW),
-         sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone.
+         sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone,
+         outright_Macros : Name_Set;             -- and those which are so defined, though they may be undefined after, as the helpers of X-macros.
          sure_Hiding     : Definition_Map;       -- Of each defined in a part which a macro hides (not its guard), those, and a '?' for more (hiding_Names, is_Plain).
          sure_Values     : Definition_Map;       -- Of the sure_Macros without parameters, each to its latest definition outside any doubtful part ('LIMIT 256').
          handed_Macros   : Place_Maps.Map;       -- Of the sure_Macros whose latest such definition is ahead of an include, each to the first include after it.

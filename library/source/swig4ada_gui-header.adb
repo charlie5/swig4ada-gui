@@ -1090,8 +1090,8 @@ is
             when None | Opened =>
                null;
 
-            when Closed =>     -- As 'A M (x) struct S ...', not 'T f (x);' nor 'T f (x) const' nor 'T f (x) ATTR;'.
-               if Kind in Tag | Declarer | Fundamental | Specifier or else Piece = "}"
+            when Closed =>     -- As 'A M (x) struct S ...' or 'A M (x) using T = U;', not 'T f (x);' nor 'T f (x) const' nor 'T f (x) ATTR;'.
+               if Kind in Tag | Declarer | Fundamental | Specifier or else Piece in "}" | "using" | "namespace"
                then
                   take_Maybe;
                else
@@ -1342,7 +1342,8 @@ is
                end if;
             end;
 
-            Result.sure_Macros.include (Name);
+            Result.sure_Macros    .include (Name);
+            Result.outright_Macros.include (Name);
          end if;
       end add_Macro;
 
