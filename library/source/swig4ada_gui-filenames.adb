@@ -1,9 +1,17 @@
 with
-     GNAT.OS_Lib;
+     GNAT.OS_Lib,
+
+     ada.Directories,
+     ada.IO_Exceptions,
+     ada.Strings.fixed;
 
 
 package body swig4ada_GUI.Filenames
 is
+   use ada.Strings.unbounded;
+
+   package Sorting is new Vectors.generic_Sorting;
+
 
    procedure add (Name : in String;   To : in out Vector)
    is
@@ -63,6 +71,169 @@ is
    begin
       return ["/usr/include", "/usr/local/include"];
    end system_Folders;
+
+
+
+   function likely_Root (Filename : in String) return String
+   is
+      Include : constant String  := "/include/";
+      Found   : constant Natural := ada.Strings.fixed.Index (Filename, Include, Going => ada.Strings.Backward);
+   begin
+      if Found = 0
+      then   return ada.Directories.containing_Directory (Filename);
+      else   return Filename (Filename'First .. Found + Include'Length - 2);
+      end if;
+   end likely_Root;
+
+
+
+   function folder_Within (Name : in String;   Includer : in String;
+                                               the_Tree : in out Tree) return String
+   is
+      use ada.Directories;
+
+      most_Folders : constant := 10_000;
+      most_Depth   : constant := 12;     -- As a link to a folder above would else be followed for ever.
+
+
+      function Root_of return String
+      is
+         Systems : constant Vector := system_Folders;     -- Named, as a loop over a function's result loses its elements.
+      begin
+         for System of Systems
+         loop
+            if is_Within (Includer, Folder => System)
+            then
+               declare
+                  Rest  : constant String  := Includer (Includer'First + System'Length + 1 .. Includer'Last);
+                  Slash : constant Natural := ada.Strings.fixed.Index (Rest, "/");
+               begin
+                  return (if Slash = 0 then ""     -- As a header of the system's own folder is of no tree.
+                                       else System & '/' & Rest (Rest'First .. Slash - 1));
+               end;
+            end if;
+         end loop;
+
+         return likely_Root (Includer);
+      end Root_of;
+
+
+      procedure list (Folder : in String;   Depth : in Positive := 1)
+      is
+         the_Search : Search_Type;
+         the_Entry  : Directory_Entry_Type;
+         Inner      : Filenames.Vector;
+      begin
+         the_Tree.Folders.append (Folder);
+         start_Search (the_Search, Folder, "", [Directory => True, others => False]);
+
+         while more_Entries (the_Search)
+         loop
+            get_next_Entry (the_Search, the_Entry);
+
+            declare
+               the_Name : constant String := simple_Name (the_Entry);
+            begin
+               if the_Name /= "." and then the_Name /= ".."
+               then
+                  Inner.append (Folder & "/" & the_Name);
+               end if;
+            end;
+         end loop;
+
+         end_Search (the_Search);
+         Sorting.sort (Inner);
+
+         for Each of Inner
+         loop
+            exit when Natural (the_Tree.Folders.Length) > most_Folders or else Depth = most_Depth;
+            list (Each, Depth + 1);
+         end loop;
+
+      exception
+         when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+            null;
+      end list;
+
+
+      function Shared (Folder : in String;   Other : in String) return Natural
+      --
+      -- The length of what the names of the two folders begin with alike, of whole folders.
+      --
+      is
+         Least  : constant Natural := Natural'Min (Folder'Length, Other'Length);
+         Result :          Natural := 0;
+      begin
+         for Each in 0 .. Least - 1
+         loop
+            exit when Folder (Folder'First + Each) /= Other (Other'First + Each);
+
+            if Folder (Folder'First + Each) = '/'
+            then
+               Result := Each;
+            end if;
+         end loop;
+
+         if         Folder (Folder'First .. Folder'First + Least - 1) = Other (Other'First .. Other'First + Least - 1)
+           and then (        Folder'Length = Other'Length
+                     or else (if Folder'Length > Least then Folder (Folder'First + Least) else Other (Other'First + Least)) = '/')
+         then
+            Result := Least;
+         end if;
+
+         return Result;
+      end Shared;
+
+
+      the_Root : constant String := Root_of;
+      Here     : constant String := containing_Directory (Includer);
+      Best     :          unbounded_String;
+      Nearest  :          Integer := -1;
+      is_Tied  :          Boolean := False;
+   begin
+      if        the_Root = ""
+        or else Name = ""
+        or else Name (Name'First) = '/'
+        or else ada.Strings.fixed.Index (Name, "..") /= 0
+      then
+         return "";
+      end if;
+
+      if the_Root /= the_Tree.Root
+      then
+         the_Tree.Root := to_unbounded_String (the_Root);
+         the_Tree.Folders.clear;
+         list (the_Root);
+      end if;
+
+      if Natural (the_Tree.Folders.Length) > most_Folders
+      then
+         return "";
+      end if;
+
+      for Each of the_Tree.Folders
+      loop
+         if is_Readable (absolute (Name, Folder => Each))
+         then
+            declare
+               Near : constant Natural := Shared (Each, Here);
+            begin
+               if Near > Nearest
+               then
+                  Best    := to_unbounded_String (Each);
+                  Nearest := Near;
+                  is_Tied := False;
+
+               elsif Near = Nearest
+               then
+                  is_Tied := True;
+               end if;
+            end;
+         end if;
+      end loop;
+
+      return (if is_Tied then "" else to_String (Best));
+   end folder_Within;
 
 
 end swig4ada_GUI.Filenames;

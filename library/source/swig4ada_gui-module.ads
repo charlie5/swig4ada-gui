@@ -140,6 +140,11 @@ is
    --
    -- The Options with '-platform-macros' after them, where they have it not as a word.
 
+   function with_Folder   (Options : in String;   Folder : in String) return String;
+   --
+   -- The Options with '-I' of the Folder after them, where they give it not, as '-I/opt/x' or
+   -- '-I /opt/x'. As it comes after the others, it is looked in for a header after them.
+
    generic
       -- The macros which the File of a header defines (Header.defined_Names), as the caller may keep them.
       --

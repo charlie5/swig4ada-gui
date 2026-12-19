@@ -190,6 +190,12 @@ is
    -- is not declared there, with its scopes, as the compiler does not see its declaration, or
    -- "" when it tells of none, or of one in a header, or in namespace 'std'.
 
+   function missing_Header (Lines : in String) return String;
+   --
+   -- The header which gcc tells, in the Lines, that it stops at, as it does not find it
+   -- ('farmhash.h' of "fingerprint.h:31:10: fatal error: farmhash.h: No such file or
+   -- directory"), else "".
+
    function missing_Count  (Errors : in String) return Natural;
    --
    -- Of the symbols which the Errors tell are missing, each once.

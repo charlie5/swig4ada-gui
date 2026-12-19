@@ -1188,6 +1188,63 @@ is
 
 
 
+   procedure find_Folders (Messages : in String;   Filename : in String;
+                                                   Context  : in out Fix.Context)
+   --
+   -- Of each message that the compiler of the wrapper does not find a header which another
+   -- includes, the folder of the tree of the library of that one which has it
+   -- (Filenames.folder_Within), which its own build gives the compiler, and which neither
+   -- the draft nor pkg-config found, as the header which includes it is one which the draft
+   -- does not follow: thrust's system/cuda/config.h includes <cub/detail/detect_cuda_runtime.cuh>,
+   -- of TensorFlow's third_party/gpus/cuda/cub, which then includes <cuda_runtime_api.h>, of
+   -- its third_party/gpus/cuda/include; tsl's fingerprint.h <farmhash.h>, of its
+   -- external/farmhash_archive/src. Not where the wrapper includes it, as its includes are
+   -- those of the interface file.
+   --
+   is
+      the_Wrapper : constant String := Compiler.wrapper_Name (Filename, to_String (Context.Options));
+      the_Tree    : Filenames.Tree;
+      First       : Positive := Messages'First;
+      Last        : Natural;
+   begin
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            Line    : String renames Messages (First .. Last);
+            Missing : constant String := Compiler.missing_Header (Line);
+         begin
+            if Missing /= ""
+            then
+               declare
+                  the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+                  Includer  : constant String := absolute (to_String (the_Place.Filename), to_String (Context.Folder));
+               begin
+                  if         the_Place.Line /= 0
+                    and then Includer /= the_Wrapper
+                    and then is_Readable (Includer)
+                  then
+                     declare
+                        Folder : constant String := Filenames.folder_Within (Missing, Includer, the_Tree);
+                     begin
+                        if Folder /= ""
+                        then
+                           Context.found_Folders.include (Line, Folder);
+                        end if;
+                     end;
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+   end find_Folders;
+
+
+
    function to_Context (Filename : in String;   Options  : in String;
                                                 Messages : in String;
                                                 Library  : in String := "") return Context
@@ -1202,6 +1259,7 @@ is
       Result.Library := to_unbounded_String (Library);
 
       read_Messages (Messages, Result);
+      find_Folders  (Messages, Filename, Result);
 
       if Result.is_CPP
       then
@@ -1915,14 +1973,16 @@ is
                                           Instances : in Place_Map := [];
                                           Bases     : in Place_Map := [];
                                           Standard  : in String    := "";
-                                          Platform  : in Boolean   := False)
+                                          Platform  : in Boolean   := False;
+                                          Folder    : in String    := "")
       --
-      -- Each is of whole lines, but the Standard and the Platform, which are options.
+      -- Each is of whole lines, but the Standard, the Platform and the Folder, which are options.
       --
       is
          the_Fix : Item := (Label    => to_unbounded_String (Label),
                             Standard => to_unbounded_String (Standard),
                             Platform => Platform,
+                            Folder   => to_unbounded_String (Folder),
                             others   => <>);
 
 
@@ -2565,6 +2625,22 @@ is
                                       or else Index (Message, ": Warning 205: CPP #error ") /= 0;    -- or one which '-cpperraswarn' passes.
 
    begin
+      if Within.found_Folders.contains (Message)     -- A header which the compiler does not find, which the library's tree has.
+      then
+         declare
+            Folder : constant String := Within.found_Folders (Message);
+         begin
+            if Module.with_Folder (to_String (Within.Options), Folder) /= to_String (Within.Options)
+            then
+               add (Label  =>   "Generate with -I" & Folder & ", the folder of the library's tree which has "
+                              & Compiler.missing_Header (Message),
+                    Folder => Folder);
+            end if;
+         end;
+
+         return Result;
+      end if;
+
       if Stopped
       then
          declare
@@ -2679,6 +2755,7 @@ is
       begin
          if         the_Fix.Standard = ""
            and then not the_Fix.Platform
+           and then the_Fix.Folder = ""
            and then not the_Fix.Pieces.is_Empty
            and then (for all Each of the_Fix.Pieces => Result.Pieces.contains (Each))
          then
@@ -2710,6 +2787,11 @@ is
 
          Result.Platform := Result.Platform or else the_Fix.Platform;
 
+         if Result.Folder = ""     -- As the compiler stops at the first header which it does not find.
+         then
+            Result.Folder := the_Fix.Folder;
+         end if;
+
          if not Labels.contains (to_String (the_Fix.Label))
          then
             Labels.append (to_String (the_Fix.Label));
@@ -2728,16 +2810,17 @@ is
                                              or else Index (the_Message, ": Warning 205: CPP #error ") /= 0;
             Left_out    : constant Boolean :=         Compiler.missing_Symbol  (the_Message) /= ""
                                              or else Compiler.undeclared_Name (the_Message) /= "";
+            Lost        : constant Boolean := Within.found_Folders.contains (the_Message);
          begin
-            if Stopped or else Left_out
+            if Stopped or else Left_out or else Lost
             then
                declare
                   Fixes : constant Vector := Fixes_for (the_Message, Within, Text);
                begin
                   if not Fixes.is_Empty
                   then
-                     take (if Stopped then Fixes.first_Element     -- That of a standard, else of '-platform-macros', where there is one.
-                                      else Fixes.last_Element);    -- That of all which are left out, where there is more than its own.
+                     take (if Stopped or else Lost then Fixes.first_Element     -- That of a standard, else of '-platform-macros', where there is one; or of the folder.
+                                                   else Fixes.last_Element);    -- That of all which are left out, where there is more than its own.
                   end if;
                end;
             end if;

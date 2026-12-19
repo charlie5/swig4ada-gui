@@ -912,6 +912,37 @@ is
 
 
 
+   function with_Folder (Options : in String;   Folder : in String) return String
+   is
+      use
+           GNAT.OS_Lib,
+           ada.Strings;
+
+      Option    : constant String := "-I" & Folder;
+      the_Words : Argument_List   := Generator.to_Arguments (Options);
+      is_Given  : Boolean         := False;
+   begin
+      for Each in the_Words'Range
+      loop
+         is_Given :=         is_Given
+                     or else the_Words (Each).all = Option
+                     or else (         the_Words (Each).all = "-I"
+                              and then Each < the_Words'Last
+                              and then the_Words (Each + 1).all = Folder);
+      end loop;
+
+      for Each of the_Words
+      loop
+         free (Each);
+      end loop;
+
+      return (if    is_Given                        then Options
+              elsif trim (Options, Both) = ""      then Option
+              else                                      trim (Options, Right) & " " & Option);
+   end with_Folder;
+
+
+
    generic
       with function Names_in (File : in String) return Header.Name_Set;
    procedure add_Macros (Text    : in     String;

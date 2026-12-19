@@ -2135,13 +2135,32 @@ is
          options_Entry.Set_Text (Module.with_Platform (options_Entry.Get_Text));
       end if;
 
+      if the_Fix.Folder /= ""
+      then
+         options_Entry.Set_Text (Module.with_Folder (options_Entry.Get_Text, to_String (the_Fix.Folder)));
+      end if;
+
       if the_Fix.Pieces.is_Empty
       then
-         show_Status (  "The options now have "
-                      & (if    the_Fix.Standard = "" then "-platform-macros"
-                         elsif the_Fix.Platform      then to_String (the_Fix.Standard) & " and -platform-macros"
-                         else                             to_String (the_Fix.Standard))
-                      & ". Generate again to see what it does.");
+         declare
+            Given : Filenames.Vector;     -- The options which it gives.
+            Told  : unbounded_String;
+         begin
+            if the_Fix.Standard /= "" then   Given.append (to_String (the_Fix.Standard));             end if;
+            if the_Fix.Platform       then   Given.append ("-platform-macros");                       end if;
+            if the_Fix.Folder   /= "" then   Given.append ("-I" & to_String (the_Fix.Folder));        end if;
+
+            for Each in 1 .. Given.last_Index
+            loop
+               append (Told, (if    Each = 1               then ""
+                              elsif Each = Given.last_Index then " and "
+                              else                               ", ")
+                             & Given (Each));
+            end loop;
+
+            show_Status ("The options now have " & to_String (Told) & ". Generate again to see what it does.");
+         end;
+
          return;
       end if;
 
@@ -7921,7 +7940,9 @@ is
       Options : constant String   := options_Entry.Get_Text;
       Changed : constant Boolean  :=        (         Sure.Standard /= ""
                                               and then Module.with_Standard (Options, to_String (Sure.Standard)) /= Options)
-                                     or else (Sure.Platform and then Module.with_Platform (Options) /= Options);
+                                     or else (Sure.Platform and then Module.with_Platform (Options) /= Options)
+                                     or else (         Sure.Folder /= ""
+                                              and then Module.with_Folder (Options, to_String (Sure.Folder)) /= Options);
    begin
       if Sure.Pieces.is_Empty and then not Changed
       then

@@ -1111,6 +1111,29 @@ is
 
 
 
+   function missing_Header (Lines : in String) return String
+   is
+      Fatal   : constant String  := ": fatal error: ";
+      Missing : constant String  := ": No such file or directory";
+      First   : constant Natural := Index (Lines, Fatal);
+   begin
+      if First = 0
+      then
+         return "";
+      end if;
+
+      declare
+         Name_First : constant Positive := First + Fatal'Length;
+         Line_End   : constant Natural  := Index (Lines, [1 => LF], From => Name_First);
+         Line       : constant String   := Lines (Name_First .. (if Line_End = 0 then Lines'Last else Line_End - 1));
+         Ending     : constant Natural  := Index (Line, Missing, Going => ada.Strings.Backward);
+      begin
+         return (if Ending = 0 then "" else Line (Line'First .. Ending - 1));
+      end;
+   end missing_Header;
+
+
+
    function undeclared_Name (Line : in String) return String
    is
       Marker  : constant String  := ": error: ";
@@ -1420,33 +1443,6 @@ is
          free (Launcher);
          return to_String (Text);
       end Output;
-
-
-      function missing_Header (Lines : in String) return String
-      --
-      -- The header which gcc tells, in the Lines, that it stops at, as it does not find it
-      -- ('farmhash.h' of "fingerprint.h:31:10: fatal error: farmhash.h: No such file or
-      -- directory"), else "".
-      --
-      is
-         Fatal   : constant String  := ": fatal error: ";
-         Missing : constant String  := ": No such file or directory";
-         First   : constant Natural := Index (Lines, Fatal);
-      begin
-         if First = 0
-         then
-            return "";
-         end if;
-
-         declare
-            Name_First : constant Positive := First + Fatal'Length;
-            Line_End   : constant Natural  := Index (Lines, [1 => LF], From => Name_First);
-            Line       : constant String   := Lines (Name_First .. (if Line_End = 0 then Lines'Last else Line_End - 1));
-            Ending     : constant Natural  := Index (Line, Missing, Going => ada.Strings.Backward);
-         begin
-            return (if Ending = 0 then "" else Line (Line'First .. Ending - 1));
-         end;
-      end missing_Header;
 
 
       procedure empty_All

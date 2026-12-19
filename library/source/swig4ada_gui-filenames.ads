@@ -1,5 +1,6 @@
 with
-     ada.Containers.indefinite_Vectors;
+     ada.Containers.indefinite_Vectors,
+     ada.Strings.unbounded;
 
 
 package swig4ada_GUI.Filenames
@@ -38,6 +39,38 @@ is
    function system_Folders return Vector;
    --
    -- Those which have the headers of many libraries.
+
+
+   function likely_Root (Filename : in String) return String;
+   --
+   -- The folder named 'include' which a header is below, if there is one, else its own.
+
+
+   type Tree is private;
+   --
+   -- The folders of a tree, as folder_Within listed them last, so that it need not list them again.
+
+   function folder_Within (Name : in String;   Includer : in String;
+                                               the_Tree : in out Tree) return String;
+   --
+   -- The folder of the tree which the Includer is within, below a folder of the system's (else
+   -- below likely_Root), which has the include of the Name, the nearest to the Includer, else
+   -- "", as where several are as near: TensorFlow's xla headers include
+   -- <highwayhash/arch_specific.h>, of /usr/include/tensorflow/external/highwayhash, and its
+   -- ynnpack headers <slinky/base/ref_count.h>, of its external/slinky, which its own build
+   -- gives the compiler, and which neither gcc nor pkg-config finds. Not of a tree of more
+   -- than 10,000 folders, which would be of many libraries. The Includer is an absolute name,
+   -- and a Name which is absolute or goes up a folder has none.
+
+
+
+private
+
+   type Tree is
+      record
+         Root    : ada.Strings.unbounded.unbounded_String;     -- That which folder_Within looked in last,
+         Folders : Vector;                                     -- and its folders.
+      end record;
 
 
 end swig4ada_GUI.Filenames;

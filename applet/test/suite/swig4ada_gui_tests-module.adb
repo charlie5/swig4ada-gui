@@ -788,6 +788,12 @@ is
       check (with_Platform ("-platform-macros -c++"),            "-platform-macros -c++");                    -- where they have it not,
       check (with_Platform ("-D-platform-macros ""-I/a -platform-macros"""),
                                                                  "-D-platform-macros ""-I/a -platform-macros"" -platform-macros");     -- as a word.
+
+      check (with_Folder ("",                   "/opt/x"),     "-I/opt/x");                       -- '-I' of the folder after them,
+      check (with_Folder ("-c++ -I/a  ",        "/opt/x"),     "-c++ -I/a -I/opt/x");
+      check (with_Folder ("-I/opt/x -c++",      "/opt/x"),     "-I/opt/x -c++");                  -- where they give it not,
+      check (with_Folder ("-c++ -I /opt/x",     "/opt/x"),     "-c++ -I /opt/x");                 -- as one word or two,
+      check (with_Folder ("-I/opt/x/y",         "/opt/x"),     "-I/opt/x/y -I/opt/x");            -- nor another.
    end Standard_Test;
 
 

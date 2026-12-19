@@ -1185,6 +1185,58 @@ is
 
 
 
+   procedure Folders_Test
+   --
+   -- A header which the compiler of the wrapper does not find, which another includes, is
+   -- found in the folder of the library's tree which has it, the nearest to that one, which
+   -- the options are then to give by '-I', as thrust's config.h includes
+   -- <cub/detail/detect_cuda_runtime.cuh>, of TensorFlow's third_party/gpus/cuda/cub. It is
+   -- sure, as the compiler stops at it.
+   --
+   is
+      function Lost (Includer : in String;   Name : in String) return String
+      is (full (Includer) & ":3:10: fatal error: " & Name & ": No such file or directory");
+
+      function Sure (Messages : in String;   Options : in String := "") return Item
+      is
+      begin
+         make ("foo.i", Plain);
+         return sure_Fix (Messages, Within => to_Context (full ("foo.i"), Options, Messages => Messages),
+                                    Text   => Plain);
+      end Sure;
+
+      Found   : constant String := full ("lib/include/third/dep");
+      the_Fix : Item;
+   begin
+      make ("foo.h",                              "int f (int);");
+      make ("foo_wrap.c",                         "#include ""foo.h""");
+      make ("lib/include/lib/a.h",                "#include <dep/dep.h>");
+      make ("lib/include/third/dep/dep/dep.h",    "int dep (void);");
+      make ("lib/include/x/tie/tie.h",            "");     -- Two which are as near,
+      make ("lib/include/y/tie/tie.h",            "");     -- of which none is taken.
+
+      check (Labels (Fixes (Lost ("lib/include/lib/a.h", "dep/dep.h"))),
+             "Generate with -I" & Found & ", the folder of the library's tree which has dep/dep.h|");
+      check (to_String (Fixes (Lost ("lib/include/lib/a.h", "dep/dep.h")).first_Element.Folder),   Found);
+      check (Labels (Fixes (Lost ("lib/include/lib/a.h", "dep/dep.h"), Options => "-I" & Found)),   "");     -- Not where it is given,
+      check (Labels (Fixes (Lost ("lib/include/lib/a.h", "tie/tie.h"))),                             "");     -- nor where two are as near,
+      check (Labels (Fixes (Lost ("lib/include/lib/a.h", "none.h"))),                                "");     -- nor where none has it,
+      check (Labels (Fixes (Lost ("lib/include/lib/a.h", "/abs/dep.h"))),                            "");     -- nor of an absolute name,
+      check (Labels (Fixes (Lost ("foo_wrap.c", "dep/dep.h"))),                                      "");     -- nor where the wrapper includes it.
+
+      the_Fix := Sure (  "foo_wrap.o:(.text+0x800): undefined reference to `f'" & LF     -- Taken among the others.
+                       & "In file included from foo_wrap.c:1:"                   & LF
+                       & Lost ("lib/include/lib/a.h", "dep/dep.h"));
+      check (to_String (the_Fix.Folder),   Found);
+      check (to_String (the_Fix.Label),      "Add %ignore f;" & LF
+                                           & "Generate with -I" & Found & ", the folder of the library's tree which has dep/dep.h");
+
+      the_Fix := Sure (Lost ("lib/include/lib/a.h", "dep/dep.h"), Options => "-I" & Found);
+      check (to_String (the_Fix.Folder),   "");
+   end Folders_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -1314,6 +1366,7 @@ is
       Framework.add_test_Routine (T, Hidden_Test          'Access, "Hidden Test");
       Framework.add_test_Routine (T, Stopped_Test         'Access, "Stopped Test");
       Framework.add_test_Routine (T, sure_Fix_Test        'Access, "sure Fix Test");
+      Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");
