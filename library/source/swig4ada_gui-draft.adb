@@ -1950,6 +1950,11 @@ is
             add (Root_of (Each), To => the_Folders);
          end loop;
 
+         for Each of Found_Roots     -- As one above the root of the chosen (folder_Beyond) is that of none.
+         loop
+            add (Each, To => the_Folders);
+         end loop;
+
          for Each of Modules
          loop
             add (ada.Directories.containing_Directory (to_String (Each.Filename)), To => the_Folders);
@@ -2475,6 +2480,53 @@ is
 
 
 
+      function folder_Beyond (Name : in String;   Includer : in String) return String
+      --
+      -- The nearest of the folders above the root of the Includer, up to the folder named
+      -- 'include' which it is below (likely_Root), but one of the system's, which has the include
+      -- of the Name, which has a folder, else "": TensorFlow's copy of pybind11 has the
+      -- <pybind11/pytypes.h> of its detail/internals.h in its include folder, above the pybind11
+      -- folder which its gil.h shows the root to be, by its "detail/common.h", where gcc finds
+      -- the system's /usr/include/pybind11, of another version. Only where the Includer is
+      -- within the first folder of the Name, there, as the header is then of the same library:
+      -- not TensorFlow's copies of absl and protobuf, which /usr/include/tensorflow has, for the
+      -- <absl/...> of its copy of grpc and the <google/protobuf/...> of its xla, where gcc finds
+      -- the system's, as they are other libraries, protobuf's headers an '#error' to swig4ada.
+      -- Not a folder below the root either, which may have a header of the name of another
+      -- library's, as xmlsec's own xmlsec/openssl/evp.h is not the <openssl/evp.h> of its
+      -- xmlsec/openssl/app.h, and boost hana's boost/hana/ext/boost/mpl/integral_c.hpp not the
+      -- <boost/mpl/integral_c.hpp> which it includes.
+      --
+      is
+         use ada.Directories;
+
+         Likely : constant String  := likely_Root (Includer);
+         Slash  : constant Natural := ada.Strings.fixed.Index (Name, "/");
+         Folder :          unbounded_String := to_unbounded_String (Root_of (Includer, of_Chosen => True));
+      begin
+         if        Slash <= 1
+           or else ada.Strings.fixed.Index (Name, "..") /= 0
+         then
+            return "";
+         end if;
+
+         while is_Within (to_String (Folder), Folder => Likely)
+         loop
+            Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
+
+            if         not system_Folders.contains (to_String (Folder))
+              and then is_Within (Includer, Folder => to_String (Folder) & '/' & Name (Name'First .. Slash - 1))
+              and then is_Readable (absolute (Name, Folder => to_String (Folder)))
+            then
+               return to_String (Folder);
+            end if;
+         end loop;
+
+         return "";
+      end folder_Beyond;
+
+
+
       procedure find_Folders (Rooted : out Boolean)
       --
       -- Of each include of the ordered which a compiler follows (not doubtful nor within a
@@ -2485,7 +2537,9 @@ is
       -- (pkg_Config.Folders_of), as of the package of the header which has it: glibmm.h
       -- includes glib.h, of /usr/include/glib-2.0, and glibmmconfig.h, of
       -- /usr/lib/glibmm-2.68/include, without which its wrapper does not compile. pkg-config is
-      -- not asked where none is missing.
+      -- not asked where none is missing. One which gcc finds only in its own folders is the
+      -- library's where a folder above the root of its header has it (folder_Beyond), which is
+      -- then made a root too.
       --
       is
          Searched     : Filenames.Vector := Compiler.search_Folders (as_CPP);
@@ -2543,27 +2597,41 @@ is
                      if         found_Header (the_Include, Includer => Each) = ""
                        and then not (         the_Include.is_Quoted
                                      and then is_Readable (absolute (Name, Folder => ada.Directories.containing_Directory (Each))))
-                       and then not is_Searched (Name)
                      then
-                        declare
-                           Above : constant String := folder_Above (Name, Includer => Each);
-                        begin
-                           if Above = ""
-                           then
-                              for Folder of pkg_Config.Folders_of (Name, Includer => Each)
-                              loop
-                                 if not Searched.contains (Folder)
-                                 then
-                                    add (Folder, To => pkg_Folders);
-                                 end if;
-                              end loop;
+                        if not is_Searched (Name)
+                        then
+                           declare
+                              Above : constant String := folder_Above (Name, Includer => Each);
+                           begin
+                              if Above = ""
+                              then
+                                 for Folder of pkg_Config.Folders_of (Name, Includer => Each)
+                                 loop
+                                    if not Searched.contains (Folder)
+                                    then
+                                       add (Folder, To => pkg_Folders);
+                                    end if;
+                                 end loop;
 
-                           elsif not Found_Roots.contains (Above)     -- As a header which found_Header does not take, as one that a module
-                           then                                       -- binds, would else be found again and again.
-                              Found_Roots.append (Above);
-                              Rooted := True;
-                           end if;
-                        end;
+                              elsif not Found_Roots.contains (Above)     -- As a header which found_Header does not take, as one that a module
+                              then                                       -- binds, would else be found again and again.
+                                 Found_Roots.append (Above);
+                                 Rooted := True;
+                              end if;
+                           end;
+
+                        else
+                           declare
+                              Beyond : constant String := folder_Beyond (Name, Includer => Each);
+                           begin
+                              if         Beyond /= ""
+                                and then not Found_Roots.contains (Beyond)
+                              then
+                                 Found_Roots.append (Beyond);
+                                 Rooted := True;
+                              end if;
+                           end;
+                        end if;
                      end if;
                   end if;
                end;

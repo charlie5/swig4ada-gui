@@ -2354,7 +2354,10 @@ is
    --
    -- An include which a compiler does not find, but which a folder from that of the header
    -- which has it up to its root has, as curl's lib has the "curl_setup.h" of lib/vtls/vtls.h,
-   -- is followed from that folder, which the options give.
+   -- is followed from that folder, which the options give; and one which a compiler finds only
+   -- in its own folders, where a folder above the root of its header has it, below which the
+   -- header is, as TensorFlow's copy of pybind11 has the <pybind11/pytypes.h> of its
+   -- detail/internals.h, of which /usr/include has another version.
    --
    is
       the_Draft : Item;
@@ -2384,6 +2387,19 @@ is
       the_Draft := to_Draft ([full ("li/include/am/x/a.h")]);
       check (to_String (the_Draft.Options),   "-I" & full ("li/include"));
       check (Lines (the_Draft),               "%module a_c|%{|#include ""am/x/a.h""|%}|%include ""am/x/a.h""|");
+
+      make ("lb/include/sys/top.h",         "#include ""sub/part.h""" & LF & "int top (void);");     -- But one which a compiler finds only in its
+      make ("lb/include/sys/sub/part.h",    "#include <sys/types.h>"  & LF & "T part (void);");      -- own folders, where a folder above the root
+      make ("lb/include/sys/types.h",       "typedef struct T { int t; } T;");                        -- has it, below which its header is.
+      make ("lb/include/other/top.h",       "#include ""in/part.h""" & LF & "int other (void);");     -- Not where its header is not below
+      make ("lb/include/other/in/part.h",   "#include <sys/types.h>" & LF & "T in_part (void);");     -- the first folder of the name there.
+
+      the_Draft := to_Draft ([full ("lb/include/sys/top.h")]);
+      check (to_String (the_Draft.Options),   "-I" & full ("lb/include/sys") & " -I" & full ("lb/include"));
+      check (Lines (the_Draft),               "%module top_c|%{|#include ""top.h""|%}|%include ""types.h""|%import  ""sub/part.h""     // a function|%include ""top.h""|");
+
+      the_Draft := to_Draft ([full ("lb/include/other/top.h")]);
+      check (to_String (the_Draft.Options),   "-I" & full ("lb/include/other"));
    end library_Includes_Test;
 
 
