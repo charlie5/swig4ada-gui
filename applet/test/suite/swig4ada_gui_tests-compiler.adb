@@ -902,7 +902,7 @@ is
       begin
          assert (Defined.contains ("UP_INLINE"),                                  "one name should be emptied with others which can not be ... failed !");
          assert (not ada.Directories.exists (Above),                              "a name which goes up a folder should not be written ... failed !");
-         assert (not ada.Directories.exists (check_Folder & "-undoing"),          "the empty files should be removed after ... failed !");
+         assert (not ada.Directories.exists (check_Folder & "-emptied"),          "the empty files should be removed after ... failed !");
       end;
 
       declare
@@ -924,8 +924,9 @@ is
                  "gcc should be read to its end, though it tells much ... failed !");
       end;
 
-      -- Where gcc stops, at an include which it does not find, those which it has defined by then
-      -- are told, as it defined them last, but none after.
+      -- Where gcc stops, at an include which it does not find, and which is not read as an empty
+      -- file, as it goes up a folder, those which it has defined by then are told, as it defined
+      -- them last, but none after.
       --
       declare
          function Name (Each : in Positive) return String
@@ -944,7 +945,7 @@ is
 
          save (Folder & "/stops.h",   "#define UNDONE 1" & LF & "#undef UNDONE" & LF & "#define REDONE 1" & LF & "#undef REDONE" & LF & "#define REDONE 2" & LF
                                     & to_String (Stopping)
-                                    & "#include <s4g_no_such_header.h>"     & LF
+                                    & "#include ""../s4g_no_such_header.h""" & LF
                                     & "#define PAST_STOP 1");
          declare
             Told : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["stops.h"], is_CPP => False, Options => "-I" & Folder);
@@ -958,6 +959,76 @@ is
             assert (not Told.contains ("PAST_STOP"),                              "but none after ... failed !");
             assert (Told.contains ("__INT_MAX__"),                                "and gcc's own too ... failed !");
          end;
+      end;
+
+      -- A header which one of them includes and gcc does not find is read as an empty file, as is
+      -- each after it, of a folder too, at most 10 of them, but not one which is absolute.
+      --
+      save (Folder & "/gaps.h",   "#define BEFORE_GAP 1"           & LF
+                                & "#include <s4g_gap_one.h>"       & LF
+                                & "#define BETWEEN_GAPS 1"         & LF
+                                & "#include ""sub/s4g_gap_two.h""" & LF
+                                & "#define AFTER_GAPS 1");
+      declare
+         had_Language : constant Boolean := ada.environment_Variables.exists ("LANGUAGE");
+         old_Language : constant String  := ada.environment_Variables.Value  ("LANGUAGE", Default => "");
+
+         function told_in_German return swig4ada_GUI.Header.Definition_Map
+         --
+         -- As gcc then tells that it does not find a header in German ("Datei oder Verzeichnis
+         -- nicht gefunden"), where the locale is not 'C', unless it is given 'LC_ALL=C'.
+         --
+         is
+         begin
+            ada.environment_Variables.set ("LANGUAGE", "de");
+
+            return Result : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["gaps.h"], is_CPP => False, Options => "-I" & Folder)
+            do
+               if had_Language
+               then
+                  ada.environment_Variables.set   ("LANGUAGE", old_Language);
+               else
+                  ada.environment_Variables.clear ("LANGUAGE");
+               end if;
+            end return;
+         end told_in_German;
+
+         Told : constant swig4ada_GUI.Header.Definition_Map := told_in_German;
+      begin
+         assert (Told.contains ("BEFORE_GAP"),                                    "those ahead of a header which gcc does not find should be told ... failed !");
+         assert (Told.contains ("BETWEEN_GAPS") and Told.contains ("AFTER_GAPS"),   "and those after it, as it is read as an empty file ... failed !");
+         assert (not ada.Directories.exists (check_Folder & "-emptied"),          "which should be removed after ... failed !");
+      end;
+
+      declare
+         function Image (Each : in Positive) return String
+         is (ada.Strings.fixed.trim (Each'Image, ada.Strings.Left));
+
+         Gaps : unbounded_String;
+      begin
+         for Each in 1 .. 11
+         loop
+            append (Gaps,   "#define GAP_" & Image (Each) & " 1"    & LF
+                          & "#include <s4g_gaps/" & Image (Each) & ".h>" & LF);
+         end loop;
+
+         save (Folder & "/many_gaps.h",   to_String (Gaps) & "#define PAST_GAPS 1");
+
+         declare
+            Told : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["many_gaps.h"], is_CPP => False, Options => "-I" & Folder);
+         begin
+            assert (Told.contains ("GAP_10") and Told.contains ("GAP_11"),        "those ahead of the 11th should be told ... failed !");
+            assert (not Told.contains ("PAST_GAPS"),                              "but none after it, as gcc stops there ... failed !");
+         end;
+      end;
+
+      save (Folder & "/absolute_gap.h",   "#define BEFORE_ABSOLUTE 1" & LF & "#include ""/s4g_absolute_gap.h""" & LF & "#define AFTER_ABSOLUTE 1");
+      declare
+         Told : constant swig4ada_GUI.Header.Definition_Map := included_Macros (["absolute_gap.h"], is_CPP => False, Options => "-I" & Folder);
+      begin
+         assert (Told.contains ("BEFORE_ABSOLUTE"),                               "those ahead of an absolute header should be told ... failed !");
+         assert (not Told.contains ("AFTER_ABSOLUTE"),                            "but none after it, as it is not made ... failed !");
+         assert (not ada.Directories.exists ("/s4g_absolute_gap.h"),              "nor written ... failed !");
       end;
    end Limits_Test;
 

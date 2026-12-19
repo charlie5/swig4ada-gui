@@ -1292,54 +1292,95 @@ is
 
 
 
+   function is_Below (Name : in String) return Boolean
+   --
+   -- Whether the Name is of a file below a folder ('upb/port/undef.inc'), so that its file in a
+   -- folder is within that: not one which is absolute, nor goes up a folder.
+   --
+   is
+      Parts : constant Filenames.Vector := Words_of (ada.Strings.fixed.Translate (Name, ada.Strings.maps.to_Mapping ("/", " ")));
+   begin
+      return         Name /= ""
+             and then Name (Name'First) /= '/'
+             and then not Parts.contains ("..")
+             and then ada.Strings.fixed.Index (Name, " ") = 0;
+   end is_Below;
+
+
+
+   function made_Empty (Folder : in String;
+                        Name   : in String) return Boolean
+   --
+   -- Whether an empty file of the Name, which must be below a folder (is_Below), is made in the
+   -- Folder.
+   --
+   is
+   begin
+      if not is_Below (Name)
+      then
+         return False;
+      end if;
+
+      ada.Directories.create_Path (ada.Directories.containing_Directory (Folder & "/" & Name));
+      text_File.save (Folder & "/" & Name, "");
+      return True;
+
+   exception
+      when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+         return False;
+   end made_Empty;
+
+
+
+   most_Missing : constant := 10;     -- The most headers which gcc does not find that asked_Macros makes empty files of.
+
+
    function asked_Macros (Switches : in Filenames.Vector;
                           Language : in String;
-                          Input    : in String) return Header.Definition_Map
+                          Input    : in String;
+                          Emptied  : in String := "") return Header.Definition_Map
    --
    -- Those which gcc defines in the Language ('c', 'c++') with the Switches ('-std=c11'), after
    -- the Input, each to its definition, by its name, as gcc tells them ('-dM'), though it tells
-   -- of an error ('#error'); none where it can not be run. Where it stops, as at an include which
-   -- it does not find, it tells of none, so it is asked again for each definition and each
-   -- undefinition as it comes ('-dD'), and those which it has defined by then are taken: of
-   -- 2,000 drafts of '/usr/include', 19 of TensorFlow's so get past protobuf's '#error' of its
-   -- version, as gcc stopped at '<farmhash.h>', which tsl/platform/fingerprint.h includes.
+   -- of an error ('#error'); none where it can not be run. Where it stops at an include which it
+   -- does not find, and the Emptied names a folder, the header is made an empty file in it,
+   -- which gcc is given ahead of the other folders ('-I'), and it is asked again, and so on, for
+   -- at most most_Missing headers: TensorFlow's tsl/platform/fingerprint.h includes
+   -- '<farmhash.h>'. Where it stops still, it tells of none, so it is asked again for each
+   -- definition and each undefinition as it comes ('-dD'), and those which it has defined by
+   -- then are taken.
    --
    is
       use GNAT.OS_Lib;
 
-      Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
-      Status  : aliased Integer           := 1;
+      Program :         GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
+      Given   :         Filenames.Vector          := Switches;     -- With the Emptied, once a header is made in it.
+      Status  : aliased Integer                   := 1;
       Result  :         Header.Definition_Map;
 
 
       function Output (Dump : in String) return String
       --
       -- What gcc writes, asked by the Dump ('-dM' or '-dD'). What it tells of errors and warnings
-      -- is read with it, as it may be more than a pipe holds: protobuf's port_def.inc, read again
-      -- where its port_undef.inc is empty (included_Macros), tells of each of its macros. But for
-      -- '-dD', which it is run for by a shell which leaves them out, as they would come within the
-      -- lines of its output, which it writes by the block, as it comes to them.
+      -- is read with it, in plain words ('LC_ALL=C'), as it may be more than a pipe holds:
+      -- protobuf's port_def.inc, read again where its port_undef.inc is empty (included_Macros),
+      -- tells of each of its macros. But for '-dD', which it is run for by a shell which leaves
+      -- them out, as they would come within the lines of its output, which it writes by the
+      -- block, as it comes to them.
       --
       is
-         Quiet : constant Boolean                   := Dump = "-dD";
-         Shell :          GNAT.OS_Lib.String_Access := (if Quiet then Locate_Exec_On_Path ("sh") else null);
-         Words :                      Filenames.Vector;
-         Text  :                      unbounded_String;
+         Quiet    : constant Boolean                   := Dump = "-dD";
+         Launcher :          GNAT.OS_Lib.String_Access := Locate_Exec_On_Path (if Quiet then "sh" else "env");
+         Words    :          Filenames.Vector          := (if Quiet then ["-c", "exec ""$0"" ""$@"" 2>/dev/null", Program.all]
+                                                                    else ["LC_ALL=C", Program.all]);
+         Text     :          unbounded_String;
       begin
-         if         Quiet
-           and then Shell = null
+         if Launcher = null
          then
             return "";
          end if;
 
-         if Quiet
-         then
-            Words.append ("-c");
-            Words.append ("exec ""$0"" ""$@"" 2>/dev/null");
-            Words.append (Program.all);
-         end if;
-
-         Words.append_Vector (Switches);
+         Words.append_Vector (Given);
          Words.append_Vector ([Dump, "-E", "-x", Language, "-"]);
 
          declare
@@ -1351,7 +1392,7 @@ is
             end loop;
 
             begin
-               Text := to_unbounded_String (GNAT.Expect.Get_Command_Output (String'(if Quiet then Shell.all else Program.all), Arguments,
+               Text := to_unbounded_String (GNAT.Expect.Get_Command_Output (Launcher.all, Arguments,
                                                                             Input      => Input,
                                                                             Status     => Status'Access,
                                                                             Err_To_Out => True));     -- Else it is not read, and gcc stops once it fills a pipe.
@@ -1366,9 +1407,36 @@ is
             end loop;
          end;
 
-         free (Shell);
+         free (Launcher);
          return to_String (Text);
       end Output;
+
+
+      function missing_Header (Lines : in String) return String
+      --
+      -- The header which gcc tells, in the Lines, that it stops at, as it does not find it
+      -- ('farmhash.h' of "fingerprint.h:31:10: fatal error: farmhash.h: No such file or
+      -- directory"), else "".
+      --
+      is
+         Fatal   : constant String  := ": fatal error: ";
+         Missing : constant String  := ": No such file or directory";
+         First   : constant Natural := Index (Lines, Fatal);
+      begin
+         if First = 0
+         then
+            return "";
+         end if;
+
+         declare
+            Name_First : constant Positive := First + Fatal'Length;
+            Line_End   : constant Natural  := Index (Lines, [1 => LF], From => Name_First);
+            Line       : constant String   := Lines (Name_First .. (if Line_End = 0 then Lines'Last else Line_End - 1));
+            Ending     : constant Natural  := Index (Line, Missing, Going => ada.Strings.Backward);
+         begin
+            return (if Ending = 0 then "" else Line (Line'First .. Ending - 1));
+         end;
+      end missing_Header;
 
 
       procedure take (Lines : in String)
@@ -1441,7 +1509,27 @@ is
    begin
       if Program /= null
       then
-         take (Output ("-dM"));
+         for Round in 0 .. most_Missing
+         loop
+            declare
+               Told    : constant String := Output ("-dM");
+               Missing : constant String := (if Emptied = "" or else Round = most_Missing then "" else missing_Header (Told));
+            begin
+               if         is_Below (Missing)
+                 and then not ada.Directories.exists (Emptied & "/" & Missing)     -- Else gcc does not look for it there, as after an '#include_next'.
+                 and then made_Empty (Emptied, Missing)
+               then
+                  if not Given.contains ("-I" & Emptied)
+                  then
+                     Given.prepend ("-I" & Emptied);
+                  end if;
+
+               else
+                  take (Told);
+                  exit;
+               end if;
+            end;
+         end loop;
 
          if         Result.is_Empty
            and then Status /= 0
@@ -1928,24 +2016,11 @@ is
    is
       Switches : Filenames.Vector;
       Input    : unbounded_String;
-      Emptied  : constant String := check_Folder & "-undoing";     -- Where each of the Undoing is an empty file, which gcc finds ahead of
-      is_Made  :          Boolean := False;                        -- the other, as the headers name it from a folder of the options or of
-                                                                   -- its own ('upb/port/undef.inc'); not the check_Folder, which a run of
-                                                                   -- Compile may be using.
-
-      function is_Below (Name : in String) return Boolean
-      --
-      -- Whether the Name is of a file below a folder, so that its empty file is in the Emptied.
-      --
-      is
-         Parts : constant Filenames.Vector := Words_of (ada.Strings.fixed.Translate (Name, ada.Strings.maps.to_Mapping ("/", " ")));
-      begin
-         return         Name /= ""
-                and then Name (Name'First) /= '/'
-                and then not Parts.contains ("..")
-                and then ada.Strings.fixed.Index (Name, " ") = 0;
-      end is_Below;
-
+      Emptied  : constant String := check_Folder & "-emptied";     -- Where each of the Undoing, and each header which gcc does not find
+      is_Made  :          Boolean := False;                        -- (asked_Macros), is an empty file, which gcc finds ahead of the other,
+                                                                   -- as the headers name it from a folder of the options or of its own
+                                                                   -- ('upb/port/undef.inc'); not the check_Folder, which a run of Compile
+                                                                   -- may be using.
    begin
       if Includes.is_Empty
       then
@@ -1954,16 +2029,9 @@ is
 
       for Each of Undoing
       loop
-         if is_Below (Each)
+         if made_Empty (Emptied, Each)     -- Else it is read as it is.
          then
-            begin
-               ada.Directories.create_Path (ada.Directories.containing_Directory (Emptied & "/" & Each));
-               text_File.save (Emptied & "/" & Each, "");
-               is_Made := True;
-            exception
-               when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
-                  null;     -- So it is read as it is.
-            end;
+            is_Made := True;
          end if;
       end loop;
 
@@ -2004,7 +2072,8 @@ is
       end loop;
 
       return Result : constant Header.Definition_Map := asked_Macros (Switches, Language => (if is_CPP then "c++" else "c"),
-                                                                                Input    => to_String (Input))
+                                                                                Input    => to_String (Input),
+                                                                                Emptied  => Emptied)
       do
          if ada.Directories.exists (Emptied)
          then

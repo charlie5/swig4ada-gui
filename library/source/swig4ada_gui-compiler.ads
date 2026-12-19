@@ -286,9 +286,10 @@ is
    -- an '#include' names between '<' and '>' ('stdint.h'), which it looks for in the '-I'
    -- folders of the Options, with their '-D' macros, and then in its own, each to its
    -- definition. One which it does not find is passed over; there are none where it can not be
-   -- run. Where it stops, as at an include which one of them makes and it does not find
-   -- (TensorFlow's tsl/platform/fingerprint.h includes '<farmhash.h>'), they are those which it
-   -- has defined by then.
+   -- run. One which one of them includes and it does not find (TensorFlow's
+   -- tsl/platform/fingerprint.h includes '<farmhash.h>') is read as an empty file, as gcc would
+   -- else stop there, as it does for one which is absolute or goes up a folder, and then they
+   -- are those which it has defined by then.
    -- Where not as_GNU, it is asked as a compiler which is not GNU C, as swig4ada is: without its
    -- own macros ('__GNUC__', '__GNUG__'), and with none of its attributes and builtins, as
    -- '__has_attribute' and '__has_builtin' tell. GLib then defines its cleanups as nothing
