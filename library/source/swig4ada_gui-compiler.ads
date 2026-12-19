@@ -265,6 +265,13 @@ is
    -- ('__OPTIMIZE__') and the platform ('__x86_64__'). gcc is asked once of each language;
    -- there are none where it can not be run.
 
+   function library_Names (is_CPP : in Boolean) return Header.Name_Set;
+   --
+   -- The names of the macros which gcc, or g++ where is_CPP, defines after the headers of the
+   -- C library, and of the C++ library where is_CPP, which most use, as '<stddef.h>' and
+   -- '<string>' ('NULL', 'EOF', 'INT_MAX'), with its own. gcc is asked once of each language;
+   -- there are none where it can not be run.
+
    function limit_Names return Header.Name_Set;
    --
    -- The names of the macros which C's <stdint.h> and <limits.h> define, as gcc and the C

@@ -4395,6 +4395,19 @@ is
       -- __GMP_EXTERN_INLINE is defined, and protobuf's port_def.inc stops at an '#error' where
       -- PROTOBUF_NOINLINE is defined ahead of it.
       --
+      -- Where gcc is so asked, each other macro which the body of a macro of the headers names,
+      -- where their code expands that, or a macro whose body names it, and so on (is_Reached),
+      -- but which their code does not name (the rules above take those which need it) outside
+      -- the bodies of functions, which swig4ada passes over, which they neither define nor test,
+      -- which may not be defined ahead, and which gcc defines of another library, not of itself
+      -- nor of the C or C++ library (Compiler.library_Names, as g++'s 'NULL' is '__null'), is
+      -- defined as gcc defines it, with those which its body names or pastes together
+      -- (Header.with_Pasted): thrust's namespace.h defines THRUST_NAMESPACE_BEGIN, which each of
+      -- its headers uses, as 'inline namespace _CCCL_PP_SPLICE_WITH (_, THRUST, ...) {', of
+      -- libcudacxx's cuda/__cccl/preprocessor.h. The names are checked from the cheapest test up,
+      -- and only those which the bodies of macros name, as to follow every name of the headers
+      -- made TensorFlow's and boost's drafts take 0.5 s longer each.
+      --
       is
          Own      : Header.Name_Set;           -- Those which the headers define,
          Used     : Header.Name_Set;           -- and those which they name,
@@ -4731,6 +4744,268 @@ is
                   end loop;
 
                   Defined.union (Named);
+               end if;
+            end;
+
+            declare
+               Items   : constant array (1 .. Natural (Ordered.Length)) of Header_Maps.Cursor     -- The headers, each found once.
+                         := [for Each in 1 .. Natural (Ordered.Length) => the_Headers.find (Ordered (Each))];
+
+               Grouped : Header.Name_Set;            -- The names of the odd groups, which the rules above take.
+               Live    : Header.Name_Set;            -- Those which a header names in its code or expands,
+               Dead    : Header.Name_Set;            -- and those which none does,
+               Unused  : Header.Name_Set;            -- and those no macro naming which, and so on, is either.
+               Library : Header.Name_Set;            -- Those of the C and C++ library, once a name has come to them,
+               is_Told : Boolean := False;           -- as they are asked of gcc.
+               Start   : Header.Name_Set;            -- Those of other libraries which the bodies of the headers' macros name,
+               Foreign : Header.Name_Set;            -- and those which their bodies name or paste together.
+
+
+               function is_Readable (Definition : in String) return Boolean
+               --
+               -- Whether swig4ada reads the Definition, as it stops at one which pastes what can not
+               -- be pasted ('_CCCL_PP_DEC_IMPL_TAG0 ~ ##~'), though no expansion of it does so.
+               --
+               is
+                  use ada.Strings.fixed;
+
+                  Paste : Natural := Index (Definition, "##");
+                  Next  : Natural;
+               begin
+                  while Paste /= 0
+                  loop
+                     Next := Index_non_Blank (Definition, From => Paste + 2);
+
+                     if         Next /= 0
+                       and then not (ada.Characters.handling.is_Alphanumeric (Definition (Next)) or else Definition (Next) = '_')
+                     then
+                        return False;
+                     end if;
+
+                     Paste := Index (Definition, "##", From => Paste + 2);
+                  end loop;
+
+                  return True;
+               end is_Readable;
+
+
+               function is_Taken (Name : in String) return Boolean
+               --
+               -- Whether a header tests it, as to define it changes what swig4ada sees, or calls it,
+               -- which add_Called takes.
+               --
+               is
+               begin
+                  for Each of Items
+                  loop
+                     if        the_Headers (Each).tested_Names.contains (Name)
+                       or else the_Headers (Each).called_Names.contains (Name)
+                     then
+                        return True;
+                     end if;
+                  end loop;
+
+                  return False;
+               end is_Taken;
+
+
+               function is_Code (Name : in String) return Boolean
+               --
+               -- Whether a header names it outside the bodies of its macros and functions.
+               --
+               is
+               begin
+                  for Each of Items
+                  loop
+                     if         the_Headers (Each).Names.contains (Name)
+                       and then not the_Headers (Each).body_Names    .contains (Name)
+                       and then not the_Headers (Each).expanded_Names.contains (Name)
+                       and then not the_Headers (Each).inner_Names   .contains (Name)
+                     then
+                        return True;
+                     end if;
+                  end loop;
+
+                  return False;
+               end is_Code;
+
+
+               function is_Live (Name : in String) return Boolean
+               --
+               -- Whether a header names it in its code, as is_Code, or expands it, as its code names a
+               -- macro whose body names it, and so on (the expanded_Names, which are of the Names).
+               --
+               is
+               begin
+                  if Live.contains (Name)
+                  then
+                     return True;
+
+                  elsif Dead.contains (Name)
+                  then
+                     return False;
+                  end if;
+
+                  for Each of Items
+                  loop
+                     if         the_Headers (Each).Names.contains (Name)
+                       and then (        the_Headers (Each).expanded_Names.contains (Name)
+                                 or else (    not the_Headers (Each).body_Names .contains (Name)
+                                          and not the_Headers (Each).inner_Names.contains (Name)))
+                     then
+                        Live.insert (Name);
+                        return True;
+                     end if;
+                  end loop;
+
+                  Dead.insert (Name);
+                  return False;
+               end is_Live;
+
+
+               function is_Reached (Name : in String) return Boolean
+               --
+               -- Whether a macro whose body names it is expanded where swig4ada reads the headers: a
+               -- header names it in its code, or expands it, or so on of a macro whose body names
+               -- that one (the body_Users), as clutter's casts name GObject's G_TYPE_CHECK_INSTANCE_CAST
+               -- and no header uses them.
+               --
+               is
+                  most_Users : constant := 1_000;
+
+                  Seen  : Header.Name_Set;
+                  Queue : Filenames.Vector;
+                  Next  : Positive := 1;
+               begin
+                  Queue.append (Name);
+                  Seen .include (Name);
+
+                  while         Next <= Queue.last_Index
+                       and then Next <= most_Users
+                  loop
+                     declare
+                        Used : constant String := Queue (Next);
+                     begin
+                        for Each of Items
+                        loop
+                           if the_Headers (Each).body_Users.contains (Used)
+                           then
+                              for User of Header.Names_of (to_String (the_Headers (Each).body_Users (Used)))
+                              loop
+                                 if is_Live (User)
+                                 then
+                                    return True;
+
+                                 elsif         not Seen  .contains (User)
+                                       and then not Unused.contains (User)
+                                 then
+                                    Seen .include (User);
+                                    Queue.append  (User);
+                                 end if;
+                              end loop;
+                           end if;
+                        end loop;
+                     end;
+
+                     Next := Next + 1;
+                  end loop;
+
+                  if Next > Queue.last_Index     -- As all were looked at.
+                  then
+                     Unused.union   (Seen);
+                     Unused.exclude (Name);     -- As it was not itself looked at.
+                  end if;
+
+                  return False;
+               end is_Reached;
+
+
+               function is_Library (Name : in String) return Boolean
+               is
+               begin
+                  if not is_Told
+                  then
+                     Library := Compiler.library_Names (as_CPP);
+                     is_Told := True;
+                  end if;
+
+                  return Library.contains (Name);
+               end is_Library;
+
+
+               function may_be_Other (Name : in String) return Boolean     -- The cheaper checks first,
+               is (         Elsewhere.contains (Name)
+                   and then not is_Known          (Name)
+                   and then not Defined .contains (Name)
+                   and then not Odd     .contains (Name)
+                   and then not Grouped .contains (Name)
+                   and then is_Readable (Elsewhere (Name))
+                   and then not is_Taken (Name));
+
+
+               function is_Other (Name : in String) return Boolean     -- and gcc's of the library last.
+               is (         may_be_Other (Name)
+                   and then not is_Library (Name));     -- As 'NULL', which g++ defines as '__null'.
+
+            begin
+               for Each in Groups.Iterate
+               loop
+                  Grouped.union (Header.Names_of (Header.Definition_Maps.Key (Each)));
+               end loop;
+
+               for Each of Items
+               loop
+                  for Name of the_Headers (Each).body_Names
+                  loop
+                     if         not Start.contains (Name)
+                       and then may_be_Other (Name)
+                       and then not is_Code (Name)     -- As the rules above take one there where only a macro may be.
+                       and then is_Reached (Name)
+                       and then not is_Library (Name)
+                     then
+                        Start.include (Name);
+                     end if;
+                  end loop;
+
+                  for Name of the_Headers (Each).expanded_Names
+                  loop
+                     if         not Start.contains (Name)
+                       and then may_be_Other (Name)
+                       and then not is_Code (Name)
+                       and then not is_Library (Name)
+                     then
+                        Start.include (Name);
+                     end if;
+                  end loop;
+               end loop;
+
+               if not Start.is_Empty
+               then
+                  for Each of Header.with_Pasted (Start, Elsewhere)
+                  loop
+                     if is_Other (Each)
+                     then
+                        Foreign.include (Each);
+                     end if;
+                  end loop;
+               end if;
+
+               if not Foreign.is_Empty
+               then
+                  if Defined.is_Empty
+                  then
+                     add_Line ("// swig4ada reads no header of another library, so these of other libraries, which the headers' macros name,");
+                     add_Line ("// are defined as gcc defines them, with those which their bodies name or paste together.");
+                  else
+                     add_Line ("// So are these of other libraries, which the headers' macros name, with those which their bodies name or paste together.");
+                  end if;
+
+                  for Each of Foreign
+                  loop
+                     add_Line (Module.define_Line (Elsewhere (Each)));
+                  end loop;
+
+                  Defined.union (Foreign);
                end if;
             end;
 

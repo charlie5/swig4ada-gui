@@ -1705,6 +1705,55 @@ is
 
 
 
+   the_library_Names : array (Boolean) of Header.Name_Set;                     -- As gcc told them, of C and of C++ (library_Names),
+   is_Library_Told   : array (Boolean) of Boolean := [others => False];        -- once it has been asked.
+
+
+   function library_Names (is_CPP : in Boolean) return Header.Name_Set
+   is
+      function Includes (Names : in String) return String
+      --
+      -- An include of each of the Names, between blanks.
+      --
+      is
+         Result : unbounded_String;
+         First  : Positive := Names'First;
+         Last   : Natural;
+      begin
+         while First <= Names'Last
+         loop
+            Last := Index (Names, " ", From => First);
+            Last := (if Last = 0 then Names'Last else Last - 1);
+            append (Result, "#include <" & Names (First .. Last) & ">" & LF);
+            First := Last + 2;
+         end loop;
+
+         return to_String (Result);
+      end Includes;
+
+      C_Headers   : constant String := "assert.h ctype.h errno.h fcntl.h float.h inttypes.h limits.h locale.h math.h pthread.h setjmp.h"
+                                     & " signal.h stdarg.h stdbool.h stddef.h stdint.h stdio.h stdlib.h string.h sys/stat.h sys/types.h"
+                                     & " time.h unistd.h wchar.h";
+      CPP_Headers : constant String := "algorithm atomic exception functional iosfwd iostream limits map memory mutex new sstream string"
+                                     & " thread type_traits utility vector";
+   begin
+      if not is_Library_Told (is_CPP)
+      then
+         for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector,
+                                   Language => (if is_CPP then "c++" else "c"),
+                                   Input    => Includes (C_Headers) & (if is_CPP then Includes (CPP_Headers) else "")).iterate
+         loop
+            the_library_Names (is_CPP).include (Header.Definition_Maps.Key (Each));
+         end loop;
+
+         is_Library_Told (is_CPP) := True;
+      end if;
+
+      return the_library_Names (is_CPP);
+   end library_Names;
+
+
+
    function layout_Macros return Header.Definition_Map
    is
       Result : Header.Definition_Map;

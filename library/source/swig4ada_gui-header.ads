@@ -19,6 +19,12 @@ is
    package Definition_Maps is new ada.Containers.indefinite_ordered_Maps (String, String);
    subtype Definition_Map  is     Definition_Maps.Map;
 
+   -- Of a name to others, each after a blank, as the macros whose bodies name it: 'G_TYPE_CHECK_INSTANCE_CAST' to ' CLUTTER_ACTOR'.
+   --
+   package Names_Maps is new ada.Containers.indefinite_ordered_Maps (String, ada.Strings.unbounded.unbounded_String,
+                                                                      "=" => ada.Strings.unbounded."=");
+   subtype Names_Map  is     Names_Maps.Map;
+
    -- Of the number of a line to names, as those which the conditions around it test.
    --
    package line_Name_Maps is new ada.Containers.indefinite_ordered_Maps (Positive, Name_Set, "=" => Name_Sets."=");
@@ -98,6 +104,9 @@ is
 
          Names           : Name_Set;             -- The identifiers of the code and of the bodies of macros,
          body_Names      : Name_Set;             -- those of them which are only in such bodies, of macros which its code does not expand,
+         inner_Names     : Name_Set;             -- and those which are only within the bodies of functions, which swig4ada passes over,
+         expanded_Names  : Name_Set;             -- and those which are only in the bodies of macros which its code expands, or their bodies, and so on,
+         body_Users      : Names_Map;            -- and of each of the body_Names, the macros whose bodies name it.
          tested_Names    : Name_Set;             -- and those of the conditions, such as that of an '#if'.
          standard_Names  : Name_Set;             -- 'string' where the code has 'std::string'.
          Macros          : Name_Set;
@@ -257,6 +266,14 @@ is
    --
    -- The Names, of the Macros, and those of the Macros which their bodies name, and theirs, as
    -- gcc's '__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__' names '__ORDER_LITTLE_ENDIAN__'.
+
+   function with_Pasted (Names : in Name_Set;   Macros : in Definition_Map) return Name_Set;
+   --
+   -- with_Bodies, with those of the Macros whose names begin with a word which a '##' follows
+   -- in the body of one of them, but a parameter, and theirs, as such a name is pasted
+   -- together: libcudacxx's '_CCCL_PP_SPLICE_WITH_IMPL_DISPATCH(N) _CCCL_PP_SPLICE_WITH_IMPL##N'
+   -- names each of '_CCCL_PP_SPLICE_WITH_IMPL1' to '_CCCL_PP_SPLICE_WITH_IMPL30'. Not where more
+   -- than 64 begin with the word, which is then shared by several families of them.
 
    function declaring_Definition (Definition : in String;   Macros : in Definition_Map) return String;
    --

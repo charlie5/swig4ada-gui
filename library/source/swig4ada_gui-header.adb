@@ -1742,12 +1742,28 @@ is
                   if Inserted
                   then
                      Result.body_Names.insert (Piece);
+                  else
+                     Result.inner_Names.exclude (Piece);
                   end if;
 
-               elsif         not Inserted                        -- As a name new to the Names is of the code.
+               else
+                  if         not Inserted                        -- As a name new to the Names is of the code.
                     and then not Result.body_Names.is_Empty     -- As most headers have few such names, which are looked up but in them.
-               then
-                  Result.body_Names.exclude (Piece);
+                  then
+                     Result.body_Names.exclude (Piece);
+                  end if;
+
+                  if Index (Braces, body_Brace) /= 0
+                  then
+                     if Inserted
+                     then
+                        Result.inner_Names.insert (Piece);
+                     end if;
+
+                  elsif not Inserted
+                  then
+                     Result.inner_Names.exclude (Piece);
+                  end if;
                end if;
             end;
 
@@ -1911,7 +1927,8 @@ is
       -- clang's DeclNodes.inc defines 'TRANSLATIONUNIT(Type, Base)' as 'DECL(Type, Base)', and
       -- its code has 'TRANSLATIONUNIT(TranslationUnit, Decl)', with the DECL which ASTFwd.h
       -- defines ahead of including it. So too by the body of a macro which such a body names.
-      -- The parameters of a macro are no names of its expansion.
+      -- The parameters of a macro are no names of its expansion. Such names are kept as the
+      -- expanded_Names, and of the rest, the macros whose bodies name each, as the body_Users.
       --
       is
          function Name_of (Definition : in String) return String
@@ -1982,6 +1999,69 @@ is
             end loop;
          end scan;
 
+
+         procedure note_Users (Definition : in String)
+         --
+         -- Into the body_Users, the macro of the Definition, for each of the body_Names which its
+         -- body names, but its parameters.
+         --
+         is
+            Name       : constant String   := Name_of    (Definition);
+            First      : constant Positive := body_First (Definition);
+            Parameters :          String renames Definition (Definition'First + Name'Length .. First - 1);
+            Cursor     :          Positive := First;
+            Last       :          Natural;
+         begin
+            while Cursor <= Definition'Last
+            loop
+               if Definition (Cursor) in '"' | '''
+               then
+                  Cursor := literal_End (Definition, Cursor) + 1;
+
+               elsif is_Word (Definition (Cursor))
+               then
+                  Last := Cursor;
+
+                  while         Last < Definition'Last
+                       and then is_Word (Definition (Last + 1))
+                  loop
+                     Last := Last + 1;
+                  end loop;
+
+                  declare
+                     Word : String renames Definition (Cursor .. Last);
+                  begin
+                     if         Result.body_Names.contains (Word)
+                       and then not has_Code_Word (Parameters, Word)
+                     then
+                        declare
+                           Position : Names_Maps.Cursor;
+                           Inserted : Boolean;
+                        begin
+                           Result.body_Users.insert (Word, null_unbounded_String, Position, Inserted);
+
+                           declare
+                              Users : unbounded_String renames Result.body_Users.Reference (Position).Element.all;
+                           begin
+                              if        length (Users) < Name'Length + 1     -- As a body may name it again, after which the
+                                or else Slice (Users, length (Users) - Name'Length,  length (Users))     -- latest user is this.
+                                        /= " " & Name
+                              then
+                                 append (Users, " " & Name);
+                              end if;
+                           end;
+                        end;
+                     end if;
+                  end;
+
+                  Cursor := Last + 1;
+
+               else
+                  Cursor := Cursor + 1;
+               end if;
+            end loop;
+         end note_Users;
+
       begin
          for Each of the_Bodies
          loop
@@ -2012,6 +2092,15 @@ is
          end loop;
 
          Result.body_Names.difference (Reached);
+         Result.expanded_Names := Reached;
+
+         if not Result.body_Names.is_Empty
+         then
+            for Each of the_Bodies
+            loop
+               note_Users (Each);
+            end loop;
+         end if;
       end expand_Bodies;
 
 
@@ -3351,6 +3440,107 @@ is
 
       return Result;
    end with_Bodies;
+
+
+
+   function with_Pasted (Names : in Name_Set;   Macros : in Definition_Map) return Name_Set
+   is
+      Result : Name_Set := Names;
+      Count  : Natural;
+
+
+      procedure add_Pasted (Definition : in String)
+      --
+      -- Those of the Macros whose names begin with a word which a '##' follows in the body of
+      -- the Definition, but a parameter: '_CCCL_PP_SPLICE_WITH_IMPL ## N' pastes
+      -- '_CCCL_PP_SPLICE_WITH_IMPL6'.
+      --
+      is
+         Blank      : constant Natural  := Index (Definition, " ");
+         Open       : constant Natural  := Index (Definition, "(");
+         has_Params : constant Boolean  := Open /= 0 and then (Blank = 0 or else Open < Blank);
+         Close      : constant Natural  := (if has_Params then Index (Definition, ")", From => Open) else 0);
+         Parameters : constant Name_Set := (if has_Params and then Close /= 0 then Names_of (Definition (Open + 1 .. Close - 1))
+                                                                              else Name_Sets.empty_Set);
+         Paste      :          Natural  := Index (Definition, "##");
+      begin
+         while Paste /= 0
+         loop
+            declare
+               Last  : Natural := Paste - 1;
+               First : Natural;
+            begin
+               while Last >= Definition'First and then Definition (Last) = ' '
+               loop
+                  Last := Last - 1;
+               end loop;
+
+               First := Last + 1;
+
+               while First > Definition'First and then is_Word (Definition (First - 1))
+               loop
+                  First := First - 1;
+               end loop;
+
+               if         First <= Last
+                 and then not ada.Characters.handling.is_Digit (Definition (First))
+                 and then not Parameters.contains (Definition (First .. Last))
+               then
+                  declare
+                     most_Pasted : constant := 64;     -- As a prefix which more begin with is shared by several families, as absl's 'ABSL_LOG_INTERNAL_ ##type'.
+
+                     Prefix : constant String                 := Definition (First .. Last);
+                     Cursor :          Definition_Maps.Cursor := Macros.Ceiling (Prefix);
+                     Pasted :          Name_Set;
+                  begin
+                     while Definition_Maps.has_Element (Cursor)
+                     loop
+                        declare
+                           Name : constant String := Definition_Maps.Key (Cursor);
+                        begin
+                           exit when Name'Length < Prefix'Length
+                                     or else Name (Name'First .. Name'First + Prefix'Length - 1) /= Prefix
+                                     or else Natural (Pasted.Length) > most_Pasted;
+                           Pasted.include (Name);
+                        end;
+
+                        Definition_Maps.next (Cursor);
+                     end loop;
+
+                     if Natural (Pasted.Length) <= most_Pasted
+                     then
+                        Result.union (Pasted);
+                     end if;
+                  end;
+               end if;
+            end;
+
+            Paste := Index (Definition, "##", From => Paste + 2);
+         end loop;
+      end add_Pasted;
+
+   begin
+      loop
+         Count  := Natural (Result.Length);
+         Result := with_Bodies (Result, Macros);
+
+         declare
+            So_Far : constant Name_Set := Result;
+         begin
+            for Each of So_Far
+            loop
+               if Macros.contains (Each)
+               then
+                  add_Pasted (Macros (Each));
+               end if;
+            end loop;
+         end;
+
+         exit when Natural (Result.Length) = Count;
+      end loop;
+
+      return Result;
+   end with_Pasted;
 
 
 

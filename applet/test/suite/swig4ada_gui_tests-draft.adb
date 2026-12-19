@@ -1169,6 +1169,86 @@ is
 
 
 
+   procedure Foreign_Test
+   --
+   -- A macro of another library which the body of a macro of the headers names, where their code
+   -- expands that, is defined ahead of the headers as gcc defines it, with those which its body
+   -- names or pastes together, as swig4ada reads no header of another library: thrust's
+   -- THRUST_NAMESPACE_BEGIN names libcudacxx's _CCCL_PP_SPLICE_WITH. So too where another
+   -- header expands the macro. Not where nothing expands it, nor one which is only within the
+   -- body of a function, which swig4ada passes over, nor one which the headers test, nor one of
+   -- the C library.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text  : unbounded_String;
+      Plain : unbounded_String;
+
+      function has (Name : in String) return Boolean
+      is (Index (Text, LF & "#define " & Name) /= 0);
+
+   begin
+      make ("fr_pc/s4g_frn.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_frn" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/fr_frn");
+      make ("fr_frn/s4g_frn.h",   "#include <stddef.h>"                                        & LF     -- Another library,
+                                & "#define FRN_EXPORT extern"                                  & LF     -- whose odd name has gcc asked.
+                                & "#define FRN_SPLICE_DISPATCH(N) FRN_SPLICE_IMPL##N"          & LF
+                                & "#define FRN_SPLICE_IMPL1(a) a"                              & LF
+                                & "#define FRN_SPLICE_IMPL2(a, b) a##_##b"                     & LF
+                                & "#define FRN_SPLICE(a, b) FRN_SPLICE_DISPATCH (2) (a, b)"    & LF
+                                & "#define FRN_LOG(x) frn_log (x)"                             & LF
+                                & "#define FRN_TESTED 1"                                       & LF
+                                & "#define FRN_OPEN(n) extern"                                 & LF
+                                & "#define FRN_CAST(x) ((int) (x))"                            & LF
+                                & "#define FRN_UNUSED 1");
+      make ("fr/ns.h",            "#include <s4g_frn.h>"                                       & LF     -- Of the library too,
+                                & "#define NS_BEGIN FRN_OPEN (ns)"                             & LF     -- whose macro use.h expands,
+                                & "#define NS_CAST(x) FRN_CAST (x)"                            & LF     -- and one which nothing does.
+                                & "int ns (void);");
+      make ("fr/use.h",           "#include <s4g_frn.h>"                                       & LF
+                                & "#include ""ns.h"""                                          & LF
+                                & "NS_BEGIN int use_begun (void);"                             & LF
+                                & "#define USE_NAME FRN_SPLICE (use, v1)"                      & LF
+                                & "#define USE_NONE NULL"                                      & LF
+                                & "FRN_EXPORT int USE_NAME (void);"                            & LF
+                                & "FRN_EXPORT void *use_none (void *p);"                       & LF
+                                & "static inline int use_log (void) { return FRN_LOG (1); }"   & LF
+                                & "static void *const use_null = USE_NONE;"                    & LF
+                                & "#ifdef FRN_TESTED"                                          & LF
+                                & "int use_tested (void);"                                     & LF
+                                & "#endif");
+      make ("fr/plain.h",         "#include <s4g_frn.h>" & LF & "#define PLAIN_NAME FRN_SPLICE (plain, v1)" & LF & "int plain (void);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("fr_pc"));
+      Text  := to_Draft ([full ("fr/use.h")])  .Text;
+      Plain := to_Draft ([full ("fr/plain.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Index (Text, "// So are these of other libraries, which the headers' macros name") /= 0,
+              "the draft should tell why it defines them ... failed !");
+      assert (has ("FRN_SPLICE(a,b) "),             "one which a macro's body names should be defined ... failed !");
+      assert (has ("FRN_SPLICE_DISPATCH(N) "),      "so should one which its body names ... failed !");
+      assert (has ("FRN_SPLICE_IMPL1(a) "),         "and each which that pastes together ... failed !");
+      assert (has ("FRN_SPLICE_IMPL2(a,b) "),       "and each which that pastes together ... failed !");
+      assert (has ("FRN_OPEN(n) "),                 "one which another header's macro names should be ... failed !");
+      assert (not has ("FRN_CAST"),                 "but not where nothing expands that macro ... failed !");
+      assert (not has ("FRN_LOG"),                  "one within the body of a function should not ... failed !");
+      assert (not has ("FRN_TESTED"),               "nor one which the headers test ... failed !");
+      assert (not has ("FRN_UNUSED"),               "nor one which nothing names ... failed !");
+      assert (not has ("NULL"),                     "nor one of the C library ... failed !");
+      assert (Index (Text, "#define FRN_SPLICE(") < Index (Text, "%include ""use.h"""),
+              "they should be ahead of the headers ... failed !");
+      assert (Index (Plain, "FRN_SPLICE") = 0,      "none should be where gcc is not asked ... failed !");
+   end Foreign_Test;
+
+
+
    procedure odd_Definition_Test
    --
    -- Of the names which a header has where only a macro may be, one which another library
@@ -2924,6 +3004,7 @@ is
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
+      Framework.add_test_Routine (T, Foreign_Test            'Access, "Foreign Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Outside_Test            'Access, "Outside Test");
