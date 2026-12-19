@@ -900,6 +900,11 @@ is
       check (declaring_Definition ("__END_DECLS }", Macros),                                           "__END_DECLS }");
       check (declaring_Definition ("__THROW noexcept (true)", Macros),                                 "__THROW noexcept (true)");
       check (declaring_Definition ("_CCCL_GLOBAL_CONSTANT _CCCL_INLINE_VAR constexpr", Macros),       "_CCCL_GLOBAL_CONSTANT inline constexpr");
+      check (declaring_Definition ("NS_BEGIN namespace cuda { inline namespace _CCCL_INLINE_VAR {", Macros),
+                                   "NS_BEGIN namespace cuda { inline namespace _CCCL_INLINE_VAR {");                          -- that of a namespace,
+      check (declaring_Definition ("NS_END } }", Macros),                                              "NS_END } }");           -- whose name is kept
+      check (declaring_Definition ("NS_AB namespace a::b {", Macros),                                  "NS_AB namespace a::b {");     -- as it is,
+      check (declaring_Definition ("NS_OF(v) namespace NS_NAME (v, 2) {", Macros),                    "NS_OF(v) namespace NS_NAME (v, 2) {");
       check (declaring_Definition ("PROTOBUF_FINAL final", Macros),                                    "PROTOBUF_FINAL final");     -- protobuf's,
       check (declaring_Definition ("PROTOBUF_OVERRIDE override", Macros),                              "PROTOBUF_OVERRIDE override");
       check (declaring_Definition ("PROTOBUF_VIRTUAL virtual", Macros),                                "PROTOBUF_VIRTUAL virtual");
@@ -921,7 +926,8 @@ is
       check (declaring_Definition ("EXPR(e) __extension__ ({ e; })", Macros),                          "");
       check (declaring_Definition ("F(x) x", Macros),                                                   "");
       check (declaring_Definition ("NOEXCEPT_IF(c) noexcept (c)", Macros),                              "");
-      check (declaring_Definition ("C_ONLY ""C""", Macros),                                             "");     -- as a string without 'extern',
+      check (declaring_Definition ("NS_ALIAS namespace fs = std::filesystem;", Macros),                "");     -- as the alias of a namespace,
+      check (declaring_Definition ("C_ONLY ""C""", Macros),                                             "");     -- a string without 'extern',
       check (declaring_Definition ("USES_F G_DEPRECATED_FOR", Macros),                                  "");     -- or a macro of parameters without them,
       check (declaring_Definition ("LOOP SELF", Macros),                                                "");     -- or one which names itself.
    end declaring_Definition_Test;

@@ -1249,6 +1249,63 @@ is
 
 
 
+   procedure Namespace_Test
+   --
+   -- A macro of another library which opens a namespace, or closes it, is defined ahead of the
+   -- headers as gcc defines it, with the macros which name the namespace, as swig4ada reads no
+   -- header of another library: libcudacxx's _LIBCUDACXX_BEGIN_NAMESPACE_STD, 'namespace cuda {
+   -- namespace std { inline namespace _LIBCUDACXX_ABI_NAMESPACE {'.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text : unbounded_String;
+
+      function has (Name : in String) return Boolean
+      is (Index (Text, LF & "#define " & Name) /= 0 or else Index (Text, LF & "%define " & Name) /= 0);
+
+   begin
+      make ("ns_pc/s4g_nsp.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_nsp" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/ns_nsp");
+      make ("ns_nsp/s4g_nsp.h",   "#define NSP_EXPORT extern"                                   & LF     -- Another library, whose odd name
+                                & "#define NSP_CAT1(a, b) a##b"                                 & LF     -- has gcc asked.
+                                & "#define NSP_CAT(a, b) NSP_CAT1 (a, b)"                       & LF
+                                & "#define NSP_ABI NSP_CAT (v, 2)"                              & LF
+                                & "#define NSP_BEGIN namespace nsp { inline namespace NSP_ABI {" & LF
+                                & "#define NSP_END } }"                                         & LF
+                                & "#define NSP_ALIAS namespace fs = nsp;");
+      make ("ns/use.h",           "#include <s4g_nsp.h>"                                        & LF
+                                & "NSP_EXPORT int f (void);"                                    & LF
+                                & "NSP_BEGIN"                                                   & LF
+                                & "class C { public: int g (); };"                              & LF
+                                & "NSP_END"                                                     & LF
+                                & "NSP_ALIAS");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("ns_pc"));
+      Text := to_Draft ([full ("ns/use.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Index (Text, LF & "%define NSP_BEGIN namespace nsp { inline namespace NSP_ABI { %enddef" & LF) /= 0,
+              "the macro which opens the namespace should be defined ... failed !");
+      assert (Index (Text, LF & "%define NSP_END } } %enddef" & LF) /= 0,
+              "and that which closes it ... failed !");
+      assert (Index (Text, "// So are these, which they name, as the name of a namespace") /= 0,
+              "the draft should tell why it defines its name's ... failed !");
+      assert (has ("NSP_ABI "),                   "the macro of its name should be defined ... failed !");
+      assert (has ("NSP_CAT(a,b) "),              "and those which its body names ... failed !");
+      assert (has ("NSP_CAT1(a,b) "),             "and so on ... failed !");
+      assert (not has ("NSP_ALIAS"),              "a namespace's alias should not be ... failed !");
+      assert (Index (Text, "NSP_BEGIN namespace") < Index (Text, "%include ""use.h"""),
+              "they should be ahead of the headers ... failed !");
+   end Namespace_Test;
+
+
+
    procedure odd_Definition_Test
    --
    -- Of the names which a header has where only a macro may be, one which another library
@@ -3005,6 +3062,7 @@ is
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
       Framework.add_test_Routine (T, Foreign_Test            'Access, "Foreign Test");
+      Framework.add_test_Routine (T, Namespace_Test          'Access, "Namespace Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Outside_Test            'Access, "Outside Test");

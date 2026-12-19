@@ -4378,7 +4378,10 @@ is
       -- which the headers name (Header.Item.Names) that it defines as but attributes, pragmas
       -- and the keywords of a declaration (Header.declaring_Definition), as gcc's 'extern' of
       -- HDF5's 'H5_DLLVAR', and that they do not define, is defined ahead of them so, less what
-      -- swig4ada may do without: '#define G_GNUC_PURE', '%define H5_DLLVAR extern %enddef'. A
+      -- swig4ada may do without: '#define G_GNUC_PURE', '%define H5_DLLVAR extern %enddef'; and
+      -- the macros which those keep, as the name of a namespace, as gcc defines them, with those
+      -- which their bodies name (libcudacxx's _LIBCUDACXX_ABI_NAMESPACE, of the namespace of
+      -- _LIBCUDACXX_BEGIN_NAMESPACE_STD). A
       -- name in a part which swig4ada does not see (Header.may_See) is passed over: one which a
       -- macro defined ahead hides, as upb's 'Error, UINTPTR_MAX is undefined', within '#ifndef
       -- UINTPTR_MAX', which is a limit, or one which needs a macro that neither the draft nor the
@@ -4699,6 +4702,44 @@ is
                   Defined.include (Each);
                end if;
             end loop;
+
+            declare
+               Spelled : Header.Name_Set;     -- The macros which those kept name, as the name of a namespace,
+               Named   : Header.Name_Set;     -- and those which their bodies name.
+            begin
+               for Each of Defined
+               loop
+                  for Name of Header.Names_of (Header.declaring_Definition (Elsewhere (Each), Elsewhere))
+                  loop
+                     if         Elsewhere.contains (Name)
+                       and then not is_Known (Name)
+                       and then not Defined.contains (Name)
+                     then
+                        Spelled.include (Name);
+                     end if;
+                  end loop;
+               end loop;
+
+               for Each of Header.with_Bodies (Spelled, Elsewhere)
+               loop
+                  if not (is_Known (Each) or else Defined.contains (Each))
+                  then
+                     Named.include (Each);
+                  end if;
+               end loop;
+
+               if not Named.is_Empty
+               then
+                  add_Line ("// So are these, which they name, as the name of a namespace, with those which their bodies name.");
+
+                  for Each of Named
+                  loop
+                     add_Line (Module.define_Line (Elsewhere (Each)));
+                  end loop;
+
+                  Defined.union (Named);
+               end if;
+            end;
 
             declare
                Whole : Header.Name_Set;     -- Of the Odd, those which gcc defines as a whole declaration,

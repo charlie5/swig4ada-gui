@@ -283,7 +283,9 @@ is
    -- 'extern', 'static', 'inline' and 'constexpr' (HDF5's 'H5_DLLVAR extern', libcudacxx's
    -- '_CCCL_GLOBAL_CONSTANT', as 'inline constexpr'; gcc's '__inline' is given as 'inline', as
    -- swig4ada does not know it), 'extern "C" {' and '}' (glibc's '__BEGIN_DECLS' and
-   -- '__END_DECLS' in C++), 'noexcept (true)' and 'throw ()' (its '__THROW'), and 'virtual',
+   -- '__END_DECLS' in C++), the opening of a namespace, whose name is kept as it is, as it may
+   -- be a macro, but not an alias ('namespace cuda { inline namespace _LIBCUDACXX_ABI_NAMESPACE
+   -- {', of libcudacxx's), 'noexcept (true)' and 'throw ()' (its '__THROW'), and 'virtual',
    -- 'override' and 'final', which swig4ada parses (protobuf's 'PROTOBUF_VIRTUAL',
    -- 'PROTOBUF_OVERRIDE' and 'PROTOBUF_FINAL', at whose names it stopped undefined). What it
    -- may do without is an attribute ('__attribute__ (...)', '__declspec (...)', '[[...]]'), a

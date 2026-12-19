@@ -3692,6 +3692,57 @@ is
                      then
                         append (Kept, " " & (if Word in "__inline" | "__inline__" then "inline" else Word));     -- Which swig4ada does not know.
 
+                     elsif Word = "namespace"     -- As libcudacxx's '_LIBCUDACXX_BEGIN_NAMESPACE_STD', 'namespace cuda { namespace std {'.
+                     then
+                        declare
+                           Name_First : Positive := Cursor;
+                           Name_Last  : Natural;
+                        begin
+                           while Name_First <= Text'Last and then Text (Name_First) in ' ' | HT | CR | LF
+                           loop
+                              Name_First := Name_First + 1;
+                           end loop;
+
+                           Name_Last := Name_First - 1;
+
+                           while         Name_Last < Text'Last     -- Its name, which may be a macro ('_LIBCUDACXX_ABI_NAMESPACE'), or have scopes ('A::B').
+                             and then (is_Word (Text (Name_Last + 1)) or else Text (Name_Last + 1) = ':')
+                           loop
+                              Name_Last := Name_Last + 1;
+                           end loop;
+
+                           Cursor := Name_Last + 1;
+
+                           if        Name_Last < Name_First
+                             or else not is_Word (Text (Name_First))
+                           then
+                              return False;
+                           end if;
+
+                           if next_Opening /= 0     -- Of a macro of parameters, as thrust's '_CCCL_PP_SPLICE_WITH (_, THRUST, ...)'.
+                           then
+                              if closing (Text, next_Opening) = 0
+                              then
+                                 return False;
+                              end if;
+
+                              Name_Last := closing (Text, next_Opening);
+                              Cursor    := Name_Last + 1;
+                           end if;
+
+                           while Cursor <= Text'Last and then Text (Cursor) in ' ' | HT | CR | LF
+                           loop
+                              Cursor := Cursor + 1;
+                           end loop;
+
+                           if Cursor > Text'Last or else Text (Cursor) /= '{'     -- Not 'namespace fs = std::filesystem;'.
+                           then
+                              return False;
+                           end if;
+
+                           append (Kept, " namespace " & Text (Name_First .. Name_Last));
+                        end;
+
                      elsif Word in "virtual" | "override" | "final"     -- As protobuf's 'PROTOBUF_FINAL', after the ')' of a destructor.
                      then
                         append (Kept, " " & Word);
@@ -3766,7 +3817,7 @@ is
                append (Kept, " " & Text (Cursor .. literal_End (Text, From => Cursor)));
                Cursor := literal_End (Text, From => Cursor) + 1;
 
-            elsif Text (Cursor) in '{' | '}'     -- Of 'extern "C" {', and its end.
+            elsif Text (Cursor) in '{' | '}'     -- Of 'extern "C" {' or a namespace, and its end.
             then
                append (Kept, " " & Text (Cursor));
                Cursor := Cursor + 1;
