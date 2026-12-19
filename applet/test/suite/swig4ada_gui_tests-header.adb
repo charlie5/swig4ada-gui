@@ -594,6 +594,16 @@ is
                                & "AHEAD int a;"            & LF       -- nor before.
                                & "#define AGAIN(x) AHEAD x").body_Names),
              "BODY x ");
+
+      check (Image (to_Header (  "#ifndef UNIT"                   & LF     -- Not those of a macro which the code expands,
+                               & "#  define UNIT(T, B) DECL(T, B)" & LF     -- as clang's DeclNodes.inc, but its parameters,
+                               & "#endif"                         & LF
+                               & "#define INNER(x) DEEP x"        & LF     -- nor those of one which such a body names,
+                               & "#define OUTER(x) INNER (x)"     & LF
+                               & "#define IDLE(x) UNUSED x"       & LF     -- but those of one which it does not.
+                               & "UNIT (Unit, Decl)"              & LF
+                               & "OUTER (y)"                      & LF).body_Names),
+             "B T UNUSED x ");
    end Names_Test;
 
 

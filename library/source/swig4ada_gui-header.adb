@@ -775,6 +775,10 @@ is
       has_Undefines : Boolean := False;     -- It has an '#undef',
       has_More      : Boolean := False;     -- and code, or a '#define' or an include.
 
+      package Text_Vectors is new ada.Containers.indefinite_Vectors (Positive, String);
+
+      the_Bodies : Text_Vectors.Vector;     -- The rest of each '#define' with a body, for expand_Bodies.
+
 
       function is_Within (the_Condition : in Condition) return Boolean
       is (for some Each of the_Conditions => Each = the_Condition);
@@ -1606,6 +1610,11 @@ is
                   in_Definition := True;
                   read_Code (Rest (body_First (Rest) .. Rest'Last));     -- Its name and parameters are no use of them, as pyconfig.h's
                   in_Definition := False;                                -- '#define HAVE_WCHAR_H 1' is not of HAVE_WCHAR_H.
+
+                  if body_First (Rest) <= Rest'Last
+                  then
+                     the_Bodies.append (Rest);
+                  end if;
                end if;
 
             elsif Directive = "undef"
@@ -1861,6 +1870,117 @@ is
       end read_Condition;
 
 
+      procedure expand_Bodies
+      --
+      -- A name which is only in the body of a macro which the header defines, and which its code
+      -- expands, is expanded where the header is read, so it is no longer one of the body_Names:
+      -- clang's DeclNodes.inc defines 'TRANSLATIONUNIT(Type, Base)' as 'DECL(Type, Base)', and
+      -- its code has 'TRANSLATIONUNIT(TranslationUnit, Decl)', with the DECL which ASTFwd.h
+      -- defines ahead of including it. So too by the body of a macro which such a body names.
+      -- The parameters of a macro are no names of its expansion.
+      --
+      is
+         function Name_of (Definition : in String) return String
+         is
+            Last : Natural := Definition'First - 1;
+         begin
+            while         Last < Definition'Last
+                 and then is_Word (Definition (Last + 1))
+            loop
+               Last := Last + 1;
+            end loop;
+
+            return Definition (Definition'First .. Last);
+         end Name_of;
+
+
+         Expanded : Name_Set;     -- The macros which the code names, and those which their bodies name,
+         Reached  : Name_Set;     -- and the body_Names which those bodies name.
+         Scanned  : array (1 .. the_Bodies.last_Index) of Boolean := [others => False];
+         Changed  : Boolean := True;
+
+
+         procedure scan (Definition : in String)
+         is
+            Name       : constant String   := Name_of    (Definition);
+            First      : constant Positive := body_First (Definition);
+            Parameters :          String renames Definition (Definition'First + Name'Length .. First - 1);     -- As '(Type, Base)'.
+            Cursor     :          Positive := First;
+            Last       :          Natural;
+         begin
+            while Cursor <= Definition'Last
+            loop
+               if Definition (Cursor) in '"' | '''
+               then
+                  Cursor := literal_End (Definition, Cursor) + 1;
+
+               elsif is_Word (Definition (Cursor))
+               then
+                  Last := Cursor;
+
+                  while         Last < Definition'Last
+                       and then is_Word (Definition (Last + 1))
+                  loop
+                     Last := Last + 1;
+                  end loop;
+
+                  declare
+                     Word : String renames Definition (Cursor .. Last);
+                  begin
+                     if         Result.body_Names.contains (Word)
+                       and then not has_Code_Word (Parameters, Word)
+                     then
+                        Reached.include (Word);
+
+                        if not Expanded.contains (Word)     -- As it may be a macro of the header too.
+                        then
+                           Expanded.insert (Word);
+                           Changed := True;
+                        end if;
+                     end if;
+                  end;
+
+                  Cursor := Last + 1;
+
+               else
+                  Cursor := Cursor + 1;
+               end if;
+            end loop;
+         end scan;
+
+      begin
+         for Each of the_Bodies
+         loop
+            declare
+               Name : constant String := Name_of (Each);
+            begin
+               if         Result.Names.contains (Name)
+                 and then not Result.body_Names.contains (Name)
+               then
+                  Expanded.include (Name);
+               end if;
+            end;
+         end loop;
+
+         while Changed
+         loop
+            Changed := False;
+
+            for Each in Scanned'Range
+            loop
+               if         not Scanned (Each)
+                 and then Expanded.contains (Name_of (the_Bodies (Each)))
+               then
+                  Scanned (Each) := True;
+                  scan (the_Bodies (Each));
+               end if;
+            end loop;
+         end loop;
+
+         Result.body_Names.difference (Reached);
+      end expand_Bodies;
+
+
       Code  : constant String := without_Comments (Text);
       First : Positive        := Code'First;
       Last  : Natural;
@@ -1904,6 +2024,11 @@ is
       if maybe_Called in Closed | after_Name     -- As where it ends the header, which no declaration does.
       then
          take_Maybe;
+      end if;
+
+      if not Result.body_Names.is_Empty
+      then
+         expand_Bodies;
       end if;
 
       for Each in 1 .. Result.Includes.last_Index

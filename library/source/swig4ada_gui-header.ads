@@ -93,7 +93,7 @@ is
          Includes        : Include_Vector;       -- In the order of the header.
 
          Names           : Name_Set;             -- The identifiers of the code and of the bodies of macros,
-         body_Names      : Name_Set;             -- those of them which are only in such bodies,
+         body_Names      : Name_Set;             -- those of them which are only in such bodies, of macros which its code does not expand,
          tested_Names    : Name_Set;             -- and those of the conditions, such as that of an '#if'.
          standard_Names  : Name_Set;             -- 'string' where the code has 'std::string'.
          Macros          : Name_Set;

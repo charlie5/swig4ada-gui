@@ -625,6 +625,16 @@ is
              "%module intr_c|%{|#include ""intr.h""|%}|%define externalref extern %enddef|%import  ""corew.h""     // a variable|"
            & "#undef externalref|%include ""intr.h""|");
 
+      make ("given/fwd.h",       "#define NODE(N) struct N##Node;" & LF & "#include ""nodes.inc"""      & LF     -- So is one which but the body of a macro
+                               & "#undef NODE"                    & LF & "int fwd (void);");                   -- names, where its code expands that, as
+      make ("given/nodes.inc",   "#ifndef LEAF"                    & LF & "#  define LEAF(N) NODE (N)"  & LF     -- clang's DeclNodes.inc, after ASTFwd.h
+                               & "#endif"                         & LF & "LEAF (Leaf)"                 & LF     -- defines its DECL.
+                               & "#undef LEAF");
+
+      check (Lines (to_Draft ([full ("given/fwd.h")])),
+             "%module fwd_c|%{|#include ""fwd.h""|%}|#define NODE(N) struct N##Node;|%import  ""nodes.inc""     // nothing|#undef NODE|"
+           & "%include ""fwd.h""|");
+
       make ("given/xtop.h",      "#define XREF extern"    & LF & "#include ""xmid.h"""   & LF & "int xt (void);");     -- So is one which a header further
       make ("given/xmid.h",      "#include ""xleaf.h"""   & LF & "int xm (void);");                                    -- up has defined,
       make ("given/xleaf.h",     "XREF int xl;");
