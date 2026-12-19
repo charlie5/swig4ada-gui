@@ -128,7 +128,7 @@ is
          --
          odd_Names        : Definition_Map;       -- Those where only a macro may be, as glib's 'G_GNUC_PURE' after the ')' of parameters,
          odd_Groups       : Definition_Map;       -- and two or three in a row, as "UPB_INLINE size_t f", one of which is one,
-         called_Names     : Definition_Map;       -- and those whose arguments begin a declaration outside a class, as 'G_DEFINE_AUTOPTR_CLEANUP_FUNC (T, f)'.
+         called_Names     : Definition_Map;       -- and those whose arguments begin a declaration outside a class, as 'G_DEFINE_AUTOPTR_CLEANUP_FUNC (T, f)', or an enumerator.
       end record;
 
    function to_Header (Text : in String) return Item;

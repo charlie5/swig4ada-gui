@@ -400,7 +400,8 @@ is
 
 
    body_Brace        : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('2');     -- That of the body of a function, in Braces,
-   declaration_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('1');     -- and that of a declaration, as of a class.
+   declaration_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ("13");    -- and that of a declaration, as of a class or an enumeration,
+   enumeration_Brace : constant Character                       := '3';                              -- and of these that of an enumeration.
 
 
 
@@ -739,12 +740,12 @@ is
       structure_Depth : Natural := 0;         -- and those which the word was within.
       in_Typedef      : Boolean := False;     -- From the word 'typedef' to the end of its declaration.
 
-      -- The braces which the latest piece is within, each as '1' where it is of a declaration,
-      -- as '2' where it is of the body of a function, else as '0', as of 'extern "C"' or a
-      -- namespace. Those of the body of a '#define' are not counted, as the macro may be used
-      -- anywhere. Each part of an '#if' begins with the braces which it began with, and they are
-      -- those which its first part ended with after its '#endif', as each part is but one way to
-      -- write the same.
+      -- The braces which the latest piece is within, each as '1' where it is of a declaration, as
+      -- '3' where that is an enumeration, as '2' where it is of the body of a function, else as
+      -- '0', as of 'extern "C"' or a namespace. Those of the body of a '#define' are not counted,
+      -- as the macro may be used anywhere. Each part of an '#if' begins with the braces which it
+      -- began with, and they are those which its first part ended with after its '#endif', as each
+      -- part is but one way to write the same.
       --
       Braces          : unbounded_String;
       in_Namespace    : Boolean := False;     -- From the word 'namespace' to its '{' or ';'.
@@ -957,6 +958,8 @@ is
       Suspect          : a_Name;                    -- A name ahead of a specifier, as 'GPR_INLINE inline T f ()' or 'iterator constexpr f ()',
       suspect_Part     : Positive := 1;
       suspect_Names    : Natural  := 0;             -- and how many have followed it, which is odd where they are two.
+      latest_Separates : Boolean  := False;         -- The latest piece is a ',' or a '{', which an enumerator may follow,
+      prior_Separates  : Boolean  := False;         -- and the one ahead of it.
       is_Called        : Boolean  := False;         -- The latest is a '(' which opens the arguments of a macro used at the start of a
       called_Name      : a_Name;                    -- declaration, outside a class, and the name ahead of it, which is one of the
       called_Part      : Positive := 1;             -- called_Names unless a '*' or '&' follows.
@@ -1186,6 +1189,16 @@ is
 
          if Piece = "("
          then
+            if         Openers.is_Empty     -- A macro where an enumerator begins, as MLIR's 'LLVM_MARK_AS_BITMASK_ENUM (Largest)', of LLVM's BitmaskEnum.h,
+              and then in_Arguments = 0     -- which defines it as 'LLVM_BITMASK_LARGEST_ENUMERATOR = Largest', as no enumerator has parameters.
+              and then code_Latest = Name
+              and then prior_Separates
+              and then length (Braces) > 0
+              and then Element (Braces, length (Braces)) = enumeration_Brace
+            then
+               add_Odd (Text_of (latest_Name), Macros_of (latest_Part, latest_Part), To => Result.called_Names);
+            end if;
+
             if         Openers.is_Empty
               and then in_Arguments = 0
               and then code_Latest = Name
@@ -1278,11 +1291,13 @@ is
             after_Parameters := False;
          end if;
 
-         code_Earlier := code_Prior;
-         code_Prior   := code_Latest;
-         code_Latest  := Kind;
-         prior_Name   := latest_Name;
-         prior_Part   := latest_Part;
+         code_Earlier     := code_Prior;
+         code_Prior       := code_Latest;
+         code_Latest      := Kind;
+         prior_Name       := latest_Name;
+         prior_Part       := latest_Part;
+         prior_Separates  := latest_Separates;
+         latest_Separates := Piece in "," | "{";
 
          if Kind = Name
          then
@@ -1674,7 +1689,7 @@ is
                                                           is_Quoted       => is_Quoted,
                                                           is_Doubtful     => is_Within (Doubtful) and then not Sure,
                                                           is_Late         => False,     -- Set when the declarations have been counted.
-                                                          in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("12")) /= 0,
+                                                          in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("123")) /= 0,
                                                           needed_Macro    => to_unbounded_String (needed_Macro),
                                                           value_Condition => to_unbounded_String (value_Condition),
                                                           hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " ")));
@@ -1794,6 +1809,7 @@ is
             then
                append (Braces, (if    in_Namespace or else Latest = "extern" then '0'     -- The "C" of 'extern "C"' is no piece.
                                 elsif opens_Body                             then '2'
+                                elsif in_Structure and then is_Enumeration   then enumeration_Brace
                                 else                                              '1'));
             end if;
 

@@ -825,6 +825,8 @@ is
                                   & "#ifdef X"                                              & LF
                                   & "AVAIL LAST (z)"                                        & LF     -- which may end the header.
                                   & "#endif"                                                & LF
+                                  & "enum Ops { None = 0, Lower = 1, MARK_BITS (Lower) };"  & LF     -- Where an enumerator begins,
+                                  & "struct R { enum class Q { ENUM_FIRST (1), P }; };"     & LF     -- first too,
                                   & "G_END_DECLS";
 
       Plain : constant String :=   "typedef GType (*F) (void);"                             & LF     -- None which is a type,
@@ -839,9 +841,10 @@ is
                                  & "template <class T> inline T (max) () { return 0; }"     & LF
                                  & "T g (int) const;"                                       & LF
                                  & "T k (int) { return 0; }"                                & LF
+                                 & "enum V { W = SHIFT (2), X = (Y) (3) };"                 & LF     -- nor a value of an enumerator.
                                  & "void n (void);";
    begin
-      check (Image (to_Header (Called).called_Names),   "BRACED EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 OUTER POINTED SPA_DEFINE STATIC_TYPE TAGGED WHOLE WRAP ");
+      check (Image (to_Header (Called).called_Names),   "BRACED ENUM_FIRST EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS OUTER POINTED SPA_DEFINE STATIC_TYPE TAGGED WHOLE WRAP ");
       check (Image (to_Header (Called).odd_Names),      "AVAIL ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
    end called_Names_Test;
