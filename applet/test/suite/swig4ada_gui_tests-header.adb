@@ -878,6 +878,7 @@ is
       Macros.insert ("SELF",                             "SELF SELF");
       Macros.insert ("PACKED",                           "PACKED __attribute__ ((__packed__))");
       Macros.insert ("ALIGNED",                          "ALIGNED(n) __attribute__ ((aligned (n)))");
+      Macros.insert ("_CCCL_INLINE_VAR",                 "_CCCL_INLINE_VAR inline");
 
       check (declaring_Definition ("G_GNUC_PURE __attribute__((__pure__))", Macros),                    "G_GNUC_PURE");          -- An attribute,
       check (declaring_Definition ("__THROW __attribute__ ((__nothrow__ __LEAF))", Macros),             "__THROW");
@@ -898,6 +899,7 @@ is
       check (declaring_Definition ("__BEGIN_DECLS extern ""C"" {", Macros),                            "__BEGIN_DECLS extern ""C"" {");
       check (declaring_Definition ("__END_DECLS }", Macros),                                           "__END_DECLS }");
       check (declaring_Definition ("__THROW noexcept (true)", Macros),                                 "__THROW noexcept (true)");
+      check (declaring_Definition ("_CCCL_GLOBAL_CONSTANT _CCCL_INLINE_VAR constexpr", Macros),       "_CCCL_GLOBAL_CONSTANT inline constexpr");
       check (declaring_Definition ("PROTOBUF_FINAL final", Macros),                                    "PROTOBUF_FINAL final");     -- protobuf's,
       check (declaring_Definition ("PROTOBUF_OVERRIDE override", Macros),                              "PROTOBUF_OVERRIDE override");
       check (declaring_Definition ("PROTOBUF_VIRTUAL virtual", Macros),                                "PROTOBUF_VIRTUAL virtual");

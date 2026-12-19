@@ -280,10 +280,11 @@ is
    -- The Definition of a macro, as a Definition_Map has it ('G_GNUC_PURE __attribute__
    -- ((__pure__))'), where its body is but what swig4ada may do without in a declaration, with
    -- that taken out ('G_GNUC_PURE'), and the keywords of a declaration which it may also have:
-   -- 'extern', 'static' and 'inline' (HDF5's 'H5_DLLVAR extern'; gcc's '__inline' is given as
-   -- 'inline', as swig4ada does not know it), 'extern "C" {' and '}' (glibc's '__BEGIN_DECLS'
-   -- and '__END_DECLS' in C++), 'noexcept (true)' and 'throw ()' (its '__THROW'), and
-   -- 'virtual', 'override' and 'final', which swig4ada parses (protobuf's 'PROTOBUF_VIRTUAL',
+   -- 'extern', 'static', 'inline' and 'constexpr' (HDF5's 'H5_DLLVAR extern', libcudacxx's
+   -- '_CCCL_GLOBAL_CONSTANT', as 'inline constexpr'; gcc's '__inline' is given as 'inline', as
+   -- swig4ada does not know it), 'extern "C" {' and '}' (glibc's '__BEGIN_DECLS' and
+   -- '__END_DECLS' in C++), 'noexcept (true)' and 'throw ()' (its '__THROW'), and 'virtual',
+   -- 'override' and 'final', which swig4ada parses (protobuf's 'PROTOBUF_VIRTUAL',
    -- 'PROTOBUF_OVERRIDE' and 'PROTOBUF_FINAL', at whose names it stopped undefined). What it
    -- may do without is an attribute ('__attribute__ (...)', '__declspec (...)', '[[...]]'), a
    -- pragma ('_Pragma (...)'), '__extension__' (GLib's 'G_GNUC_EXTENSION', ahead of a

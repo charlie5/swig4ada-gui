@@ -3688,7 +3688,7 @@ is
 
                         Cursor := closing (Text, Opening) + 1;
 
-                     elsif Word in "extern" | "static" | "inline" | "__inline" | "__inline__"
+                     elsif Word in "extern" | "static" | "inline" | "__inline" | "__inline__" | "constexpr"     -- As libcudacxx's '_CCCL_GLOBAL_CONSTANT'.
                      then
                         append (Kept, " " & (if Word in "__inline" | "__inline__" then "inline" else Word));     -- Which swig4ada does not know.
 
