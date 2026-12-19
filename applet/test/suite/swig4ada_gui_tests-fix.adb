@@ -874,7 +874,8 @@ is
    begin
       make ("foo.h", "#ifndef __GNUC__" & LF & "void f (int);" & LF & "void g (int);" & LF & "enum { count };" & LF & "#endif" & LF
                    & "int is_shell (void *w);" & LF & "#define is_shell(w) check (w, shell_class)" & LF
-                   & "#define SHELL_KIND shell_kind" & LF);
+                   & "#define SHELL_KIND shell_kind" & LF
+                   & "namespace tt { struct convertible { convertible (int); }; }" & LF);
 
       make ("foo_wrap.c",     "#include ""foo.h"""                               & LF     -- 1
                             & "void Ada_k (void * a_arg1) {"                     & LF
@@ -898,13 +899,24 @@ is
                             & "  arg2 = (Colour) a_arg1;"                        & LF     -- 9
                             & "  double area = area (a_arg1);"                   & LF
                             & "  result = (int) ((arg1)->h);"                    & LF     -- 11
-                            & "  jresult = (int) (result);"                      & LF);
+                            & "  jresult = (int) (result);"                      & LF
+                            & "  tt::convertible *arg3 = (tt::convertible *) 0 ;" & LF     -- 13
+                            & "  arg3 = new tt::convertible (a_arg1);"           & LF);
 
       check (Labels (Fixes (Implicit ("f"))),   "Add %ignore f;|");     -- As gcc tells that it is a call, it is not looked for.
       check (Labels (Fixes ("foo_wrap.cxx:3:33: error: 'add' is not a member of 'shop::Shop'", Options => "-c++")),   "Add %ignore shop::Shop::add;|");
       check (Labels (Fixes (Scoped (8, 3, "scale"), Options => "-c++")),   "Add %ignore scale;|");
       check (Labels (Fixes (Scoped (10, 17, "area"), Options => "-c++")),   "Add %ignore area;|");     -- At its place nearest the column.
       check (Labels (Fixes ("foo_wrap.cxx:11:26: error: 'struct geo::C' has no member named 'h'", Options => "-c++")),   "Add %ignore geo::C::h;|");
+
+      -- A type which the headers declare in the scope which g++ tells that it is not a member of,
+      -- though the wrapper uses it as a type, as boost hides its is_enum.hpp's int_convertible
+      -- from gcc, but not from swig4ada, by BOOST_IS_ENUM, which intrinsics.hpp defines for gcc.
+      --
+      check (Labels (Fixes ("foo_wrap.cxx:13:7: error: 'convertible' is not a member of 'tt'",
+                            Besides => "foo_wrap.cxx:14:14: error: 'convertible' is not a member of 'tt'",
+                            Options => "-c++")),                                                         "Add %ignore tt::convertible;|");
+      check (Labels (Fixes ("foo_wrap.cxx:13:7: error: 'other' is not a member of 'tt'", Options => "-c++")),   "");     -- Not one which they do not.
 
       -- Not a type, nor a name which a declaration of the wrapper declares with a type which the
       -- compiler does not know, as it then reads the declaration as an expression.

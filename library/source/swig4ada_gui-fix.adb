@@ -587,6 +587,11 @@ is
 
             if Hidden /= ""     -- The compiler tells of a name again for each function which uses it.
             then
+               if Index (Line, " is not a member of '") /= 0
+               then
+                  add (Hidden, To => Context.member_Names);
+               end if;
+
                if is_Used (Line, Hidden)
                then
                   add (Hidden, To => Used);
@@ -1208,6 +1213,19 @@ is
       for Each of Result.Expanding     -- Only now are the macros of the headers known, of which it is to be one.
       loop
          if Result.Macros.contains (Each)
+         then
+            add (Each, To => Result.hidden_Names);
+         end if;
+      end loop;
+
+      -- A name which is not a member of its scope is a type which the compiler does not see where
+      -- the headers declare one so, though the wrapper uses it as a type, which read_Messages does
+      -- not take (is_Used): boost's is_enum.hpp declares int_convertible in boost::detail only
+      -- where BOOST_IS_ENUM is not defined, which intrinsics.hpp defines for gcc, not for swig4ada.
+      --
+      for Each of Result.member_Names
+      loop
+         if Result.full_Names.contains (Each)
          then
             add (Each, To => Result.hidden_Names);
          end if;

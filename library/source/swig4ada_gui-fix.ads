@@ -113,6 +113,7 @@ private
          missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, or what uses it, each once,
          hidden_Names  : Filenames.Vector;       -- and what the compiler does not see declared, as it tells, or which a macro of the headers that uses such is,
          Expanding     : Name_Maps.Map;          -- of the place of each message that a name is not declared, which the wrapper's line does not have, the name there.
+         member_Names  : Filenames.Vector;       -- Of each message that a name is not a member of its scope, 'S::N', each once, which may be that of a type.
          Users         : Name_Maps.Map;          -- Of the line of each message that the libraries lack a symbol, that of the function of the headers whose code refers to it.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
