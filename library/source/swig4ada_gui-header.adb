@@ -550,6 +550,22 @@ is
 
 
 
+   function is_Bare (Condition : in String) return Boolean
+   --
+   -- Whether swig4ada is sure to see the part of an '#if' of the Condition where no macro is
+   -- defined but its own ('SWIG', '__STDC__'), as as_Seen works it out: that of '#if 1', of
+   -- '#if X == 0', and of boost's type_index.hpp's '(!defined (BOOST_NO_RTTI) && ...) ||
+   -- defined (BOOST_MSVC)'.
+   --
+   is
+      None : constant Known_Macros := (is_Whole => True,   others => <>);
+   begin
+      return doubtful_Parts ("#if " & Condition & LF & "x" & LF & "#endif" & LF, is_CPP => False,
+                                                                                Ahead  => None) (2).Part = 0;
+   end is_Bare;
+
+
+
    function to_Header (Text : in String) return Item
    is
       Result : Item;
@@ -1461,12 +1477,21 @@ is
                declare
                   is_Negative : constant Boolean :=         Directive = "ifndef"     -- As of the guard which nearly every header has.
                                                     or else (Rest /= "" and then Rest (Rest'First) = '!');
+
+                  -- A part which swig4ada sees where no macro is defined but its own is taken
+                  -- for one which it sees, and its '#else' for one which it may not, as of a
+                  -- condition which begins with a '!': else an '#if (!defined (A) && ...) ||
+                  -- defined (B)' was doubtful, and its '#else' sure, as boost's type_index.hpp
+                  -- has ahead of its include of ctti_type_index.hpp, which g++ does not read.
+                  --
+                  is_Seen : constant Boolean :=         is_Negative
+                                                or else (Directive = "if" and then is_Bare (Rest));
                begin
                   if Index (Rest, "__cplusplus") /= 0
                   then
                      the_Conditions.append (if is_Negative then for_C else for_CPP);
                   else
-                     the_Conditions.append (if is_Negative then Likely else Doubtful);
+                     the_Conditions.append (if is_Seen then Likely else Doubtful);
                   end if;
 
                   the_Macros.append (to_unbounded_String (tested_Macro (Directive, Rest)));     -- Of use but where the part is doubtful.
@@ -1492,7 +1517,8 @@ is
                the_Conditions (the_Conditions.last_Index) := (case the_Conditions.last_Element
                                                               is
                                                                  when Likely   => Doubtful,
-                                                                 when Doubtful => (if Directive = "else" then Likely else Doubtful),
+                                                                 when Doubtful => (if        Directive = "else"     -- As one of an '#if' is.
+                                                                                     or else is_Bare (Rest) then Likely else Doubtful),
                                                                  when for_CPP  => for_C,
                                                                  when for_C    => for_CPP);
                if Directive = "elif"     -- Which tests something else.

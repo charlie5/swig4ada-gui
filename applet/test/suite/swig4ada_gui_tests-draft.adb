@@ -455,6 +455,47 @@ is
 
 
 
+   procedure bare_Include_Test
+   --
+   -- A part of an '#if', or of an '#elif' after parts which may not be seen, which swig4ada sees
+   -- where no macro is defined but its own is taken for that which it sees, and its '#else' for
+   -- one which it may not, as of an '#if' whose condition begins with a '!': boost's
+   -- type_index.hpp includes stl_type_index.hpp within '#elif (!defined (BOOST_NO_RTTI) && ...)
+   -- || defined (BOOST_MSVC)', and else ctti_type_index.hpp, which the draft followed, and g++
+   -- does not read, so that the wrapper did not compile.
+   --
+   is
+   begin
+      make ("bare/ti.h",     "#if defined (USER)"                                               & LF & "#include ""user.h""" & LF
+                           & "#elif (!defined (NO_RTTI) && !defined (FORCE)) || defined (MSVC)" & LF & "#include ""stl.h"""  & LF
+                           & "#else"                                                            & LF & "#include ""ctti.h""" & LF
+                           & "#endif"                                                           & LF
+                           & "#if 1"                                                            & LF & "#include ""one.h"""  & LF
+                           & "#else"                                                            & LF & "#include ""none.h""" & LF
+                           & "#endif"                                                           & LF
+                           & "#if defined (SWIG) || defined (OTHER)"                            & LF & "#include ""sw.h"""   & LF
+                           & "#else"                                                            & LF & "#include ""nsw.h"""  & LF
+                           & "#endif"                                                           & LF
+                           & "#if VERSION > 2"                                                  & LF & "#include ""new.h"""  & LF     -- Not one which it does not see,
+                           & "#else"                                                            & LF & "#include ""old.h"""  & LF     -- whose '#else' it does.
+                           & "#endif"                                                           & LF
+                           & "int ti (void);");
+
+      for Each of swig4ada_GUI.Filenames.Vector' (["user", "stl", "ctti", "one", "none", "sw", "nsw", "new", "old"])
+      loop
+         make ("bare/" & Each & ".h", "int " & Each & "_f (void);");
+      end loop;
+
+      check (Lines (to_Draft ([full ("bare/ti.h")])),
+             "%module ti_c|%{|#include ""ti.h""|%}|"
+           & "%import  ""stl.h""     // a function|%import  ""one.h""     // a function|%import  ""sw.h""      // a function|"
+           & "%import  ""old.h""     // a function|"
+           & "%include ""ti.h""|"
+           & "// %include ""user.h""|// %include ""ctti.h""|// %include ""none.h""|// %include ""nsw.h""|// %include ""new.h""|");
+   end bare_Include_Test;
+
+
+
    procedure given_Macros_Test
    --
    -- A header which another includes with a macro defined, which it tests, is put between a
@@ -3134,6 +3175,7 @@ is
       Framework.add_test_Routine (T, odd_Definition_Test     'Access, "odd Definition Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, value_Include_Test      'Access, "value Include Test");
+      Framework.add_test_Routine (T, bare_Include_Test       'Access, "bare Include Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
