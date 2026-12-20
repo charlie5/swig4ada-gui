@@ -1224,6 +1224,8 @@ is
    -- A macro of another library which a header uses as a declaration, or the start of one, is
    -- defined ahead of the headers as gcc defines it for a compiler which is not GNU C, as
    -- swig4ada reads neither the library nor gcc's macros: GLib's 'G_DEFINE_AUTOPTR_CLEANUP_FUNC'.
+   -- So is one which a call of the header's own expands to a call of, as thrust's
+   -- 'THRUST_COMPILER_DEPRECATION (C++ 17);' does libcudacxx's _CCCL_PRAGMA.
    --
    is
       had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
@@ -1251,6 +1253,12 @@ is
                                 & "#define OTH_EXPORT(type) extern type"                                         & LF
                                 & "#define OTH_HIDDEN(T) T oth_hidden_##T;"                                      & LF
                                 & "#define OTH_BEGIN"                                                            & LF
+                                & "#ifdef __GNUC__"                                                              & LF
+                                & "#define OTH_ASSERT(e) _Static_assert (e, ""oth"");"                           & LF
+                                & "#else"                                                                        & LF
+                                & "#define OTH_ASSERT(e) typedef char oth_assert [(e) ? 1 : -1];"                & LF
+                                & "#endif"                                                                       & LF
+                                & "#define OTH_EACH(x) int oth_##x;"                                             & LF
                                 & "#define OTH_UNUSED(T)");
       make ("cl/use.h",           "#include <s4g_oth.h>"                    & LF
                                 & "#define OWN_AVAIL"                       & LF
@@ -1264,6 +1272,15 @@ is
                                 & "OTH_DECLARE (Other, other)"              & LF
                                 & "OWN_AVAIL int other_size (void);"        & LF
                                 & "OTH_EXPORT (int) thing_count (void);"    & LF
+                                & "#define OWN_IMPL(e) OTH_ASSERT (e)"      & LF     -- As thrust's THRUST_COMP_DEPR_IMPL,
+                                & "#define OWN_CHECK(e) OWN_IMPL (e)"       & LF     -- which its own calls.
+                                & "OWN_CHECK (sizeof (int) == 4);"          & LF
+                                & "#ifdef OTH_EACH"                         & LF     -- Nor one which it tests, as an X-macro
+                                & "#define OWN_ITEM(x) OTH_EACH (x)"        & LF     -- of its includer's.
+                                & "#else"                                   & LF
+                                & "#define OWN_ITEM(x) int own_##x;"        & LF
+                                & "#endif"                                  & LF
+                                & "OWN_ITEM (a);"                           & LF
                                 & "OWN_DECLARE (int)"                       & LF
                                 & "#ifdef _MSC_VER"                         & LF
                                 & "OTH_HIDDEN (Thing)"                      & LF
@@ -1285,6 +1302,9 @@ is
       assert (has ("#define OTH_ALIAS(T) typedef T T ##_alias;"),                   "one which its body names should be ... failed !");
       assert (has ("#define OTH_EXPORT(type) extern type"),                         "one ahead of a declaration should be ... failed !");
       assert (has ("#define OTH_BEGIN"),                                            "and one ahead of one after a name ... failed !");     -- As an odd name.
+      assert (has ("#define OTH_ASSERT(e) typedef char oth_assert [(e) ? 1 : -1];"),
+              "one which a call of their own expands to should be ... failed !");
+      assert (Index (Text, "OTH_EACH") = 0,                                         "nor one which the header tests ... failed !");
       assert (Index (Text, "OTH_UNUSED") = 0,                                       "one which nothing uses should not ... failed !");
       assert (Index (Text, "define thing_count") = 0,                               "a function after one should not ... failed !");
       assert (Index (Text, "define OWN_") = 0,                                      "one which the header defines should not ... failed !");

@@ -518,6 +518,60 @@ is
 
 
 
+   function called_Head (Definition : in String) return String
+   --
+   -- The name of a call which the body of the Definition, the rest of a '#define' with
+   -- parameters, begins with, but one of its parameters or a keyword, else "": _CCCL_PRAGMA of
+   -- 'THRUST_COMP_DEPR_IMPL(msg) _CCCL_PRAGMA(GCC warning #msg)'.
+   --
+   is
+      First      : constant Positive := body_First (Definition);
+      Parameters :          String renames Definition (Definition'First .. First - 1);
+      Cursor     :          Positive := First;
+      Last       :          Natural;
+   begin
+      while Cursor <= Definition'Last and then Definition (Cursor) in ' ' | ASCII.HT
+      loop
+         Cursor := Cursor + 1;
+      end loop;
+
+      if        Cursor > Definition'Last
+        or else not is_Word (Definition (Cursor))
+        or else Definition (Cursor) in '0' .. '9'
+      then
+         return "";
+      end if;
+
+      Last := Cursor;
+
+      while Last < Definition'Last and then is_Word (Definition (Last + 1))
+      loop
+         Last := Last + 1;
+      end loop;
+
+      declare
+         Head  : String renames Definition (Cursor .. Last);
+         After : Positive := Last + 1;
+      begin
+         while After <= Definition'Last and then Definition (After) in ' ' | ASCII.HT
+         loop
+            After := After + 1;
+         end loop;
+
+         if         After <= Definition'Last
+           and then Definition (After) = '('
+           and then not has_Code_Word (Parameters (Index (Parameters & "(", "(") .. Parameters'Last), Head)
+           and then Keywords.Kind_of (Head) = Name
+         then
+            return Head;
+         end if;
+      end;
+
+      return "";
+   end called_Head;
+
+
+
    name_Room : constant := 100;
 
    type a_Name is     -- Kept so, rather than in a string of the heap, as one is kept of each piece.
@@ -1793,6 +1847,25 @@ is
                            then
                               Result.calling_Macros.include (Name);
                            end if;
+
+                           declare
+                              Head : constant String := called_Head (Rest);
+                           begin
+                              if Head /= ""
+                              then
+                                 declare
+                                    Position : Names_Maps.Cursor;
+                                    Inserted : Boolean;
+                                 begin
+                                    Result.called_Heads.insert (Name, null_unbounded_String, Position, Inserted);
+
+                                    if not has_Code_Word (to_String (Result.called_Heads (Position)), Head)
+                                    then
+                                       append (Result.called_Heads.Reference (Position).Element.all, " " & Head);
+                                    end if;
+                                 end;
+                              end if;
+                           end;
                         end if;
 
                         if Name /= ""

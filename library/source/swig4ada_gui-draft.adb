@@ -4386,6 +4386,84 @@ is
 
 
 
+      function reached_Heads (Own : in Header.Name_Set) return Header.Name_Set
+      --
+      -- The macros of another library which a call of one of the headers' own, which their code
+      -- uses as a declaration (Header.Item.called_Names), where swig4ada may see it, expands to a
+      -- call of, as its body begins with a call of that, or of another of theirs which does so,
+      -- and so on (Header.Item.called_Heads), and which may not be defined ahead of them: thrust's
+      -- cpp_dialect.h has 'THRUST_COMPILER_DEPRECATION (C++ 17);' where libcudacxx's
+      -- _CCCL_STD_VER is less than 2011, as it is to swig4ada, which reads no header of
+      -- libcudacxx, and its THRUST_COMP_DEPR_IMPL, which that calls, calls libcudacxx's
+      -- _CCCL_PRAGMA, at which swig4ada stopped. But not one which a header tests, as an X-macro
+      -- which its includer is to define: clang's OpenCLImageTypes.def defines IMAGE_READ_TYPE as
+      -- a call of GENERIC_IMAGE_TYPE_EXT only within '#elif defined (GENERIC_IMAGE_TYPE_EXT)', and
+      -- gcc was asked of it in each of clang-tidy's drafts, for nothing. The Own are those which
+      -- the headers define. The heads of each are looked up as it is come to.
+      --
+      is
+         Result : Header.Name_Set;
+         Seen   : Header.Name_Set;
+         Queue  : Filenames.Vector;
+         Next   : Positive := 1;
+
+         function is_Tested (Name : in String) return Boolean
+         is (for some Each of Ordered => the_Headers (Each).tested_Names.contains (Name));
+
+      begin
+         for Each of Ordered
+         loop
+            for Called in the_Headers (Each).called_Names.Iterate
+            loop
+               declare
+                  Name : constant String := Header.Definition_Maps.Key (Called);
+               begin
+                  if         Own.contains (Name)
+                    and then not Seen.contains (Name)
+                    and then not ahead_of_Headers.Names.contains (Name)
+                    and then Header.may_See (Header.Definition_Maps.Element (Called), Ahead => ahead_of_Headers.Names, Defined => Own)
+                  then
+                     Seen .include (Name);
+                     Queue.append  (Name);
+                  end if;
+               end;
+            end loop;
+         end loop;
+
+         while Next <= Queue.last_Index
+         loop
+            for Each of Ordered
+            loop
+               if the_Headers (Each).called_Heads.contains (Queue (Next))
+               then
+                  for Head of Header.Names_of (to_String (the_Headers (Each).called_Heads (Queue (Next))))
+                  loop
+                     if not Seen.contains (Head)
+                     then
+                        Seen.include (Head);
+
+                        if Own.contains (Head)
+                        then
+                           Queue.append (Head);
+
+                        elsif         not ahead_of_Headers.Names.contains (Head)
+                              and then not is_Tested (Head)
+                        then
+                           Result.include (Head);
+                        end if;
+                     end if;
+                  end loop;
+               end if;
+            end loop;
+
+            Next := Next + 1;
+         end loop;
+
+         return Result;
+      end reached_Heads;
+
+
+
       procedure add_Declaring
       --
       -- swig4ada reads no header of the system nor of another library, and defines no macro of
@@ -4418,8 +4496,11 @@ is
       -- __GMP_EXTERN_INLINE is defined, and protobuf's port_def.inc stops at an '#error' where
       -- PROTOBUF_NOINLINE is defined ahead of it.
       --
-      -- Where gcc is so asked, each other macro which the body of a macro of the headers names,
-      -- where their code expands that, or a macro whose body names it, and so on (is_Reached),
+      -- Where gcc is so asked, or a call of the headers' own expands to one of another library's
+      -- (reached_Heads), as their code may then reach more of them, as thrust's does libcudacxx's
+      -- by THRUST_NAMESPACE_BEGIN (but not those, which add_Called defines as gcc does for a
+      -- compiler which is not GNU C), each other macro which the body of a macro of the headers
+      -- names, where their code expands that, or a macro whose body names it, and so on (is_Reached),
       -- but which their code does not name (the rules above take those which need it) outside
       -- the bodies of functions, which swig4ada passes over, which they neither define nor test,
       -- which may not be defined ahead, and which gcc defines of another library, not of itself
@@ -4435,7 +4516,8 @@ is
          Own      : Header.Name_Set;           -- Those which the headers define,
          Used     : Header.Name_Set;           -- and those which they name,
          Odd      : Header.Definition_Map;     -- and those where only a macro may be,
-         Groups   : Header.Definition_Map;     -- and the groups of which one must be, each to the macros of where it is.
+         Groups   : Header.Definition_Map;     -- and the groups of which one must be, each to the macros of where it is,
+         Heads    : Header.Name_Set;           -- and those of other libraries which calls of their own reach (reached_Heads).
 
 
          function is_Known (Name : in String) return Boolean
@@ -4694,9 +4776,11 @@ is
          end loop;
 
          hide_Own;
+         Heads := reached_Heads (Own);
 
          if         (for all Each in Odd   .Iterate => is_Known  (Header.Definition_Maps.Key (Each)) or else is_Unseen (Odd    (Each)))
            and then (for all Each in Groups.Iterate => any_Known (Header.Definition_Maps.Key (Each)) or else is_Unseen (Groups (Each)))
+           and then Heads.is_Empty     -- As where a call of their own reaches another library's, their code may reach more.
          then
             return;     -- As gcc need not be asked.
          end if;
@@ -5000,6 +5084,7 @@ is
                    and then not Defined .contains (Name)
                    and then not Odd     .contains (Name)
                    and then not Grouped .contains (Name)
+                   and then not Heads   .contains (Name)     -- As add_Called defines them as for a compiler which is not GNU C.
                    and then is_Readable (Elsewhere (Name))
                    and then not is_Taken (Name));
 
@@ -5098,16 +5183,21 @@ is
       -- type a C wrapper wrote as 'decltype (char **)', and 20 of pipewire's drafts which built
       -- stopped at it.
       --
+      -- So is a macro of another library which a call of one of the headers' own expands to a
+      -- call of (reached_Heads).
+      --
       is
          Own    : Header.Name_Set;           -- Those which the headers define,
          Called : Header.Definition_Map;     -- and those of macros which they use as declarations, each to the macros of where it is,
-         Names  : Header.Name_Set;           -- of which those which may be of another library.
+         Names  : Header.Name_Set;           -- and of the called, those which may be of another library.
       begin
          for Each of Ordered
          loop
             Own.union (the_Headers (Each).Macros);
             merge (the_Headers (Each).called_Names, To => Called);
          end loop;
+
+         Names := reached_Heads (Own);
 
          for Each in Called.Iterate
          loop

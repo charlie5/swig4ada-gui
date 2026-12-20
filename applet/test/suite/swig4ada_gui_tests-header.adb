@@ -858,6 +858,23 @@ is
       check (Image (to_Header (Called).called_Names),   "BRACED ENUM_FIRST EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED SPA_DEFINE STATIC_TYPE TAGGED WHOLE WRAP ");
       check (Image (to_Header (Called).odd_Names),      "AVAIL POPPING ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
+
+      declare     -- And of the macros, the calls which their bodies begin with, as thrust's THRUST_COMP_DEPR_IMPL does _CCCL_PRAGMA.
+         Heads : constant swig4ada_GUI.Header.Item := to_Header (  "#define A(x) B (x, 1)"       & LF
+                                                                 & "#if X"                       & LF
+                                                                 & "#define A(x)  C(x)"          & LF     -- In each part.
+                                                                 & "#else"                       & LF
+                                                                 & "#define A(x) B (x)"          & LF     -- Once.
+                                                                 & "#endif"                      & LF
+                                                                 & "#define P(f) f (1)"          & LF     -- Not a parameter,
+                                                                 & "#define K(t) sizeof (t)"     & LF     -- a keyword,
+                                                                 & "#define N(t) D + E (t)"      & LF     -- a name which no call begins with,
+                                                                 & "#define V B (1)"             & LF     -- nor of a macro without parameters.
+                                                                 & "#define Q(x) ""B"" (x)");
+      begin
+         check (Heads.called_Heads.Length'Image,         " 1");
+         check (to_String (Heads.called_Heads ("A")),    " B C");
+      end;
    end called_Names_Test;
 
 
