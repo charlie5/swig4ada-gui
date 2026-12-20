@@ -1782,9 +1782,11 @@ is
       end include_Name;
 
 
-      First : Positive := Messages'First;
-      Last  : Natural;
-
+      First   : Positive := Messages'First;
+      Last    : Natural;
+      is_Here : Boolean  := False;     -- Whether the error to come is of an instance which the wrapper requires, where it is
+                                       -- told at the header of the template, as <type_traits>' 'std::is_copy_constructible<T>'
+                                       -- of the wrapper's 'swig_ada_copied_or_moved (T&)'.
    begin
       if not Context.is_CPP
       then
@@ -1799,14 +1801,34 @@ is
          declare
             Line  : String renames Messages (First .. Last);
             Class : constant String := Compiler.incomplete_Type (Line);
+
+            function in_Wrapper return Boolean
+            is
+               the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+            begin
+               return         the_Place.Line /= 0
+                      and then absolute (to_String (the_Place.Filename), to_String (Context.Folder)) = the_Wrapper;
+            end in_Wrapper;
+
          begin
-            if Class /= ""
+            if Index (Line, ": error: ") = 0
             then
+               if Index (Line, "required from here") /= 0
+               then
+                  is_Here := in_Wrapper;
+               end if;
+
+            elsif Class = ""
+            then
+               is_Here := False;
+
+            else
                declare
-                  the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+                  Required : constant Boolean := is_Here;
                begin
-                  if         the_Place.Line /= 0
-                    and then absolute (to_String (the_Place.Filename), to_String (Context.Folder)) = the_Wrapper
+                  is_Here := False;
+
+                  if in_Wrapper or else Required
                   then
                      if not Looked_up.contains (Class)
                      then

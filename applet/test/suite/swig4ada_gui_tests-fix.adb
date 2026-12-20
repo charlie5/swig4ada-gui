@@ -1344,6 +1344,18 @@ is
                             Options => Options, Text => Text)),                   "");     -- nor of an error in a header,
       check (Labels_of (Shape, Text => "%module foo_c" & LF & "%{" & LF & "#include <geo/shape.h>" & LF & "%}" & LF & Text),
                                                                                    "");     -- nor where the code includes it.
+      declare
+         Here : constant String := "foo_wrap.cxx:385:87:   required from here";
+         Deep : constant String := "/usr/include/c++/16/type_traits:1236:25: error: invalid use of incomplete type 'class geo::Shape'";
+      begin
+         make ("foo.i", Text);
+         check (Labels (Fixes_for (Deep, Within => to_Context (full ("foo.i"), Options, Messages => Here & LF & Deep & LF & Note),
+                                         Text   => Text)),
+                Label ("<geo/shape.h>", "geo::Shape") & "|");     -- Of an instance which the wrapper requires, told at its template,
+         check (Labels (Fixes_for (Deep, Within => to_Context (full ("foo.i"), Options, Messages => Deep & LF & Note),
+                                         Text   => Text)),
+                "");                                              -- but not of one which it does not.
+      end;
 
       make ("foo.i", Text);
       the_Fix := sure_Fix (Shape & LF & Note & LF & Attr,
