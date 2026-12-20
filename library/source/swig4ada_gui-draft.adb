@@ -2588,6 +2588,14 @@ is
       -- xmlsec/openssl/app.h, and boost hana's boost/hana/ext/boost/mpl/integral_c.hpp not the
       -- <boost/mpl/integral_c.hpp> which it includes.
       --
+      -- Nor one which gcc finds in its own where the root, or a folder above it, has a folder
+      -- named 'include' which has it, as a library keeps its public headers there in its tree,
+      -- whose build gives it the compiler: grpc's src/core/util/sync.h, of TensorFlow's copy,
+      -- includes <grpc/support/port_platform.h>, of its include folder, where gcc found the
+      -- system's grpc, of another version, which the draft does not follow, so that swig4ada did
+      -- not see the GPR_ABSEIL_SYNC which it defines, and read sync.h's own class of
+      -- ReleasableMutexLock, where g++ read absl's, and the wrapper's check of its size failed.
+      --
       is
          use ada.Directories;
 
@@ -2603,6 +2611,16 @@ is
 
          while is_Within (to_String (Folder), Folder => Likely)
          loop
+            declare
+               Own : constant String := to_String (Folder) & "/include";
+            begin
+               if         not system_Folders.contains (Own)
+                 and then is_Readable (absolute (Name, Folder => Own))
+               then
+                  return Own;
+               end if;
+            end;
+
             Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
 
             if         not system_Folders.contains (to_String (Folder))

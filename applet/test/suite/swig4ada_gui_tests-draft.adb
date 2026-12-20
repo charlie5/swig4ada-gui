@@ -2660,7 +2660,9 @@ is
    -- is followed from that folder, which the options give; and one which a compiler finds only
    -- in its own folders, where a folder above the root of its header has it, below which the
    -- header is, as TensorFlow's copy of pybind11 has the <pybind11/pytypes.h> of its
-   -- detail/internals.h, of which /usr/include has another version. One which nothing else
+   -- detail/internals.h, of which /usr/include has another version, or where the root has a
+   -- folder named 'include' which has it, as grpc's has the <grpc/support/port_platform.h> of
+   -- its src/core/util/sync.h, of which /usr/include has another version. One which nothing else
    -- finds, where a folder of the tree has it, as TensorFlow's xla headers include
    -- <highwayhash/arch_specific.h>, of its external/highwayhash, is not followed, as another
    -- library's, but the options give the folder.
@@ -2721,6 +2723,21 @@ is
 
       the_Draft := to_Draft ([full ("lb/include/other/top.h")]);
       check (to_String (the_Draft.Options),   "-I" & full ("lb/include/other"));
+
+      make ("lc/include/gr/src/util/s.h",       "#include ""src/util/t.h""" & LF & "#include <sys/types.h>" & LF & "T s (void);");     -- So is one where
+      make ("lc/include/gr/src/util/t.h",       "int t;");                                                                           -- the root has a
+      make ("lc/include/gr/include/sys/types.h", "typedef struct T { int t; } T;");                                                  -- folder 'include'
+      make ("lc/include/gx/src/util/s.h",       "#include ""src/util/t.h""" & LF & "#include <sys/types.h>" & LF & "T s (void);");     -- which has it, as
+      make ("lc/include/gx/src/util/t.h",       "int t;");                                                                           -- grpc's of its
+      make ("lc/include/gx/inc/sys/types.h",    "typedef struct T { int t; } T;");                                                   -- public headers.
+
+      the_Draft := to_Draft ([full ("lc/include/gr/src/util/s.h")]);
+      check (to_String (the_Draft.Options),   "-I" & full ("lc/include/gr") & " -I" & full ("lc/include/gr/include"));
+      check (Lines (the_Draft),               "%module s_c|%{|#include ""src/util/s.h""|%}|%import  ""src/util/t.h""     // a variable|"
+                                            & "%include ""sys/types.h""|%include ""src/util/s.h""|");
+
+      the_Draft := to_Draft ([full ("lc/include/gx/src/util/s.h")]);
+      check (to_String (the_Draft.Options),   "-I" & full ("lc/include/gx"));
    end library_Includes_Test;
 
 
