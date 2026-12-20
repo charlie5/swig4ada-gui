@@ -5386,11 +5386,37 @@ is
       begin
          declare
             Longest : Natural := 0;     -- Of the Umbrellas, which their comments are put after.
+            Wrote   : Filenames.Vector;
          begin
             for Each of Umbrellas
             loop
                Longest := Natural'Max (Longest, Each'Length);
             end loop;
+
+            -- Each header which defines them, ahead of them, as the headers may use what it includes
+            -- ahead of them, as Eigen's src/BVH/*.h use what unsupported/Eigen/BVH includes of
+            -- Eigen/Core, and it may undefine them after them, as gtk/gtk.h does. Only where each
+            -- header which the code includes is guarded, as the header which defines them may
+            -- include it, as NVTX's nvToolsExtSync.h does nvtxDetail/nvtxImplSync_v3.h, which has
+            -- no guard, so that the wrapper had its functions twice; and not a header of C++ in a
+            -- draft of C, as Eigen's modules.
+            --
+            if (for all Each of Outer => Header.is_Guarded (text_File.load (Each)))
+            then
+               for Each of Umbrella_Of
+               loop
+                  load (Each);
+
+                  if         not Wrote.contains (Each)
+                    and then (        is_CPP
+                              or else not (        the_Headers (Each).is_CPP
+                                           or else ada.Directories.Extension (Each) in "" | "hh" | "hpp" | "hxx" | "h++" | "H"))
+                  then
+                     Wrote.append (Each);
+                     add_Line ("#include " & included_Name (Each) & "     // As the headers use what it includes ahead of them.");
+                  end if;
+               end loop;
+            end if;
 
             for Each in Umbrellas.iterate
             loop

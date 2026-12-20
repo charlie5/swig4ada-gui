@@ -1438,6 +1438,28 @@ is
 
 
 
+   procedure is_Guarded_Test
+   is
+      Guard : constant String := "#ifndef G_H" & LF & "#define G_H" & LF & "int g;" & LF & "#endif" & LF;
+   begin
+      assert (    is_Guarded (Guard),                                                    "an '#ifndef' guard should be one ... failed !");
+      assert (    is_Guarded ("/* G */" & LF & Guard & "// end" & LF),                    "with comments around ... failed !");
+      assert (    is_Guarded ("#pragma once" & LF & "int g;"),                            "'#pragma once' should be one ... failed !");
+      assert (    is_Guarded ("#if ! defined ( G_H )" & LF & "# define G_H 1" & LF
+                              & "#if X" & LF & "int x;" & LF & "#endif" & LF & "#endif"),  "an '#if !defined', with a part within ... failed !");
+      assert (    is_Guarded (  "#if !defined (IN) && !defined (BUILD)" & LF & "#error ""in""" & LF & "#endif" & LF     -- As GTK 3's.
+                              & Guard),                                                    "an '#error' ahead of it should not count ... failed !");
+      assert (not is_Guarded ("#ifndef IN" & LF & "#error ""in""" & LF & "#endif" & LF & "int g;"),     -- As NVTX's nvtxImpl*_v3.h.
+                                                                                           "an '#ifndef' of an '#error' should not be one ... failed !");
+      assert (not is_Guarded (Guard & "#define AFTER"),                                    "nor one with a directive after its end ... failed !");
+      assert (not is_Guarded ("#ifndef G_H" & LF & "#define G_HX" & LF & "#endif"),        "nor one which defines another ... failed !");
+      assert (not is_Guarded ("#ifndef G_H" & LF & "#define G_H" & LF & "#else" & LF & "int h;" & LF & "#endif"),
+                                                                                           "nor one with an '#else' ... failed !");
+      assert (not is_Guarded ("int g;"),                                                   "nor a header without one ... failed !");
+   end is_Guarded_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -1462,6 +1484,7 @@ is
       Framework.add_test_Routine (T, Comments_Test         'Access, "Comments Test");
       Framework.add_test_Routine (T, Seen_Test             'Access, "Seen Test");
       Framework.add_test_Routine (T, defined_Names_Test    'Access, "defined Names Test");
+      Framework.add_test_Routine (T, is_Guarded_Test       'Access, "is Guarded Test");
       Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
       Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");

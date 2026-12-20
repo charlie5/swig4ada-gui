@@ -1646,7 +1646,9 @@ is
    procedure Umbrella_Test
    --
    -- A macro which a header of the library defines ahead of including the others, without
-   -- which they stop at an '#error', is defined ahead of them, in the code and for swig4ada.
+   -- which they stop at an '#error', is defined ahead of them, in the code and for swig4ada,
+   -- and the code includes that header ahead of it, as they may use what it includes ahead of
+   -- them, as Eigen's src/BVH/*.h do what unsupported/Eigen/BVH includes of Eigen/Core.
    --
    is
       Text : unbounded_String;
@@ -1663,7 +1665,8 @@ is
       make ("um/include/lib/lib.h",      "#ifndef LIB_H" & LF & "#define LIB_H" & LF & "#define __LIB_H_INSIDE__" & LF
                                        & "#include <lib/a.h>" & LF & "#include <lib/b.h>" & LF & "#undef __LIB_H_INSIDE__" & LF & "#endif");
       make ("um/include/lib/a.h",        Check & "int a (void);");
-      make ("um/include/lib/b.h",        Check & "#include <lib/a.h>" & LF & "int b (void);");
+      make ("um/include/lib/b.h",        Check & "#ifndef LIB_B_H" & LF & "#define LIB_B_H" & LF     -- Its guard after the #error, as GTK 3's.
+                                       & "#include <lib/a.h>" & LF & "int b (void);" & LF & "#endif");
       make ("um/include/lib/inner.h",    "int inner (void);" & LF & "#define __LIB_H_INSIDE__ 2");     -- Ahead of lib.h, but not of an include.
 
       Text := to_Draft ([full ("um/include/lib/b.h")]).Text;
@@ -1671,11 +1674,20 @@ is
       assert (has ("#define __LIB_H_INSIDE__     // The headers stop at an #error without it, which ""lib/lib.h"" defines ahead of including them."),
               "the code should define it, with why ... failed !");
       assert (at_Line ("#define __LIB_H_INSIDE__ ") < at_Line ("#include ""lib/b.h"""),   "ahead of its includes ... failed !");
+      assert (has ("#include ""lib/lib.h""     // As the headers use what it includes ahead of them."),
+              "the code should include the header which defines it ... failed !");
+      assert (at_Line ("#include ""lib/lib.h""") < at_Line ("#define __LIB_H_INSIDE__ "),   "ahead of the macro, which it undefines ... failed !");
       assert (has ("// So too would swig4ada stop at the #error without these, as the code above has them." & LF & "#define __LIB_H_INSIDE__"),
               "and so should swig4ada ... failed !");
       assert (at_Line ("#define __LIB_H_INSIDE__" & LF) < at_Line ("%include ""lib/b.h"""),   "ahead of the headers ... failed !");
       assert (Index (Text, "LIB_COMPILATION") = 0,                                           "not one which no header defines ... failed !");
       assert (Index (Text, "__LIB_H_INSIDE__ 2") = 0,                                        "nor as one which does not ahead of an include ... failed !");
+
+      Text := to_Draft ([full ("um/include/lib/a.h")]).Text;     -- Which has no guard, so lib.h, which includes it, would have it twice.
+
+      assert (has ("#define __LIB_H_INSIDE__     // The headers stop at an #error without it, which ""lib/lib.h"" defines ahead of including them."),
+              "the code should define it ... failed !");
+      assert (Index (Text, "#include ""lib/lib.h""") = 0,   "but not include the header which defines it ... failed !");
 
       make ("um/include/lib/v.h",        "#if !defined V_INSIDE" & LF & "#error ""v""" & LF & "#endif" & LF & "int v (void);");
       make ("um/include/lib/vs.h",       "#define V_INSIDE 1" & LF & "#include <lib/v.h>");

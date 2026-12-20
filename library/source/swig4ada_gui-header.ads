@@ -338,6 +338,13 @@ is
    -- Each comment becomes a space, and a line which ends in a backslash is joined to the next.
    -- The line ends which are lost so are put at the next one, so lines mostly keep their numbers.
 
+   function is_Guarded (Text : in String) return Boolean;
+   --
+   -- Whether the Text of a header keeps it from being read twice: by '#pragma once', or by an
+   -- '#ifndef X' (or '#if !defined (X)') of no part, whose next directive is '#define X', and
+   -- whose '#endif' is its last directive. GTK 3's headers have an '#if' of their '#error'
+   -- ahead of it; NVTX's nvtxDetail/nvtxImpl*_v3.h and Eigen's InternalHeaderCheck.h have none.
+
    function is_Word     (Self : in Character) return Boolean;
    --
    -- True when the character may be in an identifier or a number.

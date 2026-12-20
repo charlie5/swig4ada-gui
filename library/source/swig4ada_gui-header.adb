@@ -222,6 +222,139 @@ is
 
 
 
+   function is_Guarded (Text : in String) return Boolean
+   is
+      Plain : constant String := without_Comments (Text);
+
+      Depth    : Natural := 0;
+      Guard    : unbounded_String;     -- The macro of an '#ifndef' of no part, whose '#define' is awaited,
+      Awaiting : Boolean := False;
+      in_Guard : Boolean := False;     -- and whether the part which the latest line is within is a guard,
+      Ended    : Boolean := False;     -- and whether such a part has ended, with no directive after it.
+      First    : Positive := Plain'First;
+      Last     : Natural;
+
+
+      function guarded_Name (Directive : in String;   Rest : in String) return String
+      --
+      -- The macro of an '#ifndef X', '#if !defined X' or '#if !defined (X)', else "".
+      --
+      is
+         Bare : unbounded_String;     -- The Rest less blanks.
+      begin
+         for Each of Rest
+         loop
+            if Each not in ' ' | ASCII.HT
+            then
+               append (Bare, Each);
+            end if;
+         end loop;
+
+         declare
+            B : constant String := to_String (Bare);
+            N : constant String := (if    Directive = "ifndef"                                      then B
+                                    elsif Directive = "if" and then Head (B, 9) = "!defined("
+                                                           and then B (B'Last) = ')'               then B (B'First + 9 .. B'Last - 1)
+                                    elsif Directive = "if" and then Head (B, 8) = "!defined"    then B (B'First + 8 .. B'Last)
+                                    else                                                             "");
+         begin
+            return (if N /= "" and then (for all C of N => is_Word (C)) then N else "");
+         end;
+      end guarded_Name;
+
+   begin
+      while First <= Plain'Last
+      loop
+         Last := Index (Plain, [1 => ASCII.LF], From => First);
+         Last := (if Last = 0 then Plain'Last else Last - 1);
+
+         declare
+            Line  : constant String  := Trim (Plain (First .. Last), ada.Strings.Both);
+            Start : Positive;
+            Stop  : Natural;
+         begin
+            if Line'Length > 1 and then Line (Line'First) = '#'
+            then
+               Start := Line'First + 1;
+
+               while Start <= Line'Last and then Line (Start) in ' ' | ASCII.HT
+               loop
+                  Start := Start + 1;
+               end loop;
+
+               Stop := Start - 1;
+
+               while Stop < Line'Last and then is_Word (Line (Stop + 1))
+               loop
+                  Stop := Stop + 1;
+               end loop;
+
+               declare
+                  Directive : constant String := Line (Start .. Stop);
+                  Rest      : constant String := Trim (Line (Stop + 1 .. Line'Last), ada.Strings.Both);
+               begin
+                  if Directive = "pragma" and then Head (Rest, 4) = "once"
+                  then
+                     return True;
+                  end if;
+
+                  if Awaiting
+                  then
+                     Awaiting := False;
+                     in_Guard :=         Directive = "define"
+                                 and then Head (Rest, length (Guard)) = Guard
+                                 and then (   Rest'Length = length (Guard)
+                                           or else not is_Word (Rest (Rest'First + length (Guard))));
+                  end if;
+
+                  if Directive in "if" | "ifdef" | "ifndef"
+                  then
+                     if Depth = 0
+                     then
+                        Ended    := False;
+                        in_Guard := False;
+                        Guard    := to_unbounded_String (guarded_Name (Directive, Rest));
+                        Awaiting := Guard /= "";
+                     end if;
+
+                     Depth := Depth + 1;
+
+                  elsif Directive = "endif"
+                  then
+                     if Depth > 0
+                     then
+                        Depth := Depth - 1;
+                     end if;
+
+                     if Depth = 0
+                     then
+                        Ended    := in_Guard;
+                        in_Guard := False;
+                     end if;
+
+                  elsif Directive in "else" | "elif"
+                  then
+                     if Depth = 1
+                     then
+                        in_Guard := False;     -- As a guard has no other part.
+                     end if;
+
+                  elsif Depth = 0
+                  then
+                     Ended := False;     -- A directive after it.
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      return Ended;
+   end is_Guarded;
+
+
+
    function Names_of (Text : in String) return Name_Set
    is
       Result : Name_Set;
