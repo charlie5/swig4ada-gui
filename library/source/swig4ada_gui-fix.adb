@@ -1410,7 +1410,10 @@ is
    -- (Declaration.Names), as boost's interprocess has its own shared_ptr; none is taken where
    -- two headers as near define it, but where one of them is named after the class, as
    -- boost/smart_ptr/shared_ptr.hpp is, and serialization/detail/shared_ptr_nmt_132.hpp, of
-   -- compilers without member templates, is not. A file which is not a header, as an '.inc',
+   -- compilers without member templates, is not, else where one is in fewer folders below
+   -- those which it shares with the declaration's, as TensorFlow's descriptor.pb.h of
+   -- google/protobuf is, of FeatureSetDefaults, and its copies in Bazel's
+   -- _virtual_includes/*/google/protobuf, below it, are not. A file which is not a header, as an '.inc',
    -- is taken by the header of its folder which includes it, that of its name less its
    -- extension first.
    --
@@ -1744,8 +1747,12 @@ is
                return Plain (if Dot = 0 then Simple else Simple (Simple'First .. Dot - 1)) = Plain (Name);
             end is_Named;
 
+            function Depth_of (Folder : in String) return Natural     -- How many folders it is within.
+            is (ada.Strings.fixed.count (Folder, "/"));
+
             Best      : unbounded_String;
             Nearest   : Integer := -1;
+            Least     : Natural := Natural'Last;     -- Of the folders below those shared, of the Best.
             was_Named : Boolean := False;
             is_Tied   : Boolean := False;
          begin
@@ -1753,8 +1760,10 @@ is
             loop
                declare
                   Header : constant String  := Header_of (Each);
-                  Near   : constant Natural := Shared (containing_Directory (Each) & "/", Here & "/");
-                  Named  : constant Boolean := is_Named (Each) or else is_Named (Header);
+                  Folder : constant String  := containing_Directory (Each) & "/";
+                  Near   : constant Natural := Shared (Folder, Here & "/");
+                  Below  : constant Natural := Depth_of (Folder) - Near;     -- As a copy of it within the folder is further, as Bazel's
+                  Named  : constant Boolean := is_Named (Each) or else is_Named (Header);     -- _virtual_includes/*/google/protobuf are of protobuf's.
                begin
                   if Header = ""
                   then
@@ -1762,14 +1771,17 @@ is
 
                   elsif     Near > Nearest
                     or else (Near = Nearest and then Named and then not was_Named)
+                    or else (Near = Nearest and then Named = was_Named and then Below < Least)
                   then
                      Best      := to_unbounded_String (Header);
                      Nearest   := Near;
+                     Least     := Below;
                      was_Named := Named;
                      is_Tied   := False;
 
                   elsif         Near   = Nearest
                        and then Named  = was_Named
+                       and then Below  = Least
                        and then Header /= Best
                   then
                      is_Tied := True;

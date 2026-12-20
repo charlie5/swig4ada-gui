@@ -1342,7 +1342,7 @@ is
 
       the_Fix : Item;
    begin
-      make ("dt/include/geo/fwd.h",           "namespace geo { class Shape; class Attr; class Far; template <class T> class Tmpl; }");
+      make ("dt/include/geo/fwd.h",           "namespace geo { class Shape; class Attr; class Far; template <class T> class Tmpl; class Copied; }");
       make ("dt/include/geo/use.h",           "#include ""fwd.h""" & LF & "namespace geo { Shape make (); }");
       make ("dt/include/geo/shape.h",         "namespace geo {" & LF & "class Shape" & LF & "{" & LF & "public: int n;" & LF & "};" & LF & "}");
       make ("dt/include/old/shape.h",         "namespace old { class Shape { public: int n; }; }");     -- Of another scope.
@@ -1352,6 +1352,8 @@ is
       make ("dt/include/y/far.h",             "namespace geo { class Far final { }; }");     -- of which none is taken.
       make ("dt/include/z/tmpl_nmt_132.hpp",  "namespace geo { template <class T> class Tmpl { T t; }; }");     -- Two as near, but one
       make ("dt/include/z/tmpl.hpp",          "namespace geo { template <class T> class Tmpl { T t; }; }");     -- named after the class.
+      make ("dt/include/geo/defs.h",                       "namespace geo { class Copied final { }; }");     -- And a copy of it below
+      make ("dt/include/geo/_virtual/defs/geo/defs.h",     "namespace geo { class Copied final { }; }");     -- the folder, as Bazel's.
 
       check (Labels_of (Shape),   Label ("<geo/shape.h>", "geo::Shape") & "|");
       check (to_String (Fixes_of (Shape).first_Element.Pieces (1).Text),   "#include <geo/shape.h>" & LF);
@@ -1361,6 +1363,7 @@ is
       check (Labels_of (Error ("invalid use of incomplete type 'class geo::Tmpl<int>'")),   Label ("<z/tmpl.hpp>", "geo::Tmpl") & "|");
       check (Labels_of (Shape, Options => "-c++"),   Label ("""" & full ("dt/include/geo/shape.h") & """", "geo::Shape") & "|");     -- By its full name, where no folder finds it.
 
+      check (Labels_of (Error ("return type 'class geo::Copied' is incomplete")),   Label ("<geo/defs.h>", "geo::Copied") & "|");     -- Not its copy.
       check (Labels_of (Error ("return type 'class geo::Far' is incomplete")),    "");     -- Not where two are as near,
       check (Labels_of (Error ("return type 'class geo::Gone' is incomplete")),   "");     -- nor where none defines it,
       check (Labels_of (Error ("return type 'class old::Gone' is incomplete")),   "");
