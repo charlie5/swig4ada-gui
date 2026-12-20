@@ -37,7 +37,8 @@ is
          Pieces   : Piece_Vector;                               -- The last place first, so that none moves the place of the next.
          Standard : ada.Strings.unbounded.unbounded_String;     -- The option of a standard of the language ('-std=c++17') to give swig4ada in place of any other, else none,
          Platform : Boolean := False;                           -- and whether to give it '-platform-macros', which defines gcc's macros of the platform,
-         Folder   : ada.Strings.unbounded.unbounded_String;     -- and a folder to give it and the compiler by '-I', after the others, else none.
+         Folder   : ada.Strings.unbounded.unbounded_String;     -- and a folder to give it and the compiler by '-I', after the others, else none,
+         Defined  : Filenames.Vector;                           -- and the options which define macros ('-D_GNU_SOURCE=1') to give them after the others.
       end record;
 
    package Vectors is new ada.Containers.Vectors (Positive, Item);
@@ -71,8 +72,10 @@ is
    -- are none: an '%ignore' of each name which the libraries lack, or which the compiler of the
    -- wrapper does not see declared, as the binding builds only without them; and, of each
    -- '#error' of a header, the first fix which clears it, a standard of the language, else
-   -- '-platform-macros', else the macros of the platform, as swig4ada stops at it; and of a
-   -- header which the compiler does not find, the folder of the library's tree which has it.
+   -- '-platform-macros', else the macros of the platform, as swig4ada stops at it; of a header
+   -- which the compiler does not find, the folder of the library's tree which has it; and of a
+   -- function of the C library which a header calls undeclared, the macros of its features
+   -- which the headers define too late.
    -- Its Label tells each, on a line of its own, with no line end after the last.
 
 
@@ -118,6 +121,8 @@ private
          member_Names  : Filenames.Vector;       -- Of each message that a name is not a member of its scope, 'S::N', each once, which may be that of a type.
          Users         : Name_Maps.Map;          -- Of the line of each message that the libraries lack a symbol, that of the function of the headers whose code refers to it.
          found_Folders : Name_Maps.Map;          -- Of each message that the compiler does not find a header, the folder of the library's tree which has it.
+         Features      : Filenames.Vector;       -- The options which define the macros of the features of the C library which the wrapper defines too late (find_Features),
+         feature_Users : Header.Name_Set;        -- and the messages of the functions which a header calls without the C library declaring them, which they are for.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
          the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,

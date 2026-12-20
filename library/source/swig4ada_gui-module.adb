@@ -912,6 +912,54 @@ is
 
 
 
+   function with_Definition (Options : in String;   Option : in String) return String
+   is
+      use
+           GNAT.OS_Lib,
+           ada.Strings;
+
+      function Name_of (Definition : in String) return String
+      --
+      -- That of the macro which the Definition ('NAME=BODY', or 'NAME') defines.
+      --
+      is
+         Equals : constant Natural := ada.Strings.fixed.Index (Definition, "=");
+      begin
+         return (if Equals = 0 then Definition else Definition (Definition'First .. Equals - 1));
+      end Name_of;
+
+      Name      : constant String := Name_of (Option (Option'First + 2 .. Option'Last));
+      the_Words : Argument_List   := Generator.to_Arguments (Options);
+      is_Given  : Boolean         := False;
+   begin
+      for Each in the_Words'Range
+      loop
+         declare
+            Word : String renames the_Words (Each).all;
+         begin
+            if Word'Length > 2 and then Word (Word'First .. Word'First + 1) = "-D"
+            then
+               is_Given := is_Given or else Name_of (Word (Word'First + 2 .. Word'Last)) = Name;
+
+            elsif Word = "-D" and then Each < the_Words'Last
+            then
+               is_Given := is_Given or else Name_of (the_Words (Each + 1).all) = Name;
+            end if;
+         end;
+      end loop;
+
+      for Each of the_Words
+      loop
+         free (Each);
+      end loop;
+
+      return (if    is_Given                        then Options
+              elsif trim (Options, Both) = ""      then Option
+              else                                      trim (Options, Right) & " " & Option);
+   end with_Definition;
+
+
+
    function with_Folder (Options : in String;   Folder : in String) return String
    is
       use

@@ -2140,6 +2140,11 @@ is
          options_Entry.Set_Text (Module.with_Folder (options_Entry.Get_Text, to_String (the_Fix.Folder)));
       end if;
 
+      for Each of the_Fix.Defined
+      loop
+         options_Entry.Set_Text (Module.with_Definition (options_Entry.Get_Text, Each));
+      end loop;
+
       if the_Fix.Pieces.is_Empty
       then
          declare
@@ -2149,6 +2154,7 @@ is
             if the_Fix.Standard /= "" then   Given.append (to_String (the_Fix.Standard));             end if;
             if the_Fix.Platform       then   Given.append ("-platform-macros");                       end if;
             if the_Fix.Folder   /= "" then   Given.append ("-I" & to_String (the_Fix.Folder));        end if;
+            Given.append_Vector (the_Fix.Defined);
 
             for Each in 1 .. Given.last_Index
             loop
@@ -7942,7 +7948,8 @@ is
                                               and then Module.with_Standard (Options, to_String (Sure.Standard)) /= Options)
                                      or else (Sure.Platform and then Module.with_Platform (Options) /= Options)
                                      or else (         Sure.Folder /= ""
-                                              and then Module.with_Folder (Options, to_String (Sure.Folder)) /= Options);
+                                              and then Module.with_Folder (Options, to_String (Sure.Folder)) /= Options)
+                                     or else (for some Each of Sure.Defined => Module.with_Definition (Options, Each) /= Options);
    begin
       if Sure.Pieces.is_Empty and then not Changed
       then

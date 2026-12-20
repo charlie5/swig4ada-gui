@@ -469,6 +469,47 @@ is
 
 
 
+   function wrapper_Switches (Filename : in String;   Options : in String) return Filenames.Vector
+   --
+   -- Those which the compiler of the wrapper of the interface file is given, of the Options of
+   -- swig4ada.
+   --
+   is
+      Folder : constant String := containing_Directory (Filename);
+      Result :          Filenames.Vector;
+   begin
+      for Each of Words_of (Options)
+      loop
+         if Each'Length > 2
+         then
+            if    Each (Each'First .. Each'First + 1) = "-I"
+            then
+               Result.append ("-I" & Filenames.absolute (Each (Each'First + 2 .. Each'Last), Folder));
+
+            elsif Each (Each'First .. Each'First + 1) = "-D"
+            then
+               Result.append (Each);     -- As the headers are to be read as swig4ada read them.
+
+            -- So with the standard of the language, but that of GNU, which the compiler has
+            -- else: a strict standard turns off its own keywords, as 'typeof', which headers
+            -- may use, and hides parts of glibc's. Only the version differs, as of '__cplusplus'.
+            --
+            elsif     Each'Length > 6
+              and then Each (Each'First .. Each'First + 5) = "-std=c"
+              and then Each /= "-std=c95"     -- Which gcc has by another name, and is its version in any case.
+            then
+               Result.append ("-std=gnu" & Each (Each'First + 6 .. Each'Last));
+            end if;
+         end if;
+      end loop;
+
+      Result.append ("-I" & Folder);     -- As where the wrapper is elsewhere ('-o').
+
+      return Result;
+   end wrapper_Switches;
+
+
+
    function to_Plan (Filename  : in String;
                      Options   : in String;
                      Messages  : in String;
@@ -513,35 +554,9 @@ is
          After := to_unbounded_String (if Each = "-L" or Each = "-l" then Each else "");
       end loop;
 
-      Result.Wrapper := to_unbounded_String (wrapper_Name (Filename, Options));
-      Result.is_CPP  := is_CPP (Options);
-
-      for Each of Words_of (Options)
-      loop
-         if Each'Length > 2
-         then
-            if    Each (Each'First .. Each'First + 1) = "-I"
-            then
-               Result.Switches.append ("-I" & Filenames.absolute (Each (Each'First + 2 .. Each'Last), Folder));
-
-            elsif Each (Each'First .. Each'First + 1) = "-D"
-            then
-               Result.Switches.append (Each);     -- As the headers are to be read as swig4ada read them.
-
-            -- So with the standard of the language, but that of GNU, which the compiler has
-            -- else: a strict standard turns off its own keywords, as 'typeof', which headers
-            -- may use, and hides parts of glibc's. Only the version differs, as of '__cplusplus'.
-            --
-            elsif     Each'Length > 6
-              and then Each (Each'First .. Each'First + 5) = "-std=c"
-              and then Each /= "-std=c95"     -- Which gcc has by another name, and is its version in any case.
-            then
-               Result.Switches.append ("-std=gnu" & Each (Each'First + 6 .. Each'Last));
-            end if;
-         end if;
-      end loop;
-
-      Result.Switches.append ("-I" & Folder);     -- As where the wrapper is elsewhere ('-o').
+      Result.Wrapper  := to_unbounded_String (wrapper_Name (Filename, Options));
+      Result.is_CPP   := is_CPP (Options);
+      Result.Switches := wrapper_Switches (Filename, Options);
 
       Filenames.add (specs_Folder (Filename, Options), To => Result.Folders);
 
@@ -1705,33 +1720,37 @@ is
    is_Library_Told   : array (Boolean) of Boolean := [others => False];        -- once it has been asked.
 
 
+   function Includes (Names : in String) return String
+   --
+   -- An include of each of the Names, between blanks.
+   --
+   is
+      Result : unbounded_String;
+      First  : Positive := Names'First;
+      Last   : Natural;
+   begin
+      while First <= Names'Last
+      loop
+         Last := Index (Names, " ", From => First);
+         Last := (if Last = 0 then Names'Last else Last - 1);
+         append (Result, "#include <" & Names (First .. Last) & ">" & LF);
+         First := Last + 2;
+      end loop;
+
+      return to_String (Result);
+   end Includes;
+
+
+   C_Headers   : constant String := "assert.h ctype.h errno.h fcntl.h float.h inttypes.h limits.h locale.h math.h pthread.h setjmp.h"     -- The usual headers of the C library,
+                                  & " signal.h stdarg.h stdbool.h stddef.h stdint.h stdio.h stdlib.h string.h sys/stat.h sys/types.h"
+                                  & " time.h unistd.h wchar.h";
+   CPP_Headers : constant String := "algorithm atomic exception functional iosfwd iostream limits map memory mutex new sstream string"     -- and of the C++ library.
+                                  & " thread type_traits utility vector";
+
+
+
    function library_Names (is_CPP : in Boolean) return Header.Name_Set
    is
-      function Includes (Names : in String) return String
-      --
-      -- An include of each of the Names, between blanks.
-      --
-      is
-         Result : unbounded_String;
-         First  : Positive := Names'First;
-         Last   : Natural;
-      begin
-         while First <= Names'Last
-         loop
-            Last := Index (Names, " ", From => First);
-            Last := (if Last = 0 then Names'Last else Last - 1);
-            append (Result, "#include <" & Names (First .. Last) & ">" & LF);
-            First := Last + 2;
-         end loop;
-
-         return to_String (Result);
-      end Includes;
-
-      C_Headers   : constant String := "assert.h ctype.h errno.h fcntl.h float.h inttypes.h limits.h locale.h math.h pthread.h setjmp.h"
-                                     & " signal.h stdarg.h stdbool.h stddef.h stdint.h stdio.h stdlib.h string.h sys/stat.h sys/types.h"
-                                     & " time.h unistd.h wchar.h";
-      CPP_Headers : constant String := "algorithm atomic exception functional iosfwd iostream limits map memory mutex new sstream string"
-                                     & " thread type_traits utility vector";
    begin
       if not is_Library_Told (is_CPP)
       then
@@ -2206,6 +2225,27 @@ is
          end if;
       end return;
    end included_Macros;
+
+
+
+   function wrapper_Macros (Filename : in String;   Options : in String) return Header.Definition_Map
+   is
+      Switches : constant Filenames.Vector     := wrapper_Switches (Filename, Options);
+      Language : constant String               := (if is_CPP (Options) then "c++" else "c");
+      Library  : constant Header.Definition_Map := asked_Macros (Switches, Language, Input => Includes (C_Headers));
+   begin
+      return Result : Header.Definition_Map := asked_Macros (Switches, Language, Input => "#include """ & wrapper_Name (Filename, Options) & """" & LF)
+      do
+         for Each in Library.iterate
+         loop
+            if         Result.contains (Header.Definition_Maps.Key (Each))
+              and then Result (Header.Definition_Maps.Key (Each)) = Header.Definition_Maps.Element (Each)
+            then
+               Result.delete (Header.Definition_Maps.Key (Each));
+            end if;
+         end loop;
+      end return;
+   end wrapper_Macros;
 
 
 

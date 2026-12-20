@@ -794,6 +794,12 @@ is
       check (with_Folder ("-I/opt/x -c++",      "/opt/x"),     "-I/opt/x -c++");                  -- where they give it not,
       check (with_Folder ("-c++ -I /opt/x",     "/opt/x"),     "-c++ -I /opt/x");                 -- as one word or two,
       check (with_Folder ("-I/opt/x/y",         "/opt/x"),     "-I/opt/x/y -I/opt/x");            -- nor another.
+
+      check (with_Definition ("",                          "-D_GNU_SOURCE=1"),   "-D_GNU_SOURCE=1");                     -- The definition after them,
+      check (with_Definition ("-I/x ",                     "-D_GNU_SOURCE=1"),   "-I/x -D_GNU_SOURCE=1");
+      check (with_Definition ("-D_GNU_SOURCE -I/x",        "-D_GNU_SOURCE=1"),   "-D_GNU_SOURCE -I/x");                  -- where they define it not,
+      check (with_Definition ("-D _GNU_SOURCE=2",          "-D_GNU_SOURCE=1"),   "-D _GNU_SOURCE=2");                    -- by any value,
+      check (with_Definition ("-D_GNU_SOURCE_X=1",         "-D_GNU_SOURCE=1"),   "-D_GNU_SOURCE_X=1 -D_GNU_SOURCE=1");   -- nor another.
    end Standard_Test;
 
 

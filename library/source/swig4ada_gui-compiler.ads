@@ -313,6 +313,14 @@ is
    -- declarations, which use the macros of port/def.inc ('UPB_INLINE'); but not one which is
    -- absolute or goes up a folder.
 
+   function wrapper_Macros  (Filename : in String;   Options : in String) return Header.Definition_Map;
+   --
+   -- Those which gcc, or g++, defines at the end of the wrapper which swig4ada wrote for the
+   -- interface file, given the Options as Compile gives them, each to its definition, by its
+   -- name, but those which it defines so after the usual headers of the C library alone, given
+   -- the same: glibc's features.h defines _DEFAULT_SOURCE, and _LARGEFILE64_SOURCE where
+   -- _GNU_SOURCE is given. None where it can not be run.
+
    function unknown_Names (Headers  : in     Filenames.Vector;
                            Options  : in     String;
                            Stops    :    out Header.Name_Set;

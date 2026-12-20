@@ -140,6 +140,11 @@ is
    --
    -- The Options with '-platform-macros' after them, where they have it not as a word.
 
+   function with_Definition (Options : in String;   Option : in String) return String;
+   --
+   -- The Options with the Option, which defines a macro ('-D_GNU_SOURCE=1'), after them, where
+   -- they define it not, by any value, as '-D_GNU_SOURCE' or '-D _GNU_SOURCE=2'.
+
    function with_Folder   (Options : in String;   Folder : in String) return String;
    --
    -- The Options with '-I' of the Folder after them, where they give it not, as '-I/opt/x' or

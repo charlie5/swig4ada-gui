@@ -1033,6 +1033,8 @@ is
 
       ahead_of_Headers : Header.Known_Macros;     -- The macros which may be defined ahead of the headers, by the options, the draft and its modules.
       the_Standard     : unbounded_String;        -- The option of the standard of the language which swig4ada is to be given (choose_Standard), or "".
+      the_Features     : Filenames.Vector;        -- The options which define the macros of the features of the C library which the headers define (choose_Features),
+      feature_Headers  : Filenames.Vector;        -- and the header which defines each.
       of_Platform      : constant Boolean := not Compiler.swig_platform_Macros.is_Empty;     -- Whether swig4ada is to be given '-platform-macros', as it knows it.
 
 
@@ -1947,6 +1949,11 @@ is
             append (Result, "-platform-macros ");
          end if;
 
+         for Each of the_Features
+         loop
+            append (Result, Each & ' ');
+         end loop;
+
          for Each of Ordered
          loop
             add (Root_of (Each), To => the_Folders);
@@ -2029,6 +2036,61 @@ is
             end loop;
          end return;
       end modules_Ahead;
+
+
+
+      procedure choose_Features
+      --
+      -- A library of C may define a macro of the features of the C library, as _GNU_SOURCE,
+      -- which glibc reads only where it is defined ahead of its first header, as the library's
+      -- own build includes the header first: php's php_config.h, Python's pyconfig.h,
+      -- glusterfs's glfs.h. The wrapper includes the C library's headers ahead of the
+      -- library's, so glibc then does not declare what the library's inline functions call
+      -- (php's zend_operators.h's 'memrchr'). Each which a header that the draft follows
+      -- defines surely (Header.Item.sure_Values), and which may not be defined ahead already,
+      -- is given in the options, with its body ('-D_GNU_SOURCE=1'), so that the compiler of
+      -- the wrapper has it ahead of its first header, and swig4ada reads the headers as it
+      -- does. Not in C++, as g++ defines _GNU_SOURCE itself; and only those which but add
+      -- declarations, not _POSIX_C_SOURCE nor _XOPEN_SOURCE, which hide those of other
+      -- standards, nor _FILE_OFFSET_BITS, which changes the size of types.
+      --
+      is
+         Features : constant Filenames.Vector := ["_GNU_SOURCE", "_DEFAULT_SOURCE", "_BSD_SOURCE", "_LARGEFILE_SOURCE", "_LARGEFILE64_SOURCE"];
+         Ahead    : constant Header.Known_Macros := modules_Ahead;
+      begin
+         if as_CPP
+         then
+            return;
+         end if;
+
+         for Name of Features
+         loop
+            for Each of Ordered
+            loop
+               declare
+                  Values : Header.Definition_Map renames the_Headers (Each).sure_Values;
+               begin
+                  if         Values.contains (Name)
+                    and then not Ahead.Names.contains (Name)
+                  then
+                     declare
+                        Definition : constant String := Values (Name);
+                        Body_First : constant Positive := Definition'First + Name'Length;
+                        the_Body   : constant String   := ada.Strings.fixed.trim (Definition (Body_First .. Definition'Last), ada.Strings.Both);
+                     begin
+                        if ada.Strings.fixed.Index (the_Body, ada.Strings.maps.to_Set (" " & HT & '"' & ''')) = 0     -- As it is to be one word of the options.
+                        then
+                           the_Features.append ("-D" & Name & "=" & the_Body);
+                           feature_Headers.append (ada.Directories.simple_Name (Each));
+                        end if;
+                     end;
+
+                     exit;     -- The first which defines it, as the compiler comes to it first.
+                  end if;
+               end;
+            end loop;
+         end loop;
+      end choose_Features;
 
 
 
@@ -5368,6 +5430,8 @@ is
          add_Line;
       end if;
 
+      choose_Features;     -- Ahead of what is read with the macros which may be defined ahead, as they are of the options.
+
       ahead_of_Headers := modules_Ahead;                                           -- Those which may be defined ahead of the headers,
       ahead_of_Headers.Names.union (Header.defined_Names (to_String (Text)));     -- and by the draft, as '#define FOO_API'.
 
@@ -5411,6 +5475,24 @@ is
       if (for some Each of Ordered => (for some Name of the_Headers (Each).tested_Names => ahead_of_Headers.Predefined.contains (Name)))
       then
          add_Line ("// swig4ada is given -platform-macros, which defines gcc's macros of the platform, as the headers test some of them.");
+      end if;
+
+      if not the_Features.is_Empty
+      then
+         declare
+            Given : unbounded_String;
+         begin
+            for Each in 1 .. the_Features.last_Index
+            loop
+               append (Given, (if    Each = 1                      then ""
+                               elsif Each = the_Features.last_Index then " and "
+                               else                                      ", ")
+                              & the_Features (Each) & " (" & feature_Headers (Each) & ")");
+            end loop;
+
+            add_Line ("// swig4ada and the compiler of the wrapper are given " & to_String (Given) & ", which the headers");
+            add_Line ("// define for the C library, as the wrapper includes its headers ahead of theirs, and it reads them only ahead of its first.");
+         end;
       end if;
 
       add_Line ("//");

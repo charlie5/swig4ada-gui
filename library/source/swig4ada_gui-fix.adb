@@ -1245,6 +1245,102 @@ is
 
 
 
+   function is_Implicit (Message : in String;   Wrapper : in String;
+                                                Folder  : in String) return Boolean
+   --
+   -- Whether the Message is gcc's that a header (not the Wrapper) calls a function which is not
+   -- declared ("zend_operators.h:236:29: error: implicit declaration of function 'memrchr'").
+   --
+   is
+   begin
+      if Index (Message, ": implicit declaration of function '") = 0
+      then
+         return False;
+      end if;
+
+      declare
+         the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Message);
+      begin
+         return         the_Place.Line /= 0
+               and then absolute (to_String (the_Place.Filename), Folder) /= Wrapper;
+      end;
+   end is_Implicit;
+
+
+
+   procedure find_Features (Messages : in String;   Filename : in String;
+                                                    Context  : in out Fix.Context)
+   --
+   -- A library of C may define a macro of the features of the C library, as _GNU_SOURCE,
+   -- which glibc reads only where it is defined ahead of its first header, as the library's
+   -- own build includes the header first (php's php_config.h, Python's pyconfig.h). The
+   -- wrapper includes the C library's headers ahead of the library's, so glibc then does not
+   -- declare what the library's inline functions call, as php's zend_operators.h's
+   -- 'memrchr'. Where gcc tells that a header calls a function which is not declared, it is
+   -- asked what the wrapper defines that the C library does not define itself
+   -- (Compiler.wrapper_Macros: glibc's features.h defines _DEFAULT_SOURCE), and of the macros
+   -- of features which but add declarations (not _POSIX_C_SOURCE nor _XOPEN_SOURCE, which hide
+   -- those of other standards, nor _FILE_OFFSET_BITS, which changes the size of types), each
+   -- which it so defines, and which the options do not, is to be given in the options, with
+   -- its body, so that the compiler has it ahead of the C library's first header. Not in C++,
+   -- as g++ defines _GNU_SOURCE itself.
+   --
+   is
+      Features    : constant Filenames.Vector := ["_GNU_SOURCE", "_DEFAULT_SOURCE", "_BSD_SOURCE", "_LARGEFILE_SOURCE", "_LARGEFILE64_SOURCE"];
+      Options     : constant String           := to_String (Context.Options);
+      the_Wrapper : constant String           := Compiler.wrapper_Name (Filename, Options);
+      First       : Positive := Messages'First;
+      Last        : Natural;
+   begin
+      if Context.is_CPP
+      then
+         return;
+      end if;
+
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         if is_Implicit (Messages (First .. Last), the_Wrapper, to_String (Context.Folder))
+         then
+            Context.feature_Users.include (Messages (First .. Last));
+         end if;
+
+         First := Last + 2;
+      end loop;
+
+      if Context.feature_Users.is_Empty
+      then
+         return;
+      end if;
+
+      declare
+         Defined : constant Header.Definition_Map := Compiler.wrapper_Macros (Filename, Options);
+      begin
+         for Name of Features
+         loop
+            if Defined.contains (Name)
+            then
+               declare
+                  Definition : constant String := Defined (Name);
+                  the_Body   : constant String := ada.Strings.fixed.trim (Definition (Definition'First + Name'Length .. Definition'Last),
+                                                                          ada.Strings.Both);
+                  Option     : constant String := "-D" & Name & "=" & the_Body;
+               begin
+                  if         ada.Strings.fixed.Index (the_Body, ada.Strings.maps.to_Set (" " & HT & '"' & ''')) = 0     -- As it is to be one word of the options.
+                    and then Module.with_Definition (Options, Option) /= Options
+                  then
+                     Context.Features.append (Option);
+                  end if;
+               end;
+            end if;
+         end loop;
+      end;
+   end find_Features;
+
+
+
    function to_Context (Filename : in String;   Options  : in String;
                                                 Messages : in String;
                                                 Library  : in String := "") return Context
@@ -1260,6 +1356,7 @@ is
 
       read_Messages (Messages, Result);
       find_Folders  (Messages, Filename, Result);
+      find_Features (Messages, Filename, Result);
 
       if Result.is_CPP
       then
@@ -1973,16 +2070,19 @@ is
                                           Instances : in Place_Map := [];
                                           Bases     : in Place_Map := [];
                                           Standard  : in String    := "";
-                                          Platform  : in Boolean   := False;
-                                          Folder    : in String    := "")
+                                          Platform  : in Boolean          := False;
+                                          Folder    : in String           := "";
+                                          Defined   : in Filenames.Vector := [])
       --
-      -- Each is of whole lines, but the Standard, the Platform and the Folder, which are options.
+      -- Each is of whole lines, but the Standard, the Platform, the Folder and the Defined, which
+      -- are options.
       --
       is
          the_Fix : Item := (Label    => to_unbounded_String (Label),
                             Standard => to_unbounded_String (Standard),
                             Platform => Platform,
                             Folder   => to_unbounded_String (Folder),
+                            Defined  => Defined,
                             others   => <>);
 
 
@@ -2625,6 +2725,30 @@ is
                                       or else Index (Message, ": Warning 205: CPP #error ") /= 0;    -- or one which '-cpperraswarn' passes.
 
    begin
+      if Within.feature_Users.contains (Message)     -- A function which a header calls, which the C library declares only with a macro of its features.
+      then
+         if not Within.Features.is_Empty
+         then
+            declare
+               Given : unbounded_String;
+            begin
+               for Each in 1 .. Within.Features.last_Index
+               loop
+                  append (Given, (if    Each = 1                         then ""
+                                  elsif Each = Within.Features.last_Index then " and "
+                                  else                                         ", ")
+                                 & Within.Features (Each));
+               end loop;
+
+               add (Label   =>   "Generate with " & to_String (Given) & ", which the headers define for the C library, too late, "
+                               & "as the wrapper includes its headers ahead of theirs",
+                    Defined => Within.Features);
+            end;
+         end if;
+
+         return Result;
+      end if;
+
       if Within.found_Folders.contains (Message)     -- A header which the compiler does not find, which the library's tree has.
       then
          declare
@@ -2756,6 +2880,7 @@ is
          if         the_Fix.Standard = ""
            and then not the_Fix.Platform
            and then the_Fix.Folder = ""
+           and then the_Fix.Defined.is_Empty
            and then not the_Fix.Pieces.is_Empty
            and then (for all Each of the_Fix.Pieces => Result.Pieces.contains (Each))
          then
@@ -2792,6 +2917,11 @@ is
             Result.Folder := the_Fix.Folder;
          end if;
 
+         for Each of the_Fix.Defined
+         loop
+            Filenames.add (Each, To => Result.Defined);
+         end loop;
+
          if not Labels.contains (to_String (the_Fix.Label))
          then
             Labels.append (to_String (the_Fix.Label));
@@ -2810,7 +2940,8 @@ is
                                              or else Index (the_Message, ": Warning 205: CPP #error ") /= 0;
             Left_out    : constant Boolean :=         Compiler.missing_Symbol  (the_Message) /= ""
                                              or else Compiler.undeclared_Name (the_Message) /= "";
-            Lost        : constant Boolean := Within.found_Folders.contains (the_Message);
+            Lost        : constant Boolean :=         Within.found_Folders.contains (the_Message)
+                                             or else Within.feature_Users.contains (the_Message);
          begin
             if Stopped or else Left_out or else Lost
             then

@@ -1249,6 +1249,46 @@ is
 
 
 
+   procedure Features_Test
+   --
+   -- A macro of the features of the C library which a header that the draft follows defines
+   -- surely, as php's php_config.h does _GNU_SOURCE, is given in the options, as the wrapper
+   -- includes the C library's headers ahead of the library's, and glibc reads it only ahead of
+   -- its first: but only those which add declarations, and not in C++, as g++ defines
+   -- _GNU_SOURCE itself.
+   --
+   is
+      the_Draft : swig4ada_GUI.Draft.Item;
+
+      function has (Option : in String) return Boolean
+      is (Index (" " & the_Draft.Options & " ", " " & Option & " ") /= 0);
+
+   begin
+      make ("ft/conf.h",   "#ifndef _GNU_SOURCE"            & LF     -- Within an '#ifndef' of itself,
+                         & "# define _GNU_SOURCE 1"         & LF
+                         & "#endif"                         & LF
+                         & "#define _LARGEFILE64_SOURCE"    & LF     -- of no body,
+                         & "#ifdef CONF_BSD"                & LF
+                         & "#define _DEFAULT_SOURCE"        & LF     -- not where it is doubtful,
+                         & "#endif"                         & LF
+                         & "#define _XOPEN_SOURCE 700");             -- nor one which hides declarations.
+      make ("ft/use.h",    "#include ""conf.h""" & LF & "int f (int);");
+      make ("ft/cls.h",    "#include ""conf.h""" & LF & "class C { public: int f (); };");
+
+      the_Draft := to_Draft ([full ("ft/use.h")]);
+      assert (has ("-D_GNU_SOURCE=1"),                "_GNU_SOURCE should be given with its body ... failed !");
+      assert (has ("-D_LARGEFILE64_SOURCE="),         "_LARGEFILE64_SOURCE should be given, of no body ... failed !");
+      assert (Index (the_Draft.Options, "_DEFAULT_SOURCE") = 0,   "a doubtful one should not be ... failed !");
+      assert (Index (the_Draft.Options, "_XOPEN_SOURCE")   = 0,   "nor one which hides declarations ... failed !");
+      assert (Index (the_Draft.Text, "// swig4ada and the compiler of the wrapper are given -D_GNU_SOURCE=1 (conf.h)") /= 0,
+              "the draft should tell why ... failed !");
+
+      the_Draft := to_Draft ([full ("ft/cls.h")]);
+      assert (Index (the_Draft.Options, "_GNU_SOURCE") = 0,   "none should be given in C++ ... failed !");
+   end Features_Test;
+
+
+
    procedure Namespace_Test
    --
    -- A macro of another library which opens a namespace, or closes it, is defined ahead of the
@@ -3063,6 +3103,7 @@ is
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
       Framework.add_test_Routine (T, Foreign_Test            'Access, "Foreign Test");
       Framework.add_test_Routine (T, Namespace_Test          'Access, "Namespace Test");
+      Framework.add_test_Routine (T, Features_Test           'Access, "Features Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Outside_Test            'Access, "Outside Test");

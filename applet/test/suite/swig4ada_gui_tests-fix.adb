@@ -1237,6 +1237,49 @@ is
 
 
 
+   procedure Features_Test
+   --
+   -- A function which a header calls, which the C library declares only where a macro of its
+   -- features is defined ahead of its first header, as glibc does 'memrchr' on _GNU_SOURCE,
+   -- which a header of the library defines too late for the wrapper, as php's php_config.h,
+   -- is had by giving the macro in the options, as gcc defines it at the end of the wrapper.
+   --
+   is
+      Implicit : constant String := full ("ft/use.h") & ":4:56: error: implicit declaration of function 'memrchr'; did you mean 'memchr'? [-Wimplicit-function-declaration]";
+      Label    : constant String := "Generate with -D_GNU_SOURCE=1, which the headers define for the C library, too late, as the wrapper includes its headers ahead of theirs";
+
+      function Sure (Messages : in String;   Options : in String := "") return Item
+      is
+      begin
+         make ("foo.i", Plain);
+         return sure_Fix (Messages, Within => to_Context (full ("foo.i"), Options, Messages => Messages),
+                                    Text   => Plain);
+      end Sure;
+
+      the_Fix : Item;
+   begin
+      make ("foo.h",       "int f (int);");
+      make ("ft/conf.h",   "#ifndef _GNU_SOURCE" & LF & "# define _GNU_SOURCE 1" & LF & "#endif");
+      make ("ft/use.h",    "#include <string.h>"                                                                   & LF
+                         & "#include ""conf.h"""                                                                   & LF
+                         & "#include ""../foo.h"""                                                                 & LF
+                         & "static inline const void *r (const void *s, int c, size_t n) { return memrchr (s, c, n); }");
+      make ("foo_wrap.c",  "#include <stdio.h>" & LF & "#include ""ft/use.h""");
+
+      check (Labels (Fixes (Implicit)),   Label & "|");
+      check (Fixes (Implicit).first_Element.Defined (1),   "-D_GNU_SOURCE=1");
+      check (Labels (Fixes (Implicit, Options => "-D_GNU_SOURCE")),    "");     -- Not where they define it,
+      check (Labels (Fixes (Implicit, Options => "-c++")),             "");     -- nor in C++, as g++ defines it,
+      assert (ada.Strings.fixed.Index (Labels (Fixes ("foo_wrap.c:2:3: error: implicit declaration of function 'memrchr'")), "-D_GNU_SOURCE") = 0,
+              "nor of a call of the wrapper's own, which is that of a declaration that the compiler does not see ... failed !");
+
+      the_Fix := Sure (Implicit);
+      check (to_String (the_Fix.Label),   Label);
+      assert (Natural (the_Fix.Defined.Length) = 1 and then the_Fix.Defined (1) = "-D_GNU_SOURCE=1",   "the option should be taken ... failed !");
+   end Features_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -1367,6 +1410,7 @@ is
       Framework.add_test_Routine (T, Stopped_Test         'Access, "Stopped Test");
       Framework.add_test_Routine (T, sure_Fix_Test        'Access, "sure Fix Test");
       Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
+      Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");
