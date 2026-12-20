@@ -204,7 +204,8 @@ is
    -- incomplete, as the headers but declare it, with its scopes and less the arguments of a
    -- template: 'mlir::StringAttr' of "return type 'class mlir::StringAttr' is incomplete", of
    -- "invalid use of incomplete type 'class mlir::StringAttr'" and of "aggregate
-   -- 'mlir::StringAttr arg2' has incomplete type and cannot be defined"; 'boost::shared_ptr'
+   -- 'mlir::StringAttr arg2' has incomplete type and cannot be defined"; 'mlir::Region' of
+   -- "invalid application of 'sizeof' to incomplete type 'mlir::Region'"; 'boost::shared_ptr'
    -- of 'class boost::shared_ptr<boost::exception_detail::error_info_base>'. Else "".
 
    function declared_Class  (Line : in String) return String;

@@ -629,6 +629,10 @@ is
       check (incomplete_Type ("foo_wrap.cxx:8143:146: error: return type 'class boost::shared_ptr<boost::exception_detail::error_info_base>' is incomplete"),
                                                                                                                                          "boost::shared_ptr");     -- Less the arguments of a template.
       check (incomplete_Type ("foo_wrap.cxx:2:3: error: aggregate 'const geo::Point p' has incomplete type and cannot be defined"),      "geo::Point");
+      check (incomplete_Type ("/usr/include/c++/16/bits/unique_ptr.h:90:23: error: invalid application of 'sizeof' to incomplete type 'mlir::Region'"),
+                                                                                                                                         "mlir::Region");
+      check (incomplete_Type ("a.h:2:3: error: invalid application of 'sizeof' to incomplete type 'int []'"),                           "");
+      check (incomplete_Type ("a.h:2:3: error: invalid application of 'sizeof' to a function type"),                                    "");
       check (incomplete_Type ("foo_wrap.cxx:2:3: error: variable 'H5::H5CPP_DLL H5::AbstractDs' has initializer but incomplete type"),   "");     -- Not of another kind,
       check (incomplete_Type ("crypto.h:49:33: error: field 'hash_ctx' has incomplete type"),                                            "");
       check (incomplete_Type ("foo_wrap.cxx:2:3: error: 'f' was not declared in this scope"),                                            "");

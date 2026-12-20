@@ -1203,6 +1203,17 @@ is
       then
          return plain_Class (Quoted);
 
+      elsif         begins ("invalid application of '")                     -- As of 'sizeof', where a template of the C++ library
+           and then Index (Message, "' to incomplete type '") = Closing     -- destroys an object, as 'std::unique_ptr<T>' does.
+      then
+         declare
+            Marker : constant String   := "' to incomplete type '";
+            Start  : constant Positive := Closing + Marker'Length;
+            Ending : constant Natural  := Index (Message, "'", From => Start);
+         begin
+            return (if Ending = 0 then "" else plain_Class (Message (Start .. Ending - 1)));
+         end;
+
       elsif         begins ("aggregate '")
            and then Index (Message, "' has incomplete type") = Closing
       then

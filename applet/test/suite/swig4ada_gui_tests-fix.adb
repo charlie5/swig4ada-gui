@@ -1372,6 +1372,16 @@ is
                 "");                                              -- but not of one which it does not.
       end;
 
+      declare     -- Of an instance which a header requires, where the wrapper uses what it defines, as MLIR's OperationState.
+         Here : constant String := full ("dt/include/geo/use.h") & ":2:3:   required from here";
+         Deep : constant String := "/usr/include/c++/16/bits/unique_ptr.h:90:23: error: invalid application of 'sizeof' to incomplete type 'geo::Shape'";
+      begin
+         make ("foo.i", Text);
+         check (Labels (Fixes_for (Deep, Within => to_Context (full ("foo.i"), Options, Messages => Here & LF & Deep & LF & Note),
+                                         Text   => Text)),
+                Label ("<geo/shape.h>", "geo::Shape") & "|");
+      end;
+
       make ("foo.i", Text);
       the_Fix := sure_Fix (Shape & LF & Note & LF & Attr,
                            Within => to_Context (full ("foo.i"), Options, Messages => Shape & LF & Note & LF & Attr),

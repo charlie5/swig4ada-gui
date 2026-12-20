@@ -1837,7 +1837,10 @@ is
       Last    : Natural;
       is_Here : Boolean  := False;     -- Whether the error to come is of an instance which the wrapper requires, where it is
                                        -- told at the header of the template, as <type_traits>' 'std::is_copy_constructible<T>'
-                                       -- of the wrapper's 'swig_ada_copied_or_moved (T&)'.
+                                       -- of the wrapper's 'swig_ada_copied_or_moved (T&)'; or which a header requires where
+                                       -- the wrapper uses what it defines, as the defaulted move constructor of MLIR's
+                                       -- 'OperationState', which the wrapper binds, destroys a 'std::unique_ptr<Region>',
+                                       -- where g++ tells of no line of the wrapper.
    begin
       if not Context.is_CPP
       then
@@ -1866,7 +1869,7 @@ is
             then
                if Index (Line, "required from here") /= 0
                then
-                  is_Here := in_Wrapper;
+                  is_Here := True;
                end if;
 
             elsif Class = ""
