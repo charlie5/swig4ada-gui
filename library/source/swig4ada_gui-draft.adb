@@ -104,7 +104,12 @@ is
    -- copy of curl's include/curl/*.h include <sys/types.h>). Not the header's own folder,
    -- which tells nothing more, as Eigen's src/BVH/KdBVH.h includes "./InternalHeaderCheck.h",
    -- and would narrow the folders above it which are looked in, as for the macro of an '#error'
-   -- (find_Umbrellas).
+   -- (find_Umbrellas). The headers beside it are those of its extension, as oneDNN's
+   -- src/common has but '.hpp' files, of which deconvolution_pd.hpp includes but
+   -- "oneapi/dnnl/dnnl.h" with a folder, which the system's /usr/include has, so that it was
+   -- taken to be included from there, and the draft followed the system's oneDNN, of another
+   -- version, as its own; else, where none of them shows one, the '.h' files, as upb's
+   -- base/status.hpp is the only '.hpp' of its folder.
    --
    is
       use ada.Directories;
@@ -114,44 +119,60 @@ is
       Likely : constant String := likely_Root (Filename);
       Folder : constant String := containing_Directory (Filename);
 
-      Counts     : Count_Maps.Map;
-      the_Search : Search_Type;
-      the_Entry  : Directory_Entry_Type;
-      Best       : unbounded_String := to_unbounded_String (Likely);
-      Most       : Natural          := 0;
+      Counts : Count_Maps.Map;
+      Best   : unbounded_String := to_unbounded_String (Likely);
+      Most   : Natural          := 0;
+
+
+      procedure count (Pattern : in String)
+      is
+         the_Search : Search_Type;
+         the_Entry  : Directory_Entry_Type;
+      begin
+         start_Search (the_Search, Folder, Pattern, [Ordinary_File => True, others => False]);
+
+         while more_Entries (the_Search)
+         loop
+            get_next_Entry (the_Search, the_Entry);
+
+            declare
+               Beside : constant String := Folder & "/" & simple_Name (the_Entry);
+            begin
+               if Beside /= Filename
+               then
+                  declare
+                     Root : constant String := shown_Root (Beside, Header.to_Header (text_File.load (Beside)));
+                  begin
+                     if Root not in "" | Folder
+                     then
+                        if Counts.contains (Root)
+                        then   Counts.replace (Root, Counts (Root) + 1);
+                        else   Counts.insert  (Root, 1);
+                        end if;
+                     end if;
+                  end;
+               end if;
+            end;
+         end loop;
+
+         end_Search (the_Search);
+      end count;
+
    begin
       if Folder = Likely
       then
          return Likely;
       end if;
 
-      start_Search (the_Search, Folder, "*.h", [Ordinary_File => True, others => False]);
+      if Extension (Filename) not in "" | "h"
+      then
+         count ("*." & Extension (Filename));
+      end if;
 
-      while more_Entries (the_Search)
-      loop
-         get_next_Entry (the_Search, the_Entry);
-
-         declare
-            Beside : constant String := Folder & "/" & simple_Name (the_Entry);
-         begin
-            if Beside /= Filename
-            then
-               declare
-                  Root : constant String := shown_Root (Beside, Header.to_Header (text_File.load (Beside)));
-               begin
-                  if Root not in "" | Folder
-                  then
-                     if Counts.contains (Root)
-                     then   Counts.replace (Root, Counts (Root) + 1);
-                     else   Counts.insert  (Root, 1);
-                     end if;
-                  end if;
-               end;
-            end if;
-         end;
-      end loop;
-
-      end_Search (the_Search);
+      if Counts.is_Empty
+      then
+         count ("*.h");
+      end if;
 
       for Each in Counts.iterate     -- In the order of their names, so the first of as many is taken.
       loop

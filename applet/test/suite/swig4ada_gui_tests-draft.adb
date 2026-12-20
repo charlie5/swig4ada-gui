@@ -2015,7 +2015,8 @@ is
    -- A header which includes nothing that shows the folder which it is included from has that
    -- which the most of the headers beside it show, where it is below the folder named
    -- 'include' that it is in, as gimp's libgimpwidgets/*.h, whose others include
-   -- <libgimpconfig/...>, of /usr/include/gimp-3.0.
+   -- <libgimpconfig/...>, of /usr/include/gimp-3.0. Those of its extension, as oneDNN's
+   -- src/common has but '.hpp' files, else the '.h' files.
    --
    is
       the_Draft : Item;
@@ -2052,6 +2053,22 @@ is
 
       assert (has ("%include ""eig/src/bvh/check.h"""),   "one which shows its own folder should not count ... failed !");
       assert (Index (the_Draft.Text, "EIG_BVH_H") /= 0,    "as the macro of the '#error' is found above it ... failed !");
+
+      make ("bs/include/dn/src/common/c.hpp", "int c;");                                            -- Those of its extension, as
+      make ("bs/include/dn/src/common/b.hpp", "#include ""common/c.hpp""");                         -- oneDNN's src/common has but
+      make ("bs/include/dn/src/common/d.hpp", "#include ""common/c.hpp""");                         -- '.hpp' files,
+      make ("bs/include/dn/src/common/x.h",   "#include <sys9/types.h>");                           -- not one of another.
+      make ("bs/include/dn/src/common/a.hpp", "#include ""c.hpp""" & LF & "int a (void);");
+
+      the_Draft := to_Draft ([full ("bs/include/dn/src/common/a.hpp")]);
+      assert (has ("%include ""common/a.hpp"""),   "it should be named from the folder which those of its extension show ... failed !");
+
+      make ("bs/include/pb/upb/base/s.h",    "#include ""upb/base/t.h""");                     -- Else the '.h' files, as upb's
+      make ("bs/include/pb/upb/base/t.h",    "int t;");                                        -- base/status.hpp is the only
+      make ("bs/include/pb/upb/base/st.hpp", "#include ""t.h""" & LF & "int st (void);");      -- '.hpp' of its folder.
+
+      the_Draft := to_Draft ([full ("bs/include/pb/upb/base/st.hpp")]);
+      assert (has ("%include ""upb/base/st.hpp"""),   "it should be named from the folder which the '.h' files show ... failed !");
    end beside_Root_Test;
 
 
