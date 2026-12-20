@@ -684,6 +684,16 @@ is
       check (Labels_of ("int shop::largest<int>(int, int)"),                                    "Add %ignore shop::largest<int>;|");
       check (Labels_of ("std::vector<int, std::allocator<int> > shop::all<int>()"),             "Add %ignore shop::all<int>;|");
       check (Labels_of ("shop::List<unsigned int>::sort()"),                                    "Add %ignore shop::List<unsigned int>::sort;|");
+      check (Labels_of ("shop::Money& shop::Money::operator<< <int>(int const&)"),              "Add %ignore shop::Money::operator<< <int>;|");     -- So has an operator.
+      check (Labels_of ("void shop::Money::put<(shop::Kind)1>(int)"),                           "Add %ignore shop::Money::put<(shop::Kind)1>;|");
+      check (Labels_of ("bool shop::less<int, shop::Till::{unnamed type#2}>(int, int)"),        "Add %ignore shop::less;|");     -- Not with a type which has no name,
+      check (Labels_of ("bool shop::less<int, shop::._anon_172>(int, int)"),                     "Add %ignore shop::less;|");
+      check (Labels_of ("shop::Money& shop::Money::operator<< <shop::._anon_3>(int)"),           "Add %ignore shop::Money::operator<<;|");     -- of an operator too.
+      check (Labels_of ("shop::show<int>(int)::{lambda(char*, unsigned long)#1}::operator()(char*, unsigned long) const"),
+                                                                                                 "Add %ignore shop::show<int>;|");     -- What is within the body of a function, by the function,
+      check (Labels_of ("std::string shop::Till::name() const::{lambda()#2}::operator()() const"),
+                                                                                                 "Add %ignore shop::Till::name;|");
+      check (Labels_of ("shop::(anonymous namespace)::helper(int)"),                            "");     -- and nothing in a namespace which has no name.
 
       -- Symbols which the compiler makes for a class, of which no declaration tells.
       --

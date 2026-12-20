@@ -2556,6 +2556,74 @@ is
          exit when stripped (Each);
       end loop;
 
+      if Index (Name, "(anonymous namespace)") /= 0     -- Which no '%ignore' can name.
+      then
+         return "";
+      end if;
+
+      -- What is within the body of a function, as a lambda, by the function: absl's
+      -- 'IntegerToString<int>(int)::{lambda(char*, unsigned long)#1}::operator()', whose code
+      -- protobuf's headers use, is left out by IntegerToString<int>, as no '%ignore' can name it.
+      --
+      declare
+         Depth  : Natural := 0;
+         Opened : Natural := 0;     -- Where the outermost parenthesis opens.
+      begin
+         for Each in 1 .. Length (Name)
+         loop
+            case Element (Name, Each) is
+               when '(' =>
+                  if Depth = 0
+                  then
+                     Opened := Each;
+                  end if;
+
+                  Depth := Depth + 1;
+
+               when ')' =>
+                  if Depth > 0
+                  then
+                     Depth := Depth - 1;
+
+                     if Depth = 0
+                     then
+                        declare
+                           After : Positive := Each + 1;     -- Past the qualifiers of the function, as 'name() const::{lambda()#1}'.
+                        begin
+                           loop
+                              declare
+                                 Found : Boolean := False;
+                              begin
+                                 for Qualifier of Filenames.Vector' ([" const", " volatile", " &&", " &"])
+                                 loop
+                                    if         After + Qualifier'Length - 1 <= Length (Name)
+                                      and then Slice (Name, After, After + Qualifier'Length - 1) = Qualifier
+                                    then
+                                       After := After + Qualifier'Length;
+                                       Found := True;
+                                    end if;
+                                 end loop;
+
+                                 exit when not Found;
+                              end;
+                           end loop;
+
+                           if         After + 1 <= Length (Name)
+                             and then Slice (Name, After, After + 1) = "::"
+                           then
+                              Delete (Name, Opened, Length (Name));
+                              exit;
+                           end if;
+                        end;
+                     end if;
+                  end if;
+
+               when others =>
+                  null;
+            end case;
+         end loop;
+      end;
+
       -- The qualifiers of a function of a class, and then its parameters.
       --
       loop
@@ -2602,26 +2670,56 @@ is
          end;
       end loop;
 
-      -- The type which an instance of a template returns, ahead of its name. The name of an
-      -- operator may itself have a space, and a '<' which is not of a template.
+      -- The type which an instance of a template returns, ahead of its name, so ahead of the
+      -- 'operator' of an operator, whose name may itself have a space, and a '<' which is not of
+      -- a template: absl's 'LogMessage& LogMessage::operator<< <int>', whose '%ignore' with the
+      -- type stopped swig4ada.
       --
-      if Index (Name, "operator") = 0
+      declare
+         Operator : constant Natural := Index (Name, "operator");
+         Depth    :          Integer := 0;
+         Space    :          Natural := 0;
+      begin
+         for Each in 1 .. (if Operator = 0 then Length (Name) else Operator - 1)
+         loop
+            Depth := Depth + Depth_changes (Element (Name, Each));
+
+            if Depth = 0 and then Element (Name, Each) = ' '
+            then
+               Space := Each;
+            end if;
+         end loop;
+
+         Delete (Name, 1, Space);
+      end;
+
+      -- The arguments of an instance of a template, where they have a type which no declaration
+      -- can name, as an enumeration or a class with no name ('._anon_172', '{unnamed type#2}',
+      -- '{lambda()#1}'), which stopped swig4ada: absl's Check_LEImpl<int, ...::{unnamed type#2}>,
+      -- which protobuf's headers use. So every instance of it goes.
+      --
+      if         Length (Name) > 0
+        and then Element (Name, Length (Name)) = '>'
+        and then (Index (Name, "{") /= 0 or else Index (Name, "._anon") /= 0)
       then
          declare
             Depth : Integer := 0;
-            Space : Natural := 0;
          begin
-            for Each in 1 .. Length (Name)
+            for Each in reverse 1 .. Length (Name)
             loop
-               Depth := Depth + Depth_changes (Element (Name, Each));
+               Depth := Depth + (case Element (Name, Each) is when '>' => 1, when '<' => -1, when others => 0);
 
-               if Depth = 0 and then Element (Name, Each) = ' '
+               if Depth = 0
                then
-                  Space := Each;
+                  Delete (Name, Each, Length (Name));
+                  exit;
                end if;
             end loop;
 
-            Delete (Name, 1, Space);
+            while Length (Name) > 0 and then Element (Name, Length (Name)) = ' '     -- As of 'operator<< <...>'.
+            loop
+               Delete (Name, Length (Name), Length (Name));
+            end loop;
          end;
       end if;
 
