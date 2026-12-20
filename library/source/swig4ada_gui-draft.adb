@@ -4386,6 +4386,69 @@ is
 
 
 
+      procedure add_Attributes
+      --
+      -- swig4ada reads no header of another library, so a macro of one which the headers have
+      -- between the name of an alias and its '=' (Header.Item.attribute_Names), where only an
+      -- attribute may be, reads to it as a name, and it stops: thrust's functional.h has 'using
+      -- first_argument_type _CCCL_ALIAS_ATTRIBUTE (CCCL_DEPRECATED) = T;', of libcudacxx's
+      -- attributes.h, whose body is but its arguments, so that it is no attribute to
+      -- add_Declaring, which takes those which gcc defines as attributes. Each such which the
+      -- headers do not define, and which may not be defined ahead of them, where swig4ada may
+      -- see it, is defined as nothing, with any arguments, as swig4ada needs no attribute, and gcc
+      -- need not be asked.
+      --
+      is
+         Own   : Header.Name_Set;           -- Those which the headers define,
+         Names : Header.Definition_Map;     -- and those of aliases, each to the macros of where it is,
+         Taken : Header.Name_Set;           -- and of them, those defined.
+      begin
+         if (for all Each of Ordered => the_Headers (Each).attribute_Names.is_Empty)
+         then
+            return;
+         end if;
+
+         for Each of Ordered
+         loop
+            Own.union (the_Headers (Each).Macros);
+            merge (the_Headers (Each).attribute_Names, To => Names);
+         end loop;
+
+         for Each in Names.Iterate
+         loop
+            declare
+               use ada.Strings.fixed;
+
+               Key  : constant String  := Header.Definition_Maps.Key (Each);     -- As "A", or "A(...)" of arguments.
+               Last : constant Natural := (if Index (Key, "(") = 0 then Key'Last else Index (Key, "(") - 1);
+               Name :          String renames Key (Key'First .. Last);
+            begin
+               if         not Own                   .contains (Name)
+                 and then not ahead_of_Headers.Names.contains (Name)
+                 and then not Taken                 .contains (Name)
+                 and then Header.may_See (Names (Each), Ahead => ahead_of_Headers.Names, Defined => Own)
+               then
+                  if Taken.is_Empty
+                  then
+                     add_Line ("// swig4ada reads no header of another library, so these, which the headers have where only an attribute");
+                     add_Line ("// may be, between the name of an alias and its '=', are defined as nothing.");
+                  end if;
+
+                  add_Line ("#define " & Key);
+                  Taken.include (Name);
+               end if;
+            end;
+         end loop;
+
+         if not Taken.is_Empty
+         then
+            add_Line;
+            ahead_of_Headers.Names.union (Taken);
+         end if;
+      end add_Attributes;
+
+
+
       function reached_Heads (Own : in Header.Name_Set) return Header.Name_Set
       --
       -- The macros of another library which a call of one of the headers' own, which their code
@@ -5688,6 +5751,7 @@ is
       ahead_of_Headers.Names.union (Header.defined_Names (to_String (Text)));     -- and by the draft, as '#define FOO_API'.
 
       add_Limits;     -- Ahead of the standard and the platform, as an '#error' which it hides does not count for them.
+      add_Attributes;     -- Ahead of the rest, as these need not ask gcc.
       add_Declaring;
       add_Called;
       add_Layout;     -- So too.

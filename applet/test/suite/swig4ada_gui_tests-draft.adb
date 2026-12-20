@@ -1315,6 +1315,47 @@ is
 
 
 
+   procedure Attribute_Test
+   --
+   -- A macro of another library which a header has between the name of an alias and its '=',
+   -- where only an attribute may be, is defined as nothing, with any arguments, as swig4ada
+   -- reads it as a name: thrust's 'using first_argument_type _CCCL_ALIAS_ATTRIBUTE
+   -- (CCCL_DEPRECATED) = T;', of libcudacxx.
+   --
+   is
+      Text  : unbounded_String;
+      Plain : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+   begin
+      make ("at/use.hpp",     "#define OWN_ATTR"                                         & LF
+                            & "struct S"                                                 & LF
+                            & "{"                                                        & LF
+                            & "   using first OTH_ALIAS_ATTR (OTH_DEPRECATED) = int;"    & LF
+                            & "   using second OWN_ATTR = int;"                          & LF
+                            & "};"                                                       & LF
+                            & "using third OTH_PLAIN = S;"                               & LF
+                            & "#ifdef _MSC_VER"                                          & LF
+                            & "using fourth OTH_MS = S;"                                 & LF
+                            & "#endif"                                                   & LF);
+      make ("at/plain.hpp",   "using fifth = int;" & LF);
+
+      Text  := to_Draft ([full ("at/use.hpp")])  .Text;
+      Plain := to_Draft ([full ("at/plain.hpp")]).Text;
+
+      assert (has ("#define OTH_ALIAS_ATTR(...)"),                 "one with arguments should be defined as nothing ... failed !");
+      assert (has ("#define OTH_PLAIN"),                           "and one without ... failed !");
+      assert (Index (Text, "define OWN_ATTR") = 0,                 "but not one which the header defines ... failed !");
+      assert (Index (Text, "OTH_MS") = 0,                          "nor one which swig4ada does not see ... failed !");
+      assert (Index (Text, "#define OTH_PLAIN") < Index (Text, "%include ""use.hpp"""),
+              "they should be ahead of the headers ... failed !");
+      assert (Index (Plain, "only an attribute") = 0,              "none should be where there is none ... failed !");
+   end Attribute_Test;
+
+
+
    procedure Foreign_Test
    --
    -- A macro of another library which the body of a macro of the headers names, where their code
@@ -3336,6 +3377,7 @@ is
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
+      Framework.add_test_Routine (T, Attribute_Test          'Access, "Attribute Test");
       Framework.add_test_Routine (T, Foreign_Test            'Access, "Foreign Test");
       Framework.add_test_Routine (T, Namespace_Test          'Access, "Namespace Test");
       Framework.add_test_Routine (T, Features_Test           'Access, "Features Test");

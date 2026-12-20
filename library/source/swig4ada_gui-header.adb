@@ -1211,6 +1211,18 @@ is
       type Call_State is (None, Opened, Closed, after_Name);
 
       maybe_Called : Call_State := None;
+
+      -- Of an alias with a name between its own and its '=' ('using T A = U;', 'using T A (x) =
+      -- U;'), where only an attribute may be, which is one of the attribute_Names: after 'using',
+      -- after its name, after the name which follows that, within the arguments of that, and after
+      -- them.
+      --
+      type Alias_State is (None, after_Using, after_Alias, after_Name, within_Arguments, after_Arguments);
+
+      the_Alias   : Alias_State := None;
+      alias_Name  : unbounded_String;
+      alias_Part  : Positive    := 1;
+      alias_Depth : Natural     := 0;     -- Of the parentheses of its arguments.
       maybe_Name   : a_Name;
       maybe_Part   : Positive   := 1;
       maybe_Prior  : a_Name;                -- The name ahead of it, if any,
@@ -1311,6 +1323,62 @@ is
          if Index (Braces, body_Brace) /= 0     -- Within the body of a function.
          then
             return;
+         end if;
+
+         case the_Alias
+         is
+            when None =>
+               null;
+
+            when after_Using =>
+               the_Alias := (if Kind = Name then after_Alias else None);
+
+            when after_Alias =>
+               if Kind = Name
+               then
+                  alias_Name := to_unbounded_String (Piece);
+                  alias_Part := the_Part;
+                  the_Alias  := after_Name;
+               else
+                  the_Alias  := None;
+               end if;
+
+            when after_Name | after_Arguments =>
+               if Piece = "="
+               then
+                  add_Odd (to_String (alias_Name) & (if the_Alias = after_Arguments then "(...)" else ""),
+                           Macros_of (alias_Part, alias_Part),
+                           To => Result.attribute_Names);
+                  the_Alias := None;
+
+               elsif         Piece     = "("
+                     and then the_Alias = after_Name
+               then
+                  alias_Depth := 1;
+                  the_Alias   := within_Arguments;
+               else
+                  the_Alias   := None;
+               end if;
+
+            when within_Arguments =>
+               if Piece = "("
+               then
+                  alias_Depth := alias_Depth + 1;
+
+               elsif Piece = ")"
+               then
+                  alias_Depth := alias_Depth - 1;
+
+                  if alias_Depth = 0
+                  then
+                     the_Alias := after_Arguments;
+                  end if;
+               end if;
+         end case;
+
+         if Piece = "using"
+         then
+            the_Alias := after_Using;
          end if;
 
          if         Piece in "const" | "volatile"     -- Between two names, as upb's 'UPB_INLINE const upb_MessageDef *f', two names ahead of

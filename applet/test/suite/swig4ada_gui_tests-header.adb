@@ -879,6 +879,33 @@ is
 
 
 
+   procedure attribute_Names_Test
+   --
+   -- A name between the name of an alias and its '=', where only an attribute may be, is one of
+   -- the attribute_Names, with "(...)" where it has arguments, as thrust's 'using
+   -- first_argument_type _CCCL_ALIAS_ATTRIBUTE (CCCL_DEPRECATED) = T;'.
+   --
+   is
+      Text : constant String :=   "struct S"                                          & LF
+                                & "{"                                                 & LF
+                                & "   using first ATTR_OF (DEPRECATED (1)) = int;"    & LF     -- Its arguments too,
+                                & "   using second = int;"                            & LF     -- but none,
+                                & "   using Base::f;"                                 & LF     -- nor a member,
+                                & "   using typename Base::type;"                     & LF
+                                & "};"                                                & LF
+                                & "using namespace std;"                              & LF     -- nor a namespace,
+                                & "using third PLAIN = S;"                            & LF     -- and a name alone,
+                                & "template <class T> using fourth A = T;"            & LF
+                                & "#ifdef _MSC_VER"                                   & LF     -- in a part too.
+                                & "using fifth MS = S;"                               & LF
+                                & "#endif"                                            & LF
+                                & "void f () { using sixth BODY = int; }"             & LF;     -- But not in the body of a function.
+   begin
+      check (Image (to_Header (Text).attribute_Names),   "A ATTR_OF(...) MS[ | _MSC_VER] PLAIN ");
+   end attribute_Names_Test;
+
+
+
    procedure declaring_Definition_Test
    --
    -- The definition of a macro of gcc's, less what swig4ada may do without, where that leaves
@@ -1530,6 +1557,7 @@ is
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");
       Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
       Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");
+      Framework.add_test_Routine (T, attribute_Names_Test  'Access, "attribute Names Test");
       Framework.add_test_Routine (T, declaring_Definition_Test'Access, "declaring Definition Test");
    end initialize;
 
