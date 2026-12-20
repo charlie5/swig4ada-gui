@@ -61,7 +61,8 @@ is
 
             elsif        is_For ("-D")
                  or else is_For ("-std=")     -- As the standard decides what the headers have, as of '__cplusplus',
-                 or else Argument = "-platform-macros"     -- as do the macros of the platform.
+                 or else Argument = "-platform-macros"     -- as do the macros of the platform,
+                 or else Argument = "-compiler-macros"     -- and of the compiler.
                  or else Argument = "-cpperraswarn"
             then
                Module.Options.append (Argument);
@@ -820,9 +821,12 @@ is
    is
       use GNAT.OS_Lib;
 
-      the_Arguments : Argument_List       := Generator.to_Arguments (Options);
-      Result        : Header.Known_Macros := (is_Whole => True, others => <>);
-      of_Platform   : Boolean             := False;     -- Whether swig4ada is to define its macros of the platform.
+      the_Arguments : Argument_List         := Generator.to_Arguments (Options);
+      Result        : Header.Known_Macros   := (is_Whole => True, others => <>);
+      of_Platform   : Boolean               := False;     -- Whether swig4ada is to define its macros of the platform,
+      of_Compiler   : Boolean               := False;     -- and of the compiler too,
+      is_CPP        : Boolean               := False;     -- in a module of C++,
+      Given         : Header.Definition_Map;              -- and the definition of each '-D', as swig4ada makes it ('X 1' of '-DX').
    begin
       for Each of the_Arguments
       loop
@@ -841,11 +845,25 @@ is
          begin
             if Defined /= ""
             then
-               Result.Names.include (if Equals = 0 then Defined else Defined (Defined'First .. Equals - 1));
+               declare
+                  Name  : constant String := (if Equals = 0 then Defined else Defined (Defined'First .. Equals - 1));
+                  Value : constant String := (if Equals = 0 then "1"     else Defined (Equals + 1 .. Defined'Last));
+               begin
+                  Result.Names.include (Name);
+                  Given       .include (Name, (if Value = "" then Name else Name & ' ' & Value));
+               end;
 
             elsif Argument = "-platform-macros"
             then
                of_Platform := True;
+
+            elsif Argument = "-compiler-macros"
+            then
+               of_Compiler := True;
+
+            elsif Argument = "-c++"
+            then
+               is_CPP := True;
 
             elsif after ("-std=c++") /= ""
             then
@@ -873,18 +891,21 @@ is
          free (Each);
       end loop;
 
-      if of_Platform
+      if of_Platform or else of_Compiler
       then
          declare
-            Platform : constant Header.Definition_Map := Compiler.swig_platform_Macros;
+            Platform : constant Header.Definition_Map := (if of_Compiler then Compiler.swig_compiler_Macros (is_CPP)
+                                                                         else Compiler.swig_platform_Macros);
          begin
             for Each in Platform.iterate
             loop
-               if not Result.Names.contains (Header.Definition_Maps.Key (Each))     -- As a '-D' takes the place of one.
-               then
-                  Result.Predefined.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
-                  Result.Names     .include (Header.Definition_Maps.Key (Each));     -- As it is among those which may be defined ahead.
-               end if;
+               declare
+                  Name : constant String := Header.Definition_Maps.Key (Each);
+               begin
+                  Result.Predefined.include (Name, (if Given.contains (Name) then Given (Name)     -- As a '-D' takes the place of one ('-D__GNUC__=16'),
+                                                                             else Header.Definition_Maps.Element (Each)));
+                  Result.Names     .include (Name);     -- As it is among those which may be defined ahead.
+               end;
             end loop;
          end;
       end if;
@@ -995,7 +1016,7 @@ is
    begin
       for Each of the_Words
       loop
-         is_Given := is_Given or else Each.all = Option;
+         is_Given := is_Given or else Each.all in Option | "-compiler-macros";     -- Which defines those of the platform too.
          free (Each);
       end loop;
 

@@ -755,8 +755,10 @@ is
 
    procedure platform_Option_Test
    --
-   -- With '-platform-macros' swig4ada defines its macros of the platform, as it tells them, but
-   -- one which a '-D' defines. A script stands in for swig4ada, which defines two of them.
+   -- With '-platform-macros' swig4ada defines its macros of the platform, as it tells them, and
+   -- with '-compiler-macros' those of the compiler too ('__GNUC__', and '__GNUG__' in C++), each
+   -- of the value of a '-D' which defines it, as it then does. A script stands in for swig4ada,
+   -- which defines two of the platform, and two of the compiler with that option.
    --
    is
       Folder     : constant String := scratch_Folder & "/platform_option";
@@ -765,14 +767,17 @@ is
       ada.Directories.create_Path (Folder);
       swig4ada_GUI.text_File.save (Folder & "/swig4ada", "#!/bin/sh"                                                        & LF
                                                         & "for Each; do Probe=$Each; done"                                   & LF
-                                                        & "sed -e 's/@ __SIZEOF_LONG__$/@ 8/' -e 's/@ __linux__$/@ 1/' ""$Probe""" & LF);
+                                                        & "case "" $* "" in *"" -compiler-macros ""*) Own='s/@ __GNU[CG]__$/@ 14/';; *) Own='s/^$//';; esac" & LF
+                                                        & "sed -e 's/@ __SIZEOF_LONG__$/@ 8/' -e 's/@ __linux__$/@ 1/' -e 's/@ __cplusplus$/@ 199711L/' -e ""$Own"" ""$Probe""" & LF);
       GNAT.OS_Lib.set_Executable (Folder & "/swig4ada");
       ada.environment_Variables.set ("PATH", Folder & ":/usr/bin:/bin");
 
       declare
-         Plain   : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-I/x");
-         Given   : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-platform-macros -I/x");
-         Defined : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-D__linux__=2 -platform-macros");
+         Plain    : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-I/x");
+         Given    : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-platform-macros -I/x");
+         Defined  : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-D__linux__=2 -platform-macros");
+         of_C     : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-compiler-macros -D__GNUC__=16");
+         of_CPP   : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-c++ -compiler-macros -std=c++17");
       begin
          assert (Plain.Predefined.is_Empty,                                          "none should be defined without the option ... failed !");
          assert (Natural (Given.Predefined.Length) = 2,                              "both should be defined with it ... failed !");
@@ -780,9 +785,16 @@ is
          assert (Given.is_Whole,                                                     "they should be whole ... failed !");
          assert (Given.Names.contains ("__SIZEOF_LONG__") and then not Plain.Names.contains ("__SIZEOF_LONG__"),
                  "each should be among those which may be defined ahead ... failed !");
-         assert (not Defined.Predefined.contains ("__linux__"),                      "one which '-D' defines should be left to it ... failed !");
+         assert (Defined.Predefined ("__linux__") = "__linux__ 2",                   "one which '-D' defines should be of its value ... failed !");
          assert (Defined.Names.contains ("__linux__") and then Defined.Predefined.contains ("__SIZEOF_LONG__"),
                  "the others should be defined ... failed !");
+         assert (not Given.Predefined.contains ("__GNUC__"),                         "those of the compiler should not be defined with '-platform-macros' ... failed !");
+         assert (of_C.Predefined ("__GNUC__") = "__GNUC__ 16",                        "with '-compiler-macros', of the value of a '-D' ... failed !");
+         assert (of_C.Predefined.contains ("__SIZEOF_LONG__"),                       "and with those of the platform ... failed !");
+         assert (not of_C.Predefined.contains ("__GNUG__"),                          "but not those of C++ in C ... failed !");
+         assert (of_CPP.Predefined ("__GNUG__") = "__GNUG__ 14",                      "which it defines in C++ ... failed !");
+         assert (not of_CPP.Predefined.contains ("__cplusplus"),                    "but not the version of the language, which the options decide ... failed !");
+         assert (of_CPP.CPP_Version = 201703,                                        "as '-std=c++17' does ... failed !");
       end;
 
       ada.environment_Variables.set ("PATH", prior_Path);

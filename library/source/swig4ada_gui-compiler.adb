@@ -1944,35 +1944,49 @@ is
 
 
 
-   the_swig_Platform : Header.Definition_Map;     -- As swig4ada told them (swig_platform_Macros),
-   swig_Asked        : unbounded_String;          -- which swig4ada it was,
-   swig_Time         : GNAT.OS_Lib.OS_Time;       -- and of what time.
+   type swig_Probe is (of_Platform, of_Compiler_in_C, of_Compiler_in_CPP);     -- What swig4ada is asked of (swig_Macros):
+
+   the_swig_Macros : array (swig_Probe) of Header.Definition_Map;     -- the macros as it told them,
+   swig_Asked      : array (swig_Probe) of unbounded_String;          -- which swig4ada it was,
+   swig_Time       : array (swig_Probe) of GNAT.OS_Lib.OS_Time;       -- and of what time.
 
 
-   function swig_platform_Macros return Header.Definition_Map
+   function swig_Macros (Probe_of : in swig_Probe) return Header.Definition_Map
+   --
+   -- Those which swig4ada defines, each to its definition, given '-platform-macros', or
+   -- '-compiler-macros' in a module of C or of C++, of each which gcc, or g++, defines with
+   -- <limits.h> and <stdint.h> included, by what its preprocessor makes of the name; none
+   -- where it stops, as at an option which it does not know. Not those of the language and
+   -- its version ('__cplusplus', '__STDC_VERSION__'), which swig4ada defines of itself, as
+   -- the options decide them.
+   --
    is
+
       use GNAT.OS_Lib;
 
       Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("swig4ada");
+      in_CPP  : constant Boolean          := Probe_of = of_Compiler_in_CPP;
    begin
       if Program = null
       then
          return Header.Definition_Maps.empty_Map;
       end if;
 
-      if        Program.all /= swig_Asked
-        or else File_Time_Stamp (Program.all) /= swig_Time
+      if        Program.all /= swig_Asked (Probe_of)
+        or else File_Time_Stamp (Program.all) /= swig_Time (Probe_of)
       then
          declare
             Folder    : constant String := check_Folder & "-platform";     -- Not the check_Folder itself, which a run of Compile may be using.
             Probe     : constant String := Folder & "/probe.i";
+            Option    : constant String := (if Probe_of = of_Platform then "-platform-macros" else "-compiler-macros");
             Text      :          unbounded_String := to_unbounded_String ("%module probe" & LF);
-            Arguments :          Argument_List    := [new String'("-ada"), new String'("-platform-macros"), new String'("-E"), new String'(Probe)];
+            Arguments :          Argument_List    := (if in_CPP then [new String'("-ada"), new String'("-c++"), new String'(Option), new String'("-E"), new String'(Probe)]
+                                                                else [new String'("-ada"),                       new String'(Option), new String'("-E"), new String'(Probe)]);
             Status    : aliased  Integer          := 1;
             Output    :          unbounded_String;
          begin
             for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector,
-                                      Language => "c",
+                                      Language => (if in_CPP then "c++" else "c"),
                                       Input    => "#include <limits.h>" & LF & "#include <stdint.h>" & LF).iterate
             loop
                append (Text, "@@ """ & Header.Definition_Maps.Key (Each) & """ @ " & Header.Definition_Maps.Key (Each) & LF);
@@ -1999,16 +2013,84 @@ is
                free (Each);
             end loop;
 
-            the_swig_Platform := (if Status = 0 then platform_Definitions (to_String (Output))
-                                                else Header.Definition_Maps.empty_Map);
-            swig_Asked        := to_unbounded_String (Program.all);
-            swig_Time         := File_Time_Stamp (Program.all);
+            the_swig_Macros (Probe_of) := (if Status = 0 then platform_Definitions (to_String (Output))
+                                                         else Header.Definition_Maps.empty_Map);
+
+            the_swig_Macros (Probe_of).exclude ("__cplusplus");          -- Which the options decide, as '-std=c++17' does,
+            the_swig_Macros (Probe_of).exclude ("__STDC_VERSION__");
+            the_swig_Macros (Probe_of).exclude ("__STDC__");             -- and which swig4ada defines of itself.
+            swig_Asked      (Probe_of) := to_unbounded_String (Program.all);
+            swig_Time       (Probe_of) := File_Time_Stamp (Program.all);
          end;
       end if;
 
       free (Program);
-      return the_swig_Platform;
-   end swig_platform_Macros;
+      return the_swig_Macros (Probe_of);
+   end swig_Macros;
+
+
+
+   function swig_platform_Macros return Header.Definition_Map
+   is (swig_Macros (of_Platform));
+
+
+
+   function swig_compiler_Macros (is_CPP : in Boolean) return Header.Definition_Map
+   is (swig_Macros (if is_CPP then of_Compiler_in_CPP else of_Compiler_in_C));
+
+
+
+   gcc_Version      : Header.Definition_Map;     -- The macros of the version of gcc, as it told them (compiler_Options),
+   is_Version_Asked : Boolean := False;          -- once it has been asked.
+
+
+   function compiler_Options (is_CPP : in Boolean) return String
+   is
+      Swig   : constant Header.Definition_Map := swig_compiler_Macros (is_CPP);
+      Result :          unbounded_String      := to_unbounded_String ("-compiler-macros");
+
+
+      procedure add (Name : in String)
+      is
+      begin
+         if gcc_Version.contains (Name)
+         then
+            declare
+               Definition : constant String := gcc_Version (Name);     -- 'NAME VALUE'.
+            begin
+               if Definition /= (if Swig.contains (Name) then Swig (Name) else "")
+               then
+                  append (Result, " -D" & Name & "=" & Definition (Definition'First + Name'Length + 1 .. Definition'Last));
+               end if;
+            end;
+         end if;
+      end add;
+
+   begin
+      if Swig.is_Empty
+      then
+         return "";
+      end if;
+
+      if not is_Version_Asked
+      then
+         for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector, Language => "c", Input => "").iterate
+         loop
+            if Header.Definition_Maps.Key (Each) in "__GNUC__" | "__GNUC_MINOR__" | "__GNUC_PATCHLEVEL__"
+            then
+               gcc_Version.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+            end if;
+         end loop;
+
+         is_Version_Asked := True;
+      end if;
+
+      add ("__GNUC__");
+      add ("__GNUC_MINOR__");
+      add ("__GNUC_PATCHLEVEL__");
+
+      return to_String (Result);
+   end compiler_Options;
 
 
 
@@ -2313,6 +2395,8 @@ is
       loop
          if         Each'Length > 2
            and then Each (Each'First .. Each'First + 1) in "-I" | "-D"
+           and then (   as_GNU
+                     or else Index (Each, "-D__GNU") /= Each'First)     -- As '-D__GNUC__=16', which goes with '-compiler-macros'.
          then
             Switches.append (Each);
          end if;

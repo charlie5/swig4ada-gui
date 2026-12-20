@@ -1144,6 +1144,15 @@ is
       is (is_CPP or else (for some Each of Modules => Each.is_CPP));
 
 
+      function of_Compiler return Boolean
+      --
+      -- Whether swig4ada is to be given '-compiler-macros', as it knows it, which defines gcc's
+      -- macros of the compiler ('__GNUC__') and of the platform, so that it sees what a header
+      -- has for gcc, which compiles the wrapper.
+      --
+      is (not Compiler.swig_compiler_Macros (as_CPP).is_Empty);
+
+
       function library_Name return String
       --
       -- That of the folder which has the headers when there are several, or there is one but to
@@ -1944,7 +1953,11 @@ is
             append (Result, the_Standard & " ");
          end if;
 
-         if of_Platform     -- So that swig4ada sees what the headers test of the platform as gcc, which compiles the wrapper, does.
+         if of_Compiler     -- So that swig4ada sees what the headers have for gcc, which compiles the wrapper,
+         then
+            append (Result, Compiler.compiler_Options (as_CPP) & " ");
+
+         elsif of_Platform     -- or at least what they test of the platform as gcc does.
          then
             append (Result, "-platform-macros ");
          end if;
@@ -1994,9 +2007,14 @@ is
             declare
                Own : Filenames.Vector := Each.Options;
             begin
-               if of_Platform and then Own.contains ("-platform-macros")     -- Which the draft is given already.
+               if of_Platform and then Own.contains ("-platform-macros")     -- Which the draft is given already,
                then
                   Own.delete (Own.find_Index ("-platform-macros"));
+               end if;
+
+               if of_Compiler and then Own.contains ("-compiler-macros")     -- as it is this.
+               then
+                  Own.delete (Own.find_Index ("-compiler-macros"));
                end if;
 
                if not Given.contains (Image (Own))
@@ -4966,11 +4984,15 @@ is
       -- reads as a function without a type, and stops at. Where the headers have such a name,
       -- which they do not define and may not be defined ahead of them, in a part which swig4ada
       -- may see, gcc is asked of the includes which the draft does not follow, as of the odd
-      -- names, but as a compiler which is not GNU C (Compiler.included_Macros), as swig4ada is,
-      -- and each which it defines is defined ahead of the headers as it does, with those which
-      -- its body names: so as the other library defines it for any compiler but gcc, as GLib
-      -- defines its cleanups as nothing, where for gcc it defines functions which free by
-      -- '__attribute__ ((cleanup))', which swig4ada would bind.
+      -- names, but as a compiler which is not GNU C (Compiler.included_Macros), and each which
+      -- it defines is defined ahead of the headers as it does, with those which its body names:
+      -- so as the other library defines it for any compiler but gcc, as GLib defines its
+      -- cleanups as nothing, where for gcc it defines functions which free by '__attribute__
+      -- ((cleanup))', which swig4ada would bind. So too where swig4ada is given
+      -- '-compiler-macros', as GNU C: spa's 'SPA_DEFINE_AUTO_CLEANUP (pw_strv, char **, ...)'
+      -- then defined '_spa_auto_cleanup_func_pw_strv (__typeof__ (char **) *thing)', whose
+      -- type a C wrapper wrote as 'decltype (char **)', and 20 of pipewire's drafts which built
+      -- stopped at it.
       --
       is
          Own    : Header.Name_Set;           -- Those which the headers define,
@@ -5027,8 +5049,8 @@ is
 
             if not Chosen.is_Empty
             then
-               add_Line ("// swig4ada reads no header of another library, and is no GNU C, so these, which the headers use as");
-               add_Line ("// declarations, are defined as gcc defines them for a compiler which is not GNU C.");
+               add_Line ("// swig4ada reads no header of another library, so these, which the headers use as declarations, are");
+               add_Line ("// defined as gcc defines them for a compiler which is not GNU C, which declares no functions to clean up.");
 
                for Each of Chosen
                loop
@@ -5474,7 +5496,13 @@ is
 
       if (for some Each of Ordered => (for some Name of the_Headers (Each).tested_Names => ahead_of_Headers.Predefined.contains (Name)))
       then
-         add_Line ("// swig4ada is given -platform-macros, which defines gcc's macros of the platform, as the headers test some of them.");
+         if of_Compiler
+         then
+            add_Line ("// swig4ada is given -compiler-macros, which defines gcc's macros of the compiler and of the platform, as the");
+            add_Line ("// headers test some of them, with the version of the gcc which compiles the wrapper.");
+         else
+            add_Line ("// swig4ada is given -platform-macros, which defines gcc's macros of the platform, as the headers test some of them.");
+         end if;
       end if;
 
       if not the_Features.is_Empty

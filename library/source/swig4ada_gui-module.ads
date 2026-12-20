@@ -103,8 +103,10 @@ is
    -- Those which swig4ada defines, given the Options, ahead of an interface file: of each '-D'
    -- option, the values of '__cplusplus' and '__STDC_VERSION__' which a '-std=c++11' or a
    -- '-std=c11' option, or the like, gives, and with '-platform-macros' those of the platform,
-   -- as it tells them (Compiler.swig_platform_Macros), but one which a '-D' defines, each in
-   -- the Predefined and the Names. They are whole, as swig4ada defines no other but its own.
+   -- as it tells them (Compiler.swig_platform_Macros), or with '-compiler-macros' those and
+   -- those of the compiler ('__GNUC__', Compiler.swig_compiler_Macros), each in the Predefined
+   -- and the Names, of the value of a '-D' where one defines it ('-D__GNUC__=16'), as it then
+   -- does. They are whole, as swig4ada defines no other but its own.
 
 
    type Standard is
@@ -138,7 +140,8 @@ is
 
    function with_Platform (Options : in String) return String;
    --
-   -- The Options with '-platform-macros' after them, where they have it not as a word.
+   -- The Options with '-platform-macros' after them, where they have it not as a word, nor
+   -- '-compiler-macros', which defines those of the platform too.
 
    function with_Definition (Options : in String;   Option : in String) return String;
    --

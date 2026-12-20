@@ -253,6 +253,23 @@ is
    -- name ('-E', which leaves one that it does not define as it is), once for each swig4ada of
    -- the PATH and time of it; there are none where it can not be run.
 
+   function swig_compiler_Macros (is_CPP : in Boolean) return Header.Definition_Map;
+   --
+   -- Those which swig4ada defines where it is given '-compiler-macros', in a module of C++
+   -- where is_CPP, each to its definition, asked alike: those of swig_platform_Macros, and
+   -- those by which gcc tells what it is ('__GNUC__ 14', '__VERSION__', and in C++ '__GNUG__',
+   -- '_GNU_SOURCE', '__cpp_rtti' and the like), as swig4ada then sees what a header has for
+   -- gcc alone. There are none where it knows it not, as an older swig4ada, which stops at it.
+
+   function compiler_Options (is_CPP : in Boolean) return String;
+   --
+   -- The options which give swig4ada the macros of the compiler of the wrapper, in a module of
+   -- C++ where is_CPP: '-compiler-macros', with a '-D' of each of the macros of the version of
+   -- the gcc which compiles it ('__GNUC__', '__GNUC_MINOR__', '__GNUC_PATCHLEVEL__') which
+   -- swig4ada defines otherwise, as it defines those of the gcc which built it:
+   -- '-compiler-macros -D__GNUC__=16 -D__GNUC_MINOR__=2 -D__GNUC_PATCHLEVEL__=1'. "" where
+   -- swig4ada knows it not (swig_compiler_Macros). gcc is asked once.
+
    function platform_Definitions (Output : in String) return Header.Definition_Map;
    --
    -- Those which the Output of swig4ada's preprocessor tells, as swig_platform_Macros asks it:
@@ -318,8 +335,9 @@ is
    -- tsl/platform/fingerprint.h includes '<farmhash.h>') is read as an empty file, as gcc would
    -- else stop there, as it does for one which is absolute or goes up a folder, and then they
    -- are those which it has defined by then.
-   -- Where not as_GNU, it is asked as a compiler which is not GNU C, as swig4ada is: without its
-   -- own macros ('__GNUC__', '__GNUG__'), and with none of its attributes and builtins, as
+   -- Where not as_GNU, it is asked as a compiler which is not GNU C, as swig4ada is without
+   -- '-compiler-macros': without its own macros ('__GNUC__', '__GNUG__'), nor the '-D' of the
+   -- Options which define them, and with none of its attributes and builtins, as
    -- '__has_attribute' and '__has_builtin' tell. GLib then defines its cleanups as nothing
    -- ('G_DEFINE_AUTOPTR_CLEANUP_FUNC'), rather than as functions which free by an attribute,
    -- as spa does its own. Each of the Undoing, the names of includes which but undefine macros

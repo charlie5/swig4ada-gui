@@ -873,6 +873,7 @@ is
       Options   : unbounded_String;
    begin
       make ("po_bin/swig4ada", "#!/bin/sh"                                              & LF
+                             & "case "" $* "" in *"" -compiler-macros ""*) exit 1;; esac" & LF     -- As one which knows it not.
                              & "for Each; do Probe=$Each; done"                         & LF     -- The last argument, as Compiler.swig_platform_Macros gives it.
                              & "sed -e 's/@ __SIZEOF_LONG__$/@ 8/'                      \" & LF
                              & "    -e 's/@ __BYTE_ORDER__$/@ __ORDER_LITTLE_ENDIAN__/' \" & LF
@@ -928,6 +929,46 @@ is
       assert (Index (Text, """order.h""     // 2 functions") /= 0,                         "the comment of order.h should count on_linux too ... failed !");
       assert (Index (Text, """lim.h""       // a function") /= 0,                          "the comment of lim.h should count wide ... failed !");
    end platform_Option_Test;
+
+
+
+   procedure compiler_Option_Test
+   --
+   -- Where swig4ada knows '-compiler-macros', which defines gcc's macros of the compiler and of
+   -- the platform, the draft gives it that, in place of '-platform-macros', with the version of
+   -- the gcc which compiles the wrapper where swig4ada's differs, and reads the headers so. A
+   -- script stands in for swig4ada, whose gcc is of version 1.
+   --
+   is
+      Folder    : constant String := full ("co_bin");
+      the_Draft : Item;
+      Text      : unbounded_String;
+      Options   : unbounded_String;
+   begin
+      make ("co_bin/swig4ada", "#!/bin/sh"                                                                     & LF
+                             & "for Each; do Probe=$Each; done"                                                & LF
+                             & "case "" $* "" in *"" -compiler-macros ""*) Own='s/@ __GNUC__$/@ 1/';; *) Own='s/^$//';; esac" & LF
+                             & "sed -e 's/@ __linux__$/@ 1/' -e ""$Own"" ""$Probe""");
+      GNAT.OS_Lib.set_Executable (Folder & "/swig4ada");
+      ada.Environment_Variables.set ("PATH", Folder & ":" & to_String (prior_Path));
+
+      make ("co/gnu.h",  "#if defined (__GNUC__) && __GNUC__ >= 4" & LF & "int for_gcc (void);" & LF & "#endif" & LF
+                       & "int any (void);");
+      make ("co/top.h",  "#include ""gnu.h""" & LF & "int top (void);");
+      make ("co/base.i", "%module base_c");
+
+      the_Draft := to_Draft ([full ("co/top.h")], Modules => [module_From ("co/base.i", "-platform-macros -DX")]);
+      Text      := the_Draft.Text;
+      Options   := the_Draft.Options;
+
+      ada.Environment_Variables.set ("PATH", to_String (prior_Path));
+
+      assert (Index (Options, "-compiler-macros -D__GNUC__=") /= 0,                     "swig4ada should be given -compiler-macros, with gcc's version ... failed !");
+      assert (Count (Options, "-platform-macros") = 0,                                  "and not -platform-macros, though the module has it ... failed !");
+      assert (Index (Options, "-DX") /= 0,                                              "but the module's other options ... failed !");
+      assert (Index (Text, "// swig4ada is given -compiler-macros") /= 0,                "the draft should tell why ... failed !");
+      assert (Index (Text, """gnu.h""     // 2 functions") /= 0,                           "the comment of gnu.h should count for_gcc too ... failed !");
+   end compiler_Option_Test;
 
 
 
@@ -1110,7 +1151,7 @@ is
       is (Index (Text, LF & Line & LF) /= 0);
 
       function Comment return Natural
-      is (Index (Text, "// swig4ada reads no header of another library, and is no GNU C, so these, which the headers use as"));
+      is (Index (Text, "// swig4ada reads no header of another library, so these, which the headers use as declarations, are"));
 
    begin
       make ("cl_pc/s4g_oth.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_oth" & LF & "Description: A test." & LF & "Version: 1.0" & LF
@@ -1164,7 +1205,7 @@ is
       assert (Index (Text, "define OWN_") = 0,                                      "one which the header defines should not ... failed !");
       assert (Index (Text, "OTH_HIDDEN") = 0,                                       "nor one which swig4ada does not see ... failed !");
       assert (Comment < Index (Text, "%include ""use.h"""),                         "they should be ahead of the headers ... failed !");
-      assert (Index (Plain, "is no GNU C") = 0,                                     "none should be where none is used ... failed !");
+      assert (Index (Plain, "which is not GNU C") = 0,                              "none should be where none is used ... failed !");
    end Called_Test;
 
 
@@ -3098,6 +3139,7 @@ is
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, platform_Option_Test    'Access, "platform Option Test");
+      Framework.add_test_Routine (T, compiler_Option_Test    'Access, "compiler Option Test");
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
