@@ -749,6 +749,15 @@ is
       check_before ("d.h", "TRUE A_H C_I OPT OWN |whole|199711");               -- by an interface file which is included,
       check_before ("b.h", "TRUE A_H C_I D_H OPT OWN |whole|199711");
       check_before ("e.h", "FALSE A_H B_H C_I D_H LATE OPT OWN |part|199711");  -- else of the whole text.
+
+      declare
+         Undone : constant Known_Macros := ahead ("#undef SWIG" & LF & "#undef OTHER" & LF & "%include ""a.h""", 3, Folder  => full ("macros"),
+                                                                                                                  Options => "",
+                                                                                                                  Library => full ("macros/lib"));
+      begin
+         assert (Undone.Undefined.contains ("SWIG"),        "an '#undef' of swig4ada's own should be taken ... failed !");
+         assert (not Undone.Undefined.contains ("OTHER"),   "but not of another, which a header may define ... failed !");
+      end;
    end Macros_Test;
 
 

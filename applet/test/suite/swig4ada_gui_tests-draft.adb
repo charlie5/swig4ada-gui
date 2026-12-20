@@ -1760,6 +1760,41 @@ is
 
 
 
+   procedure own_Errors_Test
+   --
+   -- A header which stops swig4ada at an '#error' where SWIG is defined, which the compiler of
+   -- the wrapper does not define, as protobuf's arena.h, is read with SWIG undefined.
+   --
+   is
+      Text : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function at_Line (Part : in String) return Natural     -- Where a line begins with the Part, else 0.
+      is (Index (Text, LF & Part));
+   begin
+      make ("sw/include/pb/arena.h",   "#ifdef SWIG" & LF & "#error ""You cannot SWIG proto headers""" & LF & "#endif" & LF
+                                     & "struct Arena { int size; };");
+      make ("sw/include/pb/other.h",   "#ifndef SWIG" & LF & "int unseen (void);" & LF & "#endif" & LF & "int seen (void);");
+      make ("sw/include/pb/msg.h",     "#include ""pb/arena.h""" & LF & "#include ""pb/other.h""" & LF & "struct Arena *msg (void);");
+
+      Text := to_Draft ([full ("sw/include/pb/msg.h")]).Text;
+
+      assert (has ("// swig4ada defines SWIG, which the compiler of the wrapper does not, and ""pb/arena.h"""),   "the draft should tell why ... failed !");
+      assert (has ("#undef SWIG"),                                                     "it should undefine SWIG ... failed !");
+      assert (at_Line ("#undef SWIG") < at_Line ("%include ""pb/arena.h"""),           "ahead of the headers ... failed !");
+      assert (has ("%import  ""pb/other.h""     // 2 functions"),                      "and read them so itself ... failed !");
+
+      make ("sw/include/pb/only.h",    "#ifdef SWIG" & LF & "int for_swig (void);" & LF & "#endif" & LF & "int only (void);");
+      make ("sw/include/pb/gcc.h",     "#ifndef SWIG" & LF & "#error ""not for a compiler""" & LF & "#endif" & LF & "int gcc (void);");
+
+      Text := to_Draft ([full ("sw/include/pb/only.h"), full ("sw/include/pb/gcc.h")]).Text;
+      assert (Index (Text, "undef SWIG") = 0,   "not where no '#error' is seen where SWIG is defined ... failed !");
+   end own_Errors_Test;
+
+
+
    procedure Layout_Test
    --
    -- The macros of the data of the platform which a header tests are defined ahead of the
@@ -3290,6 +3325,7 @@ is
       Framework.add_test_Routine (T, beside_Root_Test        'Access, "beside Root Test");
       Framework.add_test_Routine (T, Layout_Test             'Access, "Layout Test");
       Framework.add_test_Routine (T, Umbrella_Test           'Access, "Umbrella Test");
+      Framework.add_test_Routine (T, own_Errors_Test         'Access, "own Errors Test");
       Framework.add_test_Routine (T, import_Comments_Test    'Access, "import Comments Test");
       Framework.add_test_Routine (T, macros_Ahead_Test       'Access, "macros Ahead Test");
       Framework.add_test_Routine (T, gathered_Headers_Test   'Access, "gathered Headers Test");

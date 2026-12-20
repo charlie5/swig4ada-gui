@@ -204,6 +204,7 @@ is
          CPP_Version : Positive := 199711;      -- The value of '__cplusplus' in a module of C++, which '-std=c++11' and the like change,
          C_Version   : Natural  := 0;           -- and that of '__STDC_VERSION__' in one of C, which '-std=c99' and the like define, else 0.
          Predefined  : Definition_Map;          -- Those which swig4ada defines of itself where '-platform-macros' has it, each to its definition, which are among the Names too.
+         Undefined   : Name_Set;                -- Those of its own which are undefined ahead of the header, as 'SWIG' by a draft, which are then not defined.
       end record;
 
    function as_Seen (Text : in String;   is_CPP : in Boolean;
@@ -327,6 +328,16 @@ is
    --
    -- The macros which a '#define' of the Text defines, or a '%define' of an interface file, in
    -- any part of it, even in a comment: all which may be defined once the Text is read.
+
+   function undefined_Names (Text : in String) return Name_Set;
+   --
+   -- The macros which an '#undef' of the Text undefines, in any part of it, even in a comment,
+   -- as a draft's '#undef SWIG'.
+
+   function is_Own (Name : in String) return Boolean;
+   --
+   -- Whether swig4ada defines the macro of itself: SWIG, SWIGADA, SWIG_VERSION, SWIGWORDSIZE64
+   -- or __STDC__.
 
 
    ---------

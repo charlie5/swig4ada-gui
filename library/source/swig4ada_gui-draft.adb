@@ -1065,6 +1065,7 @@ is
 
 
       ahead_of_Headers : Header.Known_Macros;     -- The macros which may be defined ahead of the headers, by the options, the draft and its modules.
+      SWIG_Erring      : unbounded_String;        -- A header which stops swig4ada at an '#error' where SWIG is defined, so that the draft undefines it (find_own_Errors), else "".
       the_Standard     : unbounded_String;        -- The option of the standard of the language which swig4ada is to be given (choose_Standard), or "".
       the_Features     : Filenames.Vector;        -- The options which define the macros of the features of the C library which the headers define (choose_Features),
       feature_Headers  : Filenames.Vector;        -- and the header which defines each.
@@ -2071,6 +2072,11 @@ is
       begin
          return Result : Header.Known_Macros := Module.option_Macros (Options)
          do
+            if SWIG_Erring /= ""
+            then
+               Result.Undefined.include ("SWIG");
+            end if;
+
             for Each of Modules
             loop
                Result.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
@@ -3882,6 +3888,52 @@ is
 
 
 
+      procedure find_own_Errors
+      --
+      -- swig4ada defines SWIG of itself, and the compiler of the wrapper does not, so a header
+      -- may stop swig4ada at an '#error' where it is defined, which the compiler does not see:
+      -- protobuf's arena.h has '#ifdef SWIG' '#error "You cannot SWIG proto headers"', at
+      -- which every draft of TensorFlow's which follows protobuf stopped. Where swig4ada is sure
+      -- to see such an '#error' of a header of the draft, and not with SWIG undefined
+      -- (Header.seen_Errors), the draft undefines it ahead of the headers (SWIG_Erring), so that
+      -- swig4ada reads them as the compiler does, and the draft reads them so too (modules_Ahead).
+      --
+      is
+         procedure check (Filename : in String;   Ahead : in Header.Known_Macros)
+         is
+            Unset : Header.Known_Macros := Ahead;
+         begin
+            Unset.Undefined.include ("SWIG");
+
+            if         SWIG_Erring = ""
+              and then (for some Names of the_Headers (Filename).erring_Tests => Names.contains ("SWIG"))
+              and then Header.seen_Errors (text_File.load (Filename), is_CPP, Unset)
+                     < Header.seen_Errors (text_File.load (Filename), is_CPP, Ahead)
+            then
+               SWIG_Erring := to_unbounded_String (Filename);
+            end if;
+         end check;
+
+         Last : Natural := 0;     -- The last of the Ordered which has an '#error' that tests SWIG.
+
+      begin
+         for Each in Ordered.first_Index .. Ordered.last_Index
+         loop
+            if (for some Names of the_Headers (Ordered (Each)).erring_Tests => Names.contains ("SWIG"))
+            then
+               Last := Each;
+            end if;
+         end loop;
+
+         if Last /= 0
+         then
+            ahead_of_Headers := modules_Ahead;
+            read_Ahead (Last, check'Access);
+         end if;
+      end find_own_Errors;
+
+
+
       procedure find_Umbrellas
       --
       -- A library may stop a compiler at an '#error' in each of its headers unless a macro is
@@ -5345,6 +5397,7 @@ is
       end loop;
 
       order;
+      find_own_Errors;     -- Ahead of the rest, which read the headers with the macros which may be defined ahead of them.
       find_Missing;
       find_Umbrellas;
       find_Hidden;
@@ -5516,6 +5569,15 @@ is
       end if;
 
       add_library_Files;
+
+      if SWIG_Erring /= ""
+      then
+         add_Line ("// swig4ada defines SWIG, which the compiler of the wrapper does not, and " & included_Name (to_String (SWIG_Erring)));
+         add_Line ("// stops it at an #error where it is defined, so it is to read the headers as the compiler does.");
+         add_Line ("#undef SWIG");
+         add_Line;
+      end if;
+
       add_Macros;
 
       if not Umbrellas.is_Empty

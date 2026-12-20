@@ -2670,7 +2670,11 @@ is
          then
             return States (Name);
 
-         elsif Name in "SWIG" | "SWIGADA" | "SWIG_VERSION" | "SWIGWORDSIZE64" | "__STDC__"     -- Which swig4ada defines itself.
+         elsif Ahead.Undefined.contains (Name)
+         then
+            return No;
+
+         elsif is_Own (Name)
          then
             return Yes;
 
@@ -3075,7 +3079,8 @@ is
                then
                   return (True, 1);
 
-               elsif Token in "SWIG" | "__STDC__"
+               elsif     Token in "SWIG" | "__STDC__"
+                 and then is_Defined (Token) = Yes
                then
                   return (True, 1);
                end if;
@@ -4135,7 +4140,10 @@ is
 
 
 
-   function defined_Names (Text : in String) return Name_Set
+   function directive_Names (Text : in String;   Directive : in String) return Name_Set
+   --
+   -- The macros which each '#' or '%' line of the Text of the Directive ('define', 'undef') names.
+   --
    is
       Result : Name_Set;
       First  : Positive := Text'First;
@@ -4154,10 +4162,10 @@ is
               and then Line (Start) in '#' | '%'
             then
                declare
-                  Rest      : constant String := trim (Line (Start + 1 .. Line'Last), Blanks, ada.Strings.maps.Null_Set);
-                  Directive : constant String := first_Word (Rest);
+                  Rest  : constant String := trim (Line (Start + 1 .. Line'Last), Blanks, ada.Strings.maps.Null_Set);
+                  First : constant String := first_Word (Rest);
                begin
-                  if Directive = "define"
+                  if First = Directive
                   then
                      declare
                         Name : constant String := first_Word (trim (Rest (Rest'First + Directive'Length .. Rest'Last), Blanks, ada.Strings.maps.Null_Set));
@@ -4176,7 +4184,22 @@ is
       end loop;
 
       return Result;
-   end defined_Names;
+   end directive_Names;
+
+
+
+   function defined_Names (Text : in String) return Name_Set
+   is (directive_Names (Text, "define"));
+
+
+
+   function undefined_Names (Text : in String) return Name_Set
+   is (directive_Names (Text, "undef"));
+
+
+
+   function is_Own (Name : in String) return Boolean
+   is (Name in "SWIG" | "SWIGADA" | "SWIG_VERSION" | "SWIGWORDSIZE64" | "__STDC__");
 
 
 end swig4ada_GUI.Header;

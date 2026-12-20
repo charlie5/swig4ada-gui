@@ -1091,7 +1091,29 @@ is
       check (Labels (Fixes (Error (8), Options => "-c++",             Text => Text)),   "");     -- does not see the '#error', nor where it does not clear one.
       check (Labels (Fixes (Error (2), Options => "-D__BYTE_ORDER__", Text => Text)),   "");     -- Nor where the options define the macro.
 
-      ada.Environment_Variables.set ("PATH", to_String (prior_Path));
+      ada.Environment_Variables.set ("PATH", full ("no_platform") & ":" & to_String (prior_Path));     -- Back to the stand-in of set_Up.
+
+      make ("proto.h",   "#ifdef SWIG"                                     & LF     -- As protobuf's arena.h.
+                       & "#error ""You cannot SWIG proto headers"""        & LF     -- 2
+                       & "#endif"                                          & LF
+                       & "int p (void);"                                   & LF);
+      declare
+         Proto   : constant String := "proto.h:2: Error: CPP #error ""You cannot SWIG proto headers"". Use the -cpperraswarn option to continue swig processing.";
+         Text    : constant String := Head & "%include ""proto.h""" & LF;
+         Undone  : constant String :=   "// swig4ada defines SWIG, which the compiler of the wrapper does not, and the headers stop" & LF
+                                      & "// it at an #error where it is defined, so it is to read them as the compiler does."      & LF
+                                      & "#undef SWIG"                                                                              & LF;
+         Label   : constant String := "Undefine SWIG ahead of the headers, as the compiler of the wrapper does not define it, after which swig4ada does not see this #error";
+      begin
+         the_Fixes := Fixes (Proto, Text => Text);
+         check (Labels (the_Fixes),                     Label & "|");
+         check (applied (the_Fixes (1), Text),          Head & Undone & LF & "%include ""proto.h""" & LF);
+         make ("foo.i", Text);
+         check (to_String (sure_Fix (Proto, Within => to_Context (full ("foo.i"), "", Messages => Proto),
+                                            Text   => Text).Label),
+                Label);     -- As it is sure.
+         check (Labels (Fixes (Proto, Text => Head & "#undef SWIG" & LF & "%include ""proto.h""" & LF)),   "");     -- Not where it is undefined.
+      end;
    end Stopped_Test;
 
 

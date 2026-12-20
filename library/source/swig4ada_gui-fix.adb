@@ -2756,10 +2756,12 @@ is
                                           Platform  : in Boolean          := False;
                                           Folder    : in String           := "";
                                           Defined   : in Filenames.Vector := [];
-                                          Code      : in String           := "")
+                                          Code      : in String           := "";
+                                          Undefined : in String           := "")
       --
       -- Each is of whole lines, but the Standard, the Platform, the Folder and the Defined, which
-      -- are options. The Code goes in the first block of code, as an '#include' does.
+      -- are options. The Code goes in the first block of code, as an '#include' does, and the
+      -- Undefined, '#undef SWIG', ahead of the headers, as the Macros do.
       --
       is
          the_Fix : Item := (Label    => to_unbounded_String (Label),
@@ -2817,6 +2819,8 @@ is
          add (Types,   a_Type,         Comment => "// Types which the headers use before they declare them, or without doing so." & LF);
          add (Macros,  a_Macro,        Comment =>   "// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without" & LF
                                                   & "// these of the platform, as gcc defines them."                                                & LF);
+         add (Undefined, a_Macro,      Comment =>   "// swig4ada defines SWIG, which the compiler of the wrapper does not, and the headers stop" & LF
+                                                  & "// it at an #error where it is defined, so it is to read them as the compiler does."      & LF);
          add (Files,   library_File);
 
          if Code /= ""
@@ -3227,7 +3231,10 @@ is
          -- draft has them: of those which the header tests, the fewest which clear the '#error'
          -- (Header.clearing_Macros). The header is read with the macros which may be defined
          -- ahead of it, as swig4ada first comes to it (Module.Macros_before), as the interface
-         -- file is now.
+         -- file is now. Ahead of these, an '#error' which swig4ada sees as it defines SWIG of
+         -- itself, as protobuf's arena.h has '#ifdef SWIG' '#error "You cannot SWIG proto
+         -- headers"', is cleared by undefining SWIG ahead of the headers, as a draft does, as
+         -- the compiler of the wrapper does not define it.
          --
          function defined_In (File : in String) return Header.Name_Set
          is (Header.defined_Names (text_File.load (File)));
@@ -3255,6 +3262,21 @@ is
          if is_Unseen (Ahead)     -- So the header is not read as swig4ada read it.
          then
             return;
+         end if;
+
+         if not Ahead.Undefined.contains ("SWIG")
+         then
+            declare
+               Unset : Header.Known_Macros := Ahead;
+            begin
+               Unset.Undefined.include ("SWIG");
+
+               if is_Unseen (Unset)
+               then
+                  add (Label     => "Undefine SWIG ahead of the headers, as the compiler of the wrapper does not define it, after which swig4ada does not see this #error",
+                       Undefined => "#undef SWIG" & LF);
+               end if;
+            end;
          end if;
 
          declare

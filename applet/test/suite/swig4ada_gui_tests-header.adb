@@ -1460,6 +1460,28 @@ is
 
 
 
+   procedure own_Undefined_Test
+   --
+   -- A macro which swig4ada defines of itself is not defined where the macros ahead undefine it.
+   --
+   is
+      Text  : constant String :=   "#ifdef SWIG" & LF & "#error ""ifdef""" & LF & "#endif" & LF
+                                 & "#if SWIG"    & LF & "#error ""if"""    & LF & "#endif" & LF
+                                 & "#ifndef SWIG" & LF & "int f (void);" & LF & "#endif";
+      Unset : Known_Macros;
+   begin
+      assert (seen_Errors (Text, is_CPP => False, Ahead => Unset) = 2,   "swig4ada should see both, as it defines SWIG ... failed !");
+      assert (ada.Strings.fixed.Index (as_Seen (Text, is_CPP => False, Ahead => Unset), "int f") = 0,   "and not the function ... failed !");
+
+      Unset.Undefined.include ("SWIG");
+
+      assert (seen_Errors (Text, is_CPP => False, Ahead => Unset) = 0,   "but neither where it is undefined ahead ... failed !");
+      assert (ada.Strings.fixed.Index (as_Seen (Text, is_CPP => False, Ahead => Unset), "int f") /= 0,   "and the function ... failed !");
+      assert (is_Own ("SWIG") and then not is_Own ("SWIGX"),   "SWIG should be swig4ada's own ... failed !");
+   end own_Undefined_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -1485,6 +1507,7 @@ is
       Framework.add_test_Routine (T, Seen_Test             'Access, "Seen Test");
       Framework.add_test_Routine (T, defined_Names_Test    'Access, "defined Names Test");
       Framework.add_test_Routine (T, is_Guarded_Test       'Access, "is Guarded Test");
+      Framework.add_test_Routine (T, own_Undefined_Test    'Access, "own Undefined Test");
       Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
       Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");

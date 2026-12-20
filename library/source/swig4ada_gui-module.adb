@@ -1188,6 +1188,14 @@ is
          end loop;
 
          Result.Names.union (Header.defined_Names (Text (Text'First .. Ahead)));
+
+         for Each of Header.undefined_Names (Text (Text'First .. Ahead))     -- As a draft's '#undef SWIG', where a header stops swig4ada at an '#error' of it.
+         loop
+            if Header.is_Own (Each)
+            then
+               Result.Undefined.include (Each);
+            end if;
+         end loop;
       end;
    end add_Macros;
 
