@@ -190,6 +190,21 @@ is
    -- is not declared there, with its scopes, as the compiler does not see its declaration, or
    -- "" when it tells of none, or of one in a header, or in namespace 'std'.
 
+   function incomplete_Type (Line : in String) return String;
+   --
+   -- The class which the Line, of g++, tells that the wrapper uses whole, though it is
+   -- incomplete, as the headers but declare it, with its scopes and less the arguments of a
+   -- template: 'mlir::StringAttr' of "return type 'class mlir::StringAttr' is incomplete", of
+   -- "invalid use of incomplete type 'class mlir::StringAttr'" and of "aggregate
+   -- 'mlir::StringAttr arg2' has incomplete type and cannot be defined"; 'boost::shared_ptr'
+   -- of 'class boost::shared_ptr<boost::exception_detail::error_info_base>'. Else "".
+
+   function declared_Class  (Line : in String) return String;
+   --
+   -- The class which the Line, a note of g++, tells the declaration of, as incomplete_Type gives
+   -- it: 'mlir::StringAttr' of "Attributes.h:17:7: note: forward declaration of 'class
+   -- mlir::StringAttr'". Else "".
+
    function missing_Header (Lines : in String) return String;
    --
    -- The header which gcc tells, in the Lines, that it stops at, as it does not find it

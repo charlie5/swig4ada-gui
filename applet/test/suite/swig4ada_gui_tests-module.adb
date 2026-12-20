@@ -572,6 +572,51 @@ is
 
 
 
+   procedure code_Place_Test
+   --
+   -- Where an '#include' goes in the code, as with_Headers puts one, written with a '|' for each
+   -- line end.
+   --
+   is
+      function lines (Text : in String) return String
+      is (ada.Strings.fixed.Translate (Text, ada.Strings.maps.to_Mapping ("|", [1 => LF])));
+
+
+      procedure check (Text : in String;   Line : in Positive;   in_Block : in Boolean;   Hashed : in String := "")
+      --
+      -- The Hashed are what the Text includes in its code, each with a '|' after it.
+      --
+      is
+         Found : constant Place_in_Code := code_Place (lines (Text));
+         Names : ada.Strings.unbounded.unbounded_String;
+      begin
+         for Each of Found.Hashed
+         loop
+            ada.Strings.unbounded.append (Names, Each & "|");
+         end loop;
+
+         assert (        Found.Line     = Line
+                 and then Found.in_Block = in_Block
+                 and then ada.Strings.unbounded.to_String (Names) = Hashed,
+                 "'" & Text & "' gives line" & Found.Line'Image & ", " & Found.in_Block'Image & ", '"
+                 & ada.Strings.unbounded.to_String (Names) & "' ... failed !");
+      end check;
+
+   begin
+      check ("%module m|%{|#include ""a.h""|%}||%include ""a.h""|",          4, True,  "a.h|");     -- After the last '#include' of the block,
+      check ("%module m|%{|#include <a.h>|#include ""b.h""|%}|",              5, True,  "a.h|b.h|");
+      check ("%module m|%{|// headers|%}|%include ""a.h""|",                  3, True);               -- else at its start,
+      check ("%module m|%{ #include ""a.h"" %}|%include ""a.h""|",            3, False);              -- else in a block of its own after it,
+      check ("%module m|%include ""a.h""|",                                   2, False);              -- or after the '%module',
+      check ("%module m",                                                     2, False);
+      check ("%include ""a.h""|",                                             1, False);              -- or at the start.
+      check ("%module m|%inline %{|int f ();|%}|",                            2, False);              -- Not in a block of '%inline',
+      check ("%module m|%header %{|#include ""a.h""|%}|",                     4, True,  "a.h|");     -- but in one of '%header'.
+      check ("%{|#include ""a.h""|%}",                                        3, True,  "a.h|");     -- With no line end at the last.
+   end code_Place_Test;
+
+
+
    procedure Macros_Test
    --
    -- Those which may be defined ahead of a line: by the options, by the interface file, and by
@@ -847,6 +892,7 @@ is
       Framework.add_test_Routine (T, included_File_Test   'Access, "included File Test");
       Framework.add_test_Routine (T, include_Name_Test    'Access, "include Name Test");
       Framework.add_test_Routine (T, with_Headers_Test    'Access, "with Headers Test");
+      Framework.add_test_Routine (T, code_Place_Test      'Access, "code Place Test");
       Framework.add_test_Routine (T, Inclusions_Test      'Access, "Inclusions Test");
       Framework.add_test_Routine (T, Name_in_Test         'Access, "Name_in Test");
       Framework.add_test_Routine (T, Switched_Test        'Access, "Switched Test");

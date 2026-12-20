@@ -7,6 +7,7 @@ with
      ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Directories,
+     ada.IO_Exceptions,
      ada.Strings.fixed,
      ada.Strings.maps;
 
@@ -1341,6 +1342,498 @@ is
 
 
 
+   procedure find_Definitions (Messages   : in     String;   Filename : in String;
+                               the_Module : in     Module.item;
+                               Context    : in out Fix.Context)
+   --
+   -- Of each message that the wrapper uses a class whole which the headers but declare
+   -- (Compiler.incomplete_Type), as MLIR's Value.h returns the mlir::StringAttr of IR/Attributes.h's
+   -- 'class StringAttr;', the header of the library's tree which defines it, as the wrapper may
+   -- include it, which the library's users include for it: BuiltinAttributes.h, which defines
+   -- it by an include of BuiltinAttributes.h.inc. The tree is looked in from the folder of the
+   -- declaration which g++ tells of ("forward declaration of 'class mlir::StringAttr'"), else
+   -- of the first header which the interface file binds, and then from each folder above that,
+   -- up to its root (Filenames.tree_Root), so that the nearest definition is found, and the
+   -- whole of a large tree is read only where it must be (0.75 s for boost's, 1.25 s for
+   -- TensorFlow's). A definition must have the scopes of the class, no more nor less
+   -- (Declaration.Names), as boost's interprocess has its own shared_ptr; none is taken where
+   -- two headers as near define it, but where one of them is named after the class, as
+   -- boost/smart_ptr/shared_ptr.hpp is, and serialization/detail/shared_ptr_nmt_132.hpp, of
+   -- compilers without member templates, is not. A file which is not a header, as an '.inc',
+   -- is taken by the header of its folder which includes it, that of its name less its
+   -- extension first.
+   --
+   is
+      the_Wrapper : constant String := Compiler.wrapper_Name (Filename, to_String (Context.Options));
+      Looked_up   : Name_Maps.Map;     -- Of each class, the header which defines it, as an '#include' names it, else "".
+      most_Size   : constant := 2 ** 21;     -- Of a file which is read, as a larger one may take seconds.
+      most_Depth  : constant := 12;          -- Of the folders, as a link to a folder above would else be followed for ever.
+
+      package Sorting is new Filenames.Vectors.generic_Sorting;
+
+
+      function is_Header (File : in String) return Boolean
+      is (ada.Directories.Extension (File) in "" | "h" | "hh" | "hpp" | "hxx" | "H");
+
+
+      function is_Source (File : in String) return Boolean
+      --
+      -- Whether it may define a class: a header, or a file which a header includes.
+      --
+      is (        is_Header (File)
+          or else ada.Directories.Extension (File) in "inc" | "def" | "inl" | "ipp" | "tcc" | "tpp" | "cuh");
+
+
+      function includes (Text : in String;   Name : in String) return Boolean
+      --
+      -- Whether the Text has an '#include' of a file of the simple Name.
+      --
+      is
+         Found : Natural := Index (Text, Name);
+      begin
+         while Found /= 0
+         loop
+            declare
+               Line_First : constant Natural := Index (Text (Text'First .. Found), [1 => LF], Going => ada.Strings.Backward) + 1;
+               After      : constant Natural := Found + Name'Length;
+            begin
+               if         Found > Text'First
+                 and then Text (Found - 1) in '"' | '<' | '/'
+                 and then After <= Text'Last
+                 and then Text (After) in '"' | '>'
+                 and then Index (Text (Natural'Max (Line_First, Text'First) .. Found), "include") /= 0
+               then
+                  return True;
+               end if;
+            end;
+
+            Found := Index (Text, Name, From => Found + 1);
+         end loop;
+
+         return False;
+      end includes;
+
+
+      function Start_of (Class : in String) return String
+      --
+      -- The header of the declaration of the Class which g++ tells of, else the first which the
+      -- interface file binds, else "".
+      --
+      is
+         First : Positive := Messages'First;
+         Last  : Natural;
+      begin
+         while First <= Messages'Last
+         loop
+            Last := Index (Messages, [1 => LF], From => First);
+            Last := (if Last = 0 then Messages'Last else Last - 1);
+
+            if Compiler.declared_Class (Messages (First .. Last)) = Class
+            then
+               declare
+                  the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Messages (First .. Last));
+                  Header    : constant String := absolute (to_String (the_Place.Filename), to_String (Context.Folder));
+               begin
+                  if the_Place.Line /= 0 and then is_Readable (Header)
+                  then
+                     return Header;
+                  end if;
+               end;
+            end if;
+
+            First := Last + 2;
+         end loop;
+
+         return (if the_Module.Bound.is_Empty then "" else the_Module.Bound.first_Element);
+      end Start_of;
+
+
+      function Shared (Folder : in String;   Other : in String) return Natural
+      --
+      -- How many folders the names of the two begin with alike.
+      --
+      is
+         Result : Natural := 0;
+      begin
+         for Each in 0 .. Natural'Min (Folder'Length, Other'Length) - 1
+         loop
+            exit when Folder (Folder'First + Each) /= Other (Other'First + Each);
+
+            if Folder (Folder'First + Each) = '/'
+            then
+               Result := Result + 1;
+            end if;
+         end loop;
+
+         return Result;
+      end Shared;
+
+
+      function Header_of (File : in String) return String
+      --
+      -- The File, where it is a header, else the header of its folder which includes it, that of
+      -- its name less its extension first (BuiltinAttributes.h of BuiltinAttributes.h.inc), else "".
+      --
+      is
+         use ada.Directories;
+
+         Folder  : constant String := containing_Directory (File);
+         Simple  : constant String := simple_Name (File);
+         Stem    : constant String := Folder & "/" & base_Name (File);
+         Headers : Filenames.Vector;     -- Those of the Folder.
+      begin
+         if is_Header (File)
+         then
+            return File;
+
+         elsif         is_Header (Stem)
+              and then is_Readable (Stem)
+              and then includes (text_File.load (Stem), Simple)
+         then
+            return Stem;
+         end if;
+
+         declare
+            the_Search : Search_Type;
+            the_Entry  : Directory_Entry_Type;
+         begin
+            start_Search (the_Search, Folder, "", [Ordinary_File => True, others => False]);
+
+            while more_Entries (the_Search)
+            loop
+               get_next_Entry (the_Search, the_Entry);
+
+               if         is_Header (simple_Name (the_Entry))
+                 and then Size (the_Entry) <= most_Size
+               then
+                  Headers.append (full_Name (the_Entry));
+               end if;
+            end loop;
+
+            end_Search (the_Search);
+         end;
+
+         Sorting.sort (Headers);
+
+         for Each of Headers
+         loop
+            if includes (text_File.load (Each), Simple)
+            then
+               return Each;
+            end if;
+         end loop;
+
+         return "";
+      end Header_of;
+
+
+      function defining_Header (Class : in String;   Start : in String) return String
+      --
+      -- That which defines the Class, nearest to the Start, else "".
+      --
+      is
+         use ada.Directories;
+
+         Root  : constant String := Filenames.tree_Root (Start);
+         Name  : constant String := last_Name (Class);
+         Found : Filenames.Vector;
+
+
+         function has_Head (Text : in String) return Boolean
+         --
+         -- Whether the Name is in the Text as that of a class which is defined there, as by
+         -- 'class Name {', 'class Name : public Base' or 'class Name final', before Declaration
+         -- reads it, as that takes far longer.
+         --
+         is
+            function is_Word (Each : in Character) return Boolean
+            is (Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_');
+
+            At_Name : Natural := Index (Text, Name);
+         begin
+            while At_Name /= 0
+            loop
+               declare
+                  After : Positive := At_Name + Name'Length;
+               begin
+                  if not (At_Name > Text'First and then is_Word (Text (At_Name - 1)))
+                  then
+                     while After <= Text'Last and then Text (After) in ' ' | HT | CR | LF
+                     loop
+                        After := After + 1;
+                     end loop;
+
+                     if After <= Text'Last
+                     then
+                        if        Text (After) = '{'
+                          or else (Text (After) = ':' and then (After = Text'Last or else Text (After + 1) /= ':'))
+                          or else (         After + 5 <= Text'Last
+                                   and then Text (After .. After + 4) = "final"
+                                   and then not is_Word (Text (After + 5)))
+                        then
+                           return True;
+                        end if;
+                     end if;
+                  end if;
+               end;
+
+               At_Name := Index (Text, Name, From => At_Name + 1);
+            end loop;
+
+            return False;
+         end has_Head;
+
+
+         procedure look_in (Folder : in String;   Skip : in String;   Depth : in Positive := 1)
+         --
+         -- Each file of the Folder and of those within it, but of the Skip, which was looked in.
+         --
+         is
+            the_Search : Search_Type;
+            the_Entry  : Directory_Entry_Type;
+            Inner      : Filenames.Vector;
+         begin
+            start_Search (the_Search, Folder, "", [Directory => True, Ordinary_File => True, others => False]);
+
+            while more_Entries (the_Search)
+            loop
+               get_next_Entry (the_Search, the_Entry);
+
+               declare
+                  Simple : constant String := simple_Name (the_Entry);
+                  Full   : constant String := Folder & "/" & Simple;
+               begin
+                  if Simple = "." or else Simple = ".." or else Full = Skip
+                  then
+                     null;
+
+                  elsif ada.Directories.Kind (the_Entry) = Directory
+                  then
+                     Inner.append (Full);
+
+                  elsif         is_Source (Simple)
+                       and then Size (the_Entry) <= most_Size
+                  then
+                     declare
+                        Text : constant String := text_File.load (Full);
+                     begin
+                        if         Index (Text, Name) /= 0
+                          and then has_Head (Text)
+                          and then (for some Each of Declaration.Names (Text) => Each.is_Defined and then Each.Name = Class)
+                        then
+                           Found.append (Full);
+                        end if;
+                     end;
+                  end if;
+               end;
+            end loop;
+
+            end_Search (the_Search);
+
+            if Depth < most_Depth
+            then
+               for Each of Inner
+               loop
+                  look_in (Each, Skip, Depth + 1);
+               end loop;
+            end if;
+
+         exception
+            when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+               null;
+         end look_in;
+
+
+         Here   : constant String := containing_Directory (Start);
+         Folder : unbounded_String;
+         Done   : unbounded_String;
+
+      begin
+         if Root = "" or else not (Here = Root or else is_Within (Here, Folder => Root))
+         then
+            return "";
+         end if;
+
+         Folder := to_unbounded_String (Here);
+
+         loop
+            look_in (to_String (Folder), Skip => to_String (Done));
+            exit when not Found.is_Empty or else Folder = Root;
+
+            Done   := Folder;
+            Folder := to_unbounded_String (containing_Directory (to_String (Folder)));
+         end loop;
+
+         -- The nearest, and of those as near, one named after the Class, where it is alone.
+         --
+         declare
+            function Plain (Name : in String) return String
+            --
+            -- The Name, in lower case, less its '_'s.
+            --
+            is
+               Result : unbounded_String;
+            begin
+               for Each of ada.Characters.handling.to_Lower (Name)
+               loop
+                  if Each /= '_'
+                  then
+                     append (Result, Each);
+                  end if;
+               end loop;
+
+               return to_String (Result);
+            end Plain;
+
+            function is_Named (File : in String) return Boolean
+            is
+               Simple : constant String  := simple_Name (File);
+               Dot    : constant Natural := Index (Simple, ".");
+            begin
+               return Plain (if Dot = 0 then Simple else Simple (Simple'First .. Dot - 1)) = Plain (Name);
+            end is_Named;
+
+            Best      : unbounded_String;
+            Nearest   : Integer := -1;
+            was_Named : Boolean := False;
+            is_Tied   : Boolean := False;
+         begin
+            for Each of Found
+            loop
+               declare
+                  Header : constant String  := Header_of (Each);
+                  Near   : constant Natural := Shared (containing_Directory (Each) & "/", Here & "/");
+                  Named  : constant Boolean := is_Named (Each) or else is_Named (Header);
+               begin
+                  if Header = ""
+                  then
+                     null;
+
+                  elsif     Near > Nearest
+                    or else (Near = Nearest and then Named and then not was_Named)
+                  then
+                     Best      := to_unbounded_String (Header);
+                     Nearest   := Near;
+                     was_Named := Named;
+                     is_Tied   := False;
+
+                  elsif         Near   = Nearest
+                       and then Named  = was_Named
+                       and then Header /= Best
+                  then
+                     is_Tied := True;
+                  end if;
+               end;
+            end loop;
+
+            return (if is_Tied then "" else to_String (Best));
+         end;
+      end defining_Header;
+
+
+      function include_Name (Header : in String) return String
+      --
+      -- The Header, as the compiler of the wrapper finds it by '#include': from a folder of the
+      -- options, or of the compiler's own, by the shortest name which the compiler finds it by,
+      -- in <>, else by its full name, in "".
+      --
+      is
+         Folders : Filenames.Vector := Context.Folders;
+         Best    : unbounded_String;
+
+
+         function first_Having (Name : in String) return String
+         is
+         begin
+            for Each of Folders
+            loop
+               if is_Readable (Each & "/" & Name)
+               then
+                  return Each;
+               end if;
+            end loop;
+
+            return "";
+         end first_Having;
+
+      begin
+         for Each of Compiler.search_Folders (is_CPP => True)
+         loop
+            Folders.append (Each);
+         end loop;
+
+         for Each of Folders
+         loop
+            if is_Within (Header, Folder => Each)
+            then
+               declare
+                  Name : constant String := Header (Header'First + Each'Length + 1 .. Header'Last);
+               begin
+                  if         first_Having (Name) = Each
+                    and then (Best = "" or else Name'Length < Length (Best))
+                  then
+                     Best := to_unbounded_String (Name);
+                  end if;
+               end;
+            end if;
+         end loop;
+
+         return (if Best = "" then '"' & Header & '"' else '<' & to_String (Best) & '>');
+      end include_Name;
+
+
+      First : Positive := Messages'First;
+      Last  : Natural;
+
+   begin
+      if not Context.is_CPP
+      then
+         return;
+      end if;
+
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            Line  : String renames Messages (First .. Last);
+            Class : constant String := Compiler.incomplete_Type (Line);
+         begin
+            if Class /= ""
+            then
+               declare
+                  the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+               begin
+                  if         the_Place.Line /= 0
+                    and then absolute (to_String (the_Place.Filename), to_String (Context.Folder)) = the_Wrapper
+                  then
+                     if not Looked_up.contains (Class)
+                     then
+                        declare
+                           Start  : constant String := Start_of (Class);
+                           Header : constant String := (if Start = "" then "" else defining_Header (Class, Start));
+                        begin
+                           Looked_up.insert (Class, (if Header = "" then "" else include_Name (Header)));
+                        end;
+                     end if;
+
+                     if Looked_up (Class) /= ""
+                     then
+                        Context.Definitions.include (Line, (Class   => to_unbounded_String (Class),
+                                                            Include => to_unbounded_String (Looked_up (Class))));
+                     end if;
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+   end find_Definitions;
+
+
+
    function to_Context (Filename : in String;   Options  : in String;
                                                 Messages : in String;
                                                 Library  : in String := "") return Context
@@ -1354,9 +1847,10 @@ is
       Result.Options := to_unbounded_String (Options);
       Result.Library := to_unbounded_String (Library);
 
-      read_Messages (Messages, Result);
-      find_Folders  (Messages, Filename, Result);
-      find_Features (Messages, Filename, Result);
+      read_Messages    (Messages, Result);
+      find_Folders     (Messages, Filename, Result);
+      find_Features    (Messages, Filename, Result);
+      find_Definitions (Messages, Filename, the_Module, Result);
 
       if Result.is_CPP
       then
@@ -2072,10 +2566,11 @@ is
                                           Standard  : in String    := "";
                                           Platform  : in Boolean          := False;
                                           Folder    : in String           := "";
-                                          Defined   : in Filenames.Vector := [])
+                                          Defined   : in Filenames.Vector := [];
+                                          Code      : in String           := "")
       --
       -- Each is of whole lines, but the Standard, the Platform, the Folder and the Defined, which
-      -- are options.
+      -- are options. The Code goes in the first block of code, as an '#include' does.
       --
       is
          the_Fix : Item := (Label    => to_unbounded_String (Label),
@@ -2134,6 +2629,17 @@ is
          add (Macros,  a_Macro,        Comment =>   "// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without" & LF
                                                   & "// these of the platform, as gcc defines them."                                                & LF);
          add (Files,   library_File);
+
+         if Code /= ""
+         then
+            declare
+               the_Place : constant Module.Place_in_Code := Module.code_Place (Text);
+            begin
+               add (Piece' (Text => to_unbounded_String (if the_Place.in_Block then Code
+                                                                              else "%{" & LF & Code & "%}" & LF),
+                            Line => the_Place.Line));
+            end;
+         end if;
 
          Result.append (the_Fix);
       end add;
@@ -2749,6 +3255,23 @@ is
          return Result;
       end if;
 
+      if Within.Definitions.contains (Message)     -- A class which the wrapper uses whole, which the headers but declare.
+      then
+         declare
+            Class   : constant String := to_String (Within.Definitions (Message).Class);
+            Include : constant String := to_String (Within.Definitions (Message).Include);
+         begin
+            if not Module.code_Place (Text).Hashed.contains (Include (Include'First + 1 .. Include'Last - 1))
+            then
+               add (Label =>   "Add #include " & Include & " to the code, which defines " & Class
+                             & ", which the headers but declare, and the wrapper uses whole",
+                    Code  => "#include " & Include & LF);
+            end if;
+         end;
+
+         return Result;
+      end if;
+
       if Within.found_Folders.contains (Message)     -- A header which the compiler does not find, which the library's tree has.
       then
          declare
@@ -2941,7 +3464,8 @@ is
             Left_out    : constant Boolean :=         Compiler.missing_Symbol  (the_Message) /= ""
                                              or else Compiler.undeclared_Name (the_Message) /= "";
             Lost        : constant Boolean :=         Within.found_Folders.contains (the_Message)
-                                             or else Within.feature_Users.contains (the_Message);
+                                             or else Within.feature_Users.contains (the_Message)
+                                             or else Within.Definitions  .contains (the_Message);
          begin
             if Stopped or else Left_out or else Lost
             then
@@ -2950,7 +3474,7 @@ is
                begin
                   if not Fixes.is_Empty
                   then
-                     take (if Stopped or else Lost then Fixes.first_Element     -- That of a standard, else of '-platform-macros', where there is one; or of the folder.
+                     take (if Stopped or else Lost then Fixes.first_Element     -- That of a standard, else of '-platform-macros', where there is one; or of the folder, or the like.
                                                    else Fixes.last_Element);    -- That of all which are left out, where there is more than its own.
                   end if;
                end;

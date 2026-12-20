@@ -46,6 +46,13 @@ is
    -- The folder named 'include' which a header is below, if there is one, else its own.
 
 
+   function tree_Root (Filename : in String) return String;
+   --
+   -- The folder of the tree of the library which a header is of: that which it is within, of
+   -- those of a folder of the system's (/usr/include/tensorflow of its xla headers), else
+   -- likely_Root, and none ("") for a header of a folder of the system's itself.
+
+
    type Tree is private;
    --
    -- The folders of a tree, as folder_Within listed them last, so that it need not list them again.

@@ -1279,6 +1279,81 @@ is
    end Features_Test;
 
 
+   procedure Definitions_Test
+   --
+   -- A class which the wrapper uses whole, which the headers but declare, as MLIR's Value.h
+   -- returns the mlir::StringAttr of IR/Attributes.h's 'class StringAttr;', is had by including
+   -- in the code the header of the library's tree which defines it, the nearest to that of the
+   -- declaration which g++ tells of, else to the header which the interface file binds.
+   --
+   is
+      Text : constant String :=   "%module foo_c"                         & LF
+                                & LF
+                                & "%{"                                    & LF
+                                & "#include ""dt/include/geo/use.h"""     & LF
+                                & "%}"                                    & LF
+                                & LF
+                                & "%include ""dt/include/geo/use.h"""     & LF;
+
+      Options : constant String := "-c++ -I" & full ("dt/include");
+
+      function Error (Message : in String) return String
+      is (full ("foo_wrap.cxx") & ":10:3: error: " & Message);
+
+      Shape : constant String := Error ("return type 'class geo::Shape' is incomplete");
+      Note  : constant String := full ("dt/include/geo/fwd.h") & ":1:23: note: forward declaration of 'class geo::Shape'";
+      Attr  : constant String := Error ("aggregate 'geo::Attr arg1' has incomplete type and cannot be defined");
+
+      function Fixes_of (Message : in String;   Options : in String := Definitions_Test.Options;
+                                                Text    : in String := Definitions_Test.Text) return Vector
+      is (Fixes (Message, Options => Options, Besides => Note, Text => Text));
+
+      function Labels_of (Message : in String;   Options : in String := Definitions_Test.Options;
+                                                 Text    : in String := Definitions_Test.Text) return String
+      is (Labels (Fixes_of (Message, Options, Text)));
+
+      function Label (Include : in String;   Class : in String) return String
+      is ("Add #include " & Include & " to the code, which defines " & Class & ", which the headers but declare, and the wrapper uses whole");
+
+      the_Fix : Item;
+   begin
+      make ("dt/include/geo/fwd.h",           "namespace geo { class Shape; class Attr; class Far; template <class T> class Tmpl; }");
+      make ("dt/include/geo/use.h",           "#include ""fwd.h""" & LF & "namespace geo { Shape make (); }");
+      make ("dt/include/geo/shape.h",         "namespace geo {" & LF & "class Shape" & LF & "{" & LF & "public: int n;" & LF & "};" & LF & "}");
+      make ("dt/include/old/shape.h",         "namespace old { class Shape { public: int n; }; }");     -- Of another scope.
+      make ("dt/include/geo/attrs.h.inc",     "namespace geo {" & LF & "class Attr : public Base {" & LF & "};" & LF & "}");
+      make ("dt/include/geo/attrs.h",         "#define GET_CLASSES" & LF & "#include ""geo/attrs.h.inc""");
+      make ("dt/include/x/far.h",             "namespace geo { class Far final { }; }");     -- Two which are as near,
+      make ("dt/include/y/far.h",             "namespace geo { class Far final { }; }");     -- of which none is taken.
+      make ("dt/include/z/tmpl_nmt_132.hpp",  "namespace geo { template <class T> class Tmpl { T t; }; }");     -- Two as near, but one
+      make ("dt/include/z/tmpl.hpp",          "namespace geo { template <class T> class Tmpl { T t; }; }");     -- named after the class.
+
+      check (Labels_of (Shape),   Label ("<geo/shape.h>", "geo::Shape") & "|");
+      check (to_String (Fixes_of (Shape).first_Element.Pieces (1).Text),   "#include <geo/shape.h>" & LF);
+      check (Fixes_of (Shape).first_Element.Pieces (1).Line'Image,          " 5");     -- After the last '#include' of the code.
+
+      check (Labels_of (Attr),   Label ("<geo/attrs.h>", "geo::Attr") & "|");     -- By the header which includes a file which is not one, from that which the interface file binds.
+      check (Labels_of (Error ("invalid use of incomplete type 'class geo::Tmpl<int>'")),   Label ("<z/tmpl.hpp>", "geo::Tmpl") & "|");
+      check (Labels_of (Shape, Options => "-c++"),   Label ("""" & full ("dt/include/geo/shape.h") & """", "geo::Shape") & "|");     -- By its full name, where no folder finds it.
+
+      check (Labels_of (Error ("return type 'class geo::Far' is incomplete")),    "");     -- Not where two are as near,
+      check (Labels_of (Error ("return type 'class geo::Gone' is incomplete")),   "");     -- nor where none defines it,
+      check (Labels_of (Error ("return type 'class old::Gone' is incomplete")),   "");
+      check (Labels_of (Shape, Options => "-I" & full ("dt/include")),            "");     -- nor in C,
+      check (Labels (Fixes (full ("dt/include/geo/use.h") & ":2:3: error: return type 'class geo::Shape' is incomplete",
+                            Options => Options, Text => Text)),                   "");     -- nor of an error in a header,
+      check (Labels_of (Shape, Text => "%module foo_c" & LF & "%{" & LF & "#include <geo/shape.h>" & LF & "%}" & LF & Text),
+                                                                                   "");     -- nor where the code includes it.
+
+      make ("foo.i", Text);
+      the_Fix := sure_Fix (Shape & LF & Note & LF & Attr,
+                           Within => to_Context (full ("foo.i"), Options, Messages => Shape & LF & Note & LF & Attr),
+                           Text   => Text);
+      check (to_String (the_Fix.Label),   Label ("<geo/shape.h>", "geo::Shape") & LF & Label ("<geo/attrs.h>", "geo::Attr"));
+      check (the_Fix.Pieces.Length'Image,   " 2");
+   end Definitions_Test;
+
+
 
    procedure others_Test
    --
@@ -1411,6 +1486,7 @@ is
       Framework.add_test_Routine (T, sure_Fix_Test        'Access, "sure Fix Test");
       Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
+      Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

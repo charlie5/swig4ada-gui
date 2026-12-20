@@ -1126,6 +1126,110 @@ is
 
 
 
+   function plain_Class (Name : in String) return String
+   --
+   -- The Name of a class, as g++ tells it, less its key, as 'class ', or a 'const ', a leading
+   -- '::' and the arguments of a template, else "" where what is left is not a name with scopes.
+   --
+   is
+      Rest  : unbounded_String := to_unbounded_String (Name);
+      Angle : Natural;
+
+
+      procedure pass (Key : in String)
+      is
+      begin
+         if Index (Rest, Key) = 1
+         then
+            Delete (Rest, 1, Key'Length);
+         end if;
+      end pass;
+
+   begin
+      pass ("const ");
+      pass ("class ");
+      pass ("struct ");
+      pass ("union ");
+
+      Angle := Index (Rest, "<");
+
+      if Angle /= 0
+      then
+         Delete (Rest, Angle, Length (Rest));
+      end if;
+
+      if Index (Rest, "::") = 1
+      then
+         Delete (Rest, 1, 2);
+      end if;
+
+      if        Length (Rest) = 0
+        or else (for some Each of to_String (Rest) => Each not in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | ':')
+      then
+         return "";
+      end if;
+
+      return to_String (Rest);
+   end plain_Class;
+
+
+
+   function incomplete_Type (Line : in String) return String
+   is
+      Marker  : constant String  := ": error: ";
+      Error   : constant Natural := Index (Line, Marker);
+      Message : constant String  := (if Error = 0 then "" else Line (Error + Marker'Length .. Line'Last));
+      Opening : constant Natural := Index (Message, "'");
+      Closing : constant Natural := (if Opening = 0 then 0 else Index (Message, "'", From => Opening + 1));
+      Quoted  : constant String  := (if Closing = 0 then "" else Message (Opening + 1 .. Closing - 1));
+
+
+      function begins (Prefix : in String) return Boolean
+      is (Message'Length >= Prefix'Length and then Message (Message'First .. Message'First + Prefix'Length - 1) = Prefix);
+
+   begin
+      if Quoted = ""
+      then
+         return "";
+
+      elsif    (begins ("return type '") and then Message (Closing .. Message'Last) = "' is incomplete")
+        or else begins ("invalid use of incomplete type '")
+      then
+         return plain_Class (Quoted);
+
+      elsif         begins ("aggregate '")
+           and then Index (Message, "' has incomplete type") = Closing
+      then
+         declare
+            Blank : constant Natural := Index (Quoted, " ", Going => ada.Strings.Backward);     -- Ahead of the name of the variable.
+         begin
+            return (if Blank = 0 then "" else plain_Class (Quoted (Quoted'First .. Blank - 1)));
+         end;
+
+      else
+         return "";
+      end if;
+   end incomplete_Type;
+
+
+
+   function declared_Class (Line : in String) return String
+   is
+      Marker : constant String  := "declaration of '";
+      Found  : constant Natural := Index (Line, Marker);
+      Ending : constant Natural := (if Found = 0 then 0 else Index (Line, "'", From => Found + Marker'Length));
+   begin
+      if        Ending = 0
+        or else Index (Line, ": note: ") = 0
+      then
+         return "";
+      end if;
+
+      return plain_Class (Line (Found + Marker'Length .. Ending - 1));
+   end declared_Class;
+
+
+
    function missing_Header (Lines : in String) return String
    is
       Fatal   : constant String  := ": fatal error: ";

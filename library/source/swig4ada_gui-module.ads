@@ -226,4 +226,18 @@ is
    -- binds. A name which the Text includes so already is not included again.
 
 
+   type Place_in_Code is
+      record
+         Line     : Positive;             -- That which an '#include' goes ahead of, or one past the last,
+         in_Block : Boolean;              -- and whether that is within the first block of code; else a block of its own goes there.
+         Hashed   : Filenames.Vector;     -- What the Text includes by '#include' already, less the "" or <> of each.
+      end record;
+
+   function code_Place (Text : in String) return Place_in_Code;
+   --
+   -- Where an '#include' goes in the Text of an interface file, as with_Headers puts one: after
+   -- the last '#include' of its first block of code, else at the start of the block, where its
+   -- '%{' ends its line; else in a block of its own, after the line of that '%}', or after the
+   -- '%module' where the Text has no such block.
+
 end swig4ada_GUI.Module;

@@ -603,6 +603,35 @@ is
 
 
 
+   procedure Incomplete_Test
+   --
+   -- Of a class which the wrapper uses whole, though the headers but declare it, as g++ 16
+   -- words it, and of the note of its declaration.
+   --
+   is
+   begin
+      check (incomplete_Type ("foo_wrap.cxx:4366:3: error: return type 'class mlir::StringAttr' is incomplete"),                        "mlir::StringAttr");
+      check (incomplete_Type ("foo_wrap.cxx:4374:81: error: invalid use of incomplete type 'class mlir::StringAttr'"),                   "mlir::StringAttr");
+      check (incomplete_Type ("foo_wrap.cxx:4439:20: error: aggregate 'mlir::AffineMap arg2' has incomplete type and cannot be defined"), "mlir::AffineMap");
+      check (incomplete_Type ("foo_wrap.cxx:2:3: error: return type 'struct ::geo::Point' is incomplete"),                               "geo::Point");
+      check (incomplete_Type ("foo_wrap.cxx:8143:146: error: return type 'class boost::shared_ptr<boost::exception_detail::error_info_base>' is incomplete"),
+                                                                                                                                         "boost::shared_ptr");     -- Less the arguments of a template.
+      check (incomplete_Type ("foo_wrap.cxx:2:3: error: aggregate 'const geo::Point p' has incomplete type and cannot be defined"),      "geo::Point");
+      check (incomplete_Type ("foo_wrap.cxx:2:3: error: variable 'H5::H5CPP_DLL H5::AbstractDs' has initializer but incomplete type"),   "");     -- Not of another kind,
+      check (incomplete_Type ("crypto.h:49:33: error: field 'hash_ctx' has incomplete type"),                                            "");
+      check (incomplete_Type ("foo_wrap.cxx:2:3: error: 'f' was not declared in this scope"),                                            "");
+      check (incomplete_Type ("foo_wrap.cxx:2:3: error: aggregate 'int (*)(int) f' has incomplete type and cannot be defined"),         "");     -- nor of what is not a class,
+      check (incomplete_Type ("foo_wrap.cxx:2:3: warning: return type 'class geo::Point' is incomplete"),                               "");     -- nor what is not an error.
+      check (incomplete_Type (""),                                                                                                       "");
+
+      check (declared_Class ("/x/Attributes.h:17:7: note: forward declaration of 'class mlir::StringAttr'"),                 "mlir::StringAttr");
+      check (declared_Class ("/x/exception.hpp:17:50: note: declaration of 'class boost::shared_ptr<int>'"),                 "boost::shared_ptr");
+      check (declared_Class ("/x/Attributes.h:17:7: error: forward declaration of 'class mlir::StringAttr'"),                "");     -- Not of what is not a note.
+      check (declared_Class ("/x/a.h:1:2: note: in definition of macro 'M'"),                                                  "");
+   end Incomplete_Test;
+
+
+
    procedure Platform_Test
    --
    -- Those which gcc defines of the platform, not those of the compiler, the language or its
@@ -1362,6 +1391,7 @@ is
       Framework.add_test_Routine (T, Errors_Test  'Access, "Errors Test");
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
       Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
+      Framework.add_test_Routine (T, Incomplete_Test'Access, "Incomplete Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, swig_Platform_Test'Access, "swig Platform Test");
       Framework.add_test_Routine (T, Unknown_Test   'Access, "Unknown Test");

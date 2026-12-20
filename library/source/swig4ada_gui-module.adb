@@ -319,7 +319,25 @@ is
 
 
 
-   function with_Headers (Text : in String;   Names : in Filenames.Vector) return String
+   type Layout is
+      record
+         block_First  : Natural := 0;     -- The code of the first block, between its '%{' and its '%}', or 0 for none.
+         block_Last   : Natural := 0;
+
+         included     : Filenames.Vector;     -- What the Text includes already, by '%include' or '%import',
+         hashed       : Filenames.Vector;     -- and by '#include'.
+
+         after_Header : Natural := 0;     -- Just past the line which includes a header last, or 0 for none,
+         after_Module : Natural := 0;     -- that of the '%module',
+         after_Hash   : Natural := 0;     -- and that of the last '#include' in the block.
+      end record;
+
+
+   function layout_of (Text : in String) return Layout
+   --
+   -- Where with_Headers puts what it puts in: the first block of code which no directive but
+   -- '%header' begins, and which is closed, so that what is put in stays in it.
+   --
    is
       use type Syntax.Kind;
 
@@ -353,21 +371,10 @@ is
       is (Span.Kind = Syntax.Directive and then Text (Span.First .. Span.Last) = Word);
 
 
-      block_First   : Natural := 0;     -- The code of the first block, between its '%{' and its '%}', or 0 for none.
-      block_Last    : Natural := 0;
-
-      included      : Filenames.Vector;     -- What the Text includes already, by '%include' or '%import',
-      hashed        : Filenames.Vector;     -- and by '#include'.
-
-      after_Header  : Natural := 0;     -- Just past the line which includes a header last, or 0 for none,
-      after_Module  : Natural := 0;     -- that of the '%module',
-      after_Hash    : Natural := 0;     -- and that of the last '#include' in the block.
-
-      Includes      : unbounded_String;     -- What is put in of the Names,
-      Hashes        : unbounded_String;     -- and in the block.
+      Result : Layout;
 
    begin
-      -- The block, which no directive but '%header' begins, and which is closed, so that what is put in stays in it.
+      -- The block.
       --
       for Each in Spans.first_Index .. Spans.last_Index
       loop
@@ -378,8 +385,8 @@ is
             loop
                if spells (Spans (Later), "%}")
                then
-                  block_First := Spans (Each).Last + 1;
-                  block_Last  := Spans (Later).First - 1;
+                  Result.block_First := Spans (Each).Last + 1;
+                  Result.block_Last  := Spans (Later).First - 1;
                   exit;
                end if;
             end loop;
@@ -409,35 +416,35 @@ is
                then
                   if Name_in (Line, "#include") /= ""
                   then
-                     add (Name_in (Line, "#include"), To => hashed);
+                     add (Name_in (Line, "#include"), To => Result.hashed);
 
-                     if         block_First /= 0
-                       and then Leading in block_First .. block_Last
-                       and then Next - 1 <= block_Last + 1     -- Its line ends within the block.
+                     if         Result.block_First /= 0
+                       and then Leading in Result.block_First .. Result.block_Last
+                       and then Next - 1 <= Result.block_Last + 1     -- Its line ends within the block.
                      then
-                        after_Hash := Next;
+                        Result.after_Hash := Next;
                      end if;
                   end if;
 
                else
                   if         Name_in (Line, "%module") /= ""
-                    and then after_Module = 0
+                    and then Result.after_Module = 0
                   then
-                     after_Module := Next;
+                     Result.after_Module := Next;
                   end if;
 
                   if Name_in (Line, "%import") /= ""
                   then
-                     add (Name_in (Line, "%import"), To => included);
+                     add (Name_in (Line, "%import"), To => Result.included);
                   end if;
 
                   if Name_in (Line, "%include") /= ""
                   then
-                     add (Name_in (Line, "%include"), To => included);
+                     add (Name_in (Line, "%include"), To => Result.included);
 
                      if ada.Directories.Extension (Name_in (Line, "%include")) not in "i" | "swg"     -- Not a library file, as <std_string.i>.
                      then
-                        after_Header := Next;
+                        Result.after_Header := Next;
                      end if;
                   end if;
                end if;
@@ -447,6 +454,40 @@ is
          end loop;
       end;
 
+      return Result;
+   end layout_of;
+
+
+
+   function with_Headers (Text : in String;   Names : in Filenames.Vector) return String
+   is
+      the_Layout    : constant Layout  := layout_of (Text);
+
+      block_First   : constant Natural := the_Layout.block_First;
+      block_Last    : constant Natural := the_Layout.block_Last;
+
+      included      : Filenames.Vector := the_Layout.included;
+      hashed        : Filenames.Vector := the_Layout.hashed;
+
+      after_Header  : constant Natural := the_Layout.after_Header;
+      after_Module  : constant Natural := the_Layout.after_Module;
+      after_Hash    : constant Natural := the_Layout.after_Hash;
+
+      Includes      : unbounded_String;     -- What is put in of the Names,
+      Hashes        : unbounded_String;     -- and in the block.
+
+
+      function line_End (From : in Positive) return Positive
+      --
+      -- Just past the line end after the From, or past the end of the Text where it has none.
+      --
+      is
+         Last : constant Natural := Index (Text, [1 => LF], From => From);
+      begin
+         return (if Last = 0 then Text'Last + 1 else Last + 1);
+      end line_End;
+
+   begin
       -- What is put in.
       --
       for Each of Names
@@ -529,6 +570,59 @@ is
          end if;
       end;
    end with_Headers;
+
+
+
+   function code_Place (Text : in String) return Place_in_Code
+   is
+      the_Layout : constant Layout  := layout_of (Text);
+      Lines      : constant Natural := ada.Strings.fixed.Count (Text, [1 => LF]) + (if Text'Length = 0 or else Text (Text'Last) = LF then 0 else 1);
+
+
+      function line_of (Offset : in Positive) return Positive
+      --
+      -- That which the character at the Offset begins, or one past the last where it is past the end.
+      --
+      is (if Offset > Text'Last then Lines + 1
+                                else ada.Strings.fixed.Count (Text (Text'First .. Offset - 1), [1 => LF]) + 1);
+
+
+      function after_Line (Offset : in Positive) return Positive
+      --
+      -- That after the line which the Offset is on.
+      --
+      is
+         Last : constant Natural := Index (Text, [1 => LF], From => Offset);
+      begin
+         return (if Last = 0 then Lines + 1 else line_of (Last + 1));
+      end after_Line;
+
+   begin
+      if the_Layout.block_First = 0
+      then
+         return (Line     => (if the_Layout.after_Module = 0 then 1 else line_of (the_Layout.after_Module)),
+                 in_Block => False,
+                 Hashed   => the_Layout.hashed);
+
+      elsif the_Layout.after_Hash /= 0
+      then
+         return (line_of (the_Layout.after_Hash), in_Block => True, Hashed => the_Layout.hashed);
+
+      else
+         declare
+            Opening_End : constant Natural := Index (Text, [1 => LF], From => the_Layout.block_First);     -- That of the line of the '%{'.
+         begin
+            if         Opening_End /= 0
+              and then Opening_End <= the_Layout.block_Last + 1
+              and then trim (Text (the_Layout.block_First .. Opening_End - 1), Blanks, Blanks) = ""
+            then
+               return (line_of (Opening_End + 1), in_Block => True, Hashed => the_Layout.hashed);
+            else
+               return (after_Line (the_Layout.block_Last + 1), in_Block => False, Hashed => the_Layout.hashed);
+            end if;
+         end;
+      end if;
+   end code_Place;
 
 
 

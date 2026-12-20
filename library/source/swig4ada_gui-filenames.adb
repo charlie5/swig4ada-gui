@@ -87,6 +87,29 @@ is
 
 
 
+   function tree_Root (Filename : in String) return String
+   is
+      Systems : constant Vector := system_Folders;     -- Named, as a loop over a function's result loses its elements.
+   begin
+      for System of Systems
+      loop
+         if is_Within (Filename, Folder => System)
+         then
+            declare
+               Rest  : constant String  := Filename (Filename'First + System'Length + 1 .. Filename'Last);
+               Slash : constant Natural := ada.Strings.fixed.Index (Rest, "/");
+            begin
+               return (if Slash = 0 then ""     -- As a header of the system's own folder is of no tree.
+                                    else System & '/' & Rest (Rest'First .. Slash - 1));
+            end;
+         end if;
+      end loop;
+
+      return likely_Root (Filename);
+   end tree_Root;
+
+
+
    function folder_Within (Name : in String;   Includer : in String;
                                                the_Tree : in out Tree) return String
    is
@@ -94,28 +117,6 @@ is
 
       most_Folders : constant := 10_000;
       most_Depth   : constant := 12;     -- As a link to a folder above would else be followed for ever.
-
-
-      function Root_of return String
-      is
-         Systems : constant Vector := system_Folders;     -- Named, as a loop over a function's result loses its elements.
-      begin
-         for System of Systems
-         loop
-            if is_Within (Includer, Folder => System)
-            then
-               declare
-                  Rest  : constant String  := Includer (Includer'First + System'Length + 1 .. Includer'Last);
-                  Slash : constant Natural := ada.Strings.fixed.Index (Rest, "/");
-               begin
-                  return (if Slash = 0 then ""     -- As a header of the system's own folder is of no tree.
-                                       else System & '/' & Rest (Rest'First .. Slash - 1));
-               end;
-            end if;
-         end loop;
-
-         return likely_Root (Includer);
-      end Root_of;
 
 
       procedure list (Folder : in String;   Depth : in Positive := 1)
@@ -185,7 +186,7 @@ is
       end Shared;
 
 
-      the_Root : constant String := Root_of;
+      the_Root : constant String := tree_Root (Includer);
       Here     : constant String := containing_Directory (Includer);
       Best     :          unbounded_String;
       Nearest  :          Integer := -1;
