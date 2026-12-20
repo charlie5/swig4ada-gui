@@ -2054,6 +2054,11 @@ is
       assert (has ("%include ""eig/src/bvh/check.h"""),   "one which shows its own folder should not count ... failed !");
       assert (Index (the_Draft.Text, "EIG_BVH_H") /= 0,    "as the macro of the '#error' is found above it ... failed !");
 
+      the_Draft := to_Draft ([full ("bs/include/eig/src/bvh/kd.h")]);     -- Nor the header's own include of './'.
+
+      assert (has ("%include ""eig/src/bvh/kd.h"""),      "one which includes './' should not be named from its own folder ... failed !");
+      assert (Index (the_Draft.Text, "EIG_BVH_H") /= 0,    "as the macro of the '#error' is found above it ... failed !");
+
       make ("bs/include/dn/src/common/c.hpp", "int c;");                                            -- Those of its extension, as
       make ("bs/include/dn/src/common/b.hpp", "#include ""common/c.hpp""");                         -- oneDNN's src/common has but
       make ("bs/include/dn/src/common/d.hpp", "#include ""common/c.hpp""");                         -- '.hpp' files,

@@ -38,7 +38,10 @@ is
    -- its root, so that the draft followed the system's absl, and gave it '-I/usr/include'
    -- ahead of '-I/usr/include/tensorflow', which swig4ada took, and gcc ignored, as it is its
    -- own, so that the wrapper used the system's absl::lts_20260817 where gcc read TensorFlow's
-   -- absl::lts_20260526.
+   -- absl::lts_20260526. Nor one which begins with './', which shows but the header's own
+   -- folder: Eigen's src/BVH/KdBVH.h includes but "./InternalHeaderCheck.h", which made its
+   -- own folder its root, so that the macro of its '#error' (EIGEN_BVH_MODULE_H, of Eigen's
+   -- BVH) was looked for there alone (find_Umbrellas), and its draft stopped at it.
    --
    is
       use ada.Directories;
@@ -67,6 +70,7 @@ is
          begin
             if         ada.Strings.fixed.Index (Name, "/")  > 1
               and then ada.Strings.fixed.Index (Name, "..") = 0
+              and then Name (Name'First .. Name'First + 1) /= "./"
             then
                declare
                   Folder : constant String := nearest_Above (containing_Directory (Filename), Name);
