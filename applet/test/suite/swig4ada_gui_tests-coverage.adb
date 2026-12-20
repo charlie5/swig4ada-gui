@@ -62,6 +62,9 @@ is
                                    & "   pragma import (C, cvar,"                                                           & LF
                                    & "                  ""cvar"");"                                                       & LF
                                    & "   pragma Import (C, nothing);"                                                       & LF
+                                   & "   held : aliased C.int"                                                              & LF     -- Imported by an aspect,
+                                   & "     with Import, Convention => CPP, External_Name => ""_ZN2ns4heldE"";"              & LF
+                                   & "   sent : aliased C.int with Export, Convention => C, External_Name => ""sent"";"     & LF     -- not exported.
                                    & "   type anonymous_enum_1 is (   GMP_ERROR_NONE,"                                      & LF     -- Of an enumeration with no name,
                                    & "   GMP_ERROR_ONE," & ada.Characters.latin_1.HT                                       & LF
                                    & "   the_end);"                                                                         & LF
@@ -126,6 +129,8 @@ is
       check ("nk",                   Variables, False);
       check ("other::nk",            Variables, False);
       check ("ns::cvar",             Variables, True);      -- or by its name alone, as of 'extern "C"'.
+      check ("ns::held",             Variables, True);      -- By an aspect.
+      check ("sent",                 Variables, False);
       check ("total",                Variables, True);      -- Of any spec.
       check ("nothing",              Variables, False);
       check ("unended",              Variables, False);

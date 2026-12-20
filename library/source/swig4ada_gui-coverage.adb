@@ -144,7 +144,8 @@ is
 
    procedure read_Spec (Spec : in String;   Result : in out Binding)
    --
-   -- The symbol of each 'pragma Import' of the Spec, which may take more than a line, and the
+   -- The symbol of each 'pragma Import' of the Spec, which may take more than a line, or of
+   -- each import by an aspect ('with Import, Convention => CPP, External_Name => "x";'), and the
    -- names of the constants which it declares, a line each, as 'FANN_ERRSTR_MAX : constant
    -- := 128;', and the literals of each enumeration, as of one with no name, whose literals
    -- are constants to the header: 'type anonymous_enum_1 is (   GMP_ERROR_NONE,', and those of
@@ -152,30 +153,47 @@ is
    --
    is
       Lower  : constant String := ada.Characters.handling.to_Lower (Spec);
-      Found  : Natural         := Spec'First;     -- A pragma.
+      Found  : Natural         := Spec'First;     -- A pragma, or an aspect.
       First  : Positive        := Spec'First;
       Last   : Natural;
    begin
       loop
-         Found := Index (Lower, "pragma import", From => First);
-         exit when Found = 0;
-
-         First := Found;
-         Last  := Index (Lower, ";", From => First);
-         exit when Last = 0;
-
          declare
-            Closing : constant Natural := Index (Spec (First .. Last), """", Going => ada.Strings.Backward);
-            Opening : constant Natural := (if Closing = 0 then 0
-                                                          else Index (Spec (First .. Closing - 1), """", Going => ada.Strings.Backward));
+            Pragma_At : constant Natural := Index (Lower, "pragma import", From => First);
+            Aspect_At : constant Natural := Index (Lower, "external_name", From => First);
+            Start     :          Natural;
          begin
-            if Opening /= 0
+            Found := (if    Pragma_At = 0 then Aspect_At
+                      elsif Aspect_At = 0 then Pragma_At
+                      else                     Natural'Min (Pragma_At, Aspect_At));
+            exit when Found = 0;
+
+            Start := Index (Lower (Spec'First .. Found), ";", Going => ada.Strings.Backward);     -- The end of the declaration ahead.
+            Start := (if Start = 0 then Spec'First else Start);
+
+            if         Found = Aspect_At
+              and then Index (Lower (Start .. Found), "import") = 0     -- An export, which swig4ada does not write.
             then
-               Result.Symbols.include (Spec (Opening + 1 .. Closing - 1));
+               First := Found + 1;
+            else
+               First := Found;
+               Last  := Index (Lower, ";", From => First);
+               exit when Last = 0;
+
+               declare
+                  Closing : constant Natural := Index (Spec (First .. Last), """", Going => ada.Strings.Backward);
+                  Opening : constant Natural := (if Closing = 0 then 0
+                                                                else Index (Spec (First .. Closing - 1), """", Going => ada.Strings.Backward));
+               begin
+                  if Opening /= 0
+                  then
+                     Result.Symbols.include (Spec (Opening + 1 .. Closing - 1));
+                  end if;
+               end;
+
+               First := Last + 1;
             end if;
          end;
-
-         First := Last + 1;
       end loop;
 
       First := Spec'First;

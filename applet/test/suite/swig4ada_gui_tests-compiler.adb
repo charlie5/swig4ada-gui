@@ -136,6 +136,9 @@ is
                                                 & "   pragma Import (CPP, destruct_0, ""_ZN4shop4TillD1Ev"");"      & LF
                                                 & "   pragma Import (CPP, destruct,   ""_ZN4shop4TillD1Ev"");"      & LF
                                                 & "   pragma Import (CPP, unbound_virtual_1, ""unbound"");"         & LF     -- Which holds a place.
+                                                & "   procedure peek (Self : in Item)"                              & LF     -- By an aspect.
+                                                & "     with Import, Convention => CPP, External_Name => ""Ada_shop_Till_peek__SWIG_hidden_1"";" & LF
+                                                & "   type Rec is null record with Convention => CPP;"              & LF
                                                 & "end shop_c.Till;"                                                & LF);
       save (Folder & "/out/other.ads",            "   pragma Import (C, other, ""Ada_other"");"                    & LF);
 
@@ -174,7 +177,8 @@ is
                                     "-L" & scratch_Folder & "/lib", "-L", Folder & "/inc", "-l", "m", "-Wl,--as-needed"],
               "the libraries ... failed !");
 
-      assert (the_Plan.Imports = ["Ada_count", "_ZN4shop7counterE", "ada_new_Till_Till", "_ZN4shop4TillD1Ev"],
+      assert (the_Plan.Imports = ["Ada_count", "_ZN4shop7counterE", "ada_new_Till_Till", "_ZN4shop4TillD1Ev",
+                                  "Ada_shop_Till_peek__SWIG_hidden_1"],
               "the imports ... failed !");
 
       assert (the_Plan.Specs = ["shop_c-binding.ads", "shop_c-till-guards.ads", "shop_c-till.ads", "shop_c.ads"],

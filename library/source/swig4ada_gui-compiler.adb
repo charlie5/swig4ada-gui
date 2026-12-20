@@ -228,7 +228,11 @@ is
    function Imports_in (Folder : in String;   Specs : in Filenames.Vector) return Filenames.Vector
    --
    -- The symbols which the Specs import, each once, in the order found. swig4ada writes each
-   -- import on a line of its own, with the symbol last ('pragma Import (C, f, "Ada_f");'). But
+   -- import on a line of its own, with the symbol last ('pragma Import (C, f, "Ada_f");'), or
+   -- by an aspect, which it writes on a line of its own too ('with Import, Convention => CPP,
+   -- External_Name => "Ada_shop_Till_peek__SWIG_hidden_1";'), as it does an overload of a
+   -- class which has virtual functions, an override which is hidden or ignored, and a class
+   -- which has a static object of its own type. But
    -- 'unbound', by which it imports a virtual function which it does not bind, to hold its place
    -- ('unbound_virtual_1'): that must not be called, and nothing else of a program refers to
    -- the symbol, not even the dispatch table of a type which Ada derives from the class, so a
@@ -255,7 +259,9 @@ is
       begin
          if        Last = 0
            or else (    Index (Lower, "pragma import (")          = 0
-                    and Index (Lower, "pragma cpp_constructor (") = 0)
+                    and Index (Lower, "pragma cpp_constructor (") = 0
+                    and (   Index (Lower, "external_name") = 0
+                         or Index (Lower, "import")        = 0))
          then
             return;
          end if;
