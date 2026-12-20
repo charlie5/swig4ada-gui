@@ -1387,6 +1387,25 @@ is
 
 
 
+   function undeclared_Scope (Line : in String) return String
+   is
+      Marker : constant String  := ": error: '";
+      Error  : constant Natural := Index (Line, Marker);
+      Quote  : constant Natural := (if Error = 0 then 0 else Index (Line, "' has not been declared", From => Error + Marker'Length));
+   begin
+      if        Quote = 0
+        or else Line (Error + Marker'Length) = ':'     -- As '::k'.
+      then
+         return "";
+      end if;
+
+      return undeclared_Name (  Line (Line'First .. Error + Marker'Length - 1)     -- Which takes it as '::S', of the wrapper and not of 'std'.
+                              & "::"
+                              & Line (Error + Marker'Length .. Line'Last));
+   end undeclared_Scope;
+
+
+
    function missing_Count (Errors : in String) return Natural
    is
       Symbols : Filenames.Vector;

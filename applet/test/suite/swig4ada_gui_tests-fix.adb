@@ -875,7 +875,8 @@ is
       make ("foo.h", "#ifndef __GNUC__" & LF & "void f (int);" & LF & "void g (int);" & LF & "enum { count };" & LF & "#endif" & LF
                    & "int is_shell (void *w);" & LF & "#define is_shell(w) check (w, shell_class)" & LF
                    & "#define SHELL_KIND shell_kind" & LF
-                   & "namespace tt { struct convertible { convertible (int); }; }" & LF);
+                   & "namespace tt { struct convertible { convertible (int); }; }" & LF
+                   & "namespace geo { namespace al { struct __attribute__((__aligned__(2))) a2 {}; } }" & LF);
 
       make ("foo_wrap.c",     "#include ""foo.h"""                               & LF     -- 1
                             & "void Ada_k (void * a_arg1) {"                     & LF
@@ -901,7 +902,9 @@ is
                             & "  result = (int) ((arg1)->h);"                    & LF     -- 11
                             & "  jresult = (int) (result);"                      & LF
                             & "  tt::convertible *arg3 = (tt::convertible *) 0 ;" & LF     -- 13
-                            & "  arg3 = new tt::convertible (a_arg1);"           & LF);
+                            & "  arg3 = new tt::convertible (a_arg1);"           & LF
+                            & "  geo::al::a2 *arg1 = 0 ;"                        & LF     -- 15
+                            & "  arg1 = (geo::al::a2 *)a_arg1;"                  & LF);
 
       check (Labels (Fixes (Implicit ("f"))),   "Add %ignore f;|");     -- As gcc tells that it is a call, it is not looked for.
       check (Labels (Fixes ("foo_wrap.cxx:3:33: error: 'add' is not a member of 'shop::Shop'", Options => "-c++")),   "Add %ignore shop::Shop::add;|");
@@ -917,6 +920,18 @@ is
                             Besides => "foo_wrap.cxx:14:14: error: 'convertible' is not a member of 'tt'",
                             Options => "-c++")),                                                         "Add %ignore tt::convertible;|");
       check (Labels (Fixes ("foo_wrap.cxx:13:7: error: 'other' is not a member of 'tt'", Options => "-c++")),   "");     -- Not one which they do not.
+
+      -- So is one within a scope which g++ tells is not declared, at the column of its last part,
+      -- as with '-compiler-macros' swig4ada sees boost's 'namespace tt_align_ns' for gcc, of the
+      -- type_with_alignment.hpp which boost's optional.hpp includes for C++98, and g++ does not.
+      --
+      check (Labels (Fixes ("foo_wrap.cxx:15:8: error: 'geo::al' has not been declared",
+                            Besides => "foo_wrap.cxx:16:16: error: 'geo::al' has not been declared",
+                            Options => "-c++")),                                                         "Add %ignore geo::al::a2;|");
+      check (Labels (Fixes ("foo_wrap.cxx:13:3: error: 'tt' has not been declared", Options => "-c++")),     "Add %ignore tt::convertible;|");
+      check (Labels (Fixes ("foo_wrap.cxx:14:14: error: 'tt' has not been declared", Options => "-c++")),    "Add %ignore tt::convertible;|");
+      check (Labels (Fixes ("foo_wrap.cxx:3:23: error: 'shop' has not been declared", Options => "-c++")),   "");     -- Not one which they do not declare,
+      check (Labels (Fixes ("foo_wrap.cxx:15:3: error: 'al' has not been declared", Options => "-c++")),     "");     -- nor where the line has not the scope at the column.
 
       -- Not a type, nor a name which a declaration of the wrapper declares with a type which the
       -- compiler does not know, as it then reads the declaration as an expression.

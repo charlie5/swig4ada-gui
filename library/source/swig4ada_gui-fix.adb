@@ -543,6 +543,43 @@ is
          return Line (Start .. Last);
       end name_At;
 
+
+      function name_Within (Message : in String;   Scope : in String) return String
+      --
+      -- The name which the wrapper has within the Scope at the place where the Message of its
+      -- compiler tells that the Scope is not declared, as g++ tells the column of its last part
+      -- ('a2' of 'boost::tt_align_ns::a2'), else "".
+      --
+      is
+         Line   : constant String  := Line_of   (Message);
+         Column : constant Natural := Column_of (Message);
+         Place  : constant Integer := Line'First + Column - 1;
+         Start  : Natural          := Index (Line, Scope & "::");
+         Last   : Natural;
+      begin
+         while Start /= 0
+         loop
+            if         Start <= Place
+              and then Place <  Start + Scope'Length
+              and then (Start = Line'First or else not is_Word_Part (Line (Start - 1)))
+            then
+               Last := Start + Scope'Length + 1;     -- At its second ':'.
+
+               while Last < Line'Last
+                 and then is_Word_Part (Line (Last + 1))
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               return Line (Start + Scope'Length + 2 .. Last);
+            end if;
+
+            Start := Index (Line, Scope & "::", From => Start + 1);
+         end loop;
+
+         return "";
+      end name_Within;
+
    begin
       while First <= Messages'Last
       loop
@@ -562,6 +599,7 @@ is
             Symbol : constant String := Compiler.missing_Symbol (Line);
             Linked : constant String := (if Symbol = "" then "" else linked_Name (Symbol));
             Hidden : constant String := Compiler.undeclared_Name (Line);
+            Scope  : constant String := Compiler.undeclared_Scope (Line);
             User   : constant String := Compiler.referring_Function (Line);
          begin
             if User /= ""     -- The linker tells the function which each reference after the line is in, once for those which follow each other.
@@ -609,6 +647,19 @@ is
                      end if;
                   end;
                end if;
+            end if;
+
+            if Scope /= ""     -- The class which the wrapper uses within it may be one which the compiler does not see.
+            then
+               declare
+                  Inner : constant String := name_Within (Line, Scope);
+               begin
+                  if Inner /= ""
+                  then
+                     add (Scope & "::" & Inner, To => Context.member_Names);
+                     Context.Scoped.include (Line, Scope & "::" & Inner);
+                  end if;
+               end;
             end if;
 
             if type_Name (Line) /= ""
@@ -1893,6 +1944,9 @@ is
       -- the headers declare one so, though the wrapper uses it as a type, which read_Messages does
       -- not take (is_Used): boost's is_enum.hpp declares int_convertible in boost::detail only
       -- where BOOST_IS_ENUM is not defined, which intrinsics.hpp defines for gcc, not for swig4ada.
+      -- So is one within a scope which is not declared: with '-compiler-macros', swig4ada sees the
+      -- 'namespace tt_align_ns { struct a2 ...' which type_with_alignment.hpp has for gcc, which
+      -- boost's optional.hpp includes for C++98, as swig4ada reads it, and g++, of C++17, does not.
       --
       for Each of Result.member_Names
       loop
@@ -3248,7 +3302,10 @@ is
       Operator  : constant String  := Quoted (Message, "Can't wrap", After => " unless renamed");
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
       Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have,
-      Hidden    : constant String  := Compiler.undeclared_Name (Message);        -- or which the compiler does not see declared.
+      Declared  : constant String  := Compiler.undeclared_Name (Message);        -- or which the compiler does not see declared,
+      Hidden    : constant String  := (if    Declared /= ""                   then Declared
+                                       elsif Within.Scoped.contains (Message) then Within.Scoped (Message)     -- as within a scope which it does not see,
+                                       else  "");
       Stopped   : constant Boolean :=         Index (Message, ": Error: CPP #error ")       /= 0     -- An '#error' of a header,
                                       or else Index (Message, ": Warning 205: CPP #error ") /= 0;    -- or one which '-cpperraswarn' passes.
 

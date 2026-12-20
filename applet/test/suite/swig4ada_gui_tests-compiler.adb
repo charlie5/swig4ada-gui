@@ -590,6 +590,14 @@ is
       check (undeclared_Name ("foo_wrap.cpp:3:33: error: 'g' is not a member of 'geo'"),                                         "geo::g");
 
       check (undeclared_Name ("foo_wrap.cxx:5:30: error: 'geo' has not been declared"),                                          "");     -- Not a namespace,
+
+      check (undeclared_Scope ("foo_wrap.cxx:5:30: error: 'boost::tt_align_ns' has not been declared"),                          "boost::tt_align_ns");     -- Which this takes,
+      check (undeclared_Scope ("foo_wrap.cxx:5:30: error: 'geo' has not been declared"),                                          "geo");
+      check (undeclared_Scope ("foo_wrap.cxx:5:30: error: '::k' has not been declared"),                                          "");     -- but not '::k',
+      check (undeclared_Scope ("foo_wrap.cxx:5:30: error: 'std::ranges' has not been declared"),                                 "");     -- nor one of the library,
+      check (undeclared_Scope ("/usr/include/foo.h:5:30: error: 'geo' has not been declared"),                                   "");     -- nor of a header,
+      check (undeclared_Scope ("foo_wrap.cxx:5:30: error: 'geo' was not declared in this scope"),                                "");     -- nor another error.
+
       check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'string_view' is not a member of 'std'"),                               "");     -- nor one of the library,
       check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'g' is not a member of 'std::vector<int>'"),                           "");
       check (undeclared_Name ("/usr/include/foo.h:12:28: error: implicit declaration of function 'f'"),                          "");     -- nor of a header,

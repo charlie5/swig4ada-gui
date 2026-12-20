@@ -190,6 +190,14 @@ is
    -- is not declared there, with its scopes, as the compiler does not see its declaration, or
    -- "" when it tells of none, or of one in a header, or in namespace 'std'.
 
+   function undeclared_Scope (Line : in String) return String;
+   --
+   -- The scope which the Line, of g++, tells is not declared where the wrapper uses what a
+   -- header declares within it, with its outer scopes ('boost::tt_align_ns' of
+   -- "'boost::tt_align_ns' has not been declared"), as the compiler does not see the part of the
+   -- header which opens it, or "" when it tells of none, or of one in a header, or in namespace
+   -- 'std'. Not '::k', which undeclared_Name takes.
+
    function incomplete_Type (Line : in String) return String;
    --
    -- The class which the Line, of g++, tells that the wrapper uses whole, though it is
