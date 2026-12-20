@@ -46,6 +46,10 @@ is
          in_Declaration : Boolean;     -- It is within the braces of a declaration, so is a part of it, as LLVM's Attributes.inc is of 'enum AttrKind',
                                        -- not those of 'extern "C"' nor of a namespace.
 
+         Scope : ada.Strings.unbounded.unbounded_String;     -- The namespaces which it is within, as 'clang::diag', so that what it declares is
+                                                             -- of them, as clang's Attrs.inc, which Attr.h includes within 'namespace clang {';
+                                                             -- else "", as where one of them has no name.
+
          hiding_Macros : ada.Strings.unbounded.unbounded_String;     -- Those whose definition hides it, as of '#ifndef FOO', or the '#else'
                                                                      -- of '#ifdef FOO', each after a blank, and a blank after the last (hides).
 

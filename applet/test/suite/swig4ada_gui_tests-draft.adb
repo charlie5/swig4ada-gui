@@ -496,6 +496,50 @@ is
 
 
 
+   procedure scoped_Include_Test
+   --
+   -- A header which another includes within the braces of a namespace declares what is of it,
+   -- so its line is within the namespace too: clang's Attr.h includes Attrs.inc, which declares
+   -- the classes of its attributes, within 'namespace clang {', and ASTFwd.h TypeNodes.inc, of
+   -- 'class BuiltinType;' and the like, by X-macros, so that swig4ada took them for classes of
+   -- the global namespace, and the wrapper named them so. Not within one which has no name, as
+   -- the interface file can not open it, nor one whose name has more than names and '::', as an
+   -- attribute or a macro of one.
+   --
+   is
+   begin
+      make ("scoped/fwd.h",     "namespace k {"                              & LF
+                              & "#define NODE(Name) class Name##Type;"      & LF & "#include ""nodes.inc""" & LF & "#undef NODE" & LF
+                              & "namespace diag {"                           & LF & "#include ""diags.inc""" & LF & "}" & LF
+                              & "}");
+      make ("scoped/nodes.inc", "NODE(Builtin)"                              & LF & "NODE(Pointer)");
+      make ("scoped/diags.inc", "enum Diag { first, last };");
+      make ("scoped/attrs.inc", "class LoopAttr { public: static LoopAttr * create (Context & c); };");
+      make ("scoped/hide.inc",  "int hide_f (void);");
+      make ("scoped/main.h",    "#include ""fwd.h"""                         & LF
+                              & "namespace k {"                              & LF & "class Context { public: int n; };" & LF
+                              & "#include ""attrs.inc"""                     & LF
+                              & "}"                                          & LF
+                              & "namespace {"                                & LF & "#include ""hide.inc""" & LF & "}" & LF
+                              & "namespace [[deprecated]] old {"             & LF & "#include ""old.inc"""  & LF & "}" & LF
+                              & "namespace k VISIBLE (default) {"            & LF & "#include ""vis.inc"""  & LF & "}" & LF
+                              & "class Type { public: const k::BuiltinType * builtin () const; };");
+      make ("scoped/old.inc",   "int old_f (void);");
+      make ("scoped/vis.inc",   "int vis_f (void);");
+
+      check (Lines (to_Draft ([full ("scoped/main.h")])),
+             "%module main_c|%{|#include ""main.h""|%}|%import  ""fwd.h""         // nothing|"
+           & "#define NODE(Name) class Name##Type;|"
+           & "namespace k {     // As the header which includes it does.|%import  ""nodes.inc""     // nothing|}|"
+           & "#undef NODE|"
+           & "namespace k { namespace diag {     // As the header which includes it does.|%include ""diags.inc""|} }|"
+           & "namespace k {     // As the header which includes it does.|%include ""attrs.inc""|}|"
+           & "%import  ""hide.inc""      // a function|%import  ""old.inc""       // a function|%import  ""vis.inc""       // a function|"
+           & "%include ""main.h""|");
+   end scoped_Include_Test;
+
+
+
    procedure given_Macros_Test
    --
    -- A header which another includes with a macro defined, which it tests, is put between a
@@ -3176,6 +3220,7 @@ is
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, value_Include_Test      'Access, "value Include Test");
       Framework.add_test_Routine (T, bare_Include_Test       'Access, "bare Include Test");
+      Framework.add_test_Routine (T, scoped_Include_Test     'Access, "scoped Include Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");

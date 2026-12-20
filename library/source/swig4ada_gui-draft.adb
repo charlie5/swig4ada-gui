@@ -295,6 +295,7 @@ is
       package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.item, "=" => Header."=");
       package Given_Maps  is new ada.Containers.indefinite_ordered_Maps (String, Header.Definition_Map, "=" => Header.Definition_Maps."=");
       package Sure_Maps   is new ada.Containers.indefinite_ordered_Maps (String, Filenames.Vector,      "=" => Filenames.Vectors."=");
+      package Scope_Maps  is new ada.Containers.indefinite_ordered_Maps (String, String);
 
       package Sorting     is new Filenames.Vectors.generic_Sorting;
 
@@ -317,7 +318,8 @@ is
       Ordered     : Filenames.Vector;     -- All, each after those whose types it uses.
       Bound       : Filenames.Vector;     -- Those which the binding is to be of.
       Doubtful    : Filenames.Vector;     -- Those which are included only on some condition.
-      Given       : Given_Maps.Map;       -- Of each which is ordered, the macros which the header that includes it gives it (visit).
+      Given       : Given_Maps.Map;       -- Of each which is ordered, the macros which the header that includes it gives it (visit),
+      Scoped      : Scope_Maps.Map;       -- and the namespaces which it includes it within, where they are any (Header.Include.Scope).
       Sure_In     : Sure_Maps.Map;        -- Of each macro which one that is ordered defines surely (Header.sure_Macros), those which do.
       pkg_Folders : Filenames.Vector;     -- Of pkg-config's packages, those of headers which the ordered include (find_Folders),
                                           -- and the folders of the library's tree which have those which neither gcc nor pkg-config finds (folder_Within).
@@ -912,6 +914,12 @@ is
             then
                Ordered.append (Filename);
                Given  .insert (Filename, Macros);
+
+               if         Includer not in "" | Filename
+                 and then the_Headers (Includer).Includes (Include).Scope /= ""
+               then
+                  Scoped.insert (Filename, ada.Strings.unbounded.to_String (the_Headers (Includer).Includes (Include).Scope));
+               end if;
 
                for Each in Used.iterate
                loop
@@ -2761,6 +2769,7 @@ is
             Bound      .clear;
             Doubtful   .clear;
             Given      .clear;
+            Scoped     .clear;
             Sure_In    .clear;
             pkg_Folders.clear;
             Visited    .clear;
@@ -5618,6 +5627,27 @@ is
          Closed    :          Header.Name_Set;     -- Those which the draft has undefined so.
 
 
+         function Opening (Scope : in String) return String
+         --
+         -- The line which opens the namespaces of the Scope, each apart, as swig4ada may not parse
+         -- C++17's 'namespace a::b {': 'namespace clang { namespace diag {' of 'clang::diag'.
+         --
+         is
+            Colons : constant Natural := ada.Strings.fixed.Index (Scope, "::");
+         begin
+            return "namespace " & (if Colons = 0 then Scope & " {"
+                                   else Scope (Scope'First .. Colons - 1) & " { " & Opening (Scope (Colons + 2 .. Scope'Last)));
+         end Opening;
+
+
+         function Closing (Scope : in String) return String
+         --
+         -- The line which closes them: '} }' of 'clang::diag'.
+         --
+         is (if ada.Strings.fixed.Index (Scope, "::") = 0 then "}"
+             else "} " & Closing (Scope (ada.Strings.fixed.Index (Scope, "::") + 2 .. Scope'Last)));
+
+
          procedure undefine
          --
          -- Ends the latest headers which the draft defines macros around. Its '#undef' ends any
@@ -5686,6 +5716,11 @@ is
                   end;
                end if;
 
+               if Scoped.contains (Each)     -- As what it declares is of them, as of clang's Attrs.inc, which Attr.h includes within 'namespace clang {'.
+               then
+                  add_Line (Opening (Scoped (Each)) & "     // As the header which includes it does.");
+               end if;
+
                if is_Imported (Each)
                then
                   declare
@@ -5700,6 +5735,11 @@ is
 
                else
                   add_Line ("%include " & included_Name (Each));
+               end if;
+
+               if Scoped.contains (Each)
+               then
+                  add_Line (Closing (Scoped (Each)));
                end if;
 
                add_defined (Each, To => Ahead.Names);

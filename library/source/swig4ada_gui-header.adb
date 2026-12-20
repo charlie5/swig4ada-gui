@@ -399,9 +399,38 @@ is
 
 
 
+   function Scope_of (Spaces : in String) return String
+   --
+   -- The namespaces of the Spaces, each with a ';' after it, as C++ names them: 'clang::diag' of
+   -- 'clang;diag;'. "" where one of them has no name, as an interface file can not open it.
+   --
+   is
+      Result : unbounded_String;
+      First  : Positive := Spaces'First;
+      Last   : Natural;
+   begin
+      while First <= Spaces'Last
+      loop
+         Last := ada.Strings.fixed.Index (Spaces, ";", From => First);
+
+         if Last = First     -- One with no name.
+         then
+            return "";
+         end if;
+
+         append (Result, (if Result = "" then "" else "::") & Spaces (First .. Last - 1));
+         First := Last + 1;
+      end loop;
+
+      return to_String (Result);
+   end Scope_of;
+
+
+
    body_Brace        : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('2');     -- That of the body of a function, in Braces,
    declaration_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ("13");    -- and that of a declaration, as of a class or an enumeration,
-   enumeration_Brace : constant Character                       := '3';                              -- and of these that of an enumeration.
+   enumeration_Brace : constant Character                       := '3';                              -- and of these that of an enumeration,
+   namespace_Brace   : constant Character                       := '4';                              -- and that of a namespace.
 
 
 
@@ -757,13 +786,16 @@ is
       in_Typedef      : Boolean := False;     -- From the word 'typedef' to the end of its declaration.
 
       -- The braces which the latest piece is within, each as '1' where it is of a declaration, as
-      -- '3' where that is an enumeration, as '2' where it is of the body of a function, else as
-      -- '0', as of 'extern "C"' or a namespace. Those of the body of a '#define' are not counted,
-      -- as the macro may be used anywhere. Each part of an '#if' begins with the braces which it
-      -- began with, and they are those which its first part ended with after its '#endif', as each
-      -- part is but one way to write the same.
+      -- '3' where that is an enumeration, as '2' where it is of the body of a function, as '4'
+      -- where it is of a namespace, whose name Spaces has, else as '0', as of 'extern "C"'. Those
+      -- of the body of a '#define' are not counted, as the macro may be used anywhere. Each part
+      -- of an '#if' begins with the braces which it began with, and they are those which its first
+      -- part ended with after its '#endif', as each part is but one way to write the same.
       --
       Braces          : unbounded_String;
+      Spaces          : unbounded_String;     -- The name of each namespace of the Braces, each with a ';' after it ('clang;diag;').
+      space_Name      : unbounded_String;     -- That of the namespace whose name is being read, as 'a::b' of 'namespace a::b {',
+      odd_Space       : Boolean := False;     -- and whether it has more than names and '::', as an attribute, or a macro of one.
       in_Namespace    : Boolean := False;     -- From the word 'namespace' to its '{' or ';'.
       in_Definition   : Boolean := False;     -- Where the body of a '#define' is read.
 
@@ -779,7 +811,9 @@ is
       package Opener_Vectors is new ada.Containers.Vectors (Positive, Opener);
 
       if_Braces    : Braces_Vectors.Vector;     -- Of each part which the latest line is within, those at its '#if',
-      first_Braces : Braces_Vectors.Vector;     -- and those which its first part ended with, once that has.
+      first_Braces : Braces_Vectors.Vector;     -- and those which its first part ended with, once that has,
+      if_Spaces    : Braces_Vectors.Vector;     -- and the Spaces of each.
+      first_Spaces : Braces_Vectors.Vector;
       has_Ended    : Boolean_Vectors.Vector;    -- Whether it has.
 
       -- The declarations, by the semicolons which end them.
@@ -1471,6 +1505,8 @@ is
 
                if_Braces   .append (Braces);
                first_Braces.append (null_unbounded_String);
+               if_Spaces   .append (Spaces);
+               first_Spaces.append (null_unbounded_String);
                has_Ended   .append (False);
                read_Condition (Rest, part_Names (part_Names.last_Index));
 
@@ -1541,10 +1577,12 @@ is
                if not has_Ended.last_Element
                then
                   first_Braces (first_Braces.last_Index) := Braces;
+                  first_Spaces (first_Spaces.last_Index) := Spaces;
                   has_Ended    (has_Ended   .last_Index) := True;
                end if;
 
                Braces := if_Braces.last_Element;
+               Spaces := if_Spaces.last_Element;
                begin_Part;
 
             elsif         Directive = "endif"
@@ -1587,10 +1625,13 @@ is
                if has_Ended.last_Element
                then
                   Braces := first_Braces.last_Element;
+                  Spaces := first_Spaces.last_Element;
                end if;
 
                if_Braces   .delete_last;
                first_Braces.delete_last;
+               if_Spaces   .delete_last;
+               first_Spaces.delete_last;
                has_Ended   .delete_last;
                begin_Part;
 
@@ -1724,6 +1765,7 @@ is
                                                           is_Doubtful     => is_Within (Doubtful) and then not Sure,
                                                           is_Late         => False,     -- Set when the declarations have been counted.
                                                           in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("123")) /= 0,
+                                                          Scope           => to_unbounded_String (Scope_of (to_String (Spaces))),
                                                           needed_Macro    => to_unbounded_String (needed_Macro),
                                                           value_Condition => to_unbounded_String (value_Condition),
                                                           hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " ")));
@@ -1753,6 +1795,19 @@ is
          if not in_Definition
          then
             note_Odd (Piece);
+         end if;
+
+         if         in_Namespace     -- Its name, or a part of it.
+           and then not in_Definition
+           and then Piece not in "{" | ";"
+         then
+            if (if is_Identifier then space_Name = "" or else ada.Strings.unbounded.Tail (space_Name, 2) = "::"
+                else                  Piece = "::" and then space_Name /= "" and then ada.Strings.unbounded.Tail (space_Name, 2) /= "::")
+            then
+               append (space_Name, Piece);
+            else
+               odd_Space := True;     -- As of 'namespace std _GLIBCXX_VISIBILITY (default) {' or 'namespace [[deprecated]] old {'.
+            end if;
          end if;
 
          if is_Identifier
@@ -1809,9 +1864,12 @@ is
                is_Named := True;     -- By its tag.
             end if;
 
-            if Piece = "namespace"
+            if         Piece = "namespace"
+              and then not in_Definition
             then
                in_Namespace := True;
+               space_Name   := null_unbounded_String;
+               odd_Space    := False;
             end if;
 
          elsif Piece = "("
@@ -1842,6 +1900,13 @@ is
             if         not in_Definition
               and then Braces /= ""
             then
+               if Element (Braces, length (Braces)) = namespace_Brace     -- Its name goes too.
+               then
+                  delete (Spaces, (if length (Spaces) <= 1 then 1
+                                   else Index (Spaces, ";", From => length (Spaces) - 1, Going => ada.Strings.Backward) + 1),
+                          length (Spaces));
+               end if;
+
                delete (Braces, length (Braces), length (Braces));
             end if;
 
@@ -1857,7 +1922,13 @@ is
 
             if not in_Definition
             then
-               append (Braces, (if    in_Namespace or else Latest = "extern" then '0'     -- The "C" of 'extern "C"' is no piece.
+               if in_Namespace
+               then
+                  append (Spaces, (if odd_Space then null_unbounded_String else space_Name) & ';');     -- As one with no name, which no scope is given in.
+               end if;
+
+               append (Braces, (if    in_Namespace                           then namespace_Brace
+                                elsif Latest = "extern"                      then '0'     -- The "C" of 'extern "C"' is no piece.
                                 elsif opens_Body                             then '2'
                                 elsif in_Structure and then is_Enumeration   then enumeration_Brace
                                 else                                              '1'));
