@@ -2106,23 +2106,32 @@ is
 
    procedure find_Exporters (Messages : in String;   Context : in out Fix.Context)
    --
-   -- Of each function or variable of C which the libraries lack, as the linker tells, the
-   -- library of the folders in which the linker looks, or of those which the libraries give by
-   -- '-L', which defines it, as an inline function of the headers may use what a library
-   -- defines which none of their names leads to: TensorFlow's grpc, linked with the system's,
-   -- uses upb's _upb_UnreachableFailure, which only libupb.a defines, and utf8_range_IsValid,
-   -- of libutf8_range.so. A shared library first (Exports.Exporters), as '-l' takes it where
-   -- both are, else a static one (Exports.Archivers); of several, that which defines the most
-   -- of what the libraries lack, then that of the shortest name. Only one whose name, less its
-   -- version and any '_lib', begins the symbol, as 'upb' does '_upb_UnreachableFailure', as an
-   -- unrelated library may export a plain name: graphviz's libgvpr exports 'error', and
-   -- libmpeg2encpp 'version'. Not one which the libraries give already, as it then does not
-   -- define the symbol, though the index of hashes may say so.
+   -- Of each function or variable which the libraries lack, as the linker tells, the library of
+   -- the folders in which the linker looks, or of those which the libraries give by '-L', which
+   -- defines it, as an inline function of the headers may use what a library defines which none
+   -- of their names leads to: TensorFlow's grpc, linked with the system's, uses upb's
+   -- _upb_UnreachableFailure, which only libupb.a defines, utf8_range_IsValid, of
+   -- libutf8_range.so, and the destructor of re2::RE2, of libre2.so. A symbol of C++ is known by
+   -- its plain name, as Exports reads it from the library's (plain_Of). A shared library first
+   -- (Exports.Exporters), as '-l' takes it where both are, else a static one
+   -- (Exports.Archivers); of several, that which defines the most of what the libraries lack,
+   -- then that of the shortest name. Only one whose name, less its version and any '_lib',
+   -- begins the symbol of C, as 'upb' does '_upb_UnreachableFailure', or is the outermost scope
+   -- of that of C++, as 're2' of re2::RE2, as an unrelated library may export a plain name:
+   -- graphviz's libgvpr exports 'error', and libmpeg2encpp 'version'; else one which alone
+   -- defines it, and defines three or more of what the libraries lack, and half of it at
+   -- least, as libOpenCL does clRetainDevice and the others which boost compute's inline
+   -- functions call, and LLVM's libllvm_gtest.a the functions of the copy of gtest which
+   -- oneDNN has, of another version than the system's libgtest; not libprotobuf-lite, which
+   -- defines 65 of the 449 names which TensorFlow's protobuf lacks, as its plain names are
+   -- those of the system's protobuf, of another version. Not one which the libraries give
+   -- already, as it then does not define the symbol, though the index of hashes may say so.
    --
    is
       use type Filenames.Vector;
 
-      Names   : Header.Name_Set;
+      Names   : Header.Name_Set;      -- The plain names of the Symbols,
+      Symbols : Name_Maps.Map;        -- each of which the linker tells of, by its plain name.
       Folders : Filenames.Vector;     -- In which '-l' looks, by their real names,
       Given_L : Filenames.Vector;     -- of which those of '-L'.
       Given   : Header.Name_Set;      -- The names of the libraries which the libraries give, as 'xml2' of '-lxml2'.
@@ -2134,6 +2143,49 @@ is
       is (         Symbol'Length > 0
           and then Symbol (Symbol'First) not in '0' .. '9'
           and then (for all Each of Symbol => Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'));
+
+
+      function plain_Of (Symbol : in String) return String
+      --
+      -- That of the Symbol which Exports gives of the library's (Exports.plain_Name): of C, the
+      -- Symbol; of C++, as the linker demangles it, its name, less its parameters, the type
+      -- which it returns and the arguments of a template, which end the plain part of the
+      -- mangled name, and less a last part which is a constructor, a destructor or an operator,
+      -- whose mangled name is no plain part either: re2::RE2 of 're2::RE2::~RE2()'. "" of what
+      -- no name of a declaration gives, as a table of virtual functions, and of namespace std,
+      -- whose mangled name is not plain.
+      --
+      is
+         Name  : constant String  := (if is_C (Symbol) then Symbol else linked_Name (Symbol));
+         Angle : constant Natural := Index (Name, "<");
+         Whole : constant String  := (if Angle = 0 then Name else Name (Name'First .. Angle - 1));
+         Last  : constant Natural := ada.Strings.fixed.Index (Whole, "::", Going => ada.Strings.Backward);
+      begin
+         if        Whole = ""
+           or else begins_with (Whole, "std::")
+           or else begins_with (Whole, "__gnu_cxx::")
+           or else Index (Whole, " ") /= 0
+         then
+            return "";
+         end if;
+
+         if Last = 0
+         then
+            return Whole;
+         end if;
+
+         declare
+            Part  : constant String  := Whole (Last + 2 .. Whole'Last);
+            Outer : constant String  := Whole (Whole'First .. Last - 1);
+            Ahead : constant Natural := ada.Strings.fixed.Index (Outer, "::", Going => ada.Strings.Backward);
+            Class : constant String  := (if Ahead = 0 then Outer else Outer (Ahead + 2 .. Outer'Last));
+         begin
+            return (if        Part = Class
+                      or else begins_with (Part, "~")
+                      or else begins_with (Part, "operator") then Outer
+                    else                                          Whole);
+         end;
+      end plain_Of;
 
 
       function real_Name (Folder : in String) return String
@@ -2159,9 +2211,10 @@ is
       function is_Named_after (File : in String;   Symbol : in String) return Boolean
       --
       -- Whether the name of the library File, less its version and any '_lib', in small letters,
-      -- begins the Symbol, less any '_' ahead, in small letters, where a capital, a digit, a '_'
-      -- or the end follows it: 'upb' of libupb.a, of _upb_UnreachableFailure, and 'utf8_range' of
-      -- libutf8_range_lib.so, of utf8_range_IsValid.
+      -- begins the plain Symbol, less any '_' ahead, in small letters, where a capital, a digit,
+      -- a '_' or the end follows it: 'upb' of libupb.a, of _upb_UnreachableFailure, and
+      -- 'utf8_range' of libutf8_range_lib.so, of utf8_range_IsValid; or, where it has scopes, is
+      -- the outermost of them, as 're2' of re2::RE2, with its digits.
       --
       is
          use ada.Characters.handling;
@@ -2186,10 +2239,20 @@ is
          end loop;
 
          declare
-            Stem : constant String  := Name (Name'First .. Last);
-            Rest : constant String  := Symbol (First .. Symbol'Last);
-            Next : constant Natural := Rest'First + Stem'Length;
+            Stem   : constant String  := Name (Name'First .. Last);
+            Rest   : constant String  := Symbol (First .. Symbol'Last);
+            Next   : constant Natural := Rest'First + Stem'Length;
+            Scoped : constant Natural := Index (Symbol, "::");
          begin
+            if Scoped /= 0
+            then
+               declare
+                  Scope : constant String := to_Lower (Symbol (Symbol'First .. Scoped - 1));
+               begin
+                  return Scope = Stem or else Scope = Name;     -- 're2' of libre2.so, whose digit is no version.
+               end;
+            end if;
+
             return          Stem'Length >= 2
                    and then begins_with (to_Lower (Rest), Stem)
                    and then (Next > Rest'Last or else Rest (Next) in 'A' .. 'Z' | '0' .. '9' | '_');
@@ -2266,10 +2329,12 @@ is
 
          declare
             Symbol : constant String := Compiler.missing_Symbol (Messages (First .. Last));
+            Plain  : constant String := (if Symbol = "" then "" else plain_Of (Symbol));
          begin
-            if is_C (Symbol)
+            if Plain /= ""
             then
-               Names.include (Symbol);
+               Names.include (Plain);
+               Symbols.include (Symbol, Plain);
             end if;
          end;
 
@@ -2318,8 +2383,61 @@ is
       end loop;
 
       declare
-         Searched   : constant Filenames.Vector       := Compiler.library_Folders & pkg_Config.packaged_Libraries & Given_L;     -- As Draft asks, so that the index is not read again but for those of '-L'.
-         all_Shared : constant Exports.Count_Maps.Map := Takeable (Exports.Exporters (Names, Searched));
+         Searched   : constant Filenames.Vector       := Compiler.library_Folders & pkg_Config.packaged_Libraries;     -- As Draft asks, as the index is kept for one list of folders.
+
+
+         function given_Exporters return Exports.Count_Maps.Map
+         --
+         -- Those of the index, and the shared libraries of the folders of '-L' which it does
+         -- not have, each of which defines any of the Names, read one by one, as they are few.
+         --
+         is
+            Result : Exports.Count_Maps.Map := Exports.Exporters (Names, Searched);
+            Known  : Filenames.Vector;
+         begin
+            for Each of Searched
+            loop
+               Known.append (real_Name (Each));
+            end loop;
+
+            for Folder of Given_L
+            loop
+               if not Known.contains (Folder) and then ada.Directories.Exists (Folder)
+               then
+                  Known.append (Folder);
+
+                  declare
+                     use ada.Directories;
+
+                     Found : Search_Type;
+                     File  : Directory_Entry_Type;
+                  begin
+                     start_Search (Found, Folder, "lib*.so", [Ordinary_File | Special_File => True, Directory => False]);
+
+                     while more_Entries (Found)
+                     loop
+                        get_next_Entry (Found, File);
+
+                        declare
+                           Count : constant Natural := Natural (Exports.Exported (Names, Library => full_Name (File)).Length);
+                        begin
+                           if Count > 0
+                           then
+                              Result.include (Folder & "/" & simple_Name (File), Count);
+                           end if;
+                        end;
+                     end loop;
+
+                     end_Search (Found);
+                  end;
+               end if;
+            end loop;
+
+            return Result;
+         end given_Exporters;
+
+
+         all_Shared : constant Exports.Count_Maps.Map := Takeable (given_Exporters);
          all_Static : constant Exports.Count_Maps.Map := Takeable (Exports.Archivers (Names, Folders));
 
          type Defined_Names is array (Positive range <>) of Header.Name_Set;
@@ -2352,37 +2470,53 @@ is
          function Defining (Counts : in Exports.Count_Maps.Map;   Defined : in Defined_Names;
                                                                    Name    : in String) return Exports.Count_Maps.Map
          --
-         -- Those of the Counts which define the Name and are named after it.
+         -- Those of the Counts which define the Name and are named after it; else the one which
+         -- alone defines it, where it defines three or more of the Names, and half of them at
+         -- least.
          --
          is
-            Result : Exports.Count_Maps.Map;
-            Next   : Positive := 1;
+            Result  : Exports.Count_Maps.Map;
+            Definer : Exports.Count_Maps.Map;     -- Each which defines it.
+            Next    : Positive := 1;
          begin
             for Each in Counts.iterate
             loop
-               if         Defined (Next).contains (Name)
-                 and then is_Named_after (Exports.Count_Maps.Key (Each), Name)
+               if Defined (Next).contains (Name)
                then
-                  Result.include (Exports.Count_Maps.Key (Each), Exports.Count_Maps.Element (Each));
+                  Definer.include (Exports.Count_Maps.Key (Each), Natural (Defined (Next).Length));
+
+                  if is_Named_after (Exports.Count_Maps.Key (Each), Name)
+                  then
+                     Result.include (Exports.Count_Maps.Key (Each), Exports.Count_Maps.Element (Each));
+                  end if;
                end if;
 
                Next := Next + 1;
             end loop;
 
+            if         Result.is_Empty
+              and then Natural (Definer.Length) = 1
+              and then Exports.Count_Maps.Element (Definer.First)     >= 3
+              and then Exports.Count_Maps.Element (Definer.First) * 2 >= Natural (Names.Length)
+            then
+               Result.include (Exports.Count_Maps.Key (Definer.First), Counts (Exports.Count_Maps.Key (Definer.First)));
+            end if;
+
             return Result;
          end Defining;
 
       begin
-         for Name of Names
+         for Each in Symbols.iterate
          loop
             declare
+               Name   : constant String                 := Name_Maps.Element (Each);
                Shared : constant Exports.Count_Maps.Map := Defining (all_Shared, Shared_Names, Name);
                Chosen : constant String := (if not Shared.is_Empty then Best (Shared, all_Shared)
                                             else                        Best (Defining (all_Static, Static_Names, Name), all_Static));
             begin
                if Chosen /= ""
                then
-                  Context.Exporters.include (Name, Chosen);
+                  Context.Exporters.include (Name_Maps.Key (Each), Chosen);
                end if;
             end;
          end loop;

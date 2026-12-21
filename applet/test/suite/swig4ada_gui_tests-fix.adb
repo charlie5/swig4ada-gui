@@ -74,15 +74,15 @@ is
 
    Operator : constant String := "foo.h:1: Warning 503: Can't wrap 'operator ==' unless renamed to a valid identifier.";
 
-   procedure build (Library : in String;   Text : in String)
+   procedure build (Library : in String;   Text : in String;   is_CPP : in Boolean := False)
    --
-   -- Makes the Library of C, of the Text, in the scratch folder, by gcc: a shared one, else a
-   -- static one by ar too, where its name ends in '.a'.
+   -- Makes the Library of C, of the Text, in the scratch folder, by gcc, or of C++ where is_CPP:
+   -- a shared one, else a static one by ar too, where its name ends in '.a'.
    --
    is
       use GNAT.OS_Lib;
 
-      Source  : constant String  := full (Library) & ".c";
+      Source  : constant String  := full (Library) & (if is_CPP then ".cpp" else ".c");
       Object  : constant String  := full (Library) & ".o";
       Static  : constant Boolean := ada.Strings.fixed.Tail (Library, 2) = ".a";
       Success : Boolean          := False;
@@ -108,7 +108,7 @@ is
       end run;
 
    begin
-      make (Library & ".c", Text);
+      make (Library & (if is_CPP then ".cpp" else ".c"), Text);
 
       if Static
       then
@@ -131,7 +131,7 @@ is
             Arguments : Argument_List := [new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full (Library)),
                                           new String'(Source)];
          begin
-            run ("gcc", Arguments);
+            run ((if is_CPP then "g++" else "gcc"), Arguments);
          end;
       end if;
 
@@ -704,10 +704,11 @@ is
    procedure Linking_Test
    --
    -- Where a library of the folders in which the linker looks, or of those of '-L', defines a
-   -- function or variable of C which the libraries lack, and is named after it, it is offered to
-   -- link with it, ahead of leaving it out, and Fix all links with it alone, as it may define
-   -- more of what they lack: TensorFlow's grpc uses upb's _upb_UnreachableFailure, which only
-   -- libupb.a defines.
+   -- function or variable which the libraries lack, and is named after it, or alone defines it
+   -- and half of what they lack, three or more, it is offered to link with it, ahead of leaving
+   -- it out, and Fix all links with it alone, as it may define more of what they lack:
+   -- TensorFlow's grpc uses upb's _upb_UnreachableFailure, which only libupb.a defines, and
+   -- re2's destructor.
    --
    is
       function Missing (Symbol : in String) return String
@@ -736,6 +737,22 @@ is
       build ("lk/libst.a",         "int st_close (void) { return 1; }"  & LF & "int geo_Count = 2;");
       build ("lk/libgiven.so",     "int given_open (void) { return 1; }");
       build ("lk/libnamed.so.1",   "int named_open (void) { return 1; }");     -- Not taken by '-l'.
+      build ("lk/libOpenThing.so", "int thA (void) { return 1; }" & LF & "int thB (void) { return 1; }" & LF & "int thC (void) { return 1; }");
+      build ("lk/libother.so",     "int thA (void) { return 1; }");
+      build ("lk/libshape.so",     "namespace shape"                                                               & LF
+                                 & "{"                                                                             & LF
+                                 & "   struct Ring { Ring (); ~Ring (); int size () const; bool operator== (const Ring&) const; };" & LF
+                                 & "   Ring::Ring () {}"                                                           & LF
+                                 & "   Ring::~Ring () {}"                                                          & LF
+                                 & "   int  Ring::size () const { return 0; }"                                     & LF
+                                 & "   bool Ring::operator== (const Ring&) const { return true; }"                 & LF
+                                 & "   template <class T> T  largest (T a, T b) { return a < b ? b : a; }"         & LF
+                                 & "   template int largest<int> (int, int);"                                      & LF
+                                 & "   double area (int) { return 0.0; }"                                          & LF
+                                 & "}",
+             is_CPP => True);
+      build ("lk/libzq2.so",       "namespace zq2 { struct Box { ~Box (); };  Box::~Box () {} }",
+             is_CPP => True);     -- Ahead of the checks, as each library of the folder reads the index again.
 
       check (Labels_of (Missing ("geo_open")),     Link ("-lgeo", "geo_open") & "Add %ignore geo_open;|");     -- Shared,
       check (Labels_of (Missing ("geo_Count")),    Link ("-lgeo", "geo_Count") & "Add %ignore geo_Count;|");   -- ahead of static,
@@ -749,7 +766,34 @@ is
       check (Labels_of (Missing ("named_open")),   "Add %ignore named_open;|");     -- nor one which '-l' does not take,
       check (Labels_of (Missing ("geo_open"), Linked => "-lxml2"),
                                                    "Add %ignore geo_open;|");     -- nor one of a folder in which the linker does not look,
-      check (Labels_of (Missing ("geo::open()")),   "Add %ignore geo::open;|");     -- nor of C++.
+      check (Labels_of (Missing ("geo::open()")),   "Add %ignore geo::open;|");     -- nor of another scope.
+
+      -- Of C++, by its plain name, of which the library's outermost scope is named.
+      --
+
+      check (Labels_of (Missing ("shape::Ring::~Ring()")),                    Link ("-lshape", "shape::Ring::~Ring()")                    & "Add %ignore shape::Ring::~Ring;|");
+      check (Labels_of (Missing ("shape::Ring::Ring()")),                     Link ("-lshape", "shape::Ring::Ring()")                     & "Add %ignore shape::Ring::Ring;|");
+      check (Labels_of (Missing ("shape::Ring::size() const")),               Link ("-lshape", "shape::Ring::size() const")               & "Add %ignore shape::Ring::size;|");
+      check (Labels_of (Missing ("shape::Ring::operator==(shape::Ring const&) const")),
+                                                                                Link ("-lshape", "shape::Ring::operator==(shape::Ring const&) const")
+                                                                              & "Add %ignore shape::Ring::operator==;|");
+      check (Labels_of (Missing ("int shape::largest<int>(int, int)")),       Link ("-lshape", "int shape::largest<int>(int, int)")       & "Add %ignore shape::largest<int>;|");
+      check (Labels_of (Missing ("shape::area(int)")),                        Link ("-lshape", "shape::area(int)")                        & "Add %ignore shape::area;|");
+      check (Labels_of (Missing ("shape::volume(int)")),                      "Add %ignore shape::volume;|");     -- Not what it does not define,
+      check (Labels_of (Missing ("vtable for shape::Ring")),                  "");     -- nor what no declaration names.
+      check (Labels_of (Missing ("zq2::Box::~Box()")),                        Link ("-lzq2", "zq2::Box::~Box()")                          & "Add %ignore zq2::Box::~Box;|");     -- As re2's.
+
+      -- One not named after them, which alone defines three or more of them (libOpenThing).
+      --
+
+      check (Labels_of (Missing ("thB") & LF & Missing ("thC") & LF & Missing ("thA")),
+               Link ("-lOpenThing", "thB")
+             & "Link with -lOpenThing, which defines what the libraries lack|"     -- Not thA, which another defines too.
+             & "Add %ignore thB;|"
+             & "Leave out all 3 functions and variables which the libraries lack|");
+      check (Labels_of (Missing ("thB") & LF & Missing ("thC")),   "Add %ignore thB;|Leave out all 2 functions and variables which the libraries lack|");     -- Not of two,
+      check (Labels_of (Missing ("thB") & LF & Missing ("thC") & LF & Missing ("thA") & LF & Missing ("thD") & LF & Missing ("thE") & LF & Missing ("thF") & LF & Missing ("thG")),
+             "Add %ignore thB;|Leave out all 7 functions and variables which the libraries lack|");     -- nor of less than half.
 
       check (Labels_of (Missing ("geo_open") & LF & Missing ("st_close")),
                Link ("-lgeo", "geo_open")
