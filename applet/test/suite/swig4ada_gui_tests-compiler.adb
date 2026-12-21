@@ -213,13 +213,26 @@ is
                "project Check is"                                                                            & LF
              & "   for Languages   use (""Ada"");"                                                           & LF
              & "   for Source_Dirs use (""/a/out"","                                                         & LF
-             & "                        ""/b/my """"lib"""""");"                                             & LF
+             & "                        ""/b/my """"lib"""""","                                              & LF
+             & "                        ""."");"                                                             & LF
              & "   for Object_Dir  use ""objects"";"                                                         & LF
              &                                                                                                 LF
              & "   package Compiler is"                                                                      & LF
              & "      for Default_Switches (""Ada"") use (""-gnatc"", ""-gnat2022"", ""-gnatws"", ""-gnatef"");" & LF
              & "   end Compiler;"                                                                            & LF
              & "end Check;"                                                                                  & LF);
+
+      the_Plan.Specs := ["foo_c.ads", "foo_c-binding.ads", "foo_c-binding-inner.ads"];
+
+      check (check_Text (the_Plan),
+               "with foo_c;"                           & LF
+             & "with foo_c.binding;"                   & LF
+             & "with foo_c.binding.inner;"             & LF
+             &                                           LF
+             & "procedure swig4ada_gui_check is"       & LF
+             & "begin"                                 & LF
+             & "   null;"                              & LF
+             & "end swig4ada_gui_check;"               & LF);
    end project_Test;
 
 
@@ -473,7 +486,9 @@ is
       check (Command (the_Plan, link_Wrapper,    Project => "/t/check.gpr"),
              "env LC_ALL=C g++ -shared -Wl,--no-undefined -o wrapper.so wrapper.o ""-L/a/my lib"" -lfoo");
       check (Command (the_Plan, compile_Specs,   Project => "/t/check.gpr"),
-             "env LC_ALL=C gprbuild -q -c -u -k -j0 -P /t/check.gpr foo_c.ads foo_c-binding.ads");
+               "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -P ""$0"" swig4ada_gui_check.adb 2>&1) && exit 0;"
+             & " case $out in *swig4ada_gui_check.adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
+             & " printf ""%s\n"" ""$out""; exit 1' /t/check.gpr foo_c.ads foo_c-binding.ads");
       check (Command (the_Plan, compile_Imports, Project => "/t/check.gpr"), "");     -- The specs import nothing.
 
       the_Plan.Imports := ["Ada_f", "_ZN3foo1xE"];
@@ -1211,6 +1226,7 @@ is
          end if;
 
          save (Check & "/check.gpr", project_Text (the_Plan));
+         save (Check & "/" & check_Unit & ".adb", check_Text (the_Plan));
          save (Check & "/imports.c", imports_Text (the_Plan));
 
          for Each in Step
@@ -1253,6 +1269,21 @@ is
               "the two lines of the error of the spec should be told once in '" & to_String (Errors) & "' ... failed !");
       assert (error_Count (to_String (Errors)) = 3,   "there should be three errors in '" & to_String (Errors) & "' ... failed !");
       assert (Index (Errors, "wrapper.o") = 0,        "the wrapper which did not compile should not be linked ... failed !");
+
+      -- A spec which withs a unit which is not found is told of at its own line, not at that of
+      -- the check unit, which withs the spec.
+      --
+      save (Folder & "/foo_c-user.ads",   "with foo_c.Missing;"              & LF & "package foo_c.User is" & LF & "end foo_c.User;" & LF);
+
+      compile (Errors, Failed);
+
+      assert (Failed,   "the binding with a missing unit should not compile ... failed !");
+      assert (Index (Errors, "foo_c-user.ads:1:") > 0,   "the missing unit should be told at the spec in '" & to_String (Errors) & "' ... failed !");
+      assert (Index (Errors, check_Unit) = 0,            "the check unit should not be told of in '" & to_String (Errors) & "' ... failed !");
+      assert (count (Errors, "foo_c-binding.ads:2:") = 2,
+              "the error of the other spec should be told once in '" & to_String (Errors) & "' ... failed !");
+
+      save (Folder & "/foo_c-user.ads",   "with foo_c.Binding;"              & LF & "package foo_c.User is" & LF & "end foo_c.User;" & LF);
 
       -- The library which is given, that of mathematics, has neither function which the
       -- wrapper calls, nor the variable which a spec imports.

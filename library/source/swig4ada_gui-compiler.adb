@@ -615,7 +615,8 @@ is
 
       return   "project Check is"                                                                                  & LF
              & "   for Languages   use (""Ada"");"                                                                 & LF
-             & "   for Source_Dirs use (" & to_String (Folders) & ");"                                             & LF
+             & "   for Source_Dirs use (" & to_String (Folders) & "," & LF
+             & "                        ""."");"                                                                   & LF     -- That of the check_Unit.
              & "   for Object_Dir  use ""objects"";"                                                               & LF
              &                                                                                                       LF
              & "   package Compiler is"                                                                            & LF
@@ -623,6 +624,29 @@ is
              & "   end Compiler;"                                                                                  & LF
              & "end Check;"                                                                                        & LF;
    end project_Text;
+
+
+
+   function check_Text (the_Plan : in Plan) return String
+   is
+      Result : unbounded_String;
+   begin
+      for Each of the_Plan.Specs
+      loop
+         declare
+            Unit : constant String := Translate (Each (Each'First .. Each'Last - 4),     -- Less '.ads'.
+                                                 ada.Strings.maps.to_Mapping ("-", "."));
+         begin
+            append (Result, "with " & Unit & ";" & LF);
+         end;
+      end loop;
+
+      return   to_String (Result)                                    & LF
+             & "procedure " & check_Unit & " is"                     & LF
+             & "begin"                                               & LF
+             & "   null;"                                            & LF
+             & "end " & check_Unit & ";"                             & LF;
+   end check_Text;
 
 
 
@@ -1001,8 +1025,10 @@ is
                return "";
             end if;
 
-            Line := to_unbounded_String ("env LC_ALL=C gprbuild -q -c -u -k -j0 -P " & to_Option (Project));
-            add (the_Plan.Specs);
+            Line := to_unbounded_String (  "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -P ""$0"" " & check_Unit & ".adb 2>&1) && exit 0;"
+                                         & " case $out in *" & check_Unit & ".adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
+                                         & " printf ""%s\n"" ""$out""; exit 1' " & to_Option (Project));
+            add (the_Plan.Specs);     -- For the compiler of each, and as the arguments of the shell ('$@').
       end case;
 
       return to_String (Line);

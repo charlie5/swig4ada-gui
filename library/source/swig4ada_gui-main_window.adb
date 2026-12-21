@@ -5964,6 +5964,7 @@ is
       rid_check_Folder;
       ada.Directories.create_Path (Folder);
       text_File.save (Project, Compiler.project_Text (the_Plan));
+      text_File.save (Folder & "/" & Compiler.check_Unit & ".adb", Compiler.check_Text (the_Plan));
 
       if not the_Plan.Imports.is_Empty
       then
