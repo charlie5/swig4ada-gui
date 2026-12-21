@@ -3131,6 +3131,12 @@ is
       -- draft includes in its code, ahead of the others, rather than the typedef of another
       -- library, as libssh2.h's.
       --
+      -- One which gcc stops in at a fatal error is tried again after another library's header is
+      -- added (add_Outside), with its folders, as gcc may then find what it stopped at: CUPTI's
+      -- cupti_activity.h declares the CUpti_ActivityKind which cupti_activity_deprecated.h uses,
+      -- and includes <cuda.h>, whose folder only pkg-config's cuda gives, as it does for the
+      -- CUaccessPolicyWindow of cuda.h, which cupti_activity_deprecated.h uses too.
+      --
       -- Where neither those folders nor another library's headers (add_Outside) have any of them,
       -- the rest of the library's tree, below the outermost of the folders, is looked in too
       -- (widen): mbedtls's everest/x25519.h uses the mbedtls_ecp_keypair of mbedtls/ecp.h, of
@@ -3153,6 +3159,7 @@ is
          Folders  : Filenames.Vector;      -- Those to look in, the nearest first,
          Listed   : Folder_Maps.Map;       -- and the headers in each.
          Tried    : Filenames.Vector;
+         Stopped  : Filenames.Vector;      -- Of the Tried, those which gcc stopped in at a fatal error, as at an include which it does not find.
          Declares : Name_Set_Maps.Map;     -- Of each header which has been read for them, the types and macros which it declares,
          Lacking  : Name_Set_Maps.Map;     -- and of each which has none of them as a word, those, as it is not read again for them.
          Included : Count_Maps.Map;        -- Of each name which the headers of the Folders include, as it is written, how many do,
@@ -3906,10 +3913,18 @@ is
             begin
                if Best = ""
                then
-                  if not add_Outside     -- Where none of the library's declares any of them,
-                  then                   -- nor another library's.
+                  if add_Outside
+                  then
+                     for Each of Stopped     -- To be tried again, as gcc may now find what it stopped at in them: CUPTI's cupti_activity.h,
+                     loop                    -- which declares the CUpti_ActivityKind of cupti_activity_deprecated.h, includes <cuda.h>, whose
+                        Tried.delete (Tried.find_Index (Each));     -- folder only pkg-config's cuda gives.
+                     end loop;
+
+                     Stopped.clear;
+
+                  else                       -- Where none of the library's declares any of them, nor another library's.
                      exit when is_Widened;
-                     widen;               -- So those of the rest of the tree are looked in.
+                     widen;                  -- So those of the rest of the tree are looked in.
                   end if;
                else
                   Tried.append (Best);
@@ -3958,6 +3973,12 @@ is
                                  and then (Used (After).is_Empty or else Natural (Left (Ahead).Length) < Natural (Left (After).Length))
                                then Ahead
                                else After);
+
+                     if         Used (Taken).is_Empty
+                       and then not new_Stops (After).is_Subset (of_Set => Stops)
+                     then
+                        Stopped.append (Best);
+                     end if;
 
                      if not Used (Taken).is_Empty
                      then

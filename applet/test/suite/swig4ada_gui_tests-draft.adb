@@ -2263,6 +2263,27 @@ is
       assert (Index (the_Draft.Text, "%include <oth") = 0,             "swig4ada should not be given it ... failed !");
       assert (Index (the_Draft.Options, "-I" & full ("ou_oth")) /= 0,   "its folder should be given ... failed !");
       assert (has ("#define OTH_BEGIN"),                               "and its macros should be asked of ... failed !");
+
+      make ("ou_pc/s4g_rto.pc",          "prefix=" & scratch_Folder & LF & "Name: s4g_rto" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                       & "Cflags: -I${prefix}/rt_oth");
+      make ("rt_oth/rt_dev.h",           "typedef struct rt_dev *RtDev;");                     -- Another library, whose folder pkg-config gives.
+      make ("rt/include/rtl/act.h",      "#include <rt_dev.h>" & LF & "typedef int RtKind;");   -- As CUPTI's cupti_activity.h, which gcc stops in
+      make ("rt/include/rtl/umb.h",      "#include <rt_dev.h>" & LF & "#include <dep.h>");      -- until it is given the folder of <cuda.h>.
+      make ("rt/include/rtl/dep.h",      "RtKind dep (RtDev d);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("ou_pc"));
+      the_Draft := to_Draft ([full ("rt/include/rtl/dep.h")]);
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Index (the_Draft.Text, "// The others use its RtDev without including it.") /= 0,
+              "the header of the other library should be included ... failed !");
+      assert (         Index (the_Draft.Text, "#include ""rtl/act.h""") /= 0
+              and then Index (the_Draft.Text, "// The others use its RtKind without including it.") /= 0,
+              "and then that of the library which gcc stopped in without its folder ... failed !");
    end Outside_Test;
 
 
