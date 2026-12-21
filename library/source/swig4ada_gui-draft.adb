@@ -5306,7 +5306,7 @@ is
 
             if not Chosen.is_Empty
             then
-               add_Line ("// swig4ada reads no header of another library, so these, which the headers use as declarations, are");
+               add_Line ("// swig4ada reads no header of another library, so these, which the headers use where only a macro may be, are");
                add_Line ("// defined as gcc defines them for a compiler which is not GNU C, which declares no functions to clean up.");
 
                for Each of Chosen

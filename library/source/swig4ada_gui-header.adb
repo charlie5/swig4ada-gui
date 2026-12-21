@@ -1223,6 +1223,20 @@ is
       alias_Name  : unbounded_String;
       alias_Part  : Positive    := 1;
       alias_Depth : Natural     := 0;     -- Of the parentheses of its arguments.
+
+      -- Of a name with arguments which begins those of a template, whose ')' is followed by a
+      -- '*' ('absl::StatusOr<STACK_OF (X509) *>', of OpenSSL's '#define STACK_OF(type) struct
+      -- stack_st_##type'), which is one of the called_Names, as only a macro may be there, as no
+      -- '*' follows the parameters of the type of a function ('std::function<Status (int)>'),
+      -- though a '&' may ('move_only_function<R (Args...) &>'): after the '<' which follows a
+      -- name, after the name which follows that, within its arguments, and after them.
+      --
+      type Angle_State is (None, after_Angle, after_Name, within_Arguments, after_Arguments);
+
+      the_Angle   : Angle_State := None;
+      angle_Name  : unbounded_String;
+      angle_Part  : Positive    := 1;
+      angle_Depth : Natural     := 0;     -- Of the parentheses of its arguments.
       maybe_Name   : a_Name;
       maybe_Part   : Positive   := 1;
       maybe_Prior  : a_Name;                -- The name ahead of it, if any,
@@ -1379,6 +1393,64 @@ is
          if Piece = "using"
          then
             the_Alias := after_Using;
+         end if;
+
+         case the_Angle
+         is
+            when None =>
+               null;
+
+            when after_Angle =>
+               if Kind = Name
+               then
+                  angle_Name := to_unbounded_String (Piece);
+                  angle_Part := the_Part;
+                  the_Angle  := after_Name;
+               else
+                  the_Angle  := None;
+               end if;
+
+            when after_Name =>
+               if Piece = "("
+               then
+                  angle_Depth := 1;
+                  the_Angle   := within_Arguments;
+               else
+                  the_Angle   := None;
+               end if;
+
+            when within_Arguments =>
+               if Piece = "("
+               then
+                  angle_Depth := angle_Depth + 1;
+
+               elsif Piece = ")"
+               then
+                  angle_Depth := angle_Depth - 1;
+
+                  if angle_Depth = 0
+                  then
+                     the_Angle := after_Arguments;
+                  end if;
+
+               elsif Kind = Ender     -- As the '<' was no template's.
+               then
+                  the_Angle := None;
+               end if;
+
+            when after_Arguments =>
+               if Piece = "*"
+               then
+                  add_Odd (to_String (angle_Name), Macros_of (angle_Part, angle_Part), To => Result.called_Names);
+               end if;
+
+               the_Angle := None;
+         end case;
+
+         if         Piece       = "<"
+           and then code_Latest = Name
+         then
+            the_Angle := after_Angle;
          end if;
 
          if         Piece in "const" | "volatile"     -- Between two names, as upb's 'UPB_INLINE const upb_MessageDef *f', two names ahead of

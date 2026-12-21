@@ -838,6 +838,8 @@ is
                                   & "POPPING"                                               & LF     -- After a name, where a 'using'
                                   & "NS_BEGIN (n)"                                          & LF     -- follows its ')'.
                                   & "using T = int;"                                        & LF
+                                  & "absl::StatusOr<STACK_OF (X509) *> roots ();"           & LF     -- Where the arguments of a template
+                                  & "std::vector<PTR_OF (Q, (R)) *> ptrs;"                  & LF     -- begin, where a '*' follows,
                                   & "G_END_DECLS";
 
       Plain : constant String :=   "typedef GType (*F) (void);"                             & LF     -- None which is a type,
@@ -852,10 +854,14 @@ is
                                  & "template <class T> inline T (max) () { return 0; }"     & LF
                                  & "T g (int) const;"                                       & LF
                                  & "T k (int) { return 0; }"                                & LF
-                                 & "enum V { W = SHIFT (2), X = (Y) (3) };"                 & LF     -- nor a value of an enumerator.
+                                 & "enum V { W = SHIFT (2), X = (Y) (3) };"                 & LF     -- nor a value of an enumerator,
+                                 & "std::function<Status (int)> cb;"                        & LF     -- nor the type of a function.
+                                 & "std::function<Status (*) (int)> pcb;"                   & LF
+                                 & "move_only_function<R (Args...) &> mf;"                  & LF
+                                 & "std::map<K, Status (int)> m;"                           & LF
                                  & "void n (void);";
    begin
-      check (Image (to_Header (Called).called_Names),   "BRACED ENUM_FIRST EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED SPA_DEFINE STATIC_TYPE TAGGED WHOLE WRAP ");
+      check (Image (to_Header (Called).called_Names),   "BRACED ENUM_FIRST EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED PTR_OF SPA_DEFINE STACK_OF STATIC_TYPE TAGGED WHOLE WRAP ");
       check (Image (to_Header (Called).odd_Names),      "AVAIL POPPING ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
 

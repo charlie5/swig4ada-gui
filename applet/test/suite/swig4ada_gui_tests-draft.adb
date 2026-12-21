@@ -1238,7 +1238,7 @@ is
       is (Index (Text, LF & Line & LF) /= 0);
 
       function Comment return Natural
-      is (Index (Text, "// swig4ada reads no header of another library, so these, which the headers use as declarations, are"));
+      is (Index (Text, "// swig4ada reads no header of another library, so these, which the headers use where only a macro may be, are"));
 
    begin
       make ("cl_pc/s4g_oth.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_oth" & LF & "Description: A test." & LF & "Version: 1.0" & LF
