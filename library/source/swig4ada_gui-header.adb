@@ -1001,7 +1001,8 @@ is
       first_Braces : Braces_Vectors.Vector;     -- and those which its first part ended with, once that has,
       if_Spaces    : Braces_Vectors.Vector;     -- and the Spaces of each.
       first_Spaces : Braces_Vectors.Vector;
-      has_Ended    : Boolean_Vectors.Vector;    -- Whether it has.
+      has_Ended    : Boolean_Vectors.Vector;    -- Whether it has,
+      was_Likely   : Boolean_Vectors.Vector;    -- and whether a part of it was taken for one which swig4ada sees, after which none is.
 
       -- The declarations, by the semicolons which end them.
       --
@@ -1857,6 +1858,8 @@ is
                      the_Conditions.append (if is_Seen then Likely else Doubtful);
                   end if;
 
+                  was_Likely.append (the_Conditions.last_Element = Likely);
+
                   the_Macros.append (to_unbounded_String (tested_Macro (Directive, Rest)));     -- Of use but where the part is doubtful.
                   the_Tested.append (to_unbounded_String (if    Directive = "ifdef"  then  "defined (" & Rest & ")"
                                                           elsif Directive = "ifndef" then "!defined (" & Rest & ")"
@@ -1877,13 +1880,24 @@ is
                   Decided (Decided.last_Index) := False;
                end if;
 
+               -- Not a part after one which is taken for seen, as boost fusion's vector_chooser.hpp
+               -- has '#if FUSION_MAX_VECTOR_SIZE <= 10', then '#elif FUSION_MAX_VECTOR_SIZE <= 20'
+               -- and so on, each of which is bare, so that every other part was taken for seen,
+               -- and the draft followed the includes of vector_chooser10.hpp, 30 and 50, which
+               -- stopped swig4ada, as each specializes a template of another number of parameters.
+               --
                the_Conditions (the_Conditions.last_Index) := (case the_Conditions.last_Element
                                                               is
                                                                  when Likely   => Doubtful,
-                                                                 when Doubtful => (if        Directive = "else"     -- As one of an '#if' is.
-                                                                                     or else is_Bare (Rest) then Likely else Doubtful),
+                                                                 when Doubtful => (if         (Directive = "else" or else is_Bare (Rest))     -- As one of an '#if' is.
+                                                                                     and then not was_Likely.last_Element then Likely else Doubtful),
                                                                  when for_CPP  => for_C,
                                                                  when for_C    => for_CPP);
+
+               if the_Conditions.last_Element = Likely
+               then
+                  was_Likely (was_Likely.last_Index) := True;
+               end if;
                if Directive = "elif"     -- Which tests something else.
                then
                   the_Macros (the_Macros.last_Index) := null_unbounded_String;
@@ -1960,6 +1974,7 @@ is
                if_Spaces   .delete_last;
                first_Spaces.delete_last;
                has_Ended   .delete_last;
+               was_Likely  .delete_last;
                begin_Part;
 
             elsif is_Within (for_CPP)

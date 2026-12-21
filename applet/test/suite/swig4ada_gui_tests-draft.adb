@@ -477,11 +477,16 @@ is
                            & "#else"                                                            & LF & "#include ""nsw.h"""  & LF
                            & "#endif"                                                           & LF
                            & "#if VERSION > 2"                                                  & LF & "#include ""new.h"""  & LF     -- Not one which it does not see,
-                           & "#else"                                                            & LF & "#include ""old.h"""  & LF     -- whose '#else' it does.
+                           & "#else"                                                            & LF & "#include ""old.h"""  & LF     -- whose '#else' it does,
+                           & "#endif"                                                           & LF
+                           & "#if SIZE <= 10"                                                   & LF & "#include ""c10.h"""  & LF     -- nor one after a part which it
+                           & "#elif SIZE <= 20"                                                 & LF & "#include ""c20.h"""  & LF     -- sees, as boost fusion's
+                           & "#elif SIZE <= 30"                                                 & LF & "#include ""c30.h"""  & LF     -- vector_chooser.hpp.
+                           & "#else"                                                            & LF & "#include ""c40.h"""  & LF
                            & "#endif"                                                           & LF
                            & "int ti (void);");
 
-      for Each of swig4ada_GUI.Filenames.Vector' (["user", "stl", "ctti", "one", "none", "sw", "nsw", "new", "old"])
+      for Each of swig4ada_GUI.Filenames.Vector' (["user", "stl", "ctti", "one", "none", "sw", "nsw", "new", "old", "c10", "c20", "c30", "c40"])
       loop
          make ("bare/" & Each & ".h", "int " & Each & "_f (void);");
       end loop;
@@ -489,9 +494,10 @@ is
       check (Lines (to_Draft ([full ("bare/ti.h")])),
              "%module ti_c|%{|#include ""ti.h""|%}|"
            & "%import  ""stl.h""     // a function|%import  ""one.h""     // a function|%import  ""sw.h""      // a function|"
-           & "%import  ""old.h""     // a function|"
+           & "%import  ""old.h""     // a function|%import  ""c10.h""     // a function|"
            & "%include ""ti.h""|"
-           & "// %include ""user.h""|// %include ""ctti.h""|// %include ""none.h""|// %include ""nsw.h""|// %include ""new.h""|");
+           & "// %include ""user.h""|// %include ""ctti.h""|// %include ""none.h""|// %include ""nsw.h""|// %include ""new.h""|"
+           & "// %include ""c20.h""|// %include ""c30.h""|// %include ""c40.h""|");
    end bare_Include_Test;
 
 
