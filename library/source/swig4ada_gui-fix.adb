@@ -1417,6 +1417,15 @@ is
    -- is taken by the header of its folder which includes it, that of its name less its
    -- extension first.
    --
+   -- Where no header defines it, and g++ tells that a header requires it at the declaration of a
+   -- function which C++ is to define ('= default'), but a destructor, which the class is bound
+   -- with, that function is left out, as nothing else makes it compile: grpc's work_serializer.h
+   -- declares 'WorkSerializer (WorkSerializer&&) noexcept = default;', which destroys an
+   -- OrphanablePtr<WorkSerializerImpl>, a class which only grpc's source defines, so that any
+   -- program which moves one stops, and the wrapper, which binds the move constructor, stops
+   -- alike. It is named with its parameters, as the header has them, so that the other
+   -- constructors are bound: 'grpc_core::WorkSerializer::WorkSerializer (WorkSerializer&&)'.
+   --
    is
       the_Wrapper : constant String := Compiler.wrapper_Name (Filename, to_String (Context.Options));
       Looked_up   : Name_Maps.Map;     -- Of each class, the header which defines it, as an '#include' names it, else "".
@@ -1845,6 +1854,162 @@ is
       end include_Name;
 
 
+      function defaulted_Function (the_Place : in swig4ada_GUI.Message.Place) return String
+      --
+      -- Where the_Place, of a header, is within the declaration of a function which C++ is to
+      -- define, but a destructor, that function with its scopes and its parameters, as an
+      -- '%ignore' names one overload: 'grpc_core::WorkSerializer::WorkSerializer (WorkSerializer&&)'.
+      -- Else "".
+      --
+      is
+         Header : constant String := absolute (to_String (the_Place.Filename), to_String (Context.Folder));
+      begin
+         if        the_Place.Line = 0
+           or else Header = the_Wrapper
+           or else not is_Readable (Header)
+           or else ada.Directories.Size (Header) not in 0 .. most_Size
+         then
+            return "";
+         end if;
+
+         declare
+            Text     : constant String                 := text_File.load (Header);
+            the_Uses : constant Declaration.Use_Vector := Declaration.Uses (Text);
+            Begun    : constant Natural                := Declaration.begun_At (the_Place.Line, the_Uses);
+         begin
+            if Begun = 0
+            then
+               return "";
+            end if;
+
+            declare
+               Lines : constant String := Declaration.declaration_Text (Text, Begun, Most => 8);
+               Plain :          String := Lines;
+               Open  :          Natural;
+               Close :          Natural;
+               Depth :          Natural := 0;
+               Start :          Natural;
+               Scope :          unbounded_String;
+            begin
+               for Each of Plain
+               loop
+                  if Each in LF | HT | CR
+                  then
+                     Each := ' ';
+                  end if;
+               end loop;
+
+               declare
+                  Trimmed : constant String := trim (Plain, ada.Strings.Both);
+                  Before  : constant String := (if ends_with (Trimmed, ";") then trim (Trimmed (Trimmed'First .. Trimmed'Last - 1), ada.Strings.Right)
+                                                                            else "");     -- Less its ';'.
+               begin
+                  if        not ends_with (Before, "default")
+                    or else not ends_with (trim (Before (Before'First .. Before'Last - 7), ada.Strings.Right), "=")
+                    or else Begun + ada.Strings.Fixed.Count (Lines, [1 => LF]) < the_Place.Line     -- The place is after its end.
+                  then
+                     return "";
+                  end if;
+               end;
+
+               Open := Index (Plain, "(");
+
+               if Open = 0
+               then
+                  return "";
+               end if;
+
+               Close := Open;
+
+               loop     -- To the parenthesis which closes the parameters.
+                  if Plain (Close) = '('
+                  then
+                     Depth := Depth + 1;
+
+                  elsif Plain (Close) = ')'
+                  then
+                     Depth := Depth - 1;
+                     exit when Depth = 0;
+                  end if;
+
+                  Close := Close + 1;
+
+                  if Close > Plain'Last
+                  then
+                     return "";
+                  end if;
+               end loop;
+
+               Start := Open - 1;
+
+               while Start >= Plain'First and then Plain (Start) = ' '
+               loop
+                  Start := Start - 1;
+               end loop;
+
+               declare
+                  Name_Last : constant Natural := Start;
+               begin
+                  while         Start >= Plain'First
+                    and then Plain (Start) not in ' ' | '&' | '*' | ',' | '(' | ')'
+                  loop
+                     Start := Start - 1;
+                  end loop;
+
+                  declare
+                     Name     : constant String  := Plain (Start + 1 .. Name_Last);
+                     Operator : constant Natural := Index (Plain (Plain'First .. Name_Last), "operator", Going => ada.Strings.Backward);
+                     Whole    : constant String  := (if Operator /= 0 and then Index (Name, "operator") = 0
+                                                     then ""                                              -- As of 'operator =', which is not looked for.
+                                                     elsif Operator /= 0
+                                                     then Name (Index (Name, "operator") .. Name'Last)     -- As of '&operator='.
+                                                     else Name);
+                     Params   : unbounded_String;
+                     was_Blank : Boolean := False;
+                  begin
+                     if        Whole = ""
+                       or else Whole (Whole'First) = '~'     -- A destructor, which the class is bound with.
+                     then
+                        return "";
+                     end if;
+
+                     for Each of Plain (Open + 1 .. Close - 1)
+                     loop
+                        if Each = ' '
+                        then
+                           was_Blank := True;
+                        else
+                           if was_Blank and then Length (Params) /= 0
+                           then
+                              append (Params, ' ');
+                           end if;
+
+                           append (Params, Each);
+                           was_Blank := False;
+                        end if;
+                     end loop;
+
+                     for Each of the_Uses
+                     loop
+                        if Each.Line = Begun
+                        then
+                           Scope := Each.Scope;
+                        end if;
+                     end loop;
+
+                     if Scope = ""     -- No member of a class.
+                     then
+                        return "";
+                     end if;
+
+                     return to_String (Scope) & Whole & " (" & to_String (Params) & ")";
+                  end;
+               end;
+            end;
+         end;
+      end defaulted_Function;
+
+
       First   : Positive := Messages'First;
       Last    : Natural;
       is_Here : Boolean  := False;     -- Whether the error to come is of an instance which the wrapper requires, where it is
@@ -1853,6 +2018,7 @@ is
                                        -- the wrapper uses what it defines, as the defaulted move constructor of MLIR's
                                        -- 'OperationState', which the wrapper binds, destroys a 'std::unique_ptr<Region>',
                                        -- where g++ tells of no line of the wrapper.
+      Required_At : swig4ada_GUI.Message.Place;     -- Of the last 'required from here'.
    begin
       if not Context.is_CPP
       then
@@ -1881,7 +2047,8 @@ is
             then
                if Index (Line, "required from here") /= 0
                then
-                  is_Here := True;
+                  is_Here     := True;
+                  Required_At := swig4ada_GUI.Message.Place_of (Line);
                end if;
 
             elsif Class = ""
@@ -1910,6 +2077,17 @@ is
                      then
                         Context.Definitions.include (Line, (Class   => to_unbounded_String (Class),
                                                             Include => to_unbounded_String (Looked_up (Class))));
+
+                     elsif Required     -- By a header, where no header defines it.
+                     then
+                        declare
+                           Function_Name : constant String := defaulted_Function (Required_At);
+                        begin
+                           if Function_Name /= ""
+                           then
+                              Context.Defaulted.include (Line, Function_Name);
+                           end if;
+                        end;
                      end if;
                   end if;
                end;
@@ -3486,6 +3664,13 @@ is
          return Result;
       end if;
 
+      if Within.Defaulted.contains (Message)     -- A function which C++ is to define by a class which no header defines.
+      then
+         add_Missing (Within.Defaulted (Message), Why =>   " (its definition, which C++ makes, needs " & Compiler.incomplete_Type (Message)
+                                                         & ", which no header of the library defines)");
+         return Result;
+      end if;
+
       if Within.found_Folders.contains (Message)     -- A header which the compiler does not find, which the library's tree has.
       then
          declare
@@ -3679,7 +3864,8 @@ is
                                              or else Compiler.undeclared_Name (the_Message) /= "";
             Lost        : constant Boolean :=         Within.found_Folders.contains (the_Message)
                                              or else Within.feature_Users.contains (the_Message)
-                                             or else Within.Definitions  .contains (the_Message);
+                                             or else Within.Definitions  .contains (the_Message)
+                                             or else Within.Defaulted    .contains (the_Message);
          begin
             if Stopped or else Left_out or else Lost
             then

@@ -1331,7 +1331,9 @@ is
    -- A class which the wrapper uses whole, which the headers but declare, as MLIR's Value.h
    -- returns the mlir::StringAttr of IR/Attributes.h's 'class StringAttr;', is had by including
    -- in the code the header of the library's tree which defines it, the nearest to that of the
-   -- declaration which g++ tells of, else to the header which the interface file binds.
+   -- declaration which g++ tells of, else to the header which the interface file binds. Where
+   -- none does, the function which C++ is to define by it, which a header requires it at, is
+   -- left out.
    --
    is
       Text : constant String :=   "%module foo_c"                         & LF
@@ -1415,6 +1417,53 @@ is
          check (Labels (Fixes_for (Deep, Within => to_Context (full ("foo.i"), Options, Messages => Here & LF & Deep & LF & Note),
                                          Text   => Text)),
                 Label ("<geo/shape.h>", "geo::Shape") & "|");
+      end;
+
+      declare     -- Where no header defines it, the function which C++ is to define by it, which a header requires it at, as grpc's WorkSerializer.
+         Deep : constant String := "/usr/include/x/orphanable.h:60:8: error: invalid use of incomplete type 'class geo::Ser::Impl'";
+
+         function Here (Line : in Positive) return String
+         is (full ("dt/include/geo/ser.h") & ":" & ada.Strings.Fixed.trim (Line'Image, ada.Strings.Left) & ":3:   required from here");
+
+         function Labels_at (Line : in Positive) return String
+         is (Labels (Fixes_for (Deep, Within => to_Context (full ("foo.i"), Options, Messages => Here (Line) & LF & Deep),
+                                      Text   => Text)));
+
+         function Label (Name : in String) return String
+         is ("Add %ignore " & Name & "; (its definition, which C++ makes, needs geo::Ser::Impl, which no header of the library defines)|");
+
+      begin
+         make ("dt/include/geo/ser.h",   "namespace geo {"                         & LF     -- 1
+                                       & "class Ser"                               & LF
+                                       & "{"                                       & LF
+                                       & "public:"                                 & LF
+                                       & "  Ser (int n);"                          & LF     -- 5
+                                       & "  ~Ser () = default;"                    & LF
+                                       & "  Ser (Ser &&  other) noexcept = default;" & LF
+                                       & "  Ser& operator= (Ser&&) noexcept"       & LF
+                                       & "      = default;"                        & LF
+                                       & "  void run ();"                          & LF     -- 10
+                                       & "  class Impl;"                           & LF
+                                       & "};"                                      & LF
+                                       & "}");
+         make ("foo.i", Text);
+
+         check (Labels_at (7),    Label ("geo::Ser::Ser (Ser && other)"));     -- With its parameters, as the header has them, but its blanks.
+         check (Labels_at (8),    Label ("geo::Ser::operator= (Ser&&)"));
+         check (Labels_at (9),    Label ("geo::Ser::operator= (Ser&&)"));      -- Of a line which goes on from the first.
+         check (Labels_at (6),    "");     -- Not a destructor, which the class is bound with,
+         check (Labels_at (10),   "");     -- nor what C++ is not to define,
+         check (Labels_at (5),    "");
+         check (Labels (Fixes_for (Deep, Within => to_Context (full ("foo.i"), Options, Messages => Deep), Text => Text)),
+                "");     -- Nor where nothing requires it.
+         check (Labels (Fixes_for (Deep, Within => to_Context (full ("foo.i"), Options, Messages => Here (7) & LF & Deep),
+                                         Text   => Text & "%ignore geo::Ser::Ser (Ser && other);" & LF)),
+                "");     -- Nor where the interface file has it.
+
+         the_Fix := sure_Fix (Here (7) & LF & Deep,
+                              Within => to_Context (full ("foo.i"), Options, Messages => Here (7) & LF & Deep),
+                              Text   => Text);
+         check (to_String (the_Fix.Label),   "Add %ignore geo::Ser::Ser (Ser && other); (its definition, which C++ makes, needs geo::Ser::Impl, which no header of the library defines)");
       end;
 
       make ("foo.i", Text);

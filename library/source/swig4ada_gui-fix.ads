@@ -76,7 +76,8 @@ is
    -- which the compiler does not find, the folder of the library's tree which has it; of a
    -- function of the C library which a header calls undeclared, the macros of its features
    -- which the headers define too late; and of a class which the wrapper uses whole, which the
-   -- headers but declare, an '#include' of the header of the library which defines it.
+   -- headers but declare, an '#include' of the header of the library which defines it, else an
+   -- '%ignore' of the function of a header which C++ is to define by it ('= default').
    -- Its Label tells each, on a line of its own, with no line end after the last.
 
 
@@ -134,7 +135,8 @@ private
          found_Folders : Name_Maps.Map;          -- Of each message that the compiler does not find a header, the folder of the library's tree which has it.
          Features      : Filenames.Vector;       -- The options which define the macros of the features of the C library which the wrapper defines too late (find_Features),
          feature_Users : Header.Name_Set;        -- and the messages of the functions which a header calls without the C library declaring them, which they are for.
-         Definitions   : Definition_Maps.Map;    -- Of each message that the wrapper uses a class whole which the headers but declare, the header which defines it.
+         Definitions   : Definition_Maps.Map;    -- Of each message that the wrapper uses a class whole which the headers but declare, the header which defines it,
+         Defaulted     : Name_Maps.Map;          -- or, where none does, the function of a header which C++ is to define by it, as an '%ignore' names it.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
          the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,
