@@ -1004,6 +1004,64 @@ is
       has_Ended    : Boolean_Vectors.Vector;    -- Whether it has,
       was_Likely   : Boolean_Vectors.Vector;    -- and whether a part of it was taken for one which swig4ada sees, after which none is.
 
+      -- Of each '#if' which the latest line is within, the macros which each of its parts so far
+      -- has defined, and not undefined, by its end, each with the definition of the part which
+      -- is taken for seen, if that has ended. Where its last part is an '#else', one of its parts
+      -- is made, so each is defined after its '#endif' either way, as that part defines it (an
+      -- '#else' is taken for seen where no part ahead of it is): boost fusion's vector.hpp defines
+      -- BOOST_FUSION_VECTOR_CTOR_HELPER in both parts of '#if BOOST_WORKAROUND (BOOST_MSVC, <=
+      -- 1600)', ahead of its include of the file which uses it.
+      --
+      type common_Definition is
+         record
+            Text    : unbounded_String;
+            is_Seen : Boolean;     -- Whether it is of the part which is taken for seen.
+         end record;
+
+      package common_Maps    is new ada.Containers.indefinite_ordered_Maps (String, common_Definition);
+      package common_Vectors is new ada.Containers.Vectors (Positive, common_Maps.Map, common_Maps."=");
+
+      every_Part : common_Vectors.Vector;
+
+
+      procedure note_Common
+      --
+      -- Notes in every_Part the macros which the part which ends has defined, and not undefined,
+      -- which each part of its '#if' before it has too.
+      --
+      is
+         Kept    : common_Maps.Map;
+         is_Seen : constant Boolean := the_Conditions.last_Element = Likely;
+         Before  : common_Maps.Map renames every_Part (every_Part.last_Index);
+
+         procedure take (Name : in String)
+         is
+            Cursor : constant open_Definition_Maps.Cursor := Defined.find (Name);
+         begin
+            if         open_Definition_Maps.has_Element (Cursor)     -- Not undefined since.
+              and then not Kept.contains (Name)                       -- Not one which it defines again.
+            then
+               declare
+                  Text : constant unbounded_String := open_Definition_Maps.Element (Cursor).Text;
+               begin
+                  if not has_Ended.last_Element     -- Its first part.
+                  then
+                     Kept.insert (Name, (Text, is_Seen));
+
+                  elsif Before.contains (Name)
+                  then
+                     Kept.insert (Name, (if is_Seen then (Text, is_Seen => True) else Before (Name)));
+                  end if;
+               end;
+            end if;
+         end take;
+
+         procedure take_All is new for_each (take);
+      begin
+         take_All (to_String (Defined_in (Defined_in.last_Index)));
+         Before := Kept;
+      end note_Common;
+
       -- The declarations, by the semicolons which end them.
       --
       package Count_Vectors is new ada.Containers.Vectors (Positive, Natural);
@@ -1866,6 +1924,7 @@ is
                                                           else  "(" & Rest & ")"));
                   the_Priors.append (null_unbounded_String);
                   Defined_in.append (null_unbounded_String);
+                  every_Part.append (common_Maps.Empty_Map);
                end;
 
                begin_Part;
@@ -1873,6 +1932,7 @@ is
             elsif         Directive in "else" | "elif"
                  and then not the_Conditions.is_Empty
             then
+               note_Common;     -- Of the part which ends.
                read_Condition (Rest, part_Names (part_Names.last_Index));
 
                if Directive = "elif"     -- Whose names have not been taken.
@@ -1929,7 +1989,12 @@ is
             elsif         Directive = "endif"
                  and then not the_Conditions.is_Empty
             then
+               note_Common;
+
                declare
+                  is_Whole : constant Boolean         := the_Tested.last_Element = "";     -- Its last part is an '#else'.
+                  Common   : constant common_Maps.Map := every_Part.last_Element;
+
                   Kept    : constant String  := (if         the_Conditions.last_Element = Likely
                                                    and then Index (the_Macros.last_Element, " ") = 0
                                                  then to_String (the_Macros.last_Element)
@@ -1958,6 +2023,27 @@ is
                   then
                      append (Defined_in (Defined_in.last_Index), " " & Kept);
                   end if;
+
+                  if is_Whole
+                  then
+                     for Each in Common.iterate
+                     loop
+                        declare
+                           Name       : constant String            := common_Maps.Key     (Each);
+                           Definition : constant common_Definition := common_Maps.Element (Each);
+                        begin
+                           if         Definition.is_Seen
+                             and then not Defined.contains (Name)     -- As the macro of an '#ifndef' is kept.
+                           then
+                              Defined.insert (Name, (Text  => Definition.Text,
+                                                     Since => Result.Includes.last_Index + 1));
+                              append (Defined_in (Defined_in.last_Index), " " & Name);
+                           end if;
+                        end;
+                     end loop;
+                  end if;
+
+                  every_Part.delete_last;
                end;
 
                part_Names.delete_last;

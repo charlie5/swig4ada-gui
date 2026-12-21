@@ -467,6 +467,22 @@ is
                                & "#include ""b.h""")),
              "a.h: IN, NEST, ON_ELSE, TWICE 2, /|b.h: IN, ON_ELSE, TWICE 2, /|");
 
+      check (Image (to_Header (  "#if WORKAROUND (MSVC, <= 1600)" & LF & "#define HELPER() static int h;" & LF     -- In each part of an '#if' with an
+                               & "#else"                          & LF & "#define HELPER()"               & LF     -- '#else', as the part which is taken
+                               & "#endif"                         & LF                                             -- for seen defines it,
+                               & "#ifndef W"                      & LF & "#define FIRST 1"                & LF     -- which may be the first,
+                               & "#elif V"                        & LF & "#define FIRST 2"                & LF
+                               & "#else"                          & LF & "#define FIRST 3"                & LF & "#endif" & LF
+                               & "#ifdef X"                       & LF & "#define NOT_ALL"                & LF     -- but not where a part does not,
+                               & "#elif Y"                        & LF & "#define ALL_BUT"                & LF
+                               & "#else"                          & LF & "#define NOT_ALL"                & LF & "#define ALL_BUT" & LF & "#endif" & LF
+                               & "#ifdef X"                       & LF & "#define GONE_AGAIN"             & LF     -- nor where one undefines it,
+                               & "#else"                          & LF & "#define GONE_AGAIN"             & LF & "#undef GONE_AGAIN" & LF & "#endif" & LF
+                               & "#ifdef X"                       & LF & "#define NO_ELSE"                & LF     -- nor without an '#else'.
+                               & "#elif Y"                        & LF & "#define NO_ELSE"                & LF & "#endif" & LF
+                               & "#include ""a.h""")),
+             "a.h: FIRST 1, HELPER(), /|");
+
       declare
          the_Header : constant Item := to_Header (  "#define ONE 1"     & LF
                                                   & "#ifndef XG_H"      & LF & "#include ""a.h""" & LF & "#endif");
