@@ -96,20 +96,36 @@ is
 
    function project_Text (the_Plan : in Plan) return String;
    --
-   -- That of the project which compiles the specs, by the check_Unit, which is to be written
+   -- That of the project which compiles the specs, by the check units, which are to be written
    -- beside it.
 
 
    check_Unit : constant String := "swig4ada_gui_check";
    --
-   -- The name of the unit which checks the specs, in the file of its name ('.adb').
+   -- The name of the units which check the specs, less the number of each ('_1').
 
-   function check_Text (the_Plan : in Plan) return String;
+   check_Size : constant := 750;
    --
-   -- That of the check_Unit, a procedure which withs the package of each of the Specs, so that
-   -- one run of the compiler checks them all, each once. To check each spec by itself checks
-   -- again each spec which it withs, which took 190 s of CPU for the 1,312 of a draft of xla,
-   -- where one run takes 8 s.
+   -- The most specs which a check unit withs.
+
+   function check_Count (the_Plan : in Plan) return Natural;
+   --
+   -- How many check units there are: one for each check_Size of the Specs.
+
+   function check_File (Unit : in Positive) return String;
+   --
+   -- The simple name of the file of the check unit.
+
+   function check_Text (the_Plan : in Plan;   Unit : in Positive) return String;
+   --
+   -- That of the check unit, a procedure which withs the package of each of its slice of the
+   -- Specs, in their order, so that one run of the compiler checks them all, each once. To
+   -- check each spec by itself checks again each spec which it withs, which took 190 s of CPU
+   -- for the 1,312 of a draft of xla, where one unit takes 8 s. But GNAT keeps each entity which
+   -- it analyses on the chain of those of its name, and the specs declare 'Item', 'Pointer' and
+   -- the like in thousands of packages, so that the time of one unit grows with the square of
+   -- the specs: 121 s for the 2,893 of another draft of xla, which four units, compiled at once,
+   -- check in 40 s, for 6% more CPU.
 
 
    function imports_Text (the_Plan : in Plan) return String;
@@ -173,8 +189,8 @@ is
    -- That of the step, to be run in the folder of the Project, which compiles the specs. It is
    -- "" when the step has nothing to do. Each is run with 'LC_ALL=C', as its messages are read.
    --
-   -- The specs are compiled by the check_Unit, but where the compiler tells of an error in that
-   -- unit itself, as where a spec withs a unit which is not found, which it tells at the check
+   -- The specs are compiled by the check units, but where the compiler tells of an error in one
+   -- of those, as where a spec withs a unit which is not found, which it tells at the check
    -- unit's 'with' of the spec, or a name of the Specs is not that of a unit: each spec is then
    -- compiled by itself, as that tells the error at the line of the spec.
 

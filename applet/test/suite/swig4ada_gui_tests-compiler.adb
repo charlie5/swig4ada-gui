@@ -205,6 +205,8 @@ is
 
    procedure project_Test
    is
+      use ada.Strings.fixed;
+
       the_Plan : Plan;
    begin
       the_Plan.Folders := ["/a/out", "/b/my ""lib"""];
@@ -224,15 +226,41 @@ is
 
       the_Plan.Specs := ["foo_c.ads", "foo_c-binding.ads", "foo_c-binding-inner.ads"];
 
-      check (check_Text (the_Plan),
+      assert (check_Count (the_Plan) = 1,   "the specs should be checked by one unit ... failed !");
+      assert (check_File (1) = "swig4ada_gui_check_1.adb",   "the name of the file of the check unit ... failed !");
+
+      check (check_Text (the_Plan, 1),
                "with foo_c;"                           & LF
              & "with foo_c.binding;"                   & LF
              & "with foo_c.binding.inner;"             & LF
              &                                           LF
-             & "procedure swig4ada_gui_check is"       & LF
+             & "procedure swig4ada_gui_check_1 is"     & LF
              & "begin"                                 & LF
              & "   null;"                              & LF
-             & "end swig4ada_gui_check;"               & LF);
+             & "end swig4ada_gui_check_1;"             & LF);
+
+      -- Each unit withs as many as check_Size of the specs, in their order.
+      --
+      the_Plan.Specs.clear;
+
+      for Each in 1 .. 2 * check_Size + 1
+      loop
+         the_Plan.Specs.append (String' ("foo_c-p" & trim (Each'Image, ada.Strings.Left) & ".ads"));
+      end loop;
+
+      assert (check_Count (the_Plan) = 3,   "the specs should be checked by three units ... failed !");
+      assert (Index (check_Text (the_Plan, 2), "with foo_c.p" & trim (Natural'Image (check_Size),     ada.Strings.Left) & ";") = 0,
+              "the second unit should not with the last spec of the first ... failed !");
+      assert (Index (check_Text (the_Plan, 2), "with foo_c.p" & trim (Natural'Image (check_Size + 1), ada.Strings.Left) & ";" & LF) = 1,
+              "the second unit should begin with the first spec after the first's ... failed !");
+      assert (count (check_Text (the_Plan, 2), "with ") = check_Size,   "the second unit should with check_Size specs ... failed !");
+      check (check_Text (the_Plan, 3),
+               "with foo_c.p" & trim (Natural'Image (2 * check_Size + 1), ada.Strings.Left) & ";" & LF
+             &                                           LF
+             & "procedure swig4ada_gui_check_3 is"     & LF
+             & "begin"                                 & LF
+             & "   null;"                              & LF
+             & "end swig4ada_gui_check_3;"             & LF);
    end project_Test;
 
 
@@ -486,8 +514,8 @@ is
       check (Command (the_Plan, link_Wrapper,    Project => "/t/check.gpr"),
              "env LC_ALL=C g++ -shared -Wl,--no-undefined -o wrapper.so wrapper.o ""-L/a/my lib"" -lfoo");
       check (Command (the_Plan, compile_Specs,   Project => "/t/check.gpr"),
-               "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -P ""$0"" swig4ada_gui_check.adb 2>&1) && exit 0;"
-             & " case $out in *swig4ada_gui_check.adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
+               "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" swig4ada_gui_check_1.adb 2>&1) && exit 0;"
+             & " case $out in *swig4ada_gui_check_*.adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
              & " printf ""%s\n"" ""$out""; exit 1' /t/check.gpr foo_c.ads foo_c-binding.ads");
       check (Command (the_Plan, compile_Imports, Project => "/t/check.gpr"), "");     -- The specs import nothing.
 
@@ -1226,7 +1254,10 @@ is
          end if;
 
          save (Check & "/check.gpr", project_Text (the_Plan));
-         save (Check & "/" & check_Unit & ".adb", check_Text (the_Plan));
+         for Each in 1 .. check_Count (the_Plan)
+         loop
+            save (Check & "/" & check_File (Each), check_Text (the_Plan, Each));
+         end loop;
          save (Check & "/imports.c", imports_Text (the_Plan));
 
          for Each in Step

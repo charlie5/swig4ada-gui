@@ -5964,7 +5964,10 @@ is
       rid_check_Folder;
       ada.Directories.create_Path (Folder);
       text_File.save (Project, Compiler.project_Text (the_Plan));
-      text_File.save (Folder & "/" & Compiler.check_Unit & ".adb", Compiler.check_Text (the_Plan));
+      for Each in 1 .. Compiler.check_Count (the_Plan)
+      loop
+         text_File.save (Folder & "/" & Compiler.check_File (Each), Compiler.check_Text (the_Plan, Each));
+      end loop;
 
       if not the_Plan.Imports.is_Empty
       then

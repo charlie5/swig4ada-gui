@@ -616,7 +616,7 @@ is
       return   "project Check is"                                                                                  & LF
              & "   for Languages   use (""Ada"");"                                                                 & LF
              & "   for Source_Dirs use (" & to_String (Folders) & "," & LF
-             & "                        ""."");"                                                                   & LF     -- That of the check_Unit.
+             & "                        ""."");"                                                                   & LF     -- That of the check units.
              & "   for Object_Dir  use ""objects"";"                                                               & LF
              &                                                                                                       LF
              & "   package Compiler is"                                                                            & LF
@@ -627,25 +627,45 @@ is
 
 
 
-   function check_Text (the_Plan : in Plan) return String
+   function check_Count (the_Plan : in Plan) return Natural
    is
+   begin
+      return (Natural (the_Plan.Specs.Length) + check_Size - 1) / check_Size;
+   end check_Count;
+
+
+
+   function check_File (Unit : in Positive) return String
+   is
+   begin
+      return check_Unit & "_" & trim (Unit'Image, ada.Strings.Left) & ".adb";
+   end check_File;
+
+
+
+   function check_Text (the_Plan : in Plan;   Unit : in Positive) return String
+   is
+      Name   : constant String  := check_File (Unit) (1 .. check_File (Unit)'Length - 4);     -- Less '.adb'.
+      First  : constant Positive := (Unit - 1) * check_Size + 1;
+      Last   : constant Natural  := Natural'Min (Unit * check_Size, Natural (the_Plan.Specs.Length));
       Result : unbounded_String;
    begin
-      for Each of the_Plan.Specs
+      for Each in First .. Last
       loop
          declare
-            Unit : constant String := Translate (Each (Each'First .. Each'Last - 4),     -- Less '.ads'.
-                                                 ada.Strings.maps.to_Mapping ("-", "."));
+            Spec         : constant String := the_Plan.Specs (Each);
+            package_Name : constant String := Translate (Spec (Spec'First .. Spec'Last - 4),     -- Less '.ads'.
+                                                         ada.Strings.maps.to_Mapping ("-", "."));
          begin
-            append (Result, "with " & Unit & ";" & LF);
+            append (Result, "with " & package_Name & ";" & LF);
          end;
       end loop;
 
       return   to_String (Result)                                    & LF
-             & "procedure " & check_Unit & " is"                     & LF
+             & "procedure " & Name & " is"                           & LF
              & "begin"                                               & LF
              & "   null;"                                            & LF
-             & "end " & check_Unit & ";"                             & LF;
+             & "end " & Name & ";"                                   & LF;
    end check_Text;
 
 
@@ -1025,9 +1045,19 @@ is
                return "";
             end if;
 
-            Line := to_unbounded_String (  "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -P ""$0"" " & check_Unit & ".adb 2>&1) && exit 0;"
-                                         & " case $out in *" & check_Unit & ".adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
-                                         & " printf ""%s\n"" ""$out""; exit 1' " & to_Option (Project));
+            declare
+               Units : unbounded_String;
+            begin
+               for Each in 1 .. check_Count (the_Plan)
+               loop
+                  append (Units, check_File (Each) & " ");
+               end loop;
+
+               Line := to_unbounded_String (  "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" " & to_String (Units) & "2>&1) && exit 0;"
+                                            & " case $out in *" & check_Unit & "_*.adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
+                                            & " printf ""%s\n"" ""$out""; exit 1' " & to_Option (Project));
+            end;
+
             add (the_Plan.Specs);     -- For the compiler of each, and as the arguments of the shell ('$@').
       end case;
 
