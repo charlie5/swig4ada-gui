@@ -782,6 +782,59 @@ is
 
 
 
+   function may_be_Own (Condition : in String) return Boolean
+   --
+   -- Whether the Condition may test a macro of the library, which another header may define:
+   -- where it calls a macro, as a name followed by a '(', but 'defined' (boost's
+   -- '!BOOST_WORKAROUND (BOOST_MSVC, < 1800)', thrust's '!_CCCL_COMPILER (NVRTC)'), or names
+   -- one which is not reserved, as a name which begins with a '_' is the compiler's or the
+   -- platform's (boost's 'BOOST_MPL_CFG_GCC', which its config/gcc.hpp defines where __GNUC__
+   -- is, but not php's '_WIN32' nor '__CYGWIN__').
+   --
+   is
+      First : Natural := Condition'First;
+   begin
+      while First <= Condition'Last
+      loop
+         if         is_Word (Condition (First))
+           and then (First = Condition'First or else not is_Word (Condition (First - 1)))
+         then
+            declare
+               Last : Natural := First;
+               Next : Natural;
+            begin
+               while Last < Condition'Last and then is_Word (Condition (Last + 1))
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               Next := Last + 1;
+
+               while Next <= Condition'Last and then Condition (Next) in ' ' | ASCII.HT
+               loop
+                  Next := Next + 1;
+               end loop;
+
+               if         Condition (First .. Last) /= "defined"
+                 and then not (Condition (First) in '0' .. '9')
+                 and then (   (Next <= Condition'Last and then Condition (Next) = '(')
+                           or Condition (First) /= '_')
+               then
+                  return True;
+               end if;
+
+               First := Last + 1;
+            end;
+         else
+            First := First + 1;
+         end if;
+      end loop;
+
+      return False;
+   end may_be_Own;
+
+
+
    function to_Header (Text : in String) return Item
    is
       Result : Item;
@@ -1901,13 +1954,27 @@ is
                                                     or else (Rest /= "" and then Rest (Rest'First) = '!');
 
                   -- A part which swig4ada sees where no macro is defined but its own is taken
-                  -- for one which it sees, and its '#else' for one which it may not, as of a
-                  -- condition which begins with a '!': else an '#if (!defined (A) && ...) ||
-                  -- defined (B)' was doubtful, and its '#else' sure, as boost's type_index.hpp
-                  -- has ahead of its include of ctti_type_index.hpp, which g++ does not read.
+                  -- for one which it sees, and its '#else' for one which it may not, as of
+                  -- '#ifndef': else an '#if (!defined (A) && ...) || defined (B)' was doubtful,
+                  -- and its '#else' sure, as boost's type_index.hpp has ahead of its include of
+                  -- ctti_type_index.hpp, which g++ does not read. So is one which begins with a
+                  -- '!' and may test a macro of the library, which another header may define,
+                  -- as is_Bare takes it for undefined: boost's config/typeof.hpp has '#if
+                  -- !defined (BOOST_MPL_CFG_HAS_TYPEOF) && ... && (defined (BOOST_MPL_CFG_GCC) &&
+                  -- BOOST_MPL_CFG_GCC >= 0x0302 || ...)', which config/gcc.hpp defines where
+                  -- __GNUC__ is, and the draft placed vector/aux_/begin_end.hpp, a specialization
+                  -- of 'begin_impl', ahead of the begin_end_fwd.hpp which declares it, as
+                  -- swig4ada told (Warning 317). But not one which tests only the compiler's and
+                  -- the platform's macros, and does not hold where none is defined, as php's TSRM.h
+                  -- includes its zend_config.w32.h, which defines ZEND_API as
+                  -- '__declspec(dllimport)', within '#if !defined(__CYGWIN__) && defined(_WIN32)',
+                  -- which swig4ada does not see, so that a draft placed it, and swig4ada stopped
+                  -- at ZEND_API.
                   --
-                  is_Seen : constant Boolean :=         is_Negative
-                                                or else (Directive = "if" and then is_Bare (Rest));
+                  is_Seen : constant Boolean :=         Directive = "ifndef"
+                                                or else (         Directive = "if"
+                                                         and then (        (Rest /= "" and then Rest (Rest'First) = '!' and then may_be_Own (Rest))
+                                                                   or else is_Bare (Rest)));
                begin
                   if Index (Rest, "__cplusplus") /= 0
                   then

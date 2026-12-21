@@ -125,8 +125,16 @@ is
                                & "#else"               & LF & "#include ""g.h""" & LF
                                & "#endif"              & LF
                                & "#ifdef __cplusplus"  & LF & "#include ""h.h""" & LF
-                               & "#endif"              & LF).Includes),
-             """a.h""?A ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""?A ");
+                               & "#endif"              & LF
+                               & "#if !defined (__CYGWIN__) && defined (_WIN32)" & LF & "#include ""i.h""" & LF     -- As php's TSRM.h, whose
+                               & "#else"               & LF & "#include ""j.h""" & LF                               -- condition begins with a
+                               & "#endif"              & LF                                                         -- '!', but turns on _WIN32,
+                               & "#if !defined (N) && !WORKAROUND (M, < 1800)"   & LF & "#include ""k.h""" & LF     -- but not one which calls
+                               & "#endif"              & LF                                                         -- a macro, as boost's,
+                               & "#if !defined (P) && defined (CFG_GCC)"         & LF & "#include ""l.h""" & LF     -- nor one which tests a
+                               & "#else"               & LF & "#include ""m.h""" & LF                               -- macro which may be the
+                               & "#endif"              & LF).Includes),                                             -- library's.
+             """a.h""?A ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""?A ""i.h""? ""j.h"" ""k.h"" ""l.h"" ""m.h""? ");
    end doubtful_Includes_Test;
 
 
