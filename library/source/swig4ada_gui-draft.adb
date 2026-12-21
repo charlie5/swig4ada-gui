@@ -3131,6 +3131,12 @@ is
       -- draft includes in its code, ahead of the others, rather than the typedef of another
       -- library, as libssh2.h's.
       --
+      -- Where neither those folders nor another library's headers (add_Outside) have any of them,
+      -- the rest of the library's tree, below the outermost of the folders, is looked in too
+      -- (widen): mbedtls's everest/x25519.h uses the mbedtls_ecp_keypair of mbedtls/ecp.h, of
+      -- /usr/include/mbedtls3, its root, and bullet's SoftDemo/TorusMesh.h the btScalar of
+      -- LinearMath/btScalar.h, so that the draft is of C++.
+      --
       -- Only a draft of C is looked over, as g++ takes some 0.6 s a draft of C++, which would
       -- nearly double drafting, where gcc takes 0.014 s a draft of C.
       --
@@ -3755,6 +3761,100 @@ is
             return True;
          end add_Outside;
 
+
+         is_Widened : Boolean := False;
+
+         procedure widen
+         --
+         -- Adds to the Folders the others of the library's tree, below the outermost of them, as
+         -- a header may use the types of one in another folder of it: mbedtls's everest/x25519.h
+         -- uses the mbedtls_ecp_keypair of mbedtls/ecp.h, of /usr/include/mbedtls3, its root. Not
+         -- where the tree has more than most_Tree headers, as of many libraries.
+         --
+         is
+            use ada.Directories;
+
+            Inner      : Filenames.Vector;     -- The folders of the tree, below the outermost.
+            Count      : Natural := 0;         -- The headers in them.
+            is_Too_Big : Boolean := False;
+
+
+            procedure list (Folder : in String;   Depth : in Positive := 1)
+            is
+               most_Depth : constant := 12;     -- As a link to a folder above would else be followed for ever.
+
+               the_Search : Search_Type;
+               the_Entry  : Directory_Entry_Type;
+               Below      : Filenames.Vector;
+            begin
+               start_Search (the_Search, Folder, "", [Directory => True, others => False]);
+
+               while more_Entries (the_Search)
+               loop
+                  get_next_Entry (the_Search, the_Entry);
+
+                  declare
+                     Name : constant String := simple_Name (the_Entry);
+                  begin
+                     if Name /= "." and then Name /= ".."
+                     then
+                        Below.append (Folder & "/" & Name);
+                     end if;
+                  end;
+               end loop;
+
+               end_Search (the_Search);
+               Sorting.sort (Below);
+
+               for Each of Below
+               loop
+                  Count      := Count + Natural (Listing (Each).Length);
+                  is_Too_Big := Count > most_Tree;
+                  exit when is_Too_Big;
+
+                  Inner.append (Each);
+
+                  if Depth < most_Depth
+                  then
+                     list (Each, Depth + 1);
+                  end if;
+
+                  exit when is_Too_Big;
+               end loop;
+
+            exception
+               when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                  null;
+            end list;
+
+         begin
+            is_Widened := True;
+
+            for Each of Folders
+            loop
+               if not (for some Other of Folders => Other /= Each and then Filenames.is_Within (Each, Folder => Other))
+               then
+                  list (Each);
+               end if;
+
+               exit when is_Too_Big;
+            end loop;
+
+            if not is_Too_Big
+            then
+               for Each of Inner
+               loop
+                  if not Folders.contains (Each)
+                  then
+                     Folders.append (Each);
+                  end if;
+               end loop;
+
+               Counted := False;     -- As the headers which include each are to be counted in them too.
+               Included.clear;
+            end if;
+         end widen;
+
       begin
          if is_CPP
          then
@@ -3806,7 +3906,11 @@ is
             begin
                if Best = ""
                then
-                  exit when not add_Outside;     -- Where none of the library's declares any of them.
+                  if not add_Outside     -- Where none of the library's declares any of them,
+                  then                   -- nor another library's.
+                     exit when is_Widened;
+                     widen;               -- So those of the rest of the tree are looked in.
+                  end if;
                else
                   Tried.append (Best);
 

@@ -1942,7 +1942,8 @@ is
    procedure missing_Types_Test
    --
    -- A header which another of the library declares the types of, which it uses without
-   -- including it, is included ahead of it, as gcc and swig4ada would not know them else.
+   -- including it, is included ahead of it, as gcc and swig4ada would not know them else: of
+   -- the folders from it up to its root first, and else of the rest of the library's tree.
    --
    is
       Text : unbounded_String;
@@ -2120,6 +2121,16 @@ is
       assert (has ("#include ""mt/gb.h""     // The others use its GB_T without including it."),
               "one after which gcc stops at a fatal error, after the Added, should be ... failed !");
       assert (at_Line ("#include ""mt/gb.h""") < at_Line ("#include ""mt/ga.h"""),   "ahead of them ... failed !");
+
+      make ("mt/include/side/pair.h",   "typedef struct { int a, b; } SidePair;");     -- In another folder of the library's tree, as mbedtls's
+      make ("mt/include/mt/ext/sp.h",   "int sp (SidePair *p);");                    -- everest/x25519.h uses the mbedtls_ecp_keypair of mbedtls/ecp.h.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/sp.h")]).Text;
+
+      assert (        Index (Text, "#include ""side/pair.h""") /= 0
+              and then Index (Text, "// The others use its SidePair without including it.") /= 0,
+              "a header in another folder of the library's tree should be included, with why ... failed !");
+      assert (at_Line ("%import  ""side/pair.h""") < at_Line ("%include ""mt/ext/sp.h"""),   "ahead of swig4ada's ... failed !");
    end missing_Types_Test;
 
 
