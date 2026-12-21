@@ -70,6 +70,62 @@ is
    end build;
 
 
+   procedure archive (Library : in String;   Source : in String;   Text : in String)
+   --
+   -- Makes the static Library of the Source, of the Text, in the scratch folder, by gcc, or by
+   -- g++ where it is of C++ ('.cpp'), and ar.
+   --
+   is
+      use GNAT.OS_Lib;
+
+      is_CPP  : constant Boolean := ada.Strings.fixed.Tail (Source, 4) = ".cpp";
+      Object  : constant String  := full (Source) & ".o";
+      Success : Boolean          := False;
+
+
+      procedure run (Name : in String;   Arguments : in out Argument_List)
+      is
+         Program : String_Access := Locate_Exec_On_Path (Name);
+      begin
+         Success := False;
+
+         if Program /= null
+         then
+            Spawn (Program.all, Arguments, Success);
+         end if;
+
+         free (Program);
+
+         for Each of Arguments
+         loop
+            free (Each);
+         end loop;
+      end run;
+
+   begin
+      make (Source, Text);
+      ada.Directories.create_Path (ada.Directories.containing_Directory (full (Library)));
+
+      declare
+         Arguments : Argument_List := [new String'("-c"), new String'("-fPIC"), new String'("-o"), new String'(Object),
+                                       new String'(full (Source))];
+      begin
+         run ((if is_CPP then "g++" else "gcc"), Arguments);
+      end;
+
+      if Success
+      then
+         declare
+            Arguments : Argument_List := [new String'("rcs"), new String'(full (Library)), new String'(Object)];
+         begin
+            run ("ar", Arguments);
+         end;
+      end if;
+
+      assert (Success,   "the compiler and ar should make " & Library & " ... failed !");
+   end archive;
+
+
 
    procedure check (Actual : in String;   Expected : in String)
    is
@@ -186,6 +242,62 @@ is
 
 
 
+   procedure Archived_Test
+   --
+   -- Those which a static library defines, by its index of symbols, of C and of C++, and the
+   -- static libraries of folders which define any of some names.
+   --
+   is
+      use swig4ada_GUI.Exports;
+
+      function Image (Names : in swig4ada_GUI.Header.Name_Set) return String
+      is
+         Result : ada.Strings.Unbounded.unbounded_String;
+      begin
+         for Each of Names
+         loop
+            ada.Strings.Unbounded.append (Result, " " & Each);
+         end loop;
+
+         return ada.Strings.Unbounded.to_String (Result);
+      end Image;
+
+
+      function Image (Counts : in Count_Maps.Map) return String
+      is
+         Result : ada.Strings.Unbounded.unbounded_String;
+      begin
+         for Each in Counts.Iterate
+         loop
+            ada.Strings.Unbounded.append (Result, " " & ada.Directories.simple_Name (Count_Maps.Key (Each)) & Count_Maps.Element (Each)'Image);
+         end loop;
+
+         return ada.Strings.Unbounded.to_String (Result);
+      end Image;
+
+   begin
+      archive ("st/libst.a",    "src/st.c",     "int st_open (void) { return 1; }"                 & LF
+                                              & "int st_count = 2;"                                & LF
+                                              & "static int st_hidden (void) { return 3; }"        & LF     -- Not one which is static,
+                                              & "extern int st_used (void);"                       & LF     -- nor one which it uses.
+                                              & "int st_call (void) { return st_used () + st_hidden (); }");
+      archive ("st/libgst.a",   "src/gst.cpp",  "namespace geo { double scale (double x) { return x; } }");
+      archive ("st/libboth.a",  "src/both.c",   "int both_open (void) { return 1; }");
+      build   ("st/libboth.so", "src/both2.c",  "int both_close (void) { return 1; }");     -- Which '-l' takes in place of libboth.a.
+      make    ("st/libbad.a",   "!<arch>" & LF & "no index");
+
+      check (Image (archived_Names (full ("st/libst.a"))),    " st_call st_count st_open");
+      check (Image (archived_Names (full ("st/libgst.a"))),   " geo::scale");
+      check (Image (archived_Names (full ("st/libbad.a"))),   "");     -- Not of what has no index,
+      check (Image (archived_Names (full ("st/gone.a"))),     "");     -- nor of what is not there.
+
+      check (Image (Archivers (["st_open", "st_call", "geo::scale", "both_open", "gone"], [full ("st"), full ("st/../st")])),
+             " libgst.a 1 libst.a 2");     -- Not libboth.a, and each folder once.
+      check (Image (Archivers (["st_open"], [full ("st/none")])),   "");
+   end Archived_Test;
+
+
+
    overriding
    procedure set_Up (T : in out Test)
    is
@@ -214,6 +326,7 @@ is
 
       Framework.add_test_Routine (T, Names_Test'Access, "Names Test");
       Framework.add_test_Routine (T, Exported_Test'Access, "Exported Test");
+      Framework.add_test_Routine (T, Archived_Test'Access, "Archived Test");
    end initialize;
 
 

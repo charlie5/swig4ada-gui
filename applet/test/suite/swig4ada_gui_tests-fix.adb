@@ -74,6 +74,71 @@ is
 
    Operator : constant String := "foo.h:1: Warning 503: Can't wrap 'operator ==' unless renamed to a valid identifier.";
 
+   procedure build (Library : in String;   Text : in String)
+   --
+   -- Makes the Library of C, of the Text, in the scratch folder, by gcc: a shared one, else a
+   -- static one by ar too, where its name ends in '.a'.
+   --
+   is
+      use GNAT.OS_Lib;
+
+      Source  : constant String  := full (Library) & ".c";
+      Object  : constant String  := full (Library) & ".o";
+      Static  : constant Boolean := ada.Strings.fixed.Tail (Library, 2) = ".a";
+      Success : Boolean          := False;
+
+
+      procedure run (Name : in String;   Arguments : in out Argument_List)
+      is
+         Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path (Name);
+      begin
+         Success := False;
+
+         if Program /= null
+         then
+            Spawn (Program.all, Arguments, Success);
+         end if;
+
+         free (Program);
+
+         for Each of Arguments
+         loop
+            free (Each);
+         end loop;
+      end run;
+
+   begin
+      make (Library & ".c", Text);
+
+      if Static
+      then
+         declare
+            Arguments : Argument_List := [new String'("-c"), new String'("-fPIC"), new String'("-o"), new String'(Object), new String'(Source)];
+         begin
+            run ("gcc", Arguments);
+         end;
+
+         if Success
+         then
+            declare
+               Arguments : Argument_List := [new String'("rcs"), new String'(full (Library)), new String'(Object)];
+            begin
+               run ("ar", Arguments);
+            end;
+         end if;
+      else
+         declare
+            Arguments : Argument_List := [new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full (Library)),
+                                          new String'(Source)];
+         begin
+            run ("gcc", Arguments);
+         end;
+      end if;
+
+      assert (Success,   "gcc should make " & Library & " ... failed !");
+   end build;
+
+
 
    function Fixes (Message : in String;   Options : in String := "";
                                           Besides : in String := "";
@@ -633,6 +698,77 @@ is
       --
       check (Labels (Fixes (unbound ("f", 5, "Foo"),       Options => "-c++")),     "Add %warnfilter (861) Foo::f (int i);|");
    end Ignores_Test;
+
+
+
+   procedure Linking_Test
+   --
+   -- Where a library of the folders in which the linker looks, or of those of '-L', defines a
+   -- function or variable of C which the libraries lack, and is named after it, it is offered to
+   -- link with it, ahead of leaving it out, and Fix all links with it alone, as it may define
+   -- more of what they lack: TensorFlow's grpc uses upb's _upb_UnreachableFailure, which only
+   -- libupb.a defines.
+   --
+   is
+      function Missing (Symbol : in String) return String
+      is ("foo_wrap.c:(.text+0xc3): undefined reference to `" & Symbol & "'");
+
+      Linked : constant String := "-lxml2 -L" & full ("lk");
+
+
+      function Labels_of (Messages : in String;   Linked : in String := Linking_Test.Linked) return String
+      is
+      begin
+         make ("foo.i", Plain);
+         return Labels (Fixes_for (Messages (Messages'First .. ada.Strings.fixed.Index (Messages & LF, [1 => LF]) - 1),
+                                   Within => to_Context (full ("foo.i"), "", Messages => Messages, Linked => Linked),
+                                   Text   => Plain));
+      end Labels_of;
+
+
+      function Link (Library : in String;   Symbol : in String) return String
+      is ("Link with " & Library & ", which defines " & Symbol & ", which the libraries lack|");
+
+      the_Fix : Item;
+   begin
+      build ("lk/libgeo.so",       "int geo_open (void) { return 1; }"  & LF & "int geo_Count = 2;" & LF & "int plain (void) { return 3; }");
+      build ("lk/libgeo_lib.so",   "int geo_open (void) { return 1; }");     -- As good, but of a longer name.
+      build ("lk/libst.a",         "int st_close (void) { return 1; }"  & LF & "int geo_Count = 2;");
+      build ("lk/libgiven.so",     "int given_open (void) { return 1; }");
+      build ("lk/libnamed.so.1",   "int named_open (void) { return 1; }");     -- Not taken by '-l'.
+
+      check (Labels_of (Missing ("geo_open")),     Link ("-lgeo", "geo_open") & "Add %ignore geo_open;|");     -- Shared,
+      check (Labels_of (Missing ("geo_Count")),    Link ("-lgeo", "geo_Count") & "Add %ignore geo_Count;|");   -- ahead of static,
+      check (Labels_of (Missing ("_st_close")),    "Add %ignore _st_close;|");
+      check (Labels_of (Missing ("st_close")),     Link ("-lst", "st_close") & "Add %ignore st_close;|");      -- else static.
+      check (Labels_of (Missing ("plain")),        "Add %ignore plain;|");     -- Not one which is not named after it,
+      check (Labels_of (Missing ("given_open"), Linked => Linked & " -lgiven"),
+                                                   "Add %ignore given_open;|");     -- nor one which is given, by '-l' or by its file,
+      check (Labels_of (Missing ("given_open"), Linked => "-L" & full ("lk") & " " & full ("lk/libgiven.so")),
+                                                   "Add %ignore given_open;|");
+      check (Labels_of (Missing ("named_open")),   "Add %ignore named_open;|");     -- nor one which '-l' does not take,
+      check (Labels_of (Missing ("geo_open"), Linked => "-lxml2"),
+                                                   "Add %ignore geo_open;|");     -- nor one of a folder in which the linker does not look,
+      check (Labels_of (Missing ("geo::open()")),   "Add %ignore geo::open;|");     -- nor of C++.
+
+      check (Labels_of (Missing ("geo_open") & LF & Missing ("st_close")),
+               Link ("-lgeo", "geo_open")
+             & "Link with -lgeo and -lst, which define what the libraries lack|"
+             & "Add %ignore geo_open;|"
+             & "Leave out all 2 functions and variables which the libraries lack|");
+
+      make ("foo.i", Plain);
+      the_Fix := sure_Fix (Missing ("geo_open") & LF & Missing ("st_close") & LF & Missing ("plain"),
+                           Within => to_Context (full ("foo.i"), "", Messages => Missing ("geo_open") & LF & Missing ("st_close") & LF & Missing ("plain"),
+                                                 Linked   => Linked),
+                           Text   => Plain);
+      check (to_String (the_Fix.Label),        "Link with -lgeo and -lst, which define what the libraries lack");     -- Alone.
+      check (the_Fix.Pieces.Length'Image,      " 0");
+      check (with_Linked (Linked, the_Fix),    Linked & " -lgeo -lst");
+      check (with_Linked ("-lgeo ", the_Fix),  "-lgeo -lst");
+      check (with_Linked ("", the_Fix),        "-lgeo -lst");
+      check (with_Linked ("-lxml2", (others => <>)),   "-lxml2");
+   end Linking_Test;
 
 
 
@@ -1600,6 +1736,7 @@ is
       Framework.add_test_Routine (T, Modules_Test         'Access, "Modules Test");
       Framework.add_test_Routine (T, Ignores_Test         'Access, "Ignores Test");
       Framework.add_test_Routine (T, Links_Test           'Access, "Links Test");
+      Framework.add_test_Routine (T, Linking_Test         'Access, "Linking Test");
       Framework.add_test_Routine (T, all_Links_Test       'Access, "all Links Test");
       Framework.add_test_Routine (T, Users_Test           'Access, "Users Test");
       Framework.add_test_Routine (T, Hidden_Test          'Access, "Hidden Test");

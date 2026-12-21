@@ -37,6 +37,20 @@ is
    -- the names, as to read the 5,600 libraries of /usr/lib and its folders takes 1 s.
 
 
+   function archived_Names (Archive : in String) return Header.Name_Set;
+   --
+   -- Those which the static library Archive (of GNU's 'ar') defines, by their plain names, as
+   -- its index of symbols tells them, read from the file, which is kept by its time. None where
+   -- it has no such index, or can not be read.
+
+   function Archivers (Names : in Header.Name_Set;   Folders : in Filenames.Vector) return Count_Maps.Map;
+   --
+   -- Each static library of the Folders ('lib*.a'), not of the folders within them, as '-l'
+   -- does not look there, which defines any of the Names, by its full name, with how many of
+   -- them: /usr/lib/libupb.a, which alone defines upb's _upb_UnreachableFailure. But not one
+   -- beside which is a shared library of its name, which '-l' takes in its place.
+
+
    function plain_Name (Symbol : in String) return String;
    --
    -- The name of the Symbol: that of C as it is ('deflate'), and that of C++ with its scopes as

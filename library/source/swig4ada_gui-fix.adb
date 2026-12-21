@@ -1,8 +1,12 @@
 with
      swig4ada_GUI.Compiler,
+     swig4ada_GUI.Exports,
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
+     swig4ada_GUI.pkg_Config,
      swig4ada_GUI.text_File,
+
+     GNAT.OS_Lib,
 
      ada.Characters.handling,
      ada.Characters.latin_1,
@@ -2100,9 +2104,297 @@ is
 
 
 
+   procedure find_Exporters (Messages : in String;   Context : in out Fix.Context)
+   --
+   -- Of each function or variable of C which the libraries lack, as the linker tells, the
+   -- library of the folders in which the linker looks, or of those which the libraries give by
+   -- '-L', which defines it, as an inline function of the headers may use what a library
+   -- defines which none of their names leads to: TensorFlow's grpc, linked with the system's,
+   -- uses upb's _upb_UnreachableFailure, which only libupb.a defines, and utf8_range_IsValid,
+   -- of libutf8_range.so. A shared library first (Exports.Exporters), as '-l' takes it where
+   -- both are, else a static one (Exports.Archivers); of several, that which defines the most
+   -- of what the libraries lack, then that of the shortest name. Only one whose name, less its
+   -- version and any '_lib', begins the symbol, as 'upb' does '_upb_UnreachableFailure', as an
+   -- unrelated library may export a plain name: graphviz's libgvpr exports 'error', and
+   -- libmpeg2encpp 'version'. Not one which the libraries give already, as it then does not
+   -- define the symbol, though the index of hashes may say so.
+   --
+   is
+      use type Filenames.Vector;
+
+      Names   : Header.Name_Set;
+      Folders : Filenames.Vector;     -- In which '-l' looks, by their real names,
+      Given_L : Filenames.Vector;     -- of which those of '-L'.
+      Given   : Header.Name_Set;      -- The names of the libraries which the libraries give, as 'xml2' of '-lxml2'.
+      First   : Positive := Messages'First;
+      Last    : Natural;
+
+
+      function is_C (Symbol : in String) return Boolean
+      is (         Symbol'Length > 0
+          and then Symbol (Symbol'First) not in '0' .. '9'
+          and then (for all Each of Symbol => Each in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'));
+
+
+      function real_Name (Folder : in String) return String
+      is (GNAT.OS_Lib.normalize_Pathname (Folder, resolve_Links => True));
+
+
+      function library_Name (File : in String) return String
+      --
+      -- That by which '-l' takes the File, as 'upb' of /usr/lib/libupb.a; else "", as of
+      -- libfoo.so.1, which it does not take.
+      --
+      is
+         Simple : constant String := ada.Directories.simple_Name (File);
+         Stem   : constant String := (if    ends_with (Simple, ".so") then Simple (Simple'First .. Simple'Last - 3)
+                                      elsif ends_with (Simple, ".a")  then Simple (Simple'First .. Simple'Last - 2)
+                                      else                                 "");
+      begin
+         return (if begins_with (Stem, "lib") and then Stem'Length > 3 then Stem (Stem'First + 3 .. Stem'Last)
+                                                                       else "");
+      end library_Name;
+
+
+      function is_Named_after (File : in String;   Symbol : in String) return Boolean
+      --
+      -- Whether the name of the library File, less its version and any '_lib', in small letters,
+      -- begins the Symbol, less any '_' ahead, in small letters, where a capital, a digit, a '_'
+      -- or the end follows it: 'upb' of libupb.a, of _upb_UnreachableFailure, and 'utf8_range' of
+      -- libutf8_range_lib.so, of utf8_range_IsValid.
+      --
+      is
+         use ada.Characters.handling;
+
+         Name  : constant String := to_Lower (library_Name (File));
+         Last  :          Natural := Name'Last;
+         First :          Positive := Symbol'First;
+      begin
+         while Last >= Name'First and then Name (Last) in '0' .. '9' | '.' | '-' | '_'
+         loop
+            Last := Last - 1;
+         end loop;
+
+         if ends_with (Name (Name'First .. Last), "_lib")
+         then
+            Last := Last - 4;
+         end if;
+
+         while First <= Symbol'Last and then Symbol (First) = '_'
+         loop
+            First := First + 1;
+         end loop;
+
+         declare
+            Stem : constant String  := Name (Name'First .. Last);
+            Rest : constant String  := Symbol (First .. Symbol'Last);
+            Next : constant Natural := Rest'First + Stem'Length;
+         begin
+            return          Stem'Length >= 2
+                   and then begins_with (to_Lower (Rest), Stem)
+                   and then (Next > Rest'Last or else Rest (Next) in 'A' .. 'Z' | '0' .. '9' | '_');
+         end;
+      end is_Named_after;
+
+
+      function Takeable (Counts : in Exports.Count_Maps.Map) return Exports.Count_Maps.Map
+      --
+      -- Those of the Counts which '-l' takes, and the libraries do not give.
+      --
+      is
+         Result : Exports.Count_Maps.Map;
+      begin
+         for Each in Counts.iterate
+         loop
+            declare
+               File : constant String := Exports.Count_Maps.Key (Each);
+               Name : constant String := library_Name (File);
+            begin
+               if         Name /= ""
+                 and then not Given.contains (Name)
+                 and then Folders.contains (real_Name (ada.Directories.containing_Directory (File)))
+               then
+                  Result.include (File, Exports.Count_Maps.Element (Each));
+               end if;
+            end;
+         end loop;
+
+         return Result;
+      end Takeable;
+
+
+      function Best (Counts : in Exports.Count_Maps.Map;   of_All : in Exports.Count_Maps.Map) return String
+      --
+      -- Of the Counts, that which defines the most of all that the libraries lack, by of_All, as
+      -- '-l' names it, and of as many, that of the shortest name, as Draft takes one, as of
+      -- libutf8_range.so and libutf8_range_lib.so; "" where two are still as good.
+      --
+      is
+         Result : unbounded_String;
+         Most   : Natural := 0;
+         is_Tie : Boolean := False;
+      begin
+         for Each in Counts.iterate
+         loop
+            declare
+               File  : constant String  := Exports.Count_Maps.Key (Each);
+               Name  : constant String  := "-l" & library_Name (File);
+               Count : constant Natural := (if of_All.contains (File) then of_All (File) else 0);
+            begin
+               if        Count > Most
+                 or else (Count = Most and then Name'Length < Length (Result))
+               then
+                  Most   := Count;
+                  Result := to_unbounded_String (Name);
+                  is_Tie := False;
+
+               elsif Count = Most and then Name'Length = Length (Result)
+               then
+                  is_Tie := True;
+               end if;
+            end;
+         end loop;
+
+         return (if is_Tie then "" else to_String (Result));
+      end Best;
+
+   begin
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            Symbol : constant String := Compiler.missing_Symbol (Messages (First .. Last));
+         begin
+            if is_C (Symbol)
+            then
+               Names.include (Symbol);
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      if Names.is_Empty
+      then
+         return;
+      end if;
+
+      declare
+         Words : constant Filenames.Vector := Compiler.Words_of (to_String (Context.Linked));
+      begin
+         for Word of Words
+         loop
+            if begins_with (Word, "-L") and then Word'Length > 2
+            then
+               Folders.append (real_Name (absolute (Word (Word'First + 2 .. Word'Last), to_String (Context.Folder))));
+               Given_L.append (Folders.last_Element);
+
+            elsif begins_with (Word, "-l") and then Word'Length > 2
+            then
+               Given.include (Word (Word'First + 2 .. Word'Last));
+
+            elsif not begins_with (Word, "-")
+            then
+               declare
+                  Name : constant String := library_Name (Word);
+               begin
+                  if Name /= ""
+                  then
+                     Given.include (Name);
+                  end if;
+               end;
+            end if;
+         end loop;
+      end;
+
+      for Each of Compiler.library_Folders
+      loop
+         if not Folders.contains (real_Name (Each))
+         then
+            Folders.append (real_Name (Each));
+         end if;
+      end loop;
+
+      declare
+         Searched   : constant Filenames.Vector       := Compiler.library_Folders & pkg_Config.packaged_Libraries & Given_L;     -- As Draft asks, so that the index is not read again but for those of '-L'.
+         all_Shared : constant Exports.Count_Maps.Map := Takeable (Exports.Exporters (Names, Searched));
+         all_Static : constant Exports.Count_Maps.Map := Takeable (Exports.Archivers (Names, Folders));
+
+         type Defined_Names is array (Positive range <>) of Header.Name_Set;
+
+
+         function Defined_by (Counts : in Exports.Count_Maps.Map;   is_Static : in Boolean) return Defined_Names
+         --
+         -- Of each of the Counts, in their order, those of the Names which it defines, as the
+         -- index of hashes may count a name which it does not.
+         --
+         is
+            Result : Defined_Names (1 .. Natural (Counts.Length));
+            Next   : Positive := 1;
+         begin
+            for Each in Counts.iterate
+            loop
+               Result (Next) := (if is_Static then Header.Name_Sets.intersection (Exports.archived_Names (Exports.Count_Maps.Key (Each)), Names)
+                                              else Exports.Exported (Names, Library => Exports.Count_Maps.Key (Each)));
+               Next := Next + 1;
+            end loop;
+
+            return Result;
+         end Defined_by;
+
+
+         Shared_Names : constant Defined_Names := Defined_by (all_Shared, is_Static => False);
+         Static_Names : constant Defined_Names := Defined_by (all_Static, is_Static => True);
+
+
+         function Defining (Counts : in Exports.Count_Maps.Map;   Defined : in Defined_Names;
+                                                                   Name    : in String) return Exports.Count_Maps.Map
+         --
+         -- Those of the Counts which define the Name and are named after it.
+         --
+         is
+            Result : Exports.Count_Maps.Map;
+            Next   : Positive := 1;
+         begin
+            for Each in Counts.iterate
+            loop
+               if         Defined (Next).contains (Name)
+                 and then is_Named_after (Exports.Count_Maps.Key (Each), Name)
+               then
+                  Result.include (Exports.Count_Maps.Key (Each), Exports.Count_Maps.Element (Each));
+               end if;
+
+               Next := Next + 1;
+            end loop;
+
+            return Result;
+         end Defining;
+
+      begin
+         for Name of Names
+         loop
+            declare
+               Shared : constant Exports.Count_Maps.Map := Defining (all_Shared, Shared_Names, Name);
+               Chosen : constant String := (if not Shared.is_Empty then Best (Shared, all_Shared)
+                                            else                        Best (Defining (all_Static, Static_Names, Name), all_Static));
+            begin
+               if Chosen /= ""
+               then
+                  Context.Exporters.include (Name, Chosen);
+               end if;
+            end;
+         end loop;
+      end;
+   end find_Exporters;
+
+
+
    function to_Context (Filename : in String;   Options  : in String;
                                                 Messages : in String;
-                                                Library  : in String := "") return Context
+                                                Library  : in String := "";
+                                                Linked   : in String := "") return Context
    is
       the_Module : constant Module.item := Module.to_Module (Filename, Options);
       Result     :          Context;
@@ -2112,8 +2404,10 @@ is
       Result.is_CPP  := the_Module.is_CPP;
       Result.Options := to_unbounded_String (Options);
       Result.Library := to_unbounded_String (Library);
+      Result.Linked  := to_unbounded_String (Linked);
 
       read_Messages    (Messages, Result);
+      find_Exporters   (Messages, Result);
       find_Folders     (Messages, Filename, Result);
       find_Features    (Messages, Filename, Result);
       find_Definitions (Messages, Filename, the_Module, Result);
@@ -2918,6 +3212,69 @@ is
 
 
 
+   function all_Linked (Within : in Context) return Filenames.Vector
+   --
+   -- The libraries which define what the libraries lack (find_Exporters), each once.
+   --
+   is
+      Result : Filenames.Vector;
+   begin
+      for Each of Within.Exporters
+      loop
+         Filenames.add (Each, To => Result);
+      end loop;
+
+      return Result;
+   end all_Linked;
+
+
+
+   function linked_Label (Within : in Context) return String
+   --
+   -- That of the fix which links with all_Linked.
+   --
+   is
+      Linked : constant Filenames.Vector := all_Linked (Within);
+      Told   :          unbounded_String;
+   begin
+      for Each in 1 .. Linked.last_Index
+      loop
+         append (Told, (if    Each = 1                then ""
+                        elsif Each = Linked.last_Index then " and "
+                        else                                ", ")
+                       & Linked (Each));
+      end loop;
+
+      if Natural (Within.Exporters.Length) = 1
+      then
+         return   "Link with " & to_String (Told) & ", which defines " & Name_Maps.Key (Within.Exporters.First)
+                & ", which the libraries lack";
+      end if;
+
+      return   "Link with " & to_String (Told) & ", which " & (if Natural (Linked.Length) = 1 then "defines" else "define")
+             & " what the libraries lack";
+   end linked_Label;
+
+
+
+   function with_Linked (Libraries : in String;   the_Fix : in Item) return String
+   is
+      Words  : constant Filenames.Vector := Compiler.Words_of (Libraries);
+      Result :          unbounded_String := to_unbounded_String (trim (Libraries, ada.Strings.Right));
+   begin
+      for Each of the_Fix.Linked
+      loop
+         if not Words.contains (Each)
+         then
+            Result := (if Result = "" then to_unbounded_String (Each) else Result & " " & Each);
+         end if;
+      end loop;
+
+      return (if the_Fix.Linked.is_Empty then Libraries else to_String (Result));
+   end with_Linked;
+
+
+
    function Fixes_for (Message : in String;   Within : in Context;
                                               Text   : in String) return Vector
    is
@@ -2935,10 +3292,11 @@ is
                                           Folder    : in String           := "";
                                           Defined   : in Filenames.Vector := [];
                                           Code      : in String           := "";
-                                          Undefined : in String           := "")
+                                          Undefined : in String           := "";
+                                          Linked    : in Filenames.Vector := [])
       --
       -- Each is of whole lines, but the Standard, the Platform, the Folder and the Defined, which
-      -- are options. The Code goes in the first block of code, as an '#include' does, and the
+      -- are options, and the Linked, which are libraries. The Code goes in the first block of code, as an '#include' does, and the
       -- Undefined, '#undef SWIG', ahead of the headers, as the Macros do.
       --
       is
@@ -2947,6 +3305,7 @@ is
                             Platform => Platform,
                             Folder   => to_unbounded_String (Folder),
                             Defined  => Defined,
+                            Linked   => Linked,
                             others   => <>);
 
 
@@ -3706,6 +4065,18 @@ is
 
       if Missing /= ""
       then
+         if Within.Exporters.contains (Missing)     -- A library of the linker's folders defines it, which may define more.
+         then
+            add (Label  => "Link with " & Within.Exporters (Missing) & ", which defines " & Missing & ", which the libraries lack",
+                 Linked => [Within.Exporters (Missing)]);
+
+            if Natural (Within.Exporters.Length) > 1
+            then
+               add (Label  => linked_Label (Within),
+                    Linked => all_Linked (Within));
+            end if;
+         end if;
+
          add_Missing (linked_Name (Missing));
 
          if Within.Users.contains (Message)     -- That of an inline function of a header, whose code the wrapper has.
@@ -3781,6 +4152,7 @@ is
 
 
 
+
    function sure_Fix (Messages : in String;   Within : in Context;
                                               Text   : in String) return Item
    is
@@ -3803,6 +4175,7 @@ is
            and then not the_Fix.Platform
            and then the_Fix.Folder = ""
            and then the_Fix.Defined.is_Empty
+           and then the_Fix.Linked.is_Empty
            and then not the_Fix.Pieces.is_Empty
            and then (for all Each of the_Fix.Pieces => Result.Pieces.contains (Each))
          then
@@ -3844,6 +4217,11 @@ is
             Filenames.add (Each, To => Result.Defined);
          end loop;
 
+         for Each of the_Fix.Linked
+         loop
+            Filenames.add (Each, To => Result.Linked);
+         end loop;
+
          if not Labels.contains (to_String (the_Fix.Label))
          then
             Labels.append (to_String (the_Fix.Label));
@@ -3851,6 +4229,13 @@ is
       end take;
 
    begin
+      if not Within.Exporters.is_Empty     -- Alone, rather than to leave out what the libraries lack, as it may define more of it.
+      then
+         take ((Label  => to_unbounded_String (linked_Label (Within)),
+                Linked => all_Linked (Within),
+                others => <>));
+      end if;
+
       while First <= Messages'Last
       loop
          Last := Index (Messages, [1 => LF], From => First);
@@ -3860,7 +4245,7 @@ is
             the_Message : constant String  := Messages (First .. Last);
             Stopped     : constant Boolean :=         Index (the_Message, ": Error: CPP #error ")       /= 0
                                              or else Index (the_Message, ": Warning 205: CPP #error ") /= 0;
-            Left_out    : constant Boolean :=         Compiler.missing_Symbol  (the_Message) /= ""
+            Left_out    : constant Boolean :=        (Compiler.missing_Symbol (the_Message) /= "" and then Within.Exporters.is_Empty)
                                              or else Compiler.undeclared_Name (the_Message) /= "";
             Lost        : constant Boolean :=         Within.found_Folders.contains (the_Message)
                                              or else Within.feature_Users.contains (the_Message)

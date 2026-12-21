@@ -2084,7 +2084,8 @@ is
          the_Context := Fix.to_Context (Filename => to_String (run_Filename),
                                         Options  => to_String (run_Options),
                                         Messages => whole_Text (the_Messages),
-                                        Library  => swig_Library_Folder);
+                                        Library  => swig_Library_Folder,
+                                        Linked   => to_String (run_Libraries));
          has_Context := True;
       end if;
 
@@ -2145,26 +2146,49 @@ is
          options_Entry.Set_Text (Module.with_Definition (options_Entry.Get_Text, Each));
       end loop;
 
+      if not the_Fix.Linked.is_Empty
+      then
+         libraries_Entry.Set_Text (Fix.with_Linked (libraries_Entry.Get_Text, the_Fix));
+      end if;
+
       if the_Fix.Pieces.is_Empty
       then
          declare
             Given : Filenames.Vector;     -- The options which it gives.
-            Told  : unbounded_String;
+
+
+            function Told (Words : in Filenames.Vector) return String
+            is
+               Result : unbounded_String;
+            begin
+               for Each in 1 .. Words.last_Index
+               loop
+                  append (Result, (if    Each = 1               then ""
+                                   elsif Each = Words.last_Index then " and "
+                                   else                               ", ")
+                                  & Words (Each));
+               end loop;
+
+               return to_String (Result);
+            end Told;
+
          begin
             if the_Fix.Standard /= "" then   Given.append (to_String (the_Fix.Standard));             end if;
             if the_Fix.Platform       then   Given.append ("-platform-macros");                       end if;
             if the_Fix.Folder   /= "" then   Given.append ("-I" & to_String (the_Fix.Folder));        end if;
             Given.append_Vector (the_Fix.Defined);
 
-            for Each in 1 .. Given.last_Index
-            loop
-               append (Told, (if    Each = 1               then ""
-                              elsif Each = Given.last_Index then " and "
-                              else                               ", ")
-                             & Given (Each));
-            end loop;
+            if Given.is_Empty
+            then
+               show_Status ("The libraries now have " & Told (the_Fix.Linked) & ". Compile again to see what it does.");
 
-            show_Status ("The options now have " & to_String (Told) & ". Generate again to see what it does.");
+            elsif the_Fix.Linked.is_Empty
+            then
+               show_Status ("The options now have " & Told (Given) & ". Generate again to see what it does.");
+            else
+               show_Status (  "The options now have " & Told (Given) & ", and the libraries " & Told (the_Fix.Linked)
+                            & ". Compile again to see what it does.");
+            end if;
          end;
 
          return;
@@ -5726,7 +5750,7 @@ is
 
    fixing        : Boolean := False;     -- While 'Fix all' goes on, from one run to the next,
    fixing_Rounds : Natural := 0;         -- how many rounds of fixes it has made,
-   edited_Rounds : Natural := 0;         -- how many of them changed the text, as one may change but the options, which undo does not take back,
+   edited_Rounds : Natural := 0;         -- how many of them changed the text, as one may change but the options or the libraries, which undo does not take back,
    fixing_Log    : unbounded_String;     -- and what each was, as each run clears the messages.
 
    max_Rounds    : constant := 10;
@@ -7913,7 +7937,7 @@ is
                                    elsif at_Most then "the most which it makes, and the binding does not build yet"
                                    else               "after which nothing more which the run tells of is sure to fix");
       Undone : constant String := (if    edited_Rounds = fixing_Rounds then (if fixing_Rounds = 1 then "one undo" else "each one undo")
-                                   elsif edited_Rounds = 0             then "of the options alone, which undo does not take back"
+                                   elsif edited_Rounds = 0             then "of the options or the libraries alone, which undo does not take back"
                                    else                                     ada.Strings.fixed.trim (edited_Rounds'Image, ada.Strings.Left)
                                                                           & " of which changed the text, each one undo");
    begin
@@ -7949,7 +7973,8 @@ is
                                      or else (Sure.Platform and then Module.with_Platform (Options) /= Options)
                                      or else (         Sure.Folder /= ""
                                               and then Module.with_Folder (Options, to_String (Sure.Folder)) /= Options)
-                                     or else (for some Each of Sure.Defined => Module.with_Definition (Options, Each) /= Options);
+                                     or else (for some Each of Sure.Defined => Module.with_Definition (Options, Each) /= Options)
+                                     or else Fix.with_Linked (libraries_Entry.Get_Text, Sure) /= libraries_Entry.Get_Text;
    begin
       if Sure.Pieces.is_Empty and then not Changed
       then

@@ -6,6 +6,7 @@ with
      ada.Calendar,
      ada.Characters.latin_1,
      ada.Directories,
+     ada.IO_Exceptions,
      ada.Streams.Stream_IO,
      ada.Strings.unbounded,
      ada.Unchecked_Deallocation,
@@ -722,6 +723,211 @@ is
 
       Key_Count := Count;
    end read_Index;
+
+
+
+   type archive_Entry is
+      record
+         Time  : ada.Calendar.Time;
+         Names : Header.Name_Set;
+      end record;
+
+   package archive_Maps is new ada.Containers.indefinite_ordered_Maps (String, archive_Entry,
+                                                                       "=" => "=");
+   the_Archives : archive_Maps.Map;     -- Of each static library read, what it defines, and the time of the file then.
+
+
+   function archived_Names (Archive : in String) return Header.Name_Set
+   is
+      use ada.Streams.Stream_IO;
+
+      use type ada.Calendar.Time;
+
+      Time : ada.Calendar.Time;
+
+
+      function read_Names return Header.Name_Set
+      --
+      -- Those of the index of symbols of GNU's 'ar', its first member, named "/" (or "/SYM64/"
+      -- of 64 bits): a count, as many offsets, each of 4 bytes (8), the greatest first, and then
+      -- as many names, each ended by a nul.
+      --
+      is
+         File   : File_Type;
+         Result : Header.Name_Set;
+      begin
+         open (File, In_File, Archive);
+
+         declare
+            Head : Bytes := read (File, 0, 68);     -- The magic of 8, and the header of the first member, of 60.
+
+            function Text (First, Last : in Stream_Element_Offset) return String
+            is
+               Result : String (1 .. Natural (Last - First + 1));
+            begin
+               for Each in Result'Range
+               loop
+                  Result (Each) := Character'Val (Head (First + Stream_Element_Offset (Each) - 1));
+               end loop;
+
+               return Result;
+            end Text;
+
+            Magic : constant String  := Text (0, 7);
+            Name  : constant String  := Text (8, 23);
+            Width : constant Natural := (if    Name (1 .. 2) = "/ "     then 4
+                                         elsif Name (1 .. 7) = "/SYM64/" then 8
+                                         else                                 0);
+            Size  : Unsigned_64;
+         begin
+            if        Magic not in "!<arch>" & ada.Characters.latin_1.LF | "!<thin>" & ada.Characters.latin_1.LF
+              or else Width = 0
+            then
+               free  (Head);
+               close (File);
+               return Result;
+            end if;
+
+            Size := Unsigned_64'Value (Text (56, 65));
+            free (Head);
+
+            declare
+               Table  : Bytes := read (File, 68, Size);
+               Count  : Unsigned_64 := 0;
+               Cursor : Stream_Element_Offset;
+               First  : Stream_Element_Offset;
+            begin
+               for Each in 0 .. Stream_Element_Offset (Width) - 1     -- The greatest byte first.
+               loop
+                  Count := Shift_Left (Count, 8) or Unsigned_64 (Table (Each));
+               end loop;
+
+               if Count > Size / Unsigned_64 (Width)
+               then
+                  free  (Table);
+                  close (File);
+                  return Result;
+               end if;
+
+               Cursor := Stream_Element_Offset (Unsigned_64 (Width) * (Count + 1));
+
+               for Each in 1 .. Count
+               loop
+                  exit when Cursor > Table'Last;
+
+                  First := Cursor;
+
+                  while Cursor <= Table'Last and then Table (Cursor) /= 0
+                  loop
+                     Cursor := Cursor + 1;
+                  end loop;
+
+                  declare
+                     Symbol : String (1 .. Natural (Cursor - First));
+                  begin
+                     for Each in Symbol'Range
+                     loop
+                        Symbol (Each) := Character'Val (Table (First + Stream_Element_Offset (Each) - 1));
+                     end loop;
+
+                     declare
+                        Plain : constant String := plain_Name (Symbol);
+                     begin
+                        if Plain /= ""
+                        then
+                           Result.include (Plain);
+                        end if;
+                     end;
+                  end;
+
+                  Cursor := Cursor + 1;
+               end loop;
+
+               free  (Table);
+               close (File);
+               return Result;
+            end;
+         end;
+
+      exception
+         when others =>
+            if is_Open (File)
+            then
+               close (File);
+            end if;
+
+            return Header.Name_Sets.empty_Set;
+      end read_Names;
+
+   begin
+      Time := ada.Directories.modification_Time (Archive);
+
+      if        not the_Archives.contains (Archive)
+        or else the_Archives (Archive).Time /= Time
+      then
+         the_Archives.include (Archive, (Time, read_Names));
+      end if;
+
+      return the_Archives (Archive).Names;
+
+   exception
+      when ada.IO_Exceptions.name_Error
+         | ada.IO_Exceptions.use_Error =>
+         return Header.Name_Sets.empty_Set;
+   end archived_Names;
+
+
+
+   function Archivers (Names : in Header.Name_Set;   Folders : in Filenames.Vector) return Count_Maps.Map
+   is
+      use ada.Directories;
+
+      Result : Count_Maps.Map;
+      Done   : Header.Name_Set;     -- The real names of the folders read.
+
+
+      procedure add (Each : in Directory_Entry_Type)
+      is
+         File  : constant String := full_Name (Each);
+         Count :          Natural := 0;
+      begin
+         if exists (File (File'First .. File'Last - 1) & "so")     -- '-l' takes that.
+         then
+            return;
+         end if;
+
+         declare
+            Defined : constant Header.Name_Set := archived_Names (File);
+         begin
+            for Name of Names
+            loop
+               if Defined.contains (Name)
+               then
+                  Count := Count + 1;
+               end if;
+            end loop;
+         end;
+
+         if Count > 0
+         then
+            Result.include (File, Count);
+         end if;
+      end add;
+
+   begin
+      for Folder of Folders
+      loop
+         if         exists (Folder)
+           and then Kind (Folder) = Directory
+           and then not Done.contains (real_Name (Folder))
+         then
+            Done.include (real_Name (Folder));
+            search (Folder, "lib*.a", [ordinary_File => True, others => False], add'Access);
+         end if;
+      end loop;
+
+      return Result;
+   end Archivers;
 
 
 
