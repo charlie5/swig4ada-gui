@@ -724,6 +724,14 @@ is
 
 
 
+   function is_Keyword (Word : in String) return Boolean
+   is (         Word'Length > 0
+       and then is_Word (Word (Word'First))
+       and then not ada.Characters.handling.is_Digit (Word (Word'First))
+       and then Kind_of (Word) /= Name);
+
+
+
    function first_Word (Text : in String) return String
    --
    -- The identifier at the start of the Text, or "" where none is.

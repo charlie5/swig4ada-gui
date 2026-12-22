@@ -5963,11 +5963,18 @@ is
       -- nothing, mostly for the likes of _MSC_VER; or where such a condition compares two of them
       -- with each other (Header.Item.layout_Pairs), which swig4ada takes for '0 == 0', as alsa's
       -- ump_msg.h has '#if __BYTE_ORDER == __BIG_ENDIAN' within each of its structures, of which
-      -- alsa/seqmid.h's draft asked gcc nothing else.
+      -- alsa/seqmid.h's draft asked gcc nothing else. A tested macro which the headers define
+      -- tests those which its body names, by their sure definitions (Header.Item.sure_Values),
+      -- and theirs: syslog-ng's stats-compat.h has the members of 'StatsByteCounter' within '#if
+      -- STATS_COUNTER_MAX_VALUE < UINT64_MAX', which its stats-counter.h defines as GLib's
+      -- G_MAXSIZE, which swig4ada took for 0, so that it saw the members which gcc, on a 64-bit
+      -- platform, does not; and gcc is asked for such a name, but a keyword or a number, as for a
+      -- pair, as the draft of syslog-ng's batched_ack_tracker.h asked it nothing else.
       --
       is
          Own     : Header.Name_Set;     -- Those which the headers define,
-         Unknown : Header.Name_Set;     -- and those which the conditions within their structures test, which may be of another library.
+         Unknown : Header.Name_Set;     -- and those which the conditions within their structures test, which may be of another library,
+         Reached : Header.Name_Set;     -- and of those, the ones which but the bodies of the headers' macros name.
 
 
          function is_Compared return Boolean
@@ -6002,6 +6009,52 @@ is
             Unknown.union (the_Headers (Each).layout_Tests);
          end loop;
 
+         if Unknown.overlap (Own)
+         then
+            declare
+               Defined : Header.Definition_Map;     -- The sure definitions of the headers, the latest of each.
+            begin
+               for Each of Ordered
+               loop
+                  for Cursor in the_Headers (Each).sure_Values.Iterate
+                  loop
+                     Defined.include (Header.Definition_Maps.Key (Cursor), Header.Definition_Maps.Element (Cursor));
+                  end loop;
+               end loop;
+
+               declare
+                  Pending : Header.Name_Set := Unknown;     -- Those whose bodies are still to be read,
+                  Read    : Header.Name_Set;                -- and those which have been.
+               begin
+                  while not Pending.is_Empty
+                  loop
+                     declare
+                        Name : constant String := Pending.first_Element;
+                     begin
+                        Pending.delete_First;
+                        Read   .include (Name);
+                        Unknown.include (Name);
+
+                        if Defined.contains (Name)
+                        then
+                           for Each of Header.Names_of (Defined (Name))
+                           loop
+                              if         not Read.contains (Each)
+                                and then not Unknown.contains (Each)
+                                and then not Header.is_Keyword (Each)
+                                and then Each (Each'First) not in '0' .. '9'
+                              then
+                                 Pending.include (Each);
+                                 Reached.include (Each);
+                              end if;
+                           end loop;
+                        end if;
+                     end;
+                  end loop;
+               end;
+            end;
+         end if;
+
          Unknown.difference (Own);
          Unknown.difference (ahead_of_Headers.Names);
          Unknown.difference (Compiler.own_Names (as_CPP));
@@ -6019,8 +6072,10 @@ is
             end loop;
          end;
 
+         Reached.intersection (Unknown);
+
          if        Unknown.is_Empty
-           or else not (is_Elsewhere_Asked or else is_Compared)
+           or else not (is_Elsewhere_Asked or else is_Compared or else not Reached.is_Empty)
          then
             return;
          end if;

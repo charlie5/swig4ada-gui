@@ -167,6 +167,10 @@ is
    --
    -- The words of the Text, as of 'A B C'.
 
+   function is_Keyword (Word : in String) return Boolean;
+   --
+   -- Whether the Word is a keyword of C, C++ or gcc ('sizeof', '__attribute__').
+
    procedure add_Odd (Name : in String;   Where : in String;   To : in out Definition_Map);
    --
    -- Adds the odd Name (Item.odd_Names), or group, with the macros of Where it is, but none where

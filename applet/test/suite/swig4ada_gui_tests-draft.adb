@@ -1770,7 +1770,9 @@ is
    -- structure test, which swig4ada does not read, is defined ahead of the headers as gcc
    -- defines it: glibc's '__BYTE_ORDER', by which ieee754.h lays out its bit fields; where gcc
    -- is asked of the other library's macros for more, or where such a condition compares two of
-   -- them with each other, as alsa's ump_msg.h does '__BYTE_ORDER == __BIG_ENDIAN'.
+   -- them with each other, as alsa's ump_msg.h does '__BYTE_ORDER == __BIG_ENDIAN'; and one
+   -- which the body of such a macro of the headers names, as syslog-ng's STATS_COUNTER_MAX_VALUE
+   -- does GLib's G_MAXSIZE.
    --
    is
       had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
@@ -1779,6 +1781,7 @@ is
       Text     : unbounded_String;
       Plain    : unbounded_String;
       Compared : unbounded_String;
+      Reached  : unbounded_String;
 
       function has (Line : in String) return Boolean
       is (Index (Text, LF & Line & LF) /= 0);
@@ -1796,9 +1799,12 @@ is
                                 & "#define MBO_VIA MBO_CALL (1)"   & LF
                                 & "#define __cpp_lib_mbo 1"        & LF
                                 & "#define MBO_OUTSIDE 1"          & LF
+                                & "#define MBO_SIZE 64"            & LF
                                 & "#define MBO_API");
       make ("mb/use.h",           "#include <s4g_mbo.h>"                       & LF
                                 & "#define OWN_FLAG 1"                         & LF
+                                & "#define OWN_MAX OWN_INNER"                  & LF
+                                & "#define OWN_INNER MBO_SIZE"                 & LF
                                 & "struct bits"                                & LF
                                 & "{"                                          & LF
                                 & "#if MBO_ORDER == MBO_BIG"                   & LF     -- Which a structure's members test,
@@ -1810,6 +1816,9 @@ is
                                 & "#endif"                                     & LF
                                 & "#if MBO_VIA && OWN_FLAG && __GNUC__"        & LF     -- but not one whose body names a macro with parameters,
                                 & "   int via;"                                & LF     -- nor the header's own, nor gcc's own,
+                                & "#endif"                                     & LF
+                                & "#if OWN_MAX < 99"                           & LF     -- Of the header's own, those which the body names,
+                                & "   int own;"                                & LF     -- and theirs,
                                 & "#endif"                                     & LF
                                 & "#if __cpp_lib_mbo"                          & LF     -- nor one of the features of the C++ library,
                                 & "   int lib;"                                & LF
@@ -1839,10 +1848,21 @@ is
                                 & "};"                                         & LF
                                 & "int compared (struct bits *b);");
 
+      make ("mb/reached.h",       "#include <s4g_mbo.h>"                       & LF
+                                & "#define OWN_LIM (MBO_SIZE + sizeof (int))"  & LF
+                                & "struct bits"                                & LF
+                                & "{"                                          & LF
+                                & "#if OWN_LIM < 99"                           & LF     -- And so one which the body of the header's own names.
+                                & "   unsigned hi : 4;"                        & LF
+                                & "#endif"                                     & LF
+                                & "};"                                         & LF
+                                & "int reached (struct bits *b);");
+
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("mb_pc"));
       Text     := to_Draft ([full ("mb/use.h")])     .Text;
       Plain    := to_Draft ([full ("mb/plain.h")])   .Text;
       Compared := to_Draft ([full ("mb/compared.h")]).Text;
+      Reached  := to_Draft ([full ("mb/reached.h")]) .Text;
 
       if had_Path
       then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
@@ -1853,6 +1873,8 @@ is
       assert (has ("%define MBO_ORDER MBO_LITTLE %enddef"),   "one which a structure tests should be ... failed !");
       assert (has ("%define MBO_BIG 4321 %enddef"),           "so should another ... failed !");
       assert (has ("%define MBO_LITTLE 1234 %enddef"),        "and one which its body names ... failed !");
+      assert (has ("%define MBO_SIZE 64 %enddef"),            "and one which the body of the header's own names ... failed !");
+      assert (Index (Text, "define OWN_")     = 0,            "but not the header's own ... failed !");
       assert (Index (Text, "MBO_VIA")         = 0,            "but not one whose body names a macro with parameters ... failed !");
       assert (Index (Text, "MBO_CALL")        = 0,            "nor that macro ... failed !");
       assert (Index (Text, "define OWN_FLAG") = 0,            "nor the header's own ... failed !");
@@ -1863,6 +1885,10 @@ is
       assert (Index (Plain, "MBO_") = 0,                      "none should be where gcc is not asked for more ... failed !");
       assert (Index (Compared, LF & "%define MBO_ORDER MBO_LITTLE %enddef" & LF) /= 0,
               "but they should where a condition compares two of them ... failed !");
+      assert (Index (Reached, LF & "%define MBO_SIZE 64 %enddef" & LF) /= 0,
+              "or names one by the body of the header's own ... failed !");
+      assert (Index (Reached, "define OWN_LIM") = 0,          "but not that ... failed !");
+      assert (Index (Reached, "sizeof")         = 0,          "nor a keyword of its body ... failed !");
    end Members_Test;
 
 
