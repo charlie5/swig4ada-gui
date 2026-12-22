@@ -1889,6 +1889,20 @@ is
                end;
             end if;
 
+            if         Directive in "if" | "ifdef" | "ifndef" | "elif"
+              and then Index (Braces, "1")        /= 0     -- Within the braces of a structure, a union or a class,
+              and then Index (Braces, body_Brace)  = 0     -- not of the body of a function.
+            then
+               for Each of Names_of (Rest)
+               loop
+                  if         Each (Each'First) not in '0' .. '9'
+                    and then Each /= "defined"
+                  then
+                     Result.layout_Tests.include (Each);
+                  end if;
+               end loop;
+            end if;
+
             if Directive in "if" | "ifdef" | "ifndef"
             then
                the_Tests.append (Tests'(others => <>));

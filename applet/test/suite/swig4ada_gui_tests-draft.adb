@@ -1763,6 +1763,92 @@ is
 
 
 
+   procedure Members_Test
+   --
+   -- A macro of another library which the conditions of the parts within the braces of a
+   -- structure test, which swig4ada does not read, is defined ahead of the headers as gcc
+   -- defines it: glibc's '__BYTE_ORDER', by which ieee754.h lays out its bit fields.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text  : unbounded_String;
+      Plain : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function Comment return Natural
+      is (Index (Text, "// swig4ada reads no header of another library, so these, which the headers test within the braces"));
+
+   begin
+      make ("mb_pc/s4g_mbo.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_mbo" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/mb_oth");
+      make ("mb_oth/s4g_mbo.h",   "#define MBO_ORDER MBO_LITTLE"   & LF     -- Another library,
+                                & "#define MBO_LITTLE 1234"        & LF     -- whose body names another,
+                                & "#define MBO_BIG 4321"           & LF
+                                & "#define MBO_CALL(x) x"          & LF
+                                & "#define MBO_VIA MBO_CALL (1)"   & LF
+                                & "#define __cpp_lib_mbo 1"        & LF
+                                & "#define MBO_OUTSIDE 1"          & LF
+                                & "#define MBO_API");
+      make ("mb/use.h",           "#include <s4g_mbo.h>"                       & LF
+                                & "#define OWN_FLAG 1"                         & LF
+                                & "struct bits"                                & LF
+                                & "{"                                          & LF
+                                & "#if MBO_ORDER == MBO_BIG"                   & LF     -- Which a structure's members test,
+                                & "   unsigned hi : 4;"                        & LF
+                                & "   unsigned lo : 4;"                        & LF
+                                & "#else"                                      & LF
+                                & "   unsigned lo : 4;"                        & LF
+                                & "   unsigned hi : 4;"                        & LF
+                                & "#endif"                                     & LF
+                                & "#if MBO_VIA && OWN_FLAG && __GNUC__"        & LF     -- but not one whose body names a macro with parameters,
+                                & "   int via;"                                & LF     -- nor the header's own, nor gcc's own,
+                                & "#endif"                                     & LF
+                                & "#if __cpp_lib_mbo"                          & LF     -- nor one of the features of the C++ library,
+                                & "   int lib;"                                & LF
+                                & "#endif"                                     & LF
+                                & "};"                                         & LF
+                                & "#if MBO_OUTSIDE"                            & LF     -- nor one outside a structure.
+                                & "int outside;"                               & LF
+                                & "#endif"                                     & LF
+                                & "MBO_API int use (struct bits *b);");        -- An odd name, for which gcc is asked.
+      make ("mb/plain.h",         "#include <s4g_mbo.h>"                       & LF
+                                & "struct bits"                                & LF
+                                & "{"                                          & LF
+                                & "#if MBO_ORDER == MBO_BIG"                   & LF     -- Where gcc is not asked for more,
+                                & "   unsigned hi : 4;"                        & LF     -- it is not asked for these.
+                                & "#endif"                                     & LF
+                                & "};"                                         & LF
+                                & "int plain (struct bits *b);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("mb_pc"));
+      Text  := to_Draft ([full ("mb/use.h")])  .Text;
+      Plain := to_Draft ([full ("mb/plain.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Comment /= 0,                                   "the draft should tell why it defines them ... failed !");
+      assert (has ("%define MBO_ORDER MBO_LITTLE %enddef"),   "one which a structure tests should be ... failed !");
+      assert (has ("%define MBO_BIG 4321 %enddef"),           "so should another ... failed !");
+      assert (has ("%define MBO_LITTLE 1234 %enddef"),        "and one which its body names ... failed !");
+      assert (Index (Text, "MBO_VIA")         = 0,            "but not one whose body names a macro with parameters ... failed !");
+      assert (Index (Text, "MBO_CALL")        = 0,            "nor that macro ... failed !");
+      assert (Index (Text, "define OWN_FLAG") = 0,            "nor the header's own ... failed !");
+      assert (Index (Text, "define __GNUC__") = 0,            "nor gcc's own ... failed !");
+      assert (Index (Text, "__cpp_lib_mbo")   = 0,            "nor one of the features of the C++ library ... failed !");
+      assert (Index (Text, "MBO_OUTSIDE")     = 0,            "nor one outside a structure ... failed !");
+      assert (Comment < Index (Text, "%include ""use.h"""),   "they should be ahead of the headers ... failed !");
+      assert (Index (Plain, "MBO_") = 0,                      "none should be where gcc is not asked for more ... failed !");
+   end Members_Test;
+
+
+
    procedure Umbrella_Test
    --
    -- A macro which a header of the library defines ahead of including the others, without
@@ -3502,6 +3588,7 @@ is
       Framework.add_test_Routine (T, Namespace_Test          'Access, "Namespace Test");
       Framework.add_test_Routine (T, Features_Test           'Access, "Features Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
+      Framework.add_test_Routine (T, Members_Test            'Access, "Members Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Outside_Test            'Access, "Outside Test");
       Framework.add_test_Routine (T, beside_Root_Test        'Access, "beside Root Test");

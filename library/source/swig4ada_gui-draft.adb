@@ -5894,6 +5894,116 @@ is
          end;
       end add_Clearing;
 
+
+      procedure add_Members
+      --
+      -- Nor are the members of a structure what gcc reads where the conditions of the parts
+      -- within its braces test a macro of another library: glibc's ieee754.h lays out the bit
+      -- fields of 'union ieee754_float' within '#if __BYTE_ORDER == __BIG_ENDIAN' and '#if
+      -- __BYTE_ORDER == __LITTLE_ENDIAN', of glibc's bits/endian.h, which it includes, and
+      -- swig4ada, which reads no header of the C library, took each for true, as 0 == 0, so that
+      -- each structure had both orders of its bit fields, and the wrapper's check of its size
+      -- failed. Each macro which such a condition of a header of the draft tests (Header.Item.
+      -- layout_Tests), which the headers do not define, and which may not be defined ahead of
+      -- them, nor is gcc's own, nor a limit of C, nor swig4ada's own, and which gcc defines
+      -- after the includes which the draft does not follow (asked_Elsewhere), is defined ahead of
+      -- the headers as gcc defines it, with those which its body names, but gcc's own, but for
+      -- those of the platform.
+      --
+      is
+         Own     : Header.Name_Set;     -- Those which the headers define,
+         Unknown : Header.Name_Set;     -- and those which the conditions within their structures test, which may be of another library.
+      begin
+         for Each of Ordered
+         loop
+            Own    .union (the_Headers (Each).Macros);
+            Unknown.union (the_Headers (Each).layout_Tests);
+         end loop;
+
+         Unknown.difference (Own);
+         Unknown.difference (ahead_of_Headers.Names);
+         Unknown.difference (Compiler.own_Names (as_CPP));
+         Unknown.difference (Compiler.limit_Names);
+
+         declare
+            So_Far : constant Header.Name_Set := Unknown;
+         begin
+            for Each of So_Far
+            loop
+               if Each'Length >= 4 and then Each (Each'First .. Each'First + 3) = "SWIG"     -- As swig4ada defines them itself.
+               then
+                  Unknown.delete (Each);
+               end if;
+            end loop;
+         end;
+
+         if        Unknown.is_Empty
+           or else not is_Elsewhere_Asked     -- As gcc is asked for these only where it has been for the rest.
+         then
+            return;
+         end if;
+
+         declare
+            Elsewhere : constant Header.Definition_Map := asked_Elsewhere;
+            gcc_Own   : constant Header.Name_Set       := Compiler.own_Names (as_CPP);
+            of_Gcc    : constant Header.Definition_Map := Compiler.platform_Macros;
+            Values    :          Header.Definition_Map;     -- Those which gcc defines after the includes, but its own, but for those of the platform,
+            Chosen    :          Header.Name_Set;           -- and of the Unknown, those which it so defines.
+
+
+            function has_Parameters (Name : in String) return Boolean
+            is
+               Definition : constant String := (if Values.contains (Name) then Values.Element (Name) else "");
+            begin
+               return         Definition'Length > Name'Length
+                      and then Definition (Definition'First + Name'Length) = '(';
+            end has_Parameters;
+
+         begin
+            for Each in Elsewhere.Iterate
+            loop
+               declare
+                  Name : constant String := Header.Definition_Maps.Key (Each);
+               begin
+                  if not gcc_Own.contains (Name) or else of_Gcc.contains (Name)
+                  then
+                     Values.insert (Name, Header.Definition_Maps.Element (Each));
+                  end if;
+               end;
+            end loop;
+
+            for Each of Unknown
+            loop
+               if         Values.contains (Each)
+                 and then (Each'Length < 10 or else Each (Each'First .. Each'First + 9) /= "__cpp_lib_")          -- Not those of the features of the C++ library,
+                 and then (for all Name of Header.with_Bodies ([Each], Values) => not has_Parameters (Name))     -- which may lead swig4ada to what it does not
+               then                                                                                                -- parse, nor a macro with parameters, nor one whose
+                  Chosen.include (Each);                                                                           -- body names one, as libcudacxx's _CCCL_COMPILER (...).
+               end if;
+            end loop;
+
+            if Chosen.is_Empty
+            then
+               return;
+            end if;
+
+            add_Line ("// swig4ada reads no header of another library, so these, which the headers test within the braces");
+            add_Line ("// of their structures, are defined as the headers of the other libraries define them for gcc.");
+
+            for Each of Header.with_Bodies (Chosen, Values)
+            loop
+               if not (        Own                   .contains (Each)
+                       or else ahead_of_Headers.Names.contains (Each))
+               then
+                  add_Line (Module.define_Line (Values (Each)));
+               end if;
+            end loop;
+
+            add_Line;
+            ahead_of_Headers.Names.union (Header.with_Bodies (Chosen, Values));
+         end;
+      end add_Members;
+
    begin
       for Each of Headers
       loop
@@ -6151,6 +6261,7 @@ is
 
       add_Platform;     -- Under the standard which is chosen.
       add_Clearing;     -- So too, and with the macros of the platform.
+      add_Members;
 
       add_Line ("// SWIG does not follow an #include, so each header is named here, after those whose types it uses.");
 

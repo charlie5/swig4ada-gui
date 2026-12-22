@@ -1371,6 +1371,50 @@ is
 
 
 
+   procedure layout_Tests_Test
+   --
+   -- The names which the conditions of the parts within the braces of a structure, a union or
+   -- a class test, as glibc's ieee754.h lays out its bit fields by '__BYTE_ORDER'.
+   --
+   is
+      Text : constant String :=   "struct S"                          & LF
+                                & "{"                                 & LF
+                                & "#if A_ORDER == A_LITTLE"           & LF     -- Of each, of a value too,
+                                & "   int a;"                         & LF
+                                & "#elif defined (B_FLAG)"            & LF     -- and of an '#elif', but 'defined',
+                                & "   int b;"                         & LF
+                                & "#endif"                            & LF
+                                & "#if G_SIZE == 8"                   & LF     -- and a number.
+                                & "   int g;"                         & LF
+                                & "#endif"                            & LF
+                                & "   void f ()"                      & LF
+                                & "   {"                              & LF
+                                & "#ifdef C_BODY"                     & LF     -- Not of the body of a function,
+                                & "      return;"                     & LF
+                                & "#endif"                            & LF
+                                & "   }"                              & LF
+                                & "};"                                & LF
+                                & "#if D_OUT"                         & LF     -- nor outside a structure,
+                                & "int d;"                            & LF
+                                & "#endif"                            & LF
+                                & "union U"                           & LF
+                                & "{"                                 & LF
+                                & "#ifndef E_UNION"                   & LF     -- but within a union.
+                                & "   int e;"                         & LF
+                                & "#endif"                            & LF
+                                & "};"                                & LF
+                                & "enum K"                            & LF
+                                & "{"                                 & LF
+                                & "#ifdef F_ENUM"                     & LF     -- Nor of an enumeration.
+                                & "   k,"                             & LF
+                                & "#endif"                            & LF
+                                & "};";
+   begin
+      check (Image (to_Header (Text).layout_Tests),   "A_LITTLE A_ORDER B_FLAG E_UNION G_SIZE ");
+   end layout_Tests_Test;
+
+
+
    procedure clearing_Macros_Test
    --
    -- The fewest of the macros which clear an '#error', as those of the platform which gcc
@@ -1589,6 +1633,7 @@ is
       Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
       Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");
+      Framework.add_test_Routine (T, layout_Tests_Test     'Access, "layout Tests Test");
       Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
       Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");
       Framework.add_test_Routine (T, attribute_Names_Test  'Access, "attribute Names Test");
