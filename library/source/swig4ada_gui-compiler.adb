@@ -2888,12 +2888,26 @@ is
                Marker  : constant String  := ": error: ";
                Fatal   : constant String  := ": fatal error: ";
                Noted   : constant String  := ": note: '";
+               Warned  : constant String  := ": warning: '";
                Defined : constant String  := "' is defined in header '<";
                Error   : constant Natural := Index (Lines (First .. Last), Marker);
                Stop    : constant Natural := Index (Lines (First .. Last), Fatal);
                Note    : constant Natural := Index (Lines (First .. Last), Noted);
+               Warning : constant Natural := Index (Lines (First .. Last), Warned);
             begin
-               if Error /= 0
+               -- Of a structure which a header uses without including the header which declares
+               -- it, so that its parameter is of another, local to it, and the wrapper's call
+               -- fails, as avtp_aaf.h's avtp_stream_pdu, of avtp.h: "'struct avtp_stream_pdu'
+               -- declared inside parameter list will not be visible outside of this definition or
+               -- declaration".
+               --
+               if Warning /= 0
+               then
+                  add_Quoted (Lines (Warning + Warned'Length - 1 .. Last), Ahead => "'struct ", After => " declared inside parameter list");
+                  add_Quoted (Lines (Warning + Warned'Length - 1 .. Last), Ahead => "'union ",  After => " declared inside parameter list");
+                  add_Quoted (Lines (Warning + Warned'Length - 1 .. Last), Ahead => "'enum ",   After => " declared inside parameter list");
+
+               elsif Error /= 0
                then
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "unknown type name '", After => "");
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "'",                   After => " undeclared here");

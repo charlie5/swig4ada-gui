@@ -892,6 +892,16 @@ is
       begin
          check (Image (Unknown),   "MOD_BEGIN ");     -- which gcc reads as the definition of a function in the style of K&R, and tells no name of.
       end;
+
+      save (Folder & "/tag.h",   "struct known;" & LF                                                -- As avtp_aaf.h's avtp_stream_pdu, of avtp.h.
+                               & "int get (const struct pdu *p, struct known *k, union u *v);" & LF
+                               & "int set (enum e *e);");
+
+      declare
+         Unknown : constant swig4ada_GUI.Header.Name_Set := unknown_Names ([Folder & "/tag.h"], Options => "", Stops => Stops, Standard => Standard);
+      begin
+         check (Image (Unknown),   "e pdu u ");     -- A structure, a union or an enumeration which a parameter declares, which no
+      end;                                          -- header has declared, but not one declared ahead.
    end Unknown_Test;
 
 
