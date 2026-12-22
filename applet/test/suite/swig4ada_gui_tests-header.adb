@@ -1378,7 +1378,8 @@ is
    procedure layout_Tests_Test
    --
    -- The names which the conditions of the parts within the braces of a structure, a union or
-   -- a class test, as glibc's ieee754.h lays out its bit fields by '__BYTE_ORDER'.
+   -- a class test, as glibc's ieee754.h lays out its bit fields by '__BYTE_ORDER', and each two
+   -- which such a condition compares with each other.
    --
    is
       Text : constant String :=   "struct S"                          & LF
@@ -1389,6 +1390,11 @@ is
                                 & "   int b;"                         & LF
                                 & "#endif"                            & LF
                                 & "#if G_SIZE == 8"                   & LF     -- and a number.
+                                & "   int g;"                         & LF
+                                & "#elif (H_ONE!=H_TWO) && 0x1==I_ONE" & LF     -- Each two of a comparison of names,
+                                & "   int h;"                         & LF
+                                & "#endif"                            & LF
+                                & "#if J_LEFT  ==  J_RIGHT"           & LF     -- by '!=' or '==', with blanks or none.
                                 & "   int g;"                         & LF
                                 & "#endif"                            & LF
                                 & "   void f ()"                      & LF
@@ -1414,7 +1420,8 @@ is
                                 & "#endif"                            & LF
                                 & "};";
    begin
-      check (Image (to_Header (Text).layout_Tests),   "A_LITTLE A_ORDER B_FLAG E_UNION G_SIZE ");
+      check (Image (to_Header (Text).layout_Tests),   "A_LITTLE A_ORDER B_FLAG E_UNION G_SIZE H_ONE H_TWO I_ONE J_LEFT J_RIGHT ");
+      check (Image (to_Header (Text).layout_Pairs),   "A_ORDER A_LITTLE H_ONE H_TWO J_LEFT J_RIGHT ");
    end layout_Tests_Test;
 
 

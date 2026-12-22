@@ -5958,11 +5958,43 @@ is
       -- them, nor is gcc's own, nor a limit of C, nor swig4ada's own, and which gcc defines
       -- after the includes which the draft does not follow (asked_Elsewhere), is defined ahead of
       -- the headers as gcc defines it, with those which its body names, but gcc's own, but for
-      -- those of the platform.
+      -- those of the platform. Only where gcc has been asked of the macros of the other libraries
+      -- for the rules above, as to ask it for these alone made drafting take 5.7% longer, for
+      -- nothing, mostly for the likes of _MSC_VER; or where such a condition compares two of them
+      -- with each other (Header.Item.layout_Pairs), which swig4ada takes for '0 == 0', as alsa's
+      -- ump_msg.h has '#if __BYTE_ORDER == __BIG_ENDIAN' within each of its structures, of which
+      -- alsa/seqmid.h's draft asked gcc nothing else.
       --
       is
          Own     : Header.Name_Set;     -- Those which the headers define,
          Unknown : Header.Name_Set;     -- and those which the conditions within their structures test, which may be of another library.
+
+
+         function is_Compared return Boolean
+         --
+         -- Whether such a condition compares two of the Unknown with each other.
+         --
+         is
+         begin
+            for Each of Ordered
+            loop
+               for Pair of the_Headers (Each).layout_Pairs
+               loop
+                  declare
+                     Blank : constant Natural := ada.Strings.fixed.Index (Pair, " ");
+                  begin
+                     if         Unknown.contains (Pair (Pair'First .. Blank - 1))
+                       and then Unknown.contains (Pair (Blank + 1 .. Pair'Last))
+                     then
+                        return True;
+                     end if;
+                  end;
+               end loop;
+            end loop;
+
+            return False;
+         end is_Compared;
+
       begin
          for Each of Ordered
          loop
@@ -5988,7 +6020,7 @@ is
          end;
 
          if        Unknown.is_Empty
-           or else not is_Elsewhere_Asked     -- As gcc is asked for these only where it has been for the rest.
+           or else not (is_Elsewhere_Asked or else is_Compared)
          then
             return;
          end if;

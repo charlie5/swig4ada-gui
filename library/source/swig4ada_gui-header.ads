@@ -135,7 +135,8 @@ is
          has_Errors       : Boolean := False;     -- It has an '#error', in any part,
          erring_Names     : Name_Set;             -- and of each, the macros which the parts that it is within need defined not to see it,
          erring_Tests     : line_Name_Map;        -- and of each, by its line, every name which the conditions of those parts test ('#if GLIB_SIZEOF_VOID_P == 8').
-         layout_Tests     : Name_Set;             -- Every name but 'defined' which the conditions of the parts within the braces of a structure, a union or a class test.
+         layout_Tests     : Name_Set;             -- Every name but 'defined' which the conditions of the parts within the braces of a structure, a union or a class test,
+         layout_Pairs     : Name_Set;             -- and of those, each two which such a condition compares with each other, a blank between ('__BYTE_ORDER __BIG_ENDIAN').
          is_Undoing       : Boolean := False;     -- It but undefines macros, as upb's port/undef.inc does those of port/def.inc.
          --
          -- Each of the next three keeps each name, or group, with the macros of where it is (may_See): those whose definition hides it,

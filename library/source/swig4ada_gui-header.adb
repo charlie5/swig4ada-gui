@@ -383,6 +383,83 @@ is
 
 
 
+   function compared_Pairs (Text : in String) return Name_Set
+   --
+   -- Of each comparison of two names with each other by '==' or '!=' in the Text, as of
+   -- '__BYTE_ORDER == __BIG_ENDIAN', the two, with a blank between.
+   --
+   is
+      Result : Name_Set;
+      Each   : Natural := Text'First;
+
+
+      function word_End (From : in Positive) return Natural     -- The last of the word which begins at From.
+      is
+         Last : Natural := From;
+      begin
+         while Last < Text'Last and then is_Word (Text (Last + 1))
+         loop
+            Last := Last + 1;
+         end loop;
+
+         return Last;
+      end word_End;
+
+
+      function after_Blanks (From : in Positive) return Positive     -- The first at From or after which is not a blank, else Text'Last + 1.
+      is
+         Next : Positive := From;
+      begin
+         while Next <= Text'Last and then Text (Next) in ' ' | ASCII.HT
+         loop
+            Next := Next + 1;
+         end loop;
+
+         return Next;
+      end after_Blanks;
+
+   begin
+      while Each <= Text'Last
+      loop
+         if         is_Word (Text (Each))
+           and then Text (Each) not in '0' .. '9'
+         then
+            declare
+               Last : constant Positive := word_End (Each);
+               Next : constant Positive := after_Blanks (Last + 1);
+            begin
+               if         Next + 1 <= Text'Last
+                 and then Text (Next .. Next + 1) in "==" | "!="
+               then
+                  declare
+                     Other : constant Positive := after_Blanks (Next + 2);
+                  begin
+                     if         Other <= Text'Last
+                       and then is_Word (Text (Other))
+                       and then Text (Other) not in '0' .. '9'
+                     then
+                        Result.include (Text (Each .. Last) & ' ' & Text (Other .. word_End (Other)));
+                     end if;
+                  end;
+               end if;
+
+               Each := Last + 1;
+            end;
+
+         elsif is_Word (Text (Each))     -- A number, as of '0x10'.
+         then
+            Each := word_End (Each) + 1;
+
+         else
+            Each := Each + 1;
+         end if;
+      end loop;
+
+      return Result;
+   end compared_Pairs;
+
+
+
    procedure add_Odd (Name : in String;   Where : in String;   To : in out Definition_Map)
    is
    begin
@@ -1901,6 +1978,8 @@ is
                      Result.layout_Tests.include (Each);
                   end if;
                end loop;
+
+               Result.layout_Pairs.union (compared_Pairs (Rest));
             end if;
 
             if Directive in "if" | "ifdef" | "ifndef"

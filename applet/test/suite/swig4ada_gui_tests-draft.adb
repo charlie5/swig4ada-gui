@@ -1768,14 +1768,17 @@ is
    --
    -- A macro of another library which the conditions of the parts within the braces of a
    -- structure test, which swig4ada does not read, is defined ahead of the headers as gcc
-   -- defines it: glibc's '__BYTE_ORDER', by which ieee754.h lays out its bit fields.
+   -- defines it: glibc's '__BYTE_ORDER', by which ieee754.h lays out its bit fields; where gcc
+   -- is asked of the other library's macros for more, or where such a condition compares two of
+   -- them with each other, as alsa's ump_msg.h does '__BYTE_ORDER == __BIG_ENDIAN'.
    --
    is
       had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
       old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
 
-      Text  : unbounded_String;
-      Plain : unbounded_String;
+      Text     : unbounded_String;
+      Plain    : unbounded_String;
+      Compared : unbounded_String;
 
       function has (Line : in String) return Boolean
       is (Index (Text, LF & Line & LF) /= 0);
@@ -1819,15 +1822,27 @@ is
       make ("mb/plain.h",         "#include <s4g_mbo.h>"                       & LF
                                 & "struct bits"                                & LF
                                 & "{"                                          & LF
-                                & "#if MBO_ORDER == MBO_BIG"                   & LF     -- Where gcc is not asked for more,
-                                & "   unsigned hi : 4;"                        & LF     -- it is not asked for these.
+                                & "#if MBO_ORDER == 1234"                      & LF     -- Where gcc is not asked for more,
+                                & "   unsigned hi : 4;"                        & LF     -- it is not asked for these,
+                                & "#endif"                                     & LF
+                                & "#ifdef MBO_BIG"                             & LF
+                                & "   unsigned lo : 4;"                        & LF
                                 & "#endif"                                     & LF
                                 & "};"                                         & LF
                                 & "int plain (struct bits *b);");
+      make ("mb/compared.h",      "#include <s4g_mbo.h>"                       & LF
+                                & "struct bits"                                & LF
+                                & "{"                                          & LF
+                                & "#if MBO_ORDER == MBO_BIG"                   & LF     -- unless a condition compares two of them.
+                                & "   unsigned hi : 4;"                        & LF
+                                & "#endif"                                     & LF
+                                & "};"                                         & LF
+                                & "int compared (struct bits *b);");
 
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("mb_pc"));
-      Text  := to_Draft ([full ("mb/use.h")])  .Text;
-      Plain := to_Draft ([full ("mb/plain.h")]).Text;
+      Text     := to_Draft ([full ("mb/use.h")])     .Text;
+      Plain    := to_Draft ([full ("mb/plain.h")])   .Text;
+      Compared := to_Draft ([full ("mb/compared.h")]).Text;
 
       if had_Path
       then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
@@ -1846,6 +1861,8 @@ is
       assert (Index (Text, "MBO_OUTSIDE")     = 0,            "nor one outside a structure ... failed !");
       assert (Comment < Index (Text, "%include ""use.h"""),   "they should be ahead of the headers ... failed !");
       assert (Index (Plain, "MBO_") = 0,                      "none should be where gcc is not asked for more ... failed !");
+      assert (Index (Compared, LF & "%define MBO_ORDER MBO_LITTLE %enddef" & LF) /= 0,
+              "but they should where a condition compares two of them ... failed !");
    end Members_Test;
 
 
