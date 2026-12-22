@@ -348,6 +348,7 @@ is
       Sure_In     : Sure_Maps.Map;        -- Of each macro which one that is ordered defines surely (Header.sure_Macros), those which do.
       pkg_Folders : Filenames.Vector;     -- Of pkg-config's packages, those of headers which the ordered include (find_Folders),
                                           -- and the folders of the library's tree which have those which neither gcc nor pkg-config finds (folder_Within).
+      Stop_Places : Filenames.Vector;     -- Those of the library's tree which have what gcc stopped at as it was asked of the names which it does not know (find_Missing).
 
       the_Tree : Filenames.Tree;     -- That which folder_Within looked in last.
 
@@ -2027,6 +2028,11 @@ is
             add (Each, To => the_Folders);
          end loop;
 
+         for Each of Stop_Places
+         loop
+            add (Each, To => the_Folders);
+         end loop;
+
          for Each of Outside_Folders
          loop
             add (Each, To => the_Folders);
@@ -2746,6 +2752,27 @@ is
          not_Searched : Header.Name_Set;     -- as those are looked in for each but once.
 
 
+         function is_Top (Folder : in String;   Includer : in String) return Boolean
+         --
+         -- Whether the Folder is the top of the tree of the library which the Includer is within:
+         -- the first folder below one of the system's, else below likely_Root (/usr/include/php),
+         -- so that a folder of its own is of the library: php's main/php.h includes "zend.h", of
+         -- its Zend folder, and its Zend headers "TSRM.h", of its TSRM, as its build gives an
+         -- '-I' of each, so that the draft followed main/php.h, which php_gd.h uses without
+         -- including it (find_Missing), but not the Zend headers which it includes, whose macros
+         -- (ZEND_EXTERN_MODULE_GLOBALS) php's main headers use, and swig4ada stopped. Not one
+         -- further below, as TensorFlow's external/highwayhash, another library, which its build
+         -- fetches.
+         --
+         is
+            Above : constant String := ada.Directories.containing_Directory (Folder);
+         begin
+            return         is_Within (Includer, Folder => Folder)
+                   and then (        Filenames.system_Folders.contains (Above)
+                             or else Above = likely_Root (Includer));
+         end is_Top;
+
+
          function is_Searched (Name : in String) return Boolean
          is
          begin
@@ -2816,7 +2843,17 @@ is
                                        end if;
                                     end loop;
 
-                                    if Within /= ""
+                                    if Within = ""
+                                    then
+                                       null;
+
+                                    elsif         is_Top (ada.Directories.containing_Directory (Within), Includer => Each)
+                                          and then not Found_Roots.contains (Within)
+                                    then
+                                       Found_Roots.append (Within);
+                                       Rooted := True;
+
+                                    elsif not Found_Roots.contains (Within)
                                     then
                                        add (Within, To => pkg_Folders);
                                     end if;
@@ -3215,6 +3252,71 @@ is
          Lacking  : Name_Set_Maps.Map;     -- and of each which has none of them as a word, those, as it is not read again for them.
          Included : Count_Maps.Map;        -- Of each name which the headers of the Folders include, as it is written, how many do,
          Counted  : Boolean := False;      -- once they have been counted.
+
+
+         function unknown_Names (Asked    : in     Filenames.Vector;
+                                 Stops    :    out Header.Name_Set;
+                                 Standard :    out Header.Definition_Map) return Header.Name_Set
+         --
+         -- Those which gcc does not know in the Asked, with the Options (Compiler.unknown_Names).
+         -- Where it stops at an include which it does not find, as one of a header which the draft
+         -- does not order, the folder of the library's tree which has it (folder_Within, from the
+         -- first chosen) is given too (Stop_Places), as the library's own build gives it the
+         -- compiler, and gcc is asked again, for at most 10 such: php's main/php.h, whose
+         -- PHP_MINIT_FUNCTION php_pdo.h uses without including it, includes zend_virtual_cwd.h,
+         -- which includes "TSRM.h", of php's TSRM folder, which no header of the draft includes,
+         -- so that gcc stopped at it, and main/php.h was passed over.
+         --
+         is
+            Missing : constant String := ": No such file or directory";
+         begin
+            for Round in 1 .. 10
+            loop
+               declare
+                  Result : constant Header.Name_Set := Compiler.unknown_Names (Asked, Options, Stops, Standard);
+                  Found  :          Boolean         := False;
+               begin
+                  for Each of Stops
+                  loop
+                     declare
+                        Last : constant Natural := ada.Strings.fixed.Index (Each, Missing);
+                     begin
+                        if         Last > Each'First
+                          and then not First_Outer.is_Empty
+                        then
+                           declare
+                              Folder : constant String := folder_Within (Each (Each'First .. Last - 1), Includer => First_Outer.first_Element);
+                           begin
+                              if         Folder /= ""
+                                and then not Stop_Places.contains (Folder)
+                              then
+                                 Stop_Places.append (Folder);
+                                 Found := True;
+                              end if;
+                           end;
+                        end if;
+                     end;
+                  end loop;
+
+                  if         not Found
+                    or else Round = 10
+                  then
+                     return Result;
+                  end if;
+               end;
+            end loop;
+
+            return Header.Name_Sets.empty_Set;     -- Not reached.
+         end unknown_Names;
+
+
+         function unknown_Names (Asked : in     Filenames.Vector;
+                                 Stops :    out Header.Name_Set) return Header.Name_Set
+         is
+            Standard : Header.Definition_Map;
+         begin
+            return unknown_Names (Asked, Stops, Standard);
+         end unknown_Names;
 
 
          function Declared (Filename : in String) return Header.Name_Set
@@ -3922,7 +4024,7 @@ is
          declare
             Standard : Header.Definition_Map;
          begin
-            Unknown := Compiler.unknown_Names (First_Outer, Options, Stops, Standard);
+            Unknown := unknown_Names (First_Outer, Stops, Standard);
 
             if not Standard.is_Empty     -- Those of a header of the C library, which gcc tells of, as brlapi_keycodes.h uses <stdint.h>'s 'uint64_t'.
             then
@@ -3932,7 +4034,7 @@ is
                   Asked : Filenames.Vector := Outside_Files;
                begin
                   Asked.append (First_Outer);
-                  Unknown := Compiler.unknown_Names (Asked, Options, Stops);
+                  Unknown := unknown_Names (Asked, Stops);
                end;
             end if;
          end;
@@ -4007,7 +4109,7 @@ is
 
                            Asked.append (First_Outer);
 
-                           Left (Each) := Compiler.unknown_Names (Asked, Options, new_Stops (Each), Standards (Each));
+                           Left (Each) := unknown_Names (Asked, new_Stops (Each), Standards (Each));
                            Used (Each) := Declared (Best);
 
                            if         new_Stops (Each).is_Subset (of_Set => Stops)

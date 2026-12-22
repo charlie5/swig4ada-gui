@@ -2903,10 +2903,25 @@ is
 
       make ("li/include/php/ext/x/a.h",      "#include ""zend.h""" & LF & "int a (void);");     -- Nor one elsewhere in the tree, which may
       make ("li/include/php/Zend/zend.h",   "typedef struct Z { int z; } Z;");                  -- be of another library, though the options
+      make ("li/include/tf/x/e.h",          "#include ""hw.h""" & LF & "int e (void);");        -- give its folder, where nothing else finds it,
+      make ("li/include/tf/external/hw/hw.h", "typedef struct H { int h; } H;");                -- but one of a folder of the top of the tree,
 
-      the_Draft := to_Draft ([full ("li/include/php/ext/x/a.h")]);                              -- give its folder, where nothing else finds it.
-      check (plain_Options (the_Draft),   "-I" & full ("li/include") & " -I" & full ("li/include/php/Zend"));
-      check (Lines (the_Draft),               "%module a_c|%{|#include ""php/ext/x/a.h""|%}|%include ""php/ext/x/a.h""|");
+      the_Draft := to_Draft ([full ("li/include/php/ext/x/a.h")]);                              -- as php's Zend, whose build gives an '-I' of each.
+      check (plain_Options (the_Draft),   "-I" & full ("li/include/php/Zend") & " -I" & full ("li/include"));
+      check (Lines (the_Draft),               "%module a_c|%{|#include ""php/ext/x/a.h""|%}|%include ""zend.h""|%include ""php/ext/x/a.h""|");
+
+      the_Draft := to_Draft ([full ("li/include/tf/x/e.h")]);
+      check (plain_Options (the_Draft),   "-I" & full ("li/include") & " -I" & full ("li/include/tf/external/hw"));
+      check (Lines (the_Draft),               "%module e_c|%{|#include ""tf/x/e.h""|%}|%include ""tf/x/e.h""|");
+
+      make ("li/include/pq/ext/y/u.h",      "M u (void);");                                                -- So is one which gcc stops at, as it is
+      make ("li/include/pq/main/m.h",       "#include ""z.h""" & LF & "typedef struct M { Z z; } M;");     -- asked of the names which a header uses
+      make ("li/include/pq/Zend/z.h",       "typedef struct Z { int z; } Z;");                             -- without including them, as php_pdo.h
+
+      the_Draft := to_Draft ([full ("li/include/pq/ext/y/u.h")]);     -- uses those of main/php.h, which includes "zend.h".
+      check (Lines (the_Draft),           "%module u_c|%{|#include ""pq/main/m.h""     // The others use its M without including it.|"
+                                        & "#include ""pq/ext/y/u.h""|%}|%include ""z.h""|%include ""pq/main/m.h""|%include ""pq/ext/y/u.h""|");
+      check (plain_Options (the_Draft),   "-I" & full ("li/include/pq/Zend") & " -I" & full ("li/include"));
 
       make ("li/include/tw/x/b.h",          "#include <dep/d.h>" & LF & "int b (void);");     -- The nearest folder which has it,
       make ("li/include/tw/one/dep/d.h",    "int d1;");
