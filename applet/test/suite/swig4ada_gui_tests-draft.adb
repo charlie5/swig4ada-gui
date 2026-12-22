@@ -47,6 +47,56 @@ is
 
 
 
+   function own_Standard (is_CPP : in Boolean) return String
+   --
+   -- The option of the standard which a draft is given where its headers need no other: the
+   -- latest which swig4ada knows of those not later than that which the compiler has of itself,
+   -- which differs by gcc; "" where that is swig4ada's own.
+   --
+   is
+      Known  : constant swig4ada_GUI.Module.Standards := swig4ada_GUI.Module.Standards_of (is_CPP);
+      Result :          Positive                      := Known'First;
+   begin
+      for Each in Known'Range
+      loop
+         if Known (Each).Version <= swig4ada_GUI.Compiler.own_Version (is_CPP)
+         then
+            Result := Each;
+         end if;
+      end loop;
+
+      return (if Result = Known'First then "" else swig4ada_GUI.Module.Option_of (Known (Result), is_CPP));
+   end own_Standard;
+
+
+
+   function plain_Options (the_Draft : in Item) return String
+   --
+   -- The options of the draft, less the own_Standard, as a check of them would else depend on gcc.
+   --
+   is
+      use ada.Strings.fixed;
+
+      Padded : constant String := to_String (the_Draft.Options) & " ";
+   begin
+      for is_CPP in Boolean
+      loop
+         declare
+            Own   : constant String  := own_Standard (is_CPP);
+            First : constant Natural := (if Own = "" then 0 else Index (Padded, Own & " "));
+         begin
+            if First /= 0
+            then
+               return trim (Padded (Padded'First .. First - 1) & Padded (First + Own'Length + 1 .. Padded'Last), ada.Strings.Right);
+            end if;
+         end;
+      end loop;
+
+      return trim (Padded, ada.Strings.Right);
+   end plain_Options;
+
+
+
    function Lines (the_Draft : in Item) return String
    --
    -- The lines of the draft, less any which are blank or just a comment, each with a '|' after it.
@@ -98,7 +148,7 @@ is
       the_Draft := to_Draft ([full ("foo.h")]);
 
       check (to_String (the_Draft.Name),      "foo");
-      check (to_String (the_Draft.Options),   "-I" & scratch_Folder);
+      check (plain_Options (the_Draft),   "-I" & scratch_Folder);
       check (Lines (the_Draft),               "%module foo_c|%{|#include ""foo.h""|%}|%include ""foo.h""|");
    end one_Header_Test;
 
@@ -817,7 +867,8 @@ is
    procedure Standard_Test
    --
    -- swig4ada is given the least standard of the language under which it sees the fewest
-   -- '#error's of the headers, as a library may need a later one than its own.
+   -- '#error's of the headers, as a library may need a later one than its own, else that which
+   -- the compiler of the wrapper has of itself.
    --
    is
       function Options_of (Name : in String) return String
@@ -842,8 +893,10 @@ is
 
       check (Options_of ("user.hpp"),     "-c++ -std=c++14");     -- in a header which it includes,
       check (Options_of ("late.hpp"),     "-c++ -std=c++14");     -- and not where a later standard has more.
-      check (Options_of ("always.hpp"),   "-c++");                -- Not where none has fewer,
-      check (Options_of ("plain.hpp"),    "-c++");                -- nor where there is none.
+      check (Options_of ("always.hpp"),   ada.Strings.fixed.trim ("-c++ " & own_Standard (True), ada.Strings.Right));     -- Not where none has fewer, but the compiler's own,
+      check (Options_of ("plain.hpp"),    ada.Strings.fixed.trim ("-c++ " & own_Standard (True), ada.Strings.Right));     -- as where there is none.
+
+      assert (own_Standard (True) /= "",   "g++ should have a later standard of its own than C++98 ... failed !");
 
       make ("std/both.hpp",     "#include ""always.hpp"""   & LF & "#include ""lang.hpp""");
 
@@ -866,13 +919,13 @@ is
 
       check (Options_of ("atomic.h"),   "-std=c11");
       check (Options_of ("c99.h"),      "-std=c99");
-      check (Options_of ("maybe.h"),    "");
-      check (Options_of ("given.h"),    "");             -- as that is how it is read,
+      check (Options_of ("maybe.h"),    own_Standard (False));
+      check (Options_of ("given.h"),    own_Standard (False));     -- as that is how it is read,
 
       make ("std/cfg.h",        "#define HAVE_ATOMICS 1");     -- as are those which a header ahead of it defines.
       make ("std/uses.h",       "#include ""cfg.h""" & LF & "#if !defined (HAVE_ATOMICS) && __STDC_VERSION__ < 201112L" & LF & "#error ""C11 is needed""" & LF & "#endif");
 
-      check (Options_of ("uses.h"),     "");
+      check (Options_of ("uses.h"),     own_Standard (False));
 
       make ("std/later.h",      "#if !defined (LATER) && __STDC_VERSION__ < 201112L" & LF & "#error ""C11 is needed""" & LF & "#endif" & LF & "#define LATER 1");
 
@@ -2485,14 +2538,14 @@ is
       the_Draft := to_Draft ([full ("my lib/zed/core.h"), full ("my lib/zed/base.h")]);
 
       check (to_String (the_Draft.Name),      "zed");     -- That of the folder, where several are chosen in one.
-      check (to_String (the_Draft.Options),   """-I" & full ("my lib") & '"');
+      check (plain_Options (the_Draft),   """-I" & full ("my lib") & '"');
       check (Lines (the_Draft),                 "%module zed_c|%{|#include ""zed/base.h""|#include ""zed/core.h""|%}|"
                                               & "%include ""zed/base.h""|%import  ""zed/types.h""     // nothing|%include ""zed/core.h""|");
 
       make ("include/foo/bar.h", "int f (void);");
       the_Draft := to_Draft ([full ("include/foo/bar.h")]);
 
-      check (to_String (the_Draft.Options),   "-I" & full ("include"));
+      check (plain_Options (the_Draft),   "-I" & full ("include"));
       check (Lines (the_Draft),               "%module bar_c|%{|#include ""foo/bar.h""|%}|%include ""foo/bar.h""|");
 
       declare     -- Those which pkg-config gives, for a header which an include of the library names, and which a compiler does not find.
@@ -2524,9 +2577,9 @@ is
          else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
          end if;
 
-         check (to_String (the_Draft.Options),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/dep-1"));
+         check (plain_Options (the_Draft),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/dep-1"));
          check (Lines (the_Draft),               "%module core_c|%{|#include ""core.h""|%}|%import  ""more.h""     // nothing|%include ""core.h""|");
-         check (to_String (win_Draft.Options),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/win-1"));
+         check (plain_Options (win_Draft),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/win-1"));
       end;
    end Folders_Test;
 
@@ -2845,14 +2898,14 @@ is
 
       the_Draft := to_Draft ([full ("li/include/cu/lib/vtls/v.h")]);
 
-      check (to_String (the_Draft.Options),   "-I" & full ("li/include/cu/lib") & " -I" & full ("li/include/cu"));
+      check (plain_Options (the_Draft),   "-I" & full ("li/include/cu/lib") & " -I" & full ("li/include/cu"));
       check (Lines (the_Draft),               "%module v_c|%{|#include ""vtls/v.h""|%}|%include ""setup.h""|%include ""oth.h""|%include ""vtls/v.h""|");
 
       make ("li/include/php/ext/x/a.h",      "#include ""zend.h""" & LF & "int a (void);");     -- Nor one elsewhere in the tree, which may
       make ("li/include/php/Zend/zend.h",   "typedef struct Z { int z; } Z;");                  -- be of another library, though the options
 
       the_Draft := to_Draft ([full ("li/include/php/ext/x/a.h")]);                              -- give its folder, where nothing else finds it.
-      check (to_String (the_Draft.Options),   "-I" & full ("li/include") & " -I" & full ("li/include/php/Zend"));
+      check (plain_Options (the_Draft),   "-I" & full ("li/include") & " -I" & full ("li/include/php/Zend"));
       check (Lines (the_Draft),               "%module a_c|%{|#include ""php/ext/x/a.h""|%}|%include ""php/ext/x/a.h""|");
 
       make ("li/include/tw/x/b.h",          "#include <dep/d.h>" & LF & "int b (void);");     -- The nearest folder which has it,
@@ -2860,14 +2913,14 @@ is
       make ("li/include/tw/x/in/dep/d.h",   "int d2;");
 
       the_Draft := to_Draft ([full ("li/include/tw/x/b.h")]);
-      check (to_String (the_Draft.Options),   "-I" & full ("li/include") & " -I" & full ("li/include/tw/x/in"));
+      check (plain_Options (the_Draft),   "-I" & full ("li/include") & " -I" & full ("li/include/tw/x/in"));
 
       make ("li/include/tv/x/c.h",          "#include <dep/d.h>" & LF & "int c (void);");     -- and none where two are as near.
       make ("li/include/tv/one/dep/d.h",    "int d1;");
       make ("li/include/tv/two/dep/d.h",    "int d2;");
 
       the_Draft := to_Draft ([full ("li/include/tv/x/c.h")]);
-      check (to_String (the_Draft.Options),   "-I" & full ("li/include"));
+      check (plain_Options (the_Draft),   "-I" & full ("li/include"));
 
       make ("li/include/am/x/a.h",          "#include <stdio.h>" & LF                                       -- Nor one which a compiler finds,
                                           & "#ifdef OPT" & LF & "#include ""opt.h""" & LF & "#endif" & LF     -- nor one which is doubtful.
@@ -2876,7 +2929,7 @@ is
       make ("li/include/am/opt.h",          "int o;");
 
       the_Draft := to_Draft ([full ("li/include/am/x/a.h")]);
-      check (to_String (the_Draft.Options),   "-I" & full ("li/include"));
+      check (plain_Options (the_Draft),   "-I" & full ("li/include"));
       check (Lines (the_Draft),               "%module a_c|%{|#include ""am/x/a.h""|%}|%include ""am/x/a.h""|");
 
       make ("lb/include/sys/top.h",         "#include ""sub/part.h""" & LF & "int top (void);");     -- But one which a compiler finds only in its
@@ -2886,11 +2939,11 @@ is
       make ("lb/include/other/in/part.h",   "#include <sys/types.h>" & LF & "T in_part (void);");     -- the first folder of the name there.
 
       the_Draft := to_Draft ([full ("lb/include/sys/top.h")]);
-      check (to_String (the_Draft.Options),   "-I" & full ("lb/include/sys") & " -I" & full ("lb/include"));
+      check (plain_Options (the_Draft),   "-I" & full ("lb/include/sys") & " -I" & full ("lb/include"));
       check (Lines (the_Draft),               "%module top_c|%{|#include ""top.h""|%}|%include ""types.h""|%import  ""sub/part.h""     // a function|%include ""top.h""|");
 
       the_Draft := to_Draft ([full ("lb/include/other/top.h")]);
-      check (to_String (the_Draft.Options),   "-I" & full ("lb/include/other"));
+      check (plain_Options (the_Draft),   "-I" & full ("lb/include/other"));
 
       make ("lc/include/gr/src/util/s.h",       "#include ""src/util/t.h""" & LF & "#include <sys/types.h>" & LF & "T s (void);");     -- So is one where
       make ("lc/include/gr/src/util/t.h",       "int t;");                                                                           -- the root has a
@@ -2900,12 +2953,12 @@ is
       make ("lc/include/gx/inc/sys/types.h",    "typedef struct T { int t; } T;");                                                   -- public headers.
 
       the_Draft := to_Draft ([full ("lc/include/gr/src/util/s.h")]);
-      check (to_String (the_Draft.Options),   "-I" & full ("lc/include/gr") & " -I" & full ("lc/include/gr/include"));
+      check (plain_Options (the_Draft),   "-I" & full ("lc/include/gr") & " -I" & full ("lc/include/gr/include"));
       check (Lines (the_Draft),               "%module s_c|%{|#include ""src/util/s.h""|%}|%import  ""src/util/t.h""     // a variable|"
                                             & "%include ""sys/types.h""|%include ""src/util/s.h""|");
 
       the_Draft := to_Draft ([full ("lc/include/gx/src/util/s.h")]);
-      check (to_String (the_Draft.Options),   "-I" & full ("lc/include/gx"));
+      check (plain_Options (the_Draft),   "-I" & full ("lc/include/gx"));
    end library_Includes_Test;
 
 
@@ -2918,7 +2971,7 @@ is
                        & "class Foo { off_t f (FILE *f, std::string s, std::vector<int> v, std::ostream &o); };");
       the_Draft := to_Draft ([full ("foo.hpp")]);
 
-      check (to_String (the_Draft.Options),   "-c++ -I" & scratch_Folder);
+      check (plain_Options (the_Draft),   "-c++ -I" & scratch_Folder);
       check (Lines (the_Draft),                 "%module foo_c|%{|#include ""foo.hpp""|%}|"
                                               & "%include <file.i>|%include <limits.i>|%include <sys_types.i>|"
                                               & "%include <std_iostream.i>|%include <std_string.i>|%include <std_vector.i>|"
@@ -3022,7 +3075,7 @@ is
 
       check (Lines (the_Draft),                 "%module top_c|%{|#include ""top.h""|%}|%import ""base.i""|%include <std_string.i>|"
                                               & "%include ""more.h""|%include ""top.h""|");
-      check (to_String (the_Draft.Options),     "-c++ -I" & full ("top") & " -I" & full ("low") & " -I" & full ("inc")
+      check (plain_Options (the_Draft),     "-c++ -I" & full ("top") & " -I" & full ("low") & " -I" & full ("inc")
                                               & " ""-DX=a b""");
    end imported_Module_Test;
 

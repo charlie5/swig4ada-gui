@@ -1888,27 +1888,74 @@ is
 
 
 
-   the_own_Names : array (Boolean) of Header.Name_Set;                     -- As gcc told them, of C and of C++ (own_Names),
-   are_Own_Told  : array (Boolean) of Boolean := [others => False];      -- once it has been asked.
+   the_own_Names   : array (Boolean) of Header.Name_Set;                     -- As gcc told them, of C and of C++ (own_Names),
+   the_own_Version : array (Boolean) of Natural := [others => 0];          -- and the version of the standard (own_Version),
+   are_Own_Told    : array (Boolean) of Boolean := [others => False];      -- once it has been asked.
+
+
+   procedure ask_Own (is_CPP : in Boolean)
+   --
+   -- Asks gcc of the own_Names and the own_Version of the language, once.
+   --
+   is
+   begin
+      if are_Own_Told (is_CPP)
+      then
+         return;
+      end if;
+
+      declare
+         Macros  : constant Header.Definition_Map := asked_Macros (Switches => Filenames.Vectors.empty_Vector,
+                                                                   Language => (if is_CPP then "c++" else "c"),
+                                                                   Input    => "");
+         Version : constant String                := (if is_CPP then "__cplusplus" else "__STDC_VERSION__");
+      begin
+         for Each in Macros.iterate
+         loop
+            the_own_Names (is_CPP).include (Header.Definition_Maps.Key (Each));
+         end loop;
+
+         if Macros.contains (Version)
+         then
+            declare
+               Definition : constant String  := Macros (Version);
+               Value      : constant String  := trim (Definition (Definition'First + Version'Length .. Definition'Last), ada.Strings.Both);     -- Less its name.
+               Last       :          Natural := Value'First - 1;
+            begin
+               while         Last < Value'Last
+                    and then Last - Value'First < 8
+                    and then Value (Last + 1) in '0' .. '9'
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               if Last >= Value'First
+               then
+                  the_own_Version (is_CPP) := Natural'Value (Value (Value'First .. Last));
+               end if;
+            end;
+         end if;
+      end;
+
+      are_Own_Told (is_CPP) := True;
+   end ask_Own;
 
 
    function own_Names (is_CPP : in Boolean) return Header.Name_Set
    is
    begin
-      if not are_Own_Told (is_CPP)
-      then
-         for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector,
-                                   Language => (if is_CPP then "c++" else "c"),
-                                   Input    => "").iterate
-         loop
-            the_own_Names (is_CPP).include (Header.Definition_Maps.Key (Each));
-         end loop;
-
-         are_Own_Told (is_CPP) := True;
-      end if;
-
+      ask_Own (is_CPP);
       return the_own_Names (is_CPP);
    end own_Names;
+
+
+
+   function own_Version (is_CPP : in Boolean) return Natural
+   is
+   begin
+      ask_Own (is_CPP);
+      return the_own_Version (is_CPP);
+   end own_Version;
 
 
 

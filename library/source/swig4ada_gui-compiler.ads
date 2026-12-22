@@ -346,6 +346,12 @@ is
    -- ('__OPTIMIZE__') and the platform ('__x86_64__'). gcc is asked once of each language;
    -- there are none where it can not be run.
 
+   function own_Version (is_CPP : in Boolean) return Natural;
+   --
+   -- The version of the standard of the language which gcc, or g++ where is_CPP, compiles with
+   -- where it is given none, as it defines it of itself ('__STDC_VERSION__' or '__cplusplus':
+   -- 202311 and 202002 of gcc 16), asked as own_Names is; 0 where it defines none.
+
    function library_Names (is_CPP : in Boolean) return Header.Name_Set;
    --
    -- The names of the macros which gcc, or g++ where is_CPP, defines after the headers of the

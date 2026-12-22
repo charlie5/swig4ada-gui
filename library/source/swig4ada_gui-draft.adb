@@ -1067,6 +1067,7 @@ is
       ahead_of_Headers : Header.Known_Macros;     -- The macros which may be defined ahead of the headers, by the options, the draft and its modules.
       SWIG_Erring      : unbounded_String;        -- A header which stops swig4ada at an '#error' where SWIG is defined, so that the draft undefines it (find_own_Errors), else "".
       the_Standard     : unbounded_String;        -- The option of the standard of the language which swig4ada is to be given (choose_Standard), or "".
+      is_Compilers     : Boolean := False;        -- Whether that is the compiler's own, as the headers need no other.
       the_Features     : Filenames.Vector;        -- The options which define the macros of the features of the C library which the headers define (choose_Features),
       feature_Headers  : Filenames.Vector;        -- and the header which defines each.
       of_Platform      : constant Boolean := not Compiler.swig_platform_Macros.is_Empty;     -- Whether swig4ada is to be given '-platform-macros', as it knows it.
@@ -2269,6 +2270,15 @@ is
       -- read every header under each standard made drafting take nearly four times as long, and
       -- to count those of the others, as protobuf's '.pb.h' files, half as long again.
       --
+      -- Where the headers need no later standard, it is that which the compiler of the wrapper
+      -- compiles with of itself (Compiler.own_Version: C23 and C++20 of gcc 16), or the latest
+      -- which swig4ada knows ahead of it, as Compile gives it none where the options have none,
+      -- but where swig4ada sees more '#error's under it: else swig4ada read the headers as C90
+      -- or C++98, and gcc as C23 or C++20, so that a header which chooses a type by the version
+      -- of the standard has another layout to each, as php's zend_portability.h makes
+      -- 'zend_max_align_t' the 'max_align_t' of C11 and else a union of its own, at whose size
+      -- the wrapper's check stopped.
+      --
       is
          in_CPP  : constant Boolean := as_CPP;
          Version : constant String  := (if in_CPP then "__cplusplus" else "__STDC_VERSION__");
@@ -2353,11 +2363,47 @@ is
             return Result;
          end Errors;
 
+         function Compilers return Positive
+         --
+         -- Of the Known, the latest which is not later than the compiler's own.
+         --
+         is
+            Own    : constant Natural := Compiler.own_Version (in_CPP);
+            Result : Positive         := Known'First;
+         begin
+            for Each in Known'Range
+            loop
+               if Known (Each).Version <= Own
+               then
+                  Result := Each;
+               end if;
+            end loop;
+
+            return Result;
+         end Compilers;
+
+
+         procedure take (Each : in Positive)
+         is
+         begin
+            the_Standard     := to_unbounded_String (Module.Option_of (Known (Each), in_CPP));
+            ahead_of_Headers := with_Version (ahead_of_Headers, Known (Each).Version);
+         end take;
+
+
+         Own : constant Positive := Compilers;
+
       begin
          read_Headers;
 
          if Varying.is_Empty     -- As each standard has as many.
          then
+            if Own /= Known'First
+            then
+               take (Own);
+               is_Compilers := True;
+            end if;
+
             return;
          end if;
 
@@ -2382,8 +2428,13 @@ is
 
             if Best /= Known'First
             then
-               the_Standard     := to_unbounded_String (Module.Option_of (Known (Best), in_CPP));
-               ahead_of_Headers := with_Version (ahead_of_Headers, Known (Best).Version);
+               take (Best);
+
+            elsif     Own /= Known'First
+              and then Errors (Known (Own).Version) <= Least
+            then
+               take (Own);
+               is_Compilers := True;
             end if;
          end;
       end choose_Standard;
@@ -5908,7 +5959,12 @@ is
          add_Line ("// #define and an #undef of the macro, so that swig4ada sees of it what a compiler does.");
       end if;
 
-      if the_Standard /= ""
+      if is_Compilers
+      then
+         add_Line ("// swig4ada is given " & to_String (the_Standard) & ", the standard which " & (if as_CPP then "g++" else "gcc")
+                   & " compiles the wrapper with, as its own is " & (if as_CPP then "C++98." else "C90."));
+
+      elsif the_Standard /= ""
       then
          add_Line ("// swig4ada is given " & to_String (the_Standard) & ", as the headers stop it at an #error under an earlier standard.");
       end if;
