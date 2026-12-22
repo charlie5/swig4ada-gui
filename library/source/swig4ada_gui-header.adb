@@ -2165,9 +2165,10 @@ is
                         then
                            Result.function_Macros.include (Name);
 
-                           if has_Code_Word (Rest (body_First (Rest) .. Rest'Last), Name)     -- As its own name is not expanded again within it.
-                           then
-                              Result.calling_Macros.include (Name);
+                           if        has_Code_Word (Rest (body_First (Rest) .. Rest'Last), Name)                    -- As its own name is not expanded again within it,
+                             or else Trim (Rest (body_First (Rest) .. Rest'Last), ada.Strings.Both) = ""              -- or where it is nothing, as tcl.h's
+                           then                                                                                      -- 'Tcl_DumpActiveMemory(x)', as a call of
+                              Result.calling_Macros.include (Name);                                                  -- it is then none.
                            end if;
 
                            declare

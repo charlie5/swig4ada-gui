@@ -209,8 +209,9 @@ is
    procedure hidden_Functions_Test
    --
    -- A function which a macro of its name hides is undefined for the wrapper, where the macro
-   -- calls it, as HDF5's do, and for swig4ada ahead of the header which declares it, where a
-   -- header ahead defines it, as tcl.h does those of tclDecls.h, which it includes late.
+   -- calls it, as HDF5's do, or is nothing, as tcl.h's Tcl_DumpActiveMemory, and for swig4ada
+   -- ahead of the header which declares it, where a header ahead defines it, as tcl.h does
+   -- those of tclDecls.h, which it includes late.
    --
    is
    begin
@@ -224,7 +225,7 @@ is
       make ("hm/hm_go.h",      "int hm_go (const char *file, int n);" & LF & "#define hm_go(...) hm_go (__FILE__, __VA_ARGS__)");
 
       check (Lines (to_Draft ([full ("hm/hm.h"), full ("hm/hm_decls.h")])),
-             "%module hm_c|%{|#include ""hm.h""|#undef hm_open|%}|%include ""hm.h""|#undef hm_dump|#undef hm_open|#undef hm_stub|%include ""hm_decls.h""|");
+             "%module hm_c|%{|#include ""hm.h""|#undef hm_dump|#undef hm_open|%}|%include ""hm.h""|#undef hm_dump|#undef hm_open|#undef hm_stub|%include ""hm_decls.h""|");
       check (Lines (to_Draft ([full ("hm/hm_go.h")])),     -- Its macro is after it, so only the wrapper sees it.
              "%module hm_go_c|%{|#include ""hm_go.h""|#undef hm_go|%}|%include ""hm_go.h""|");
 

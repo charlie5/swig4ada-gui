@@ -116,7 +116,7 @@ is
          Macros          : Name_Set;
          undone_Macros   : Name_Set;             -- Those which are undefined, in any part, as X11's randrproto.h does its Atom at its end.
          function_Macros : Name_Set;             -- Those which are defined with parameters, in any part, as tcl.h's 'Tcl_DumpActiveMemory(x)',
-         calling_Macros  : Name_Set;             -- and of them, those whose body names it, as a call of the function which it hides, as HDF5's H5Gcreate_async,
+         calling_Macros  : Name_Set;             -- and of them, those whose body names it, as a call of the function which it hides, as HDF5's H5Gcreate_async, or is empty,
          called_Heads    : Names_Map;            -- and of each, the names of the calls which its bodies begin with, as _CCCL_PRAGMA of thrust's THRUST_COMP_DEPR_IMPL.
          empty_Macros    : Name_Set;             -- Those which are defined as nothing, but not as something outside any doubtful part (boost's BOOST_RETHROW),
          sure_Macros     : Name_Set;             -- and those which are defined, and not undefined after, outside any doubtful part or one for C alone,
