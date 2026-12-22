@@ -582,9 +582,11 @@ is
       is (ada.Strings.fixed.Translate (Text, ada.Strings.maps.to_Mapping ("|", [1 => LF])));
 
 
-      procedure check (Text : in String;   Line : in Positive;   in_Block : in Boolean;   Hashed : in String := "")
+      procedure check (Text : in String;   Line : in Positive;   in_Block : in Boolean;   Hashed : in String  := "";
+                                                                                      First  : in Natural := 0)
       --
-      -- The Hashed are what the Text includes in its code, each with a '|' after it.
+      -- The Hashed are what the Text includes in its code, each with a '|' after it, and the
+      -- First is the line of the first '#include' of the block, or 0 where that is the Line.
       --
       is
          Found : constant Place_in_Code := code_Place (lines (Text));
@@ -595,24 +597,27 @@ is
             ada.Strings.unbounded.append (Names, Each & "|");
          end loop;
 
-         assert (        Found.Line     = Line
-                 and then Found.in_Block = in_Block
+         assert (        Found.Line       = Line
+                 and then Found.in_Block   = in_Block
+                 and then Found.first_Line = (if First = 0 then Line else First)
                  and then ada.Strings.unbounded.to_String (Names) = Hashed,
                  "'" & Text & "' gives line" & Found.Line'Image & ", " & Found.in_Block'Image & ", '"
-                 & ada.Strings.unbounded.to_String (Names) & "' ... failed !");
+                 & ada.Strings.unbounded.to_String (Names) & "', first line" & Found.first_Line'Image & " ... failed !");
       end check;
 
    begin
-      check ("%module m|%{|#include ""a.h""|%}||%include ""a.h""|",          4, True,  "a.h|");     -- After the last '#include' of the block,
-      check ("%module m|%{|#include <a.h>|#include ""b.h""|%}|",              5, True,  "a.h|b.h|");
+      check ("%module m|%{|#include ""a.h""|%}||%include ""a.h""|",          4, True,  "a.h|",       First => 3);     -- After the last '#include' of the block,
+      check ("%module m|%{|#include <a.h>|#include ""b.h""|%}|",              5, True,  "a.h|b.h|",   First => 3);
+      check ("%module m|%{|#define X|#include <a.h>|%}|",                     5, True,  "a.h|",       First => 4);     -- The first '#include', after a '#define',
+      check ("%module m|%{ #include <a.h>|#include <b.h>|%}|",                4, True,  "b.h|",       First => 3);     -- of a line within the block.
       check ("%module m|%{|// headers|%}|%include ""a.h""|",                  3, True);               -- else at its start,
       check ("%module m|%{ #include ""a.h"" %}|%include ""a.h""|",            3, False);              -- else in a block of its own after it,
       check ("%module m|%include ""a.h""|",                                   2, False);              -- or after the '%module',
       check ("%module m",                                                     2, False);
       check ("%include ""a.h""|",                                             1, False);              -- or at the start.
       check ("%module m|%inline %{|int f ();|%}|",                            2, False);              -- Not in a block of '%inline',
-      check ("%module m|%header %{|#include ""a.h""|%}|",                     4, True,  "a.h|");     -- but in one of '%header'.
-      check ("%{|#include ""a.h""|%}",                                        3, True,  "a.h|");     -- With no line end at the last.
+      check ("%module m|%header %{|#include ""a.h""|%}|",                     4, True,  "a.h|",       First => 3);     -- but in one of '%header'.
+      check ("%{|#include ""a.h""|%}",                                        3, True,  "a.h|",       First => 2);     -- With no line end at the last.
    end code_Place_Test;
 
 

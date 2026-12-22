@@ -1668,6 +1668,81 @@ is
 
 
 
+   procedure Standards_Test
+   --
+   -- A name of the C or C++ library which a header uses without including its header, as gcc's
+   -- note after its error tells, as boost compute's parameter_cache.hpp does std::map, is had by
+   -- including that header in the code, ahead of the headers.
+   --
+   is
+      Text : constant String :=   "%module foo_c"         & LF
+                                & LF
+                                & "%{"                    & LF
+                                & "#include ""use.h"""    & LF
+                                & "#include ""more.h"""   & LF
+                                & "%}"                    & LF
+                                & LF
+                                & "%include ""use.h"""    & LF;
+
+      Error : constant String := full ("use.h") & ":3:10: error: 'map' in namespace 'std' does not name a template type";
+      Note  : constant String := full ("use.h") & ":3:5: note: 'std::map' is defined in header '<map>'; this is probably fixable by adding '#include <map>'";
+      Label : constant String := "Add #include <map> to the code, ahead of the headers, which use std::map without including it";
+
+      function Fixes_of (Messages : in String;   Message : in String := Error;
+                                                 Options : in String := "-c++";
+                                                 Text    : in String := Standards_Test.Text) return Vector
+      is
+      begin
+         make ("foo.i", Text);
+         return Fixes_for (Message, Within => to_Context (full ("foo.i"), Options, Messages => Messages), Text => Text);
+      end Fixes_of;
+
+      function Labels_of (Messages : in String;   Message : in String := Error;
+                                                  Options : in String := "-c++";
+                                                  Text    : in String := Standards_Test.Text) return String
+      is (Labels (Fixes_of (Messages, Message, Options, Text)));
+
+      the_Fix : Item;
+   begin
+      make ("use.h",  "#include <string>" & LF & "struct Use {" & LF & "    std::map<int, int> m;" & LF & "};");
+      make ("more.h", "");
+
+      check (Labels_of (Error & LF & Note),   Label & "|");
+      check (to_String (Fixes_of (Error & LF & Note).first_Element.Pieces (1).Text),   "#include <map>" & LF);
+      check (Fixes_of (Error & LF & Note).first_Element.Pieces (1).Line'Image,          " 4");     -- Ahead of the first '#include' of the code,
+      check (to_String (Fixes_of (Error & LF & Note, Text => "%module foo_c" & LF & "%include ""use.h""" & LF).first_Element.Pieces (1).Text),
+             "%{" & LF & "#include <map>" & LF & "%}" & LF);                                       -- else in a block of its own.
+
+      declare
+         C_Error : constant String := full ("use.h") & ":2:1: error: unknown type name 'uint64_t'";
+         C_Note  : constant String :=   full ("use.h") & ":1:1: note: 'uint64_t' is defined in header '<stdint.h>'; this is probably fixable by "
+                                      & "adding '#include <stdint.h>'";
+      begin
+         check (Labels_of (C_Error & LF & C_Note, Message => C_Error, Options => ""),     -- In C too.
+                "Add #include <stdint.h> to the code, ahead of the headers, which use uint64_t without including it|");
+      end;
+
+      declare
+         Wrapper_Error : constant String := full ("foo_wrap.cxx") & ":3:10: error: 'map' in namespace 'std' does not name a template type";
+         Wrapper_Note  : constant String := full ("foo_wrap.cxx") & ":3:5: note: 'std::map' is defined in header '<map>'; this is probably fixable by adding '#include <map>'";
+         Other_Note    : constant String := full ("more.h") & ":3:5: note: 'std::map' is defined in header '<map>'; this is probably fixable by adding '#include <map>'";
+      begin
+         check (Labels_of (Wrapper_Error & LF & Wrapper_Note, Message => Wrapper_Error),   "");     -- Not of the wrapper, whose includes are swig4ada's,
+         check (Labels_of (Error & LF & Other_Note),                                         "");     -- nor of a note of another file,
+         check (Labels_of (Note & LF & Error),                                               "");     -- nor of one ahead of the error,
+         check (Labels_of (Error & LF & Note, Text => "%{" & LF & "#include <map>" & LF & "%}" & LF & Text),
+                "");     -- nor where the code includes the header.
+      end;
+
+      make ("foo.i", Text);
+      the_Fix := sure_Fix (Error & LF & Note,
+                           Within => to_Context (full ("foo.i"), "-c++", Messages => Error & LF & Note),
+                           Text   => Text);
+      check (to_String (the_Fix.Label),   Label);
+   end Standards_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -1801,6 +1876,7 @@ is
       Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
+      Framework.add_test_Routine (T, Standards_Test       'Access, "Standards Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

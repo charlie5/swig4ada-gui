@@ -1303,6 +1303,42 @@ is
 
 
 
+   Defined_Marker : constant String := "' is defined in header '<";
+
+
+   function standard_Header (Line : in String) return String
+   is
+      Note   : constant Natural := Index (Line, ": note: '");
+      Found  : constant Natural := (if Note = 0 then 0 else Index (Line, Defined_Marker, From => Note));
+      Ending : constant Natural := (if Found = 0 then 0 else Index (Line, ">'", From => Found + Defined_Marker'Length));
+   begin
+      if Ending <= Found + Defined_Marker'Length
+      then
+         return "";
+      end if;
+
+      return Line (Found + Defined_Marker'Length - 1 .. Ending);
+   end standard_Header;
+
+
+
+   function standard_Name (Line : in String) return String
+   is
+      Note  : constant String  := ": note: '";
+      First : constant Natural := Index (Line, Note);
+      Found : constant Natural := (if First = 0 then 0 else Index (Line, Defined_Marker, From => First));
+   begin
+      if        Found <= First + Note'Length
+        or else standard_Header (Line) = ""
+      then
+         return "";
+      end if;
+
+      return Line (First + Note'Length .. Found - 1);
+   end standard_Name;
+
+
+
    function missing_Header (Lines : in String) return String
    is
       Fatal   : constant String  := ": fatal error: ";

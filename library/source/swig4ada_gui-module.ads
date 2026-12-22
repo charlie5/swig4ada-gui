@@ -231,9 +231,10 @@ is
 
    type Place_in_Code is
       record
-         Line     : Positive;             -- That which an '#include' goes ahead of, or one past the last,
-         in_Block : Boolean;              -- and whether that is within the first block of code; else a block of its own goes there.
-         Hashed   : Filenames.Vector;     -- What the Text includes by '#include' already, less the "" or <> of each.
+         Line       : Positive;             -- That which an '#include' goes ahead of, or one past the last,
+         in_Block   : Boolean;              -- and whether that is within the first block of code; else a block of its own goes there.
+         Hashed     : Filenames.Vector;     -- What the Text includes by '#include' already, less the "" or <> of each.
+         first_Line : Positive;             -- That of the first '#include' of the block, which one of the C or C++ library goes ahead of, else the Line.
       end record;
 
    function code_Place (Text : in String) return Place_in_Code;

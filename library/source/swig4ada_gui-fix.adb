@@ -1342,6 +1342,64 @@ is
 
 
 
+   procedure find_Standards (Messages : in String;   Filename : in String;
+                                                     Context  : in out Fix.Context)
+   --
+   -- Of each error of the compiler of the wrapper in a header, where gcc's note after it tells
+   -- that the header uses a name of the C or C++ library without including the header of the
+   -- library which declares it (Compiler.standard_Header), that name and that header: boost
+   -- compute's detail/parameter_cache.hpp uses std::map without including <map>, which it has
+   -- only where BOOST_COMPUTE_USE_OFFLINE_CACHE is defined, by property_tree, so that the
+   -- wrapper of a draft which follows it does not compile. Not of an error of the wrapper, as
+   -- its includes are swig4ada's.
+   --
+   is
+      the_Wrapper : constant String := Compiler.wrapper_Name (Filename, to_String (Context.Options));
+      Error       : unbounded_String;     -- The latest error, where it is of a header,
+      Error_File  : unbounded_String;     -- and that header.
+      First       : Positive := Messages'First;
+      Last        : Natural;
+   begin
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            Line      : String renames Messages (First .. Last);
+            the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+            File      : constant String := (if the_Place.Line = 0 then ""
+                                            else absolute (to_String (the_Place.Filename), to_String (Context.Folder)));
+         begin
+            if        Index (Line, ": error: ")   /= 0
+              or else Index (Line, ": warning: ") /= 0
+            then
+               if File /= "" and then File /= the_Wrapper
+               then
+                  Error      := to_unbounded_String (Line);
+                  Error_File := to_unbounded_String (File);
+               else
+                  Error      := Null_unbounded_String;
+                  Error_File := Null_unbounded_String;
+               end if;
+
+            elsif         Error /= ""
+              and then File = Error_File
+              and then Compiler.standard_Header (Line) /= ""
+              and then not Context.Standards.contains (to_String (Error))
+              and then Index (to_String (Error), ": error: ") /= 0
+            then
+               Context.Standards.insert (to_String (Error), (Class   => to_unbounded_String (Compiler.standard_Name   (Line)),
+                                                             Include => to_unbounded_String (Compiler.standard_Header (Line))));
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+   end find_Standards;
+
+
+
    procedure find_Features (Messages : in String;   Filename : in String;
                                                     Context  : in out Fix.Context)
    --
@@ -2563,6 +2621,7 @@ is
       find_Folders     (Messages, Filename, Result);
       find_Features    (Messages, Filename, Result);
       find_Definitions (Messages, Filename, the_Module, Result);
+      find_Standards   (Messages, Filename, Result);
 
       if Result.is_CPP
       then
@@ -3444,12 +3503,14 @@ is
                                           Folder    : in String           := "";
                                           Defined   : in Filenames.Vector := [];
                                           Code      : in String           := "";
+                                          Ahead     : in Boolean          := False;
                                           Undefined : in String           := "";
                                           Linked    : in Filenames.Vector := [])
       --
       -- Each is of whole lines, but the Standard, the Platform, the Folder and the Defined, which
       -- are options, and the Linked, which are libraries. The Code goes in the first block of code, as an '#include' does, and the
-      -- Undefined, '#undef SWIG', ahead of the headers, as the Macros do.
+      -- Undefined, '#undef SWIG', ahead of the headers, as the Macros do. The Code goes there
+      -- after the last '#include', else, where it is to come Ahead, before the first.
       --
       is
          the_Fix : Item := (Label    => to_unbounded_String (Label),
@@ -3519,7 +3580,7 @@ is
             begin
                add (Piece' (Text => to_unbounded_String (if the_Place.in_Block then Code
                                                                               else "%{" & LF & Code & "%}" & LF),
-                            Line => the_Place.Line));
+                            Line => (if Ahead then the_Place.first_Line else the_Place.Line)));
             end;
          end if;
 
@@ -4161,6 +4222,24 @@ is
          return Result;
       end if;
 
+      if Within.Standards.contains (Message)     -- A name of the C or C++ library which a header uses without including its header.
+      then
+         declare
+            Name    : constant String := to_String (Within.Standards (Message).Class);
+            Include : constant String := to_String (Within.Standards (Message).Include);
+         begin
+            if not Module.code_Place (Text).Hashed.contains (Include (Include'First + 1 .. Include'Last - 1))
+            then
+               add (Label =>   "Add #include " & Include & " to the code, ahead of the headers, which use " & Name
+                             & " without including it",
+                    Code  => "#include " & Include & LF,
+                    Ahead => True);
+            end if;
+         end;
+
+         return Result;
+      end if;
+
       if Within.Definitions.contains (Message)     -- A class which the wrapper uses whole, which the headers but declare.
       then
          declare
@@ -4405,7 +4484,8 @@ is
             Lost        : constant Boolean :=         Within.found_Folders.contains (the_Message)
                                              or else Within.feature_Users.contains (the_Message)
                                              or else Within.Definitions  .contains (the_Message)
-                                             or else Within.Defaulted    .contains (the_Message);
+                                             or else Within.Defaulted    .contains (the_Message)
+                                             or else Within.Standards    .contains (the_Message);
          begin
             if Stopped or else Left_out or else Lost
             then

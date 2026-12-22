@@ -693,6 +693,16 @@ is
       check (declared_Class ("/x/exception.hpp:17:50: note: declaration of 'class boost::shared_ptr<int>'"),                 "boost::shared_ptr");
       check (declared_Class ("/x/Attributes.h:17:7: error: forward declaration of 'class mlir::StringAttr'"),                "");     -- Not of what is not a note.
       check (declared_Class ("/x/a.h:1:2: note: in definition of macro 'M'"),                                                  "");
+
+      check (standard_Header ("/x/p.hpp:216:5: note: 'std::map' is defined in header '<map>'; this is probably fixable by adding '#include <map>'"),
+             "<map>");
+      check (standard_Name   ("/x/p.hpp:216:5: note: 'std::map' is defined in header '<map>'; this is probably fixable by adding '#include <map>'"),
+             "std::map");
+      check (standard_Header ("/x/p.h:1:1: note: 'uint64_t' is defined in header '<stdint.h>'; did you forget to '#include <stdint.h>'?"),
+             "<stdint.h>");
+      check (standard_Header ("/x/p.hpp:216:5: error: 'std::map' is defined in header '<map>'"),   "");     -- Not of what is not a note,
+      check (standard_Name   ("/x/p.hpp:216:5: error: 'std::map' is defined in header '<map>'"),   "");
+      check (standard_Header ("/x/p.hpp:216:5: note: 'std::map' is defined in header ''"),          "");     -- nor without a header.
    end Incomplete_Test;
 
 

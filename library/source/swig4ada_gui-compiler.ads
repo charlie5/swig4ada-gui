@@ -255,6 +255,16 @@ is
    -- it: 'mlir::StringAttr' of "Attributes.h:17:7: note: forward declaration of 'class
    -- mlir::StringAttr'". Else "".
 
+   function standard_Header (Line : in String) return String;
+   --
+   -- The header of the C or C++ library, with its '<>', which the Line, a note of gcc, tells
+   -- declares a name which is used without including it: '<map>' of "note: 'std::map' is
+   -- defined in header '<map>'; this is probably fixable by adding '#include <map>'". Else "".
+
+   function standard_Name   (Line : in String) return String;
+   --
+   -- The name which such a note is of, as 'std::map', else "".
+
    function missing_Header (Lines : in String) return String;
    --
    -- The header which gcc tells, in the Lines, that it stops at, as it does not find it

@@ -330,7 +330,8 @@ is
 
          after_Header : Natural := 0;     -- Just past the line which includes a header last, or 0 for none,
          after_Module : Natural := 0;     -- that of the '%module',
-         after_Hash   : Natural := 0;     -- and that of the last '#include' in the block.
+         after_Hash   : Natural := 0;     -- and that of the last '#include' in the block,
+         first_Hash   : Natural := 0;     -- and the start of the line of the first, where it begins within the block.
       end record;
 
 
@@ -424,6 +425,12 @@ is
                        and then Next - 1 <= Result.block_Last + 1     -- Its line ends within the block.
                      then
                         Result.after_Hash := Next;
+
+                        if         Result.first_Hash = 0
+                          and then First >= Result.block_First
+                        then
+                           Result.first_Hash := First;
+                        end if;
                      end if;
                   end if;
 
@@ -601,13 +608,22 @@ is
    begin
       if the_Layout.block_First = 0
       then
-         return (Line     => (if the_Layout.after_Module = 0 then 1 else line_of (the_Layout.after_Module)),
-                 in_Block => False,
-                 Hashed   => the_Layout.hashed);
+         declare
+            Line : constant Positive := (if the_Layout.after_Module = 0 then 1 else line_of (the_Layout.after_Module));
+         begin
+            return (Line => Line,   in_Block => False,   Hashed => the_Layout.hashed,   first_Line => Line);
+         end;
 
       elsif the_Layout.after_Hash /= 0
       then
-         return (line_of (the_Layout.after_Hash), in_Block => True, Hashed => the_Layout.hashed);
+         declare
+            Line : constant Positive := line_of (the_Layout.after_Hash);
+         begin
+            return (Line       => Line,
+                    in_Block   => True,
+                    Hashed     => the_Layout.hashed,
+                    first_Line => (if the_Layout.first_Hash = 0 then Line else line_of (the_Layout.first_Hash)));
+         end;
 
       else
          declare
@@ -617,9 +633,15 @@ is
               and then Opening_End <= the_Layout.block_Last + 1
               and then trim (Text (the_Layout.block_First .. Opening_End - 1), Blanks, Blanks) = ""
             then
-               return (line_of (Opening_End + 1), in_Block => True, Hashed => the_Layout.hashed);
+               return (Line       => line_of (Opening_End + 1),
+                       in_Block   => True,
+                       Hashed     => the_Layout.hashed,
+                       first_Line => line_of (Opening_End + 1));
             else
-               return (after_Line (the_Layout.block_Last + 1), in_Block => False, Hashed => the_Layout.hashed);
+               return (Line       => after_Line (the_Layout.block_Last + 1),
+                       in_Block   => False,
+                       Hashed     => the_Layout.hashed,
+                       first_Line => after_Line (the_Layout.block_Last + 1));
             end if;
          end;
       end if;
