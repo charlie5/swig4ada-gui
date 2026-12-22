@@ -606,6 +606,10 @@ is
       check ("const char *s = ""class Foo;"";",                                        False);
       check ("#error don't include this, class Foo" & LF & "int f (void);",            False);
       check ("#ifdef __cplusplus" & LF & "extern ""C"" { class Foo;" & LF & "#endif",  False);
+      check ("bool f (const char *p, uint8_t *&cim);",                                 True);      -- A reference to a pointer,
+      check ("int f (int **&p);",                                                      True);
+      check ("int f (int n) { return n * &g == 0; }",                                  False);     -- not a product of an address,
+      check ("#define M(n) ((n) * &g)",                                                False);     -- nor in a macro.
    end CPP_Test;
 
 

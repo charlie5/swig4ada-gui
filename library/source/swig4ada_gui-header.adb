@@ -2460,6 +2460,10 @@ is
            or else (Latest = "class"     and then is_Identifier)
            or else (Latest = "namespace" and then (is_Identifier or else Piece = "{"))
            or else (Latest = "template"  and then Piece = "<")
+           or else (        Latest = "*"                           -- A reference to a pointer, as hdr10plus.h's 'uint8_t *&cim', which C has but
+                    and then Piece  = "&"                           -- as a product of an address, which no declaration has, so not in the body
+                    and then not in_Definition                      -- of a function, nor of a macro.
+                    and then Index (Braces, body_Brace) = 0)
          then
             Result.is_CPP := True;
          end if;
