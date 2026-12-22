@@ -2409,7 +2409,7 @@ is
    begin
       if not are_Limits_Asked
       then
-         for Each in asked_Macros (Switches => ["-std=c11"],     -- So that those of POSIX are not defined, as 'PATH_MAX'.
+         for Each in asked_Macros (Switches => ["-std=c11", "-D_POSIX_C_SOURCE=200809L"],     -- So that those of POSIX are defined, as 'PATH_MAX', but not GNU's.
                                    Language => "c",
                                    Input    => "#include <stdint.h>" & LF & "#include <limits.h>" & LF).iterate
          loop

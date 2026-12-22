@@ -4389,7 +4389,9 @@ is
       -- one is read otherwise: LLVM's DataTypes.h stops it at an '#error' where 'UINT32_MAX' is
       -- not defined, protobuf's upb at a line which is an error on purpose where 'UINTPTR_MAX'
       -- is not, boost's integer_traits.hpp at an '#error' where 'WCHAR_MIN' and 'WCHAR_MAX' are
-      -- not, and its cstdfloat_types.hpp at one where 'FLT_RADIX' is not. Each which a header
+      -- not, and its cstdfloat_types.hpp at one where 'FLT_RADIX' is not; and php's main/php.h
+      -- makes MAXPATHLEN the 'PATH_MAX' of POSIX, else 256, the size of php_stream_dirent's
+      -- d_name, which the wrapper's check of its layout found 4096. Each which a header
       -- tests is defined ahead of the headers, as the headers of the C and C++ libraries which
       -- they include define it (Compiler.included_Macros: those named without a folder, or in
       -- 'sys/', as gcc would else read whole the other libraries which a library uses, as

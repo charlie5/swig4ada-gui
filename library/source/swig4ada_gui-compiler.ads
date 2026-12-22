@@ -362,9 +362,10 @@ is
    function limit_Names return Header.Name_Set;
    --
    -- The names of the macros which C's <stdint.h> and <limits.h> define, as gcc and the C
-   -- library define them under a standard of C, so not those of POSIX ('PATH_MAX'), nor those
-   -- which their bodies name ('__INT64_C'): the largest and least values of the types
-   -- ('UINT32_MAX', 'CHAR_BIT'), and the macros of their constants ('UINT32_C'); and those of
+   -- library define them under a standard of C and of POSIX, as 'PATH_MAX' (not GNU's, as
+   -- 'LONG_LONG_MAX'), but not those which their bodies name ('__INT64_C'): the largest and
+   -- least values of the types ('UINT32_MAX', 'CHAR_BIT'), the macros of their constants
+   -- ('UINT32_C'), and the limits of the system ('PATH_MAX', 'NAME_MAX'); and those of
    -- <float.h> which are whole numbers ('FLT_RADIX', 'DBL_MANT_DIG'), not the values of a
    -- floating type ('FLT_MAX'), which no '#if' can test, and whose suffixes swig4ada may not
    -- parse. gcc is asked once, as they are the same in C and C++; there are none where it can
