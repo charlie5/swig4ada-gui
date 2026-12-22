@@ -471,9 +471,40 @@ is
          end is_of_Library;
 
 
+         function gcc_Finds_Other (Beside : in String) return Boolean
+         --
+         -- Whether gcc or g++ finds another file than that Beside the Includer for the Name, in a
+         -- folder of its own, as it looks beside the Includer only for a quoted include: spa's
+         -- utils/defs.h includes <string.h>, which is the C library's, and the draft took spa's
+         -- utils/string.h beside it, which uses the macros of defs.h, so that it placed that ahead
+         -- of defs.h, and swig4ada stopped at its SPA_PRINTF_FUNC (3, 0); but glibc's string.h
+         -- includes <bits/libc-header-start.h>, which is the one beside it.
+         --
+         is
+         begin
+            for is_CPP in Boolean
+            loop
+               for Each of Compiler.search_Folders (is_CPP)
+               loop
+                  declare
+                     Found : constant String := absolute (Name, Folder => Each);
+                  begin
+                     if is_Readable (Found)
+                     then
+                        return Found /= Beside;     -- The first which it finds.
+                     end if;
+                  end;
+               end loop;
+            end loop;
+
+            return False;
+         end gcc_Finds_Other;
+
+
          Beside : constant String := absolute (Name, Folder => ada.Directories.containing_Directory (Includer));
       begin
-         if is_of_Library (Beside)
+         if         is_of_Library (Beside)
+           and then (the_Include.is_Quoted or else not gcc_Finds_Other (Beside))
          then
             return Beside;
          end if;

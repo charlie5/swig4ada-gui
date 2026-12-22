@@ -2700,6 +2700,7 @@ is
          win_Draft : Item;
          own_Draft : Item;
          use_Draft : Item;
+         bs_Draft  : Item;
       begin
          make ("lib_pc/s4g_lib.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_lib" & LF & "Description: A test." & LF & "Version: 1.0" & LF
                                     & "Cflags: -I${prefix}/inc/lib-1 -I${prefix}/inc/dep-1");
@@ -2720,12 +2721,16 @@ is
          make ("sg/include/sg/x/u.h",                  "G u (void);");                                                  -- So for one
          make ("sg/include/sg/main/m.h",               "#include ""compat/s4g_dep.h""" & LF & "typedef struct G { E e; } G;");     -- which gcc
          make ("sg/include/sg/main/compat/s4g_dep.h",  "#include <s4g_dep.h>" & LF & "typedef D E;");                 -- stops at.
+         make ("bs/lib/utils/defs.h",      "#define LIB_FMT(a, b)" & LF & "#include <string.h>");                                  -- Not one beside the
+         make ("bs/lib/utils/string.h",    "#include <lib/utils/defs.h>" & LF & "LIB_FMT (1, 2) int lf (const char *f, ...);");     -- includer by brackets,
+         make ("bs/lib/ctl.h",             "#include <lib/utils/defs.h>" & LF & "#include <lib/utils/string.h>" & LF & "int c ();");     -- which gcc finds.
 
          ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lib_pc"));     -- Not the folder of the pkg_Config tests, which may be made within the second.
          the_Draft := to_Draft ([full ("inc/lib-1/core.h")]);
          win_Draft := to_Draft ([full ("inc/lib-1/win.h")]);
          own_Draft := to_Draft ([full ("inc/lib-1/wrap.h")]);
          use_Draft := to_Draft ([full ("sg/include/sg/x/u.h")]);
+         bs_Draft  := to_Draft ([full ("bs/lib/ctl.h")]);
 
          if had_Path
          then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
@@ -2741,6 +2746,8 @@ is
          check (Lines (use_Draft),               "%module u_c|%{|#include ""sg/main/m.h""     // The others use its G without including it.|"
                                                & "#include ""sg/x/u.h""|%}|%import  ""sg/main/compat/s4g_dep.h""     // nothing|"
                                                & "%include ""sg/main/m.h""|%include ""sg/x/u.h""|");
+         check (Lines (bs_Draft),                "%module ctl_c|%{|#include ""lib/ctl.h""|%}|%import  ""lib/utils/defs.h""       // nothing|"
+                                               & "%import  ""lib/utils/string.h""     // a function|%include ""lib/ctl.h""|");
       end;
    end Folders_Test;
 
