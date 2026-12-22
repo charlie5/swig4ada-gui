@@ -349,7 +349,7 @@ is
       Sure_In     : Sure_Maps.Map;        -- Of each macro which one that is ordered defines surely (Header.sure_Macros), those which do.
       pkg_Folders : Filenames.Vector;     -- Of pkg-config's packages, those of headers which the ordered include (find_Folders),
                                           -- and the folders of the library's tree which have those which neither gcc nor pkg-config finds (folder_Within).
-      Stop_Places : Filenames.Vector;     -- Those of the library's tree which have what gcc stopped at as it was asked of the names which it does not know (find_Missing).
+      Stop_Places : Filenames.Vector;     -- Those of the library's tree, or of pkg-config's packages, which have what gcc stopped at as it was asked of the names which it does not know (find_Missing).
 
       the_Tree : Filenames.Tree;     -- That which folder_Within looked in last.
 
@@ -439,10 +439,21 @@ is
 
          function is_of_Library (Filename : in String) return Boolean
          --
-         -- One in a folder of the system may well be of another library, unless it is quoted.
+         -- One in a folder of the system may well be of another library, unless it is quoted. Not
+         -- the Includer itself, by brackets, as syslog-ng's compat/glib.h includes <glib.h>, which
+         -- is GLib's, and the draft took for an include of itself, so that pkg-config was not
+         -- asked of it, and gcc, asked of the names which it does not know (find_Missing), stopped
+         -- at it, and the folder of the library's tree which has it (folder_Within), compat, was
+         -- given, whose string.h hid the C library's from the wrapper.
          --
          is
          begin
+            if         not the_Include.is_Quoted
+              and then Filename = Includer     -- Each of which is an absolute name, as found_Header gives it, or as the chosen are made.
+            then
+               return False;
+            end if;
+
             if (for some Each of Modules =>        Each.Bound.contains (Filename)
                                            or else (         Each.Known.contains (Filename)
                                                     and then not Chosen.contains (Filename)))
@@ -2633,6 +2644,23 @@ is
 
 
 
+      function means_Other (Filename : in String;   Name : in String) return Boolean
+      --
+      -- Whether the header, found for an include of the Name, includes the Name itself by
+      -- brackets, as it then means another header of its name, which a folder of it is not that
+      -- of, as the include would come to the header, and its own include to itself: syslog-ng's
+      -- compat/glib.h includes <glib.h>, which is GLib's.
+      --
+      is
+         the_Header : constant Header.Item := (if the_Headers.contains (Filename) then the_Headers (Filename)
+                                                                                 else Header.to_Header (text_File.load (Filename)));
+      begin
+         return (for some Each of the_Header.Includes =>         not Each.is_Quoted
+                                                         and then to_String (Each.Name) = Name);
+      end means_Other;
+
+
+
       function folder_Above (Name : in String;   Includer : in String) return String
       --
       -- The nearest of the folders from that of the Includer up to its root (add_Folders) which
@@ -2641,7 +2669,9 @@ is
       -- gives the compiler by '-I', else "". Not one elsewhere in the tree, which may be of
       -- another library: Qt's QtTextToSpeech headers include <QString>, of QtCore, beside it in
       -- /usr/include/qt, which pkg-config gives (find_Folders), else the tree as another
-      -- library's (folder_Within).
+      -- library's (folder_Within). Not one whose header of the Name means another (means_Other),
+      -- as syslog-ng's compat/glib.h, whose folder, so made a root, had the wrapper's <string.h>
+      -- find compat/string.h, which hides the C library's.
       --
       is
          Folders : Filenames.Vector;
@@ -2650,7 +2680,8 @@ is
 
          for Each of Folders
          loop
-            if is_Readable (absolute (Name, Folder => Each))
+            if         is_Readable (absolute (Name, Folder => Each))
+              and then not means_Other (absolute (Name, Folder => Each), Name)
             then
                return Each;
             end if;
@@ -2727,7 +2758,15 @@ is
 
 
       function folder_Within (Name : in String;   Includer : in String) return String
-      is (Filenames.folder_Within (Name, Includer, the_Tree));
+      --
+      -- That of Filenames, but not one whose header of the Name means another (means_Other).
+      --
+      is
+         Result : constant String := Filenames.folder_Within (Name, Includer, the_Tree);
+      begin
+         return (if Result /= "" and then means_Other (absolute (Name, Folder => Result), Name) then ""
+                                                                                                else Result);
+      end folder_Within;
 
 
 
@@ -3307,7 +3346,12 @@ is
          -- compiler, and gcc is asked again, for at most 10 such: php's main/php.h, whose
          -- PHP_MINIT_FUNCTION php_pdo.h uses without including it, includes zend_virtual_cwd.h,
          -- which includes "TSRM.h", of php's TSRM folder, which no header of the draft includes,
-         -- so that gcc stopped at it, and main/php.h was passed over.
+         -- so that gcc stopped at it, and main/php.h was passed over. Else the folders which
+         -- pkg-config gives of it (pkg_Config.Folders_of), as find_Folders gives those of an include
+         -- of the ordered: syslog-ng's control/control-server-unix.h uses the ControlServer of
+         -- control/control.h without including it, which includes syslog-ng.h, which includes
+         -- compat/glib.h, which includes GLib's <glib.h>, at which gcc stopped, as no header of
+         -- the draft but control-server-unix.h, which includes nothing, gave GLib's folders.
          --
          is
             Missing : constant String := ": No such file or directory";
@@ -3327,14 +3371,20 @@ is
                           and then not First_Outer.is_Empty
                         then
                            declare
-                              Folder : constant String := folder_Within (Each (Each'First .. Last - 1), Includer => First_Outer.first_Element);
+                              Name   : constant String           := Each (Each'First .. Last - 1);
+                              Folder : constant String           := folder_Within (Name, Includer => First_Outer.first_Element);
+                              Places : constant Filenames.Vector := (if Folder /= "" then [Folder]
+                                                                                     else pkg_Config.Folders_of (Name, Includer => First_Outer.first_Element));
                            begin
-                              if         Folder /= ""
-                                and then not Stop_Places.contains (Folder)
-                              then
-                                 Stop_Places.append (Folder);
-                                 Found := True;
-                              end if;
+                              for Place of Places
+                              loop
+                                 if         not Stop_Places.contains (Place)
+                                   and then not pkg_Folders.contains (Place)
+                                 then
+                                    Stop_Places.append (Place);
+                                    Found := True;
+                                 end if;
+                              end loop;
                            end;
                         end if;
                      end;

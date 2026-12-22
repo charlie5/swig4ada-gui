@@ -2422,7 +2422,7 @@ is
                                        & "Cflags: -I${prefix}/rt_oth");
       make ("rt_oth/rt_dev.h",           "typedef struct rt_dev *RtDev;");                     -- Another library, whose folder pkg-config gives.
       make ("rt/include/rtl/act.h",      "#include <rt_dev.h>" & LF & "typedef int RtKind;");   -- As CUPTI's cupti_activity.h, which gcc stops in
-      make ("rt/include/rtl/umb.h",      "#include <rt_dev.h>" & LF & "#include <dep.h>");      -- until it is given the folder of <cuda.h>.
+      make ("rt/include/rtl/umb.h",      "#include <rt_dev.h>" & LF & "#include <dep.h>");      -- until given the folder of <rt_dev.h>, of pkg-config.
       make ("rt/include/rtl/dep.h",      "RtKind dep (RtDev d);");
 
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("ou_pc"));
@@ -2433,11 +2433,13 @@ is
       else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
       end if;
 
-      assert (Index (the_Draft.Text, "// The others use its RtDev without including it.") /= 0,
-              "the header of the other library should be included ... failed !");
       assert (         Index (the_Draft.Text, "#include ""rtl/act.h""") /= 0
               and then Index (the_Draft.Text, "// The others use its RtKind without including it.") /= 0,
-              "and then that of the library which gcc stopped in without its folder ... failed !");
+              "the header of the library which gcc stopped in without the folder of the other should be included ... failed !");
+      assert (Index (the_Draft.Options, "-I" & full ("rt_oth")) /= 0,
+              "with the folder of the other ... failed !");
+      assert (Index (the_Draft.Text, "<rt_dev.h>") = 0,
+              "but not the header of the other, which it includes ... failed !");
    end Outside_Test;
 
 
@@ -2653,6 +2655,8 @@ is
          had_Path  : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
          old_Path  : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
          win_Draft : Item;
+         own_Draft : Item;
+         use_Draft : Item;
       begin
          make ("lib_pc/s4g_lib.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_lib" & LF & "Description: A test." & LF & "Version: 1.0" & LF
                                     & "Cflags: -I${prefix}/inc/lib-1 -I${prefix}/inc/dep-1");
@@ -2668,10 +2672,17 @@ is
          make ("inc/lib-1/conf.h",       "#define S4G_USE_WIN 1");                                                                         -- But one on a macro
          make ("inc/lib-1/win.h",        "#include ""conf.h""" & LF & "#ifdef S4G_USE_WIN" & LF & "#include <s4g_win.h>" & LF & "#endif"   -- which another
                                        & LF & "int w (void);");                                                                          -- header defines is.
+         make ("inc/lib-1/compat/s4g_dep.h",   "#include <s4g_dep.h>" & LF & "typedef D E;");     -- Not the header itself, which includes
+         make ("inc/lib-1/wrap.h",             "#include ""compat/s4g_dep.h""" & LF & "int g (E e);");     -- another of its name.
+         make ("sg/include/sg/x/u.h",                  "G u (void);");                                                  -- So for one
+         make ("sg/include/sg/main/m.h",               "#include ""compat/s4g_dep.h""" & LF & "typedef struct G { E e; } G;");     -- which gcc
+         make ("sg/include/sg/main/compat/s4g_dep.h",  "#include <s4g_dep.h>" & LF & "typedef D E;");                 -- stops at.
 
          ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lib_pc"));     -- Not the folder of the pkg_Config tests, which may be made within the second.
          the_Draft := to_Draft ([full ("inc/lib-1/core.h")]);
          win_Draft := to_Draft ([full ("inc/lib-1/win.h")]);
+         own_Draft := to_Draft ([full ("inc/lib-1/wrap.h")]);
+         use_Draft := to_Draft ([full ("sg/include/sg/x/u.h")]);
 
          if had_Path
          then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
@@ -2681,6 +2692,12 @@ is
          check (plain_Options (the_Draft),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/dep-1"));
          check (Lines (the_Draft),               "%module core_c|%{|#include ""core.h""|%}|%import  ""more.h""     // nothing|%include ""core.h""|");
          check (plain_Options (win_Draft),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/win-1"));
+         check (plain_Options (own_Draft),   "-I" & full ("inc/lib-1") & " -I" & full ("inc/dep-1"));
+         check (Lines (own_Draft),               "%module wrap_c|%{|#include ""wrap.h""|%}|%import  ""compat/s4g_dep.h""     // nothing|%include ""wrap.h""|");
+         check (plain_Options (use_Draft),   "-I" & full ("sg/include") & " -I" & full ("inc/lib-1") & " -I" & full ("inc/dep-1"));
+         check (Lines (use_Draft),               "%module u_c|%{|#include ""sg/main/m.h""     // The others use its G without including it.|"
+                                               & "#include ""sg/x/u.h""|%}|%import  ""sg/main/compat/s4g_dep.h""     // nothing|"
+                                               & "%include ""sg/main/m.h""|%include ""sg/x/u.h""|");
       end;
    end Folders_Test;
 
