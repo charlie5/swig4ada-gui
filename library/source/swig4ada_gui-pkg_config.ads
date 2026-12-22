@@ -22,8 +22,11 @@ is
    -- is given by a package whose file is a link to another's, as pkg-config names the default
    -- of several versions (python3.pc is a link to python-3.14.pc, whose folder has a Python.h,
    -- as python-3.13's does), of a later version than those of any others so given (python2.pc
-   -- is a link to python-2.7.pc, whose folder has one too). Of several, those of the package
-   -- with the fewest. None where no package has it, or pkg-config is not found. The
+   -- is a link to python-2.7.pc, whose folder has one too); or, of a Name with a folder, where
+   -- one of the folders is given by a package named after that folder, and none by another of
+   -- a name which begins alike, but for digits (eigen3's /usr/include/eigen3 of 'Eigen/Core',
+   -- rather than TensorFlow's copy of it; not gtk4's 'gtk/gtk.h', as gtk+-3.0's has it too).
+   -- Of several, those of the package with the fewest. None where no package has it, or pkg-config is not found. The
    -- packages are read from their files once, as to ask pkg-config of each of 2,000 takes 2.7 s,
    -- and again where PKG_CONFIG_PATH, or the time of one of the folders of the files, changes,
    -- as where a library is installed.

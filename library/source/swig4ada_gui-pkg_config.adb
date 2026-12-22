@@ -665,6 +665,71 @@ is
                   loop
                      consider (full_Folders (Package_Name));
                   end loop;
+
+               elsif Index (Name, "/") > Name'First
+               then
+                  -- Else, of a Name with a folder, one given by a package named after that folder,
+                  -- as eigen3's /usr/include/eigen3 of 'Eigen/Core', rather than TensorFlow's copy
+                  -- of it in /usr/include/tensorflow; but not where another is of a name which
+                  -- begins alike, but for digits, as gtk+-3.0's of gtk4's 'gtk/gtk.h', and Qt5Core's
+                  -- of QtCore's (Qt 4).
+                  --
+                  declare
+                     Stem  : constant String := stem_Of (Name (Name'First .. Index (Name, "/") - 1));
+                     Named : unbounded_String;
+                     Many  : Boolean := False;
+
+
+                     function Letters (Text : in String) return String     -- The Text less its digits.
+                     is
+                        Result : String (1 .. Text'Length);
+                        Last   : Natural := 0;
+                     begin
+                        for Each of Text
+                        loop
+                           if Each not in '0' .. '9'
+                           then
+                              Last          := Last + 1;
+                              Result (Last) := Each;
+                           end if;
+                        end loop;
+
+                        return Result (1 .. Last);
+                     end Letters;
+
+
+                     function is_Alike (Package_Name : in String) return Boolean
+                     is
+                        Its  : constant String := Letters (stem_Of (Package_Name));
+                        Ours : constant String := Letters (Stem);
+                     begin
+                        return         Its'Length >= Ours'Length
+                               and then Its (Its'First .. Its'First + Ours'Length - 1) = Ours;
+                     end is_Alike;
+
+                  begin
+                     for Each of Having
+                     loop
+                        if (for some Package_Name of Packages_in (Each) => is_Alike (Package_Name))
+                        then
+                           Many  := Named /= "";
+                           Named := to_unbounded_String (Each);
+                        end if;
+                        exit when Many;
+                     end loop;
+
+                     if         Named /= ""
+                       and then not Many
+                     then
+                        for Package_Name of Packages_in (to_String (Named))
+                        loop
+                           if stem_Of (Package_Name) = Stem
+                           then
+                              consider (full_Folders (Package_Name));
+                           end if;
+                        end loop;
+                     end if;
+                  end;
                end if;
             end;
 

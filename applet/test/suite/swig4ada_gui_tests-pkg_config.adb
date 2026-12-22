@@ -196,6 +196,15 @@ is
       link ("s4g_tie-a.pc", "pc/s4g_tie_a.pc");
       link ("s4g_tie-b.pc", "pc/s4g_tie_b.pc");
 
+      make_Package ("s4geig3",    "Cflags: -I${includedir}/eig-3");      -- Of a name with a folder, one named after that folder,
+      make_Package ("s4g_copy",   "Cflags: -I${includedir}/copy");       -- rather than another which has a copy,
+      make ("include/eig-3/S4geig/Core",  "");
+      make ("include/copy/S4geig/Core",   "");
+      make_Package ("s4gtk4",     "Cflags: -I${includedir}/tk-4");       -- but not where another is of a name which begins
+      make_Package ("s4gtk+-3.0", "Cflags: -I${includedir}/tk-3");       -- alike, but for digits.
+      make ("include/tk-4/s4gtk/s4gtk.h", "");
+      make ("include/tk-3/s4gtk/s4gtk.h", "");
+
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
 
       check (Folders_of ("s4g_base.h",       "include/app-2/app/app.h"),     " include/app-2 include/base-1 lib/base-1/include");     -- Of the includer's library, with those which it requires.
@@ -207,6 +216,8 @@ is
       check (Folders_of ("s4g_py.h",         "elsewhere/user.h"),            " include/py-2");                                        -- That which an alias gives,
       check (Folders_of ("s4g_lua.h",        "elsewhere/user.h"),            " include/lua-4");                                       -- that of the latest,
       check (Folders_of ("s4g_tie.h",        "elsewhere/user.h"),            "");                                                     -- but not of two as late.
+      check (Folders_of ("S4geig/Core",      "elsewhere/user.h"),            " include/eig-3");
+      check (Folders_of ("s4gtk/s4gtk.h",    "elsewhere/user.h"),            "");
       check (Folders_of ("s4g_nowhere.h",    "elsewhere/user.h"),            "");
       check (Folders_of ("s4g_nowhere.h",    "include/app-2/app/app.h"),     "");                                                     -- Nor of the includer's library.
       check (Folders_of ("../base-1/s4g_more.h", "include/base-0/x.h"),      "");                                                     -- One from the includer's folder is none.
