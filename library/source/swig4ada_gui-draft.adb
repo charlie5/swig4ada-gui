@@ -4680,15 +4680,18 @@ is
       --
       -- swig4ada does not follow an include, so it has none of the limits of C which the
       -- system's <stdint.h>, <limits.h> and <float.h> define ('UINT32_MAX', 'CHAR_BIT',
-      -- 'FLT_RADIX'; Compiler.limit_Names), which a compiler has from them. A header which tests
+      -- 'FLT_RADIX'), nor the options of POSIX of its <unistd.h> ('_POSIX_THREADS';
+      -- Compiler.limit_Names), which a compiler has from them. A header which tests
       -- one is read otherwise: LLVM's DataTypes.h stops it at an '#error' where 'UINT32_MAX' is
       -- not defined, protobuf's upb at a line which is an error on purpose where 'UINTPTR_MAX'
       -- is not, boost's integer_traits.hpp at an '#error' where 'WCHAR_MIN' and 'WCHAR_MAX' are
       -- not, and its cstdfloat_types.hpp at one where 'FLT_RADIX' is not; and php's main/php.h
       -- makes MAXPATHLEN the 'PATH_MAX' of POSIX, else 256, the size of php_stream_dirent's
-      -- d_name, which the wrapper's check of its layout found 4096. Each which a header
-      -- tests is defined ahead of the headers, as the headers of the C and C++ libraries which
-      -- they include define it (Compiler.included_Macros: those named without a folder, or in
+      -- d_name, which the wrapper's check of its layout found 4096; and boost's
+      -- detail/posix_features.hpp defines BOOST_HAS_PTHREADS by the '_POSIX_THREADS' of
+      -- <unistd.h>, as asio's detail/config.hpp does BOOST_ASIO_HAS_THREADS, by which it lays out
+      -- its conditionally_enabled_event. Each which a header tests is defined ahead of the
+      -- headers, as the headers of the C and C++ libraries which they include define it (Compiler.included_Macros: those named without a folder, or in
       -- 'sys/', as gcc would else read whole the other libraries which a library uses, as
       -- boost's geometry does the rest of boost, for the same drafts, and one which is quoted,
       -- where the library does not have it, as the compiler then looks for it where it does for

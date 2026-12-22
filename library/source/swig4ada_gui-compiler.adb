@@ -2465,12 +2465,14 @@ is
       then
          for Each in asked_Macros (Switches => ["-std=c11", "-D_POSIX_C_SOURCE=200809L"],     -- So that those of POSIX are defined, as 'PATH_MAX', but not GNU's.
                                    Language => "c",
-                                   Input    => "#include <stdint.h>" & LF & "#include <limits.h>" & LF).iterate
+                                   Input    => "#include <stdint.h>" & LF & "#include <limits.h>" & LF & "#include <unistd.h>" & LF).iterate
          loop
             declare
                Name : constant String := Header.Definition_Maps.Key (Each);
             begin
-               if Name (Name'First) /= '_'     -- Not one of gcc's own, nor of the library's, as '__INT64_C'.
+               if        Name (Name'First) /= '_'     -- Not one of gcc's own, nor of the library's, as '__INT64_C',
+                 or else (         (Head (Name, 6) = "_POSIX" or else Head (Name, 6) = "_XOPEN")     -- but those of the options of POSIX, as '_POSIX_THREADS',
+                          and then Tail (Name, 7) /= "_SOURCE")                                       -- not of its features, as '_POSIX_C_SOURCE'.
                then
                   the_Limits.include (Name);
                end if;
