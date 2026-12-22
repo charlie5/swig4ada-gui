@@ -1144,7 +1144,8 @@ is
       if_Spaces    : Braces_Vectors.Vector;     -- and the Spaces of each.
       first_Spaces : Braces_Vectors.Vector;
       has_Ended    : Boolean_Vectors.Vector;    -- Whether it has,
-      was_Likely   : Boolean_Vectors.Vector;    -- and whether a part of it was taken for one which swig4ada sees, after which none is.
+      was_Likely   : Boolean_Vectors.Vector;    -- and whether a part of it was taken for one which swig4ada sees, after which none is,
+      has_Elifs    : Boolean_Vectors.Vector;    -- and whether it has an '#elif'.
 
       -- Of each '#if' which the latest line is within, the macros which each of its parts so far
       -- has defined, and not undefined, by its end, each with the definition of the part which
@@ -1152,7 +1153,13 @@ is
       -- is made, so each is defined after its '#endif' either way, as that part defines it (an
       -- '#else' is taken for seen where no part ahead of it is): boost fusion's vector.hpp defines
       -- BOOST_FUSION_VECTOR_CTOR_HELPER in both parts of '#if BOOST_WORKAROUND (BOOST_MSVC, <=
-      -- 1600)', ahead of its include of the file which uses it.
+      -- 1600)', ahead of its include of the file which uses it. So too where the parts are for
+      -- C++ alone and for C (of '#ifdef __cplusplus', with no '#elif', after which a part is for
+      -- C but in name), whose directives the first is read for but by the names which it defines
+      -- (CPP_Defined), so that the definition is that for C, and is sure where the '#if' is:
+      -- itclInt.h defines MODULE_SCOPE as 'extern "C"' within '#ifdef __cplusplus' and as
+      -- 'extern' in its '#else', ahead of including itclMigrate2TclCore.h, which declares its
+      -- functions by it, at which swig4ada stopped, as it read that header first.
       --
       type common_Definition is
          record
@@ -1163,7 +1170,8 @@ is
       package common_Maps    is new ada.Containers.indefinite_ordered_Maps (String, common_Definition);
       package common_Vectors is new ada.Containers.Vectors (Positive, common_Maps.Map, common_Maps."=");
 
-      every_Part : common_Vectors.Vector;
+      every_Part  : common_Vectors.Vector;
+      CPP_Defined : Names_Vectors.Vector := [null_unbounded_String];     -- Of each part which the latest line is within, where it is for C++ alone, the macros which it defines.
 
 
       procedure note_Common
@@ -1173,7 +1181,8 @@ is
       --
       is
          Kept    : common_Maps.Map;
-         is_Seen : constant Boolean := the_Conditions.last_Element = Likely;
+         is_Seen : constant Boolean :=         the_Conditions.last_Element = Likely                                    -- As one for C++ alone is read
+                                       or else (the_Conditions.last_Element = for_C and then not has_Elifs.last_Element);     -- but for its names.
          Before  : common_Maps.Map renames every_Part (every_Part.last_Index);
 
          procedure take (Name : in String)
@@ -1198,9 +1207,27 @@ is
             end if;
          end take;
 
-         procedure take_All is new for_each (take);
+         procedure take_of_CPP (Name : in String)     -- One which a part for C++ alone defines, whose definition is not read.
+         is
+         begin
+            if not Kept.contains (Name)
+            then
+               if not has_Ended.last_Element
+               then
+                  Kept.insert (Name, (Text => null_unbounded_String, is_Seen => False));
+
+               elsif Before.contains (Name)
+               then
+                  Kept.insert (Name, Before (Name));
+               end if;
+            end if;
+         end take_of_CPP;
+
+         procedure take_All     is new for_each (take);
+         procedure take_All_CPP is new for_each (take_of_CPP);
       begin
-         take_All (to_String (Defined_in (Defined_in.last_Index)));
+         take_All     (to_String (Defined_in  (Defined_in .last_Index)));
+         take_All_CPP (to_String (CPP_Defined (CPP_Defined.last_Index)));
          Before := Kept;
       end note_Common;
 
@@ -2149,14 +2176,16 @@ is
                   end if;
 
                   was_Likely.append (the_Conditions.last_Element = Likely);
+                  has_Elifs .append (False);
 
                   the_Macros.append (to_unbounded_String (tested_Macro (Directive, Rest)));     -- Of use but where the part is doubtful.
                   the_Tested.append (to_unbounded_String (if    Directive = "ifdef"  then  "defined (" & Rest & ")"
                                                           elsif Directive = "ifndef" then "!defined (" & Rest & ")"
                                                           else  "(" & Rest & ")"));
                   the_Priors.append (null_unbounded_String);
-                  Defined_in.append (null_unbounded_String);
-                  every_Part.append (common_Maps.Empty_Map);
+                  Defined_in .append (null_unbounded_String);
+                  CPP_Defined.append (null_unbounded_String);
+                  every_Part .append (common_Maps.Empty_Map);
                end;
 
                begin_Part;
@@ -2165,11 +2194,13 @@ is
                  and then not the_Conditions.is_Empty
             then
                note_Common;     -- Of the part which ends.
+               CPP_Defined (CPP_Defined.last_Index) := null_unbounded_String;
                read_Condition (Rest, part_Names (part_Names.last_Index));
 
                if Directive = "elif"     -- Whose names have not been taken.
                then
-                  Decided (Decided.last_Index) := False;
+                  Decided   (Decided  .last_Index) := False;
+                  has_Elifs (has_Elifs.last_Index) := True;
                end if;
 
                -- Not a part after one which is taken for seen, as boost fusion's vector_chooser.hpp
@@ -2225,6 +2256,8 @@ is
 
                declare
                   is_Whole : constant Boolean         := the_Tested.last_Element = "";     -- Its last part is an '#else'.
+                  is_Pair  : constant Boolean         :=          the_Conditions.last_Element in for_CPP | for_C     -- Of a part for C++ alone and one for C.
+                                                         and then not has_Elifs.last_Element;
                   Common   : constant common_Maps.Map := every_Part.last_Element;
 
                   Kept    : constant String  := (if         the_Conditions.last_Element = Likely
@@ -2249,7 +2282,8 @@ is
                   the_Priors    .delete_last;
 
                   forget_Part;
-                  Defined_in.delete_last;
+                  Defined_in .delete_last;
+                  CPP_Defined.delete_last;
 
                   if is_Kept
                   then
@@ -2270,6 +2304,11 @@ is
                               Defined.insert (Name, (Text  => Definition.Text,
                                                      Since => Result.Includes.last_Index + 1));
                               append (Defined_in (Defined_in.last_Index), " " & Name);
+
+                              if is_Pair     -- As each of its #defines is within a part for C or for C++ alone.
+                              then
+                                 add_Macro (Name);
+                              end if;
                            end if;
                         end;
                      end loop;
@@ -2293,11 +2332,28 @@ is
                first_Spaces.delete_last;
                has_Ended   .delete_last;
                was_Likely  .delete_last;
+               has_Elifs   .delete_last;
                begin_Part;
 
             elsif is_Within (for_CPP)
             then
-               null;
+               if         Directive = "define"
+                 and then the_Conditions.last_Element = for_CPP     -- Within it, not a part within it.
+               then
+                  declare
+                     Last : Natural := Rest'First - 1;
+                  begin
+                     while Last < Rest'Last and then is_Word (Rest (Last + 1))
+                     loop
+                        Last := Last + 1;
+                     end loop;
+
+                     if Last >= Rest'First
+                     then
+                        append (CPP_Defined (CPP_Defined.last_Index), " " & Rest (Rest'First .. Last));
+                     end if;
+                  end;
+               end if;
 
             elsif Directive = "define"
             then

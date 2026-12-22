@@ -239,6 +239,17 @@ is
       check (Image (the_Header.Macros),        "FOUR G_H MSC ONE THREE TWO ");
       check (Image (the_Header.sure_Macros),   "G_H ONE THREE ");
 
+      check (Image (to_Header (  "#ifdef __cplusplus"   & LF & "#define SCOPE extern ""C"""   & LF     -- One which a part for C++ alone and one for C
+                               & "#else"                & LF & "#define SCOPE extern"         & LF     -- define, as tcl.h's EXTERN,
+                               & "#endif"               & LF
+                               & "#ifdef __cplusplus"   & LF & "#define HALF"                 & LF     -- but not one which the first alone does,
+                               & "#else"                & LF & "#endif"                       & LF
+                               & "#ifdef Z"             & LF                                          -- nor within a doubtful part.
+                               & "#ifdef __cplusplus"   & LF & "#define IN_Z extern ""C"""    & LF
+                               & "#else"                & LF & "#define IN_Z extern"          & LF & "#endif" & LF
+                               & "#endif").sure_Macros),
+             "SCOPE ");
+
       check (Image (to_Header (  "#define A"   & LF & "#define B"   & LF & "#define C" & LF
                                & "#undef A"    & LF                                           -- That which is undefined is not sure,
                                & "#ifdef X"    & LF & "#undef B"    & LF & "#endif"   & LF   -- unless that is on some condition.
@@ -492,6 +503,22 @@ is
                                & "#elif Y"                        & LF & "#define NO_ELSE"                & LF & "#endif" & LF
                                & "#include ""a.h""")),
              "a.h: FIRST 1, HELPER(), /|");
+
+      check (Image (to_Header (  "#ifdef __cplusplus"         & LF & "#define SCOPE extern ""C"""  & LF     -- So too of a part for C++ alone and one for C,
+                               & "#else"                      & LF & "#define SCOPE extern"        & LF     -- as the one for C defines it,
+                               & "#endif"                     & LF
+                               & "#ifndef __cplusplus"        & LF & "#define BEGIN"               & LF     -- in either order,
+                               & "#else"                      & LF & "#define BEGIN extern ""C"" {" & LF & "#endif" & LF
+                               & "#ifndef NESTED"             & LF & "#ifdef __cplusplus"          & LF     -- and within an '#ifndef' of itself, as itclInt.h's
+                               & "#define NESTED extern ""C""" & LF & "#else"                      & LF     -- MODULE_SCOPE;
+                               & "#define NESTED extern"      & LF & "#endif"                      & LF & "#endif" & LF
+                               & "#ifdef __cplusplus"         & LF & "#define HALF"                & LF     -- but not one of the first alone,
+                               & "#else"                      & LF & "#endif"                      & LF
+                               & "#if __cplusplus >= 201402L" & LF & "#define MIXED 1"             & LF     -- nor where an '#elif' follows it,
+                               & "#elif defined (_MSC_VER)"   & LF & "#define MIXED 2"             & LF     -- which is for C but in name.
+                               & "#else"                      & LF & "#define MIXED 3"             & LF & "#endif" & LF
+                               & "#include ""a.h""")),
+             "a.h: BEGIN, NESTED extern, SCOPE extern, /|");
 
       declare
          the_Header : constant Item := to_Header (  "#define ONE 1"     & LF
