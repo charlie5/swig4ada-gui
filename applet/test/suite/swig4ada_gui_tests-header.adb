@@ -1047,7 +1047,9 @@ is
                                & "#else"                   & LF & "#define RETHROW"                     & LF     -- defined as something, as boost's
                                & "#endif"                  & LF                                              -- BOOST_RETHROW,
                                & "#ifdef _WIN32"           & LF & "#define API __declspec (dllexport)"  & LF     -- but one which is so only where
-                               & "#else"                   & LF & "#define API"                         & LF     -- it may not.
+                               & "#else"                   & LF & "#define API"                         & LF     -- it may not,
+                               & "#endif"                  & LF
+                               & "#ifdef NO_CONST"         & LF & "#define const"                       & LF     -- and not a keyword, as tcl.h's 'const'.
                                & "#endif").empty_Macros),
              "API ");
    end Macros_Test;

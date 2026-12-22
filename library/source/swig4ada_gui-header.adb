@@ -2232,7 +2232,10 @@ is
                if         Rest /= ""
                  and then (for all Each of Rest => is_Word (Each))
                then
-                  Result.empty_Macros.include (Rest);
+                  if Kind_of (Rest) = Name     -- Not a keyword, as tcl.h's 'const', for compilers without it, within '#ifdef NO_CONST',
+                  then                         -- by which a draft read every 'const' of Tcl's headers as nothing.
+                     Result.empty_Macros.include (Rest);
+                  end if;
                else
                   in_Definition := True;
                   read_Code (Rest (body_First (Rest) .. Rest'Last));     -- Its name and parameters are no use of them, as pyconfig.h's
