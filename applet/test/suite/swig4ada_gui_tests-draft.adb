@@ -1778,18 +1778,20 @@ is
    -- structure test, which swig4ada does not read, is defined ahead of the headers as gcc
    -- defines it: glibc's '__BYTE_ORDER', by which ieee754.h lays out its bit fields; where gcc
    -- is asked of the other library's macros for more, or where such a condition compares two of
-   -- them with each other, as alsa's ump_msg.h does '__BYTE_ORDER == __BIG_ENDIAN'; and one
-   -- which the body of such a macro of the headers names, as syslog-ng's STATS_COUNTER_MAX_VALUE
-   -- does GLib's G_MAXSIZE.
+   -- them with each other, as alsa's ump_msg.h does '__BYTE_ORDER == __BIG_ENDIAN', or where the
+   -- header of the other library which a header includes defines one, as tcl.h does the
+   -- TCL_MAJOR_VERSION of itclInt.h's ItclClassCmdInfo; and one which the body of such a macro
+   -- of the headers names, as syslog-ng's STATS_COUNTER_MAX_VALUE does GLib's G_MAXSIZE.
    --
    is
       had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
       old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
 
-      Text     : unbounded_String;
-      Plain    : unbounded_String;
-      Compared : unbounded_String;
-      Reached  : unbounded_String;
+      Text      : unbounded_String;
+      Plain     : unbounded_String;
+      Elsewhere : unbounded_String;
+      Compared  : unbounded_String;
+      Reached   : unbounded_String;
 
       function has (Line : in String) return Boolean
       is (Index (Text, LF & Line & LF) /= 0);
@@ -1839,14 +1841,22 @@ is
       make ("mb/plain.h",         "#include <s4g_mbo.h>"                       & LF
                                 & "struct bits"                                & LF
                                 & "{"                                          & LF
-                                & "#if MBO_ORDER == 1234"                      & LF     -- Where gcc is not asked for more,
-                                & "   unsigned hi : 4;"                        & LF     -- it is not asked for these,
-                                & "#endif"                                     & LF
+                                & "#if MBO_ORDER == 1234"                      & LF     -- Where gcc is not asked for more, it is asked
+                                & "   unsigned hi : 4;"                        & LF     -- for these where the header of the other library
+                                & "#endif"                                     & LF     -- defines one,
                                 & "#ifdef MBO_BIG"                             & LF
                                 & "   unsigned lo : 4;"                        & LF
                                 & "#endif"                                     & LF
                                 & "};"                                         & LF
                                 & "int plain (struct bits *b);");
+      make ("mb/elsewhere.h",     "#include <s4g_mbo.h>"                       & LF
+                                & "struct bits"                                & LF
+                                & "{"                                          & LF
+                                & "#ifdef MBO_NOWHERE"                         & LF     -- but not where it defines none of them,
+                                & "   unsigned hi : 4;"                        & LF
+                                & "#endif"                                     & LF
+                                & "};"                                         & LF
+                                & "int elsewhere (struct bits *b);");
       make ("mb/compared.h",      "#include <s4g_mbo.h>"                       & LF
                                 & "struct bits"                                & LF
                                 & "{"                                          & LF
@@ -1867,10 +1877,11 @@ is
                                 & "int reached (struct bits *b);");
 
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("mb_pc"));
-      Text     := to_Draft ([full ("mb/use.h")])     .Text;
-      Plain    := to_Draft ([full ("mb/plain.h")])   .Text;
-      Compared := to_Draft ([full ("mb/compared.h")]).Text;
-      Reached  := to_Draft ([full ("mb/reached.h")]) .Text;
+      Text      := to_Draft ([full ("mb/use.h")])      .Text;
+      Plain     := to_Draft ([full ("mb/plain.h")])    .Text;
+      Elsewhere := to_Draft ([full ("mb/elsewhere.h")]).Text;
+      Compared  := to_Draft ([full ("mb/compared.h")]) .Text;
+      Reached   := to_Draft ([full ("mb/reached.h")])  .Text;
 
       if had_Path
       then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
@@ -1890,7 +1901,11 @@ is
       assert (Index (Text, "__cpp_lib_mbo")   = 0,            "nor one of the features of the C++ library ... failed !");
       assert (Index (Text, "MBO_OUTSIDE")     = 0,            "nor one outside a structure ... failed !");
       assert (Comment < Index (Text, "%include ""use.h"""),   "they should be ahead of the headers ... failed !");
-      assert (Index (Plain, "MBO_") = 0,                      "none should be where gcc is not asked for more ... failed !");
+      assert (Index (Plain, LF & "%define MBO_ORDER MBO_LITTLE %enddef" & LF) /= 0,
+              "where gcc is not asked for more, one which the other library's header defines should be ... failed !");
+      assert (Index (Plain, LF & "%define MBO_BIG 4321 %enddef" & LF) /= 0,
+              "so should another ... failed !");
+      assert (Index (Elsewhere, "define MBO_") = 0,           "none should be where it defines none of them ... failed !");
       assert (Index (Compared, LF & "%define MBO_ORDER MBO_LITTLE %enddef" & LF) /= 0,
               "but they should where a condition compares two of them ... failed !");
       assert (Index (Reached, LF & "%define MBO_SIZE 64 %enddef" & LF) /= 0,

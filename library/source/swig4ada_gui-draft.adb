@@ -6001,7 +6001,11 @@ is
       -- nothing, mostly for the likes of _MSC_VER; or where such a condition compares two of them
       -- with each other (Header.Item.layout_Pairs), which swig4ada takes for '0 == 0', as alsa's
       -- ump_msg.h has '#if __BYTE_ORDER == __BIG_ENDIAN' within each of its structures, of which
-      -- alsa/seqmid.h's draft asked gcc nothing else. A tested macro which the headers define
+      -- alsa/seqmid.h's draft asked gcc nothing else; or where the file of an include which the
+      -- draft does not follow has a '#define' of one (is_Defined_Elsewhere), as itclInt.h has
+      -- the member cmdNum of ItclClassCmdInfo within '#if TCL_MAJOR_VERSION == 8', of tcl.h,
+      -- which swig4ada took for '0 == 8', so that the wrapper's check of its layout failed, where
+      -- itcl's drafts asked gcc nothing else. A tested macro which the headers define
       -- tests those which its body names, by their sure definitions (Header.Item.sure_Values),
       -- and theirs: syslog-ng's stats-compat.h has the members of 'StatsByteCounter' within '#if
       -- STATS_COUNTER_MAX_VALUE < UINT64_MAX', which its stats-counter.h defines as GLib's
@@ -6039,6 +6043,92 @@ is
 
             return False;
          end is_Compared;
+
+
+         function is_Defined_Elsewhere return Boolean
+         --
+         -- Whether the file of an include which the draft does not follow, as gcc finds it in its
+         -- own folders or in those of the Options (not those which it includes in turn), has a
+         -- '#define' of one of the Unknown.
+         --
+         is
+            use ada.Strings.fixed;
+
+            Folders : Filenames.Vector;
+
+
+            function defines_Any (Text : in String) return Boolean
+            is
+               Place : Natural := Index (Text, "define");
+               Next  : Natural;
+            begin
+               while Place /= 0
+               loop
+                  Next := Place + 6;
+
+                  if         Next < Text'Last
+                    and then Text (Next) in ' ' | HT
+                  then
+                     Next := Index_non_Blank (Text, From => Next);
+
+                     if Next /= 0
+                     then
+                        declare
+                           Last : Natural := Next - 1;
+                        begin
+                           while Last < Text'Last and then is_Word (Text (Last + 1))
+                           loop
+                              Last := Last + 1;
+                           end loop;
+
+                           if         Last >= Next
+                             and then Unknown.contains (Text (Next .. Last))
+                           then
+                              return True;
+                           end if;
+                        end;
+                     end if;
+                  end if;
+
+                  Place := Index (Text, "define", From => Place + 6);
+               end loop;
+
+               return False;
+            end defines_Any;
+
+         begin
+            for Each of Compiler.Words_of (Options)
+            loop
+               if Each'Length > 2 and then Each (Each'First .. Each'First + 1) = "-I"
+               then
+                  Folders.append (Each (Each'First + 2 .. Each'Last));
+               end if;
+            end loop;
+
+            Folders.append (Compiler.search_Folders (as_CPP));
+
+            for Name of unfollowed_Includes
+            loop
+               for Folder of Folders
+               loop
+                  declare
+                     Found : constant String := absolute (Name, Folder => Folder);
+                  begin
+                     if is_Readable (Found)
+                     then
+                        if defines_Any (text_File.load (Found))
+                        then
+                           return True;
+                        end if;
+
+                        exit;     -- The first which gcc finds.
+                     end if;
+                  end;
+               end loop;
+            end loop;
+
+            return False;
+         end is_Defined_Elsewhere;
 
       begin
          for Each of Ordered
@@ -6113,7 +6203,7 @@ is
          Reached.intersection (Unknown);
 
          if        Unknown.is_Empty
-           or else not (is_Elsewhere_Asked or else is_Compared or else not Reached.is_Empty)
+           or else not (is_Elsewhere_Asked or else is_Compared or else not Reached.is_Empty or else is_Defined_Elsewhere)
          then
             return;
          end if;
