@@ -874,6 +874,14 @@ is
       begin
          check (Image (Unknown),   "API_EXPORT BEGIN_DECLS DECLARE ");     -- Of a name alone ahead of what gcc expects a ';' before, after a tab too,
       end;                                                                  -- but not 'x' of 'int x y;', and of one which gcc gives the type 'int'.
+
+      save (Folder & "/head.h",   "MOD_BEGIN (x)" & LF & ASCII.HT & "int a;" & LF & "MOD_END (x)" & LF & "int f (void);");     -- As php_libxml.h's
+
+      declare                                                                                                                    -- ZEND_BEGIN_MODULE_GLOBALS,
+         Unknown : constant swig4ada_GUI.Header.Name_Set := unknown_Names ([Folder & "/head.h"], Options => "", Stops => Stops, Standard => Standard);
+      begin
+         check (Image (Unknown),   "MOD_BEGIN ");     -- which gcc reads as the definition of a function in the style of K&R, and tells no name of.
+      end;
    end Unknown_Test;
 
 

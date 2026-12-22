@@ -2695,24 +2695,27 @@ is
          end add_Quoted;
 
 
-         procedure add_Ahead (Place : in String;   Message : in String)
+         Blanks : constant ada.Strings.Maps.Character_Set := ada.Strings.Maps.to_Set (' ' & ASCII.HT);
+
+
+         function is_Named (Each : in Character) return Boolean
+         is (Each in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_');
+
+
+         function line_At (Place : in String;   Column : out Natural) return String
          --
-         -- Adds the name which ends just ahead of the Place ('file:line:column'), where the Message
-         -- is that something is expected, and the name is alone at the start of its line, but for
-         -- blanks: gcc reads a macro which it does not know there, as Xaw3d's XawInit.h has
-         -- Xfuncproto.h's _XFUNCPROTOBEGIN, or fann_cascade.h fann.h's FANN_EXTERNAL ahead of
-         -- 'void', as the declaration of a variable, and tells that a ';' is expected after it.
+         -- The line of the Place ('file:line:column'), as its file has it, and the Column, else ""
+         -- and 0.
          --
          is
-            Expected : constant String  := "expected ";
-            Column   : constant Natural := Index (Place, ":", Going => ada.Strings.Backward);
-            Line     : constant Natural := (if Column <= Place'First then 0 else Index (Place (Place'First .. Column - 1), ":", Going => ada.Strings.Backward));
+            Last_Colon : constant Natural := Index (Place, ":", Going => ada.Strings.Backward);
+            Line       : constant Natural := (if Last_Colon <= Place'First then 0 else Index (Place (Place'First .. Last_Colon - 1), ":", Going => ada.Strings.Backward));
          begin
-            if        Message'Length <= Expected'Length
-              or else Message (Message'First .. Message'First + Expected'Length - 1) /= Expected
-              or else Line <= Place'First
+            Column := 0;
+
+            if Line <= Place'First
             then
-               return;
+               return "";
             end if;
 
             declare
@@ -2725,10 +2728,9 @@ is
                end if;
 
                declare
-                  Text      : constant String   := to_String (Read_Text);
-                  Number    : constant Positive := Positive'Value (Place (Line   + 1 .. Column - 1));
-                  At_Column : constant Positive := Positive'Value (Place (Column + 1 .. Place'Last));
-                  Start     :          Natural  := Text'First;
+                  Text   : constant String   := to_String (Read_Text);
+                  Number : constant Positive := Positive'Value (Place (Line + 1 .. Last_Colon - 1));
+                  Start  :          Natural  := Text'First;
                begin
                   for Each in 2 .. Number
                   loop
@@ -2736,7 +2738,7 @@ is
 
                      if Start = 0     -- No more lines.
                      then
-                        return;
+                        return "";
                      end if;
 
                      Start := Start + 1;
@@ -2744,25 +2746,101 @@ is
 
                   declare
                      Line_End : constant Natural := Index (Text, [1 => LF], From => Start);
-                     Blanks   : constant ada.Strings.Maps.Character_Set := ada.Strings.Maps.to_Set (' ' & ASCII.HT);
-                     Name     : constant String  := Trim (Text (Start .. Natural'Min (Start + At_Column - 2,
-                                                                                        (if Line_End = 0 then Text'Last else Line_End - 1))),
-                                                          Left  => Blanks,
-                                                          Right => Blanks);
                   begin
-                     if         Name /= ""
-                       and then (for all Each of Name => Each in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_')
-                     then
-                        Result.include (Name);
-                     end if;
+                     Column := Positive'Value (Place (Last_Colon + 1 .. Place'Last));
+                     return Text (Start .. (if Line_End = 0 then Text'Last else Line_End - 1));
                   end;
                end;
             end;
 
          exception
             when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error | ada.Strings.Index_Error | Constraint_Error =>
-               null;     -- As where the file is gone, or has not the place, or that is not of numbers.
+               Column := 0;     -- As where the file is gone, or has not the place, or that is not of numbers.
+               return "";
+         end line_At;
+
+
+         procedure add_Ahead (Place : in String;   Message : in String)
+         --
+         -- Adds the name which ends just ahead of the Place ('file:line:column'), where the Message
+         -- is that something is expected, and the name is alone at the start of its line, but for
+         -- blanks: gcc reads a macro which it does not know there, as Xaw3d's XawInit.h has
+         -- Xfuncproto.h's _XFUNCPROTOBEGIN, or fann_cascade.h fann.h's FANN_EXTERNAL ahead of
+         -- 'void', as the declaration of a variable, and tells that a ';' is expected after it.
+         --
+         is
+            Expected : constant String := "expected ";
+            Column   :          Natural;
+         begin
+            if        Message'Length <= Expected'Length
+              or else Message (Message'First .. Message'First + Expected'Length - 1) /= Expected
+            then
+               return;
+            end if;
+
+            declare
+               Line : constant String := line_At (Place, Column);
+               Name : constant String := (if Column = 0 then ""
+                                          else Trim (Line (Line'First .. Natural'Min (Line'First + Column - 2, Line'Last)),
+                                                     Left  => Blanks,
+                                                     Right => Blanks));
+            begin
+               if         Name /= ""
+                 and then (for all Each of Name => is_Named (Each))
+               then
+                  Result.include (Name);
+               end if;
+            end;
          end add_Ahead;
+
+
+         procedure add_Head (Place : in String;   Message : in String)
+         --
+         -- Adds the name at the Place, where the Message is that the return type of a function
+         -- defaults to 'int', and arguments follow the name: gcc reads a macro which it does not
+         -- know at the start of a declaration, with its arguments, ahead of the members of a
+         -- structure, as the definition of a function in the style of K&R, and tells no name, as
+         -- of php's ext/libxml/php_libxml.h's 'ZEND_BEGIN_MODULE_GLOBALS(libxml)', of zend_API.h,
+         -- after which it tells of no name either, until the end of the header.
+         --
+         is
+            Defaults : constant String := "return type defaults to 'int'";
+            Column   :          Natural;
+         begin
+            if        Message'Length < Defaults'Length
+              or else Message (Message'First .. Message'First + Defaults'Length - 1) /= Defaults
+            then
+               return;
+            end if;
+
+            declare
+               Line  : constant String  := line_At (Place, Column);
+               First : constant Natural := Line'First + Column - 1;
+               Last  :          Natural := First - 1;
+            begin
+               if        Column = 0
+                 or else First > Line'Last
+                 or else Line (First) not in 'A' .. 'Z' | 'a' .. 'z' | '_'
+               then
+                  return;
+               end if;
+
+               while Last < Line'Last and then is_Named (Line (Last + 1))
+               loop
+                  Last := Last + 1;
+               end loop;
+
+               declare
+                  After : constant String := Trim (Line (Last + 1 .. Line'Last), Left => Blanks, Right => ada.Strings.Maps.Null_Set);
+               begin
+                  if         After /= ""
+                    and then After (After'First) = '('
+                  then
+                     Result.include (Line (First .. Last));
+                  end if;
+               end;
+            end;
+         end add_Head;
 
       begin
          while First <= Lines'Last
@@ -2790,6 +2868,7 @@ is
                   --
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "type defaults to 'int' in declaration of '", After => "");
                   add_Ahead  (Lines (First .. Error - 1),           Lines (Error + Marker'Length .. Last));
+                  add_Head   (Lines (First .. Error - 1),           Lines (Error + Marker'Length .. Last));
 
                elsif Stop /= 0
                then
