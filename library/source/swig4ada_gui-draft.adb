@@ -887,10 +887,12 @@ is
                   -- Whether the include comes after most of the declarations of the header, so is
                   -- visited after the header is ordered, as one of an '.inl' at its end, which
                   -- uses them; but not where the header which it includes defines a macro that
-                  -- this one has where only a macro may be (Header.Item.odd_Names), as swig4ada
-                  -- reads each header whole, so would come to the name undefined: H5public.h
-                  -- includes H5api_adpt.h after most of its declarations, and 'H5_DLLVAR bool
-                  -- H5_libinit_g;' after that.
+                  -- this one has where only a macro may be (Header.Item.odd_Names), or calls where
+                  -- a declaration begins (called_Names), as swig4ada reads each header whole, so
+                  -- would come to the name undefined: H5public.h includes H5api_adpt.h after most
+                  -- of its declarations, and 'H5_DLLVAR bool H5_libinit_g;' after that, and boost's
+                  -- archive/basic_archive.hpp includes serialization/level.hpp, and then calls its
+                  -- 'BOOST_CLASS_IMPLEMENTATION (T, E)'.
                   --
                   is
                   begin
@@ -901,8 +903,10 @@ is
 
                      load (Found);
 
-                     return not (for some Odd in the_Headers (Filename).odd_Names.iterate
-                                   => the_Headers (Found).Macros.contains (Header.Definition_Maps.Key (Odd)));
+                     return not (        (for some Odd in the_Headers (Filename).odd_Names.iterate
+                                            => the_Headers (Found).Macros.contains (Header.Definition_Maps.Key (Odd)))
+                                 or else (for some Called in the_Headers (Filename).called_Names.iterate
+                                            => the_Headers (Found).Macros.contains (Header.Definition_Maps.Key (Called))));
                   end is_Late;
 
 

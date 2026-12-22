@@ -255,7 +255,9 @@ is
    --
    -- A header which another includes after most of its declarations comes after it, but not
    -- where it defines a macro which that one has where only a macro may be, as H5public.h's
-   -- 'H5_DLLVAR' of H5api_adpt.h, which swig4ada would else come to undefined.
+   -- 'H5_DLLVAR' of H5api_adpt.h, which swig4ada would else come to undefined, or calls where a
+   -- declaration begins, as boost's basic_archive.hpp does serialization/level.hpp's
+   -- 'BOOST_CLASS_IMPLEMENTATION (T, E)'.
    --
    is
    begin
@@ -264,8 +266,14 @@ is
       make ("lm/adpt.h",   "#define API_VAR extern");
       make ("lm/more.h",   "#define MORE 1"       & LF & "int more (void);");     -- Not one which defines but other macros.
 
+      make ("lm/arch.h",   "typedef int a_t;"     & LF & "typedef int b_t;"     & LF & "typedef int c_t;" & LF
+                         & "#include ""level.h""" & LF & "#include ""more.h"""  & LF & "IMPL (a_t, 1)");
+      make ("lm/level.h",  "#define IMPL(T, E) enum { T##_level = E };");
+
       check (Lines (to_Draft ([full ("lm/pub.h")])),
              "%module pub_c|%{|#include ""pub.h""|%}|%include ""adpt.h""|%include ""pub.h""|%include ""more.h""|");
+      check (Lines (to_Draft ([full ("lm/arch.h")])),
+             "%module arch_c|%{|#include ""arch.h""|%}|%include ""level.h""|%include ""arch.h""|%include ""more.h""|");
    end late_Macros_Test;
 
 
