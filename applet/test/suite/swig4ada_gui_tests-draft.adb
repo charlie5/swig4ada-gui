@@ -2184,6 +2184,20 @@ is
               and then Index (Text, "// The others use its SidePair without including it.") /= 0,
               "a header in another folder of the library's tree should be included, with why ... failed !");
       assert (at_Line ("%import  ""side/pair.h""") < at_Line ("%include ""mt/ext/sp.h"""),   "ahead of swig4ada's ... failed !");
+
+      make ("mt/include/mt/cmp.h",      "#ifndef CMP_H"  & LF & "#define CMP_H"  & LF & "typedef struct { struct hs h; } PAKE;" & LF & "#endif");    -- As mbedtls's
+      make ("mt/include/mt/strc.h",     "#ifndef STRC_H" & LF & "#define STRC_H" & LF & "struct hs { int x; };"                                    -- crypto_struct.h,
+                                      & LF & "#include ""mt/cmp.h""" & LF & "#endif");                                                            -- which psa/crypto.h
+      make ("mt/include/mt/top.h",      "#ifndef TOP_H"  & LF & "#define TOP_H"  & LF & "#include ""mt/strc.h"""                                   -- includes, includes
+                                      & LF & "typedef struct { PAKE p; } KDO;" & LF & "#endif");                                                  -- the composites
+      make ("mt/include/mt/ext/xtra.h", "int xtra (PAKE *p, KDO *k);");                                                                           -- after what they use.
+
+      Text := to_Draft ([full ("mt/include/mt/ext/xtra.h")]).Text;
+
+      assert (has ("#include ""mt/top.h""     // The others use its KDO and PAKE without including it."),
+              "one Added which includes another ahead of it should be put ahead of it ... failed !");
+      assert (Index (Text, "#include ""mt/cmp.h""") = 0,                                   "and the other should not be included ... failed !");
+      assert (at_Line ("%include ""mt/strc.h""") < at_Line ("%include ""mt/cmp.h"""),       "but read where it includes it ... failed !");
    end missing_Types_Test;
 
 

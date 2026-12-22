@@ -2887,6 +2887,46 @@ is
 
 
 
+      function is_Under (Filename : in String;   Includer : in String) return Boolean
+      --
+      -- Whether the Includer includes the header, directly or by others which it includes, as
+      -- the visits noted (Includers).
+      --
+      is
+         Seen  : Header.Name_Set;
+         Queue : Filenames.Vector := [Filename];
+      begin
+         while not Queue.is_Empty
+         loop
+            declare
+               Each : constant String := Queue.last_Element;
+            begin
+               Queue.delete_Last;
+
+               if Includers.contains (Each)
+               then
+                  for Other of Includers (Each)
+                  loop
+                     if Other = Includer
+                     then
+                        return True;
+                     end if;
+
+                     if not Seen.contains (Other)
+                     then
+                        Seen .insert (Other);
+                        Queue.append (Other);
+                     end if;
+                  end loop;
+               end if;
+            end;
+         end loop;
+
+         return False;
+      end is_Under;
+
+
+
       procedure order
       --
       -- Visits the headers, those which are Added first, as they are included ahead of the others,
@@ -4015,6 +4055,66 @@ is
             end if;
          end widen;
 
+
+         Refused : Header.Name_Set;     -- The moves which gcc did not bear out (moved_After), as 'Later|Ahead'.
+
+
+         function moved_After return Boolean
+         --
+         -- Moves the first of the Added which one after it includes, directly or by others, as the
+         -- headers were visited, but not where it includes that one too, to just after that one,
+         -- where gcc then knows as many of the names, and stops at no fatal error which it did not
+         -- before, and tells whether it did, as the code then includes that one alone, and the
+         -- other is read where that one includes it: mbedtls's psa/crypto_extra.h uses the
+         -- psa_driver_pake_context_t of psa/crypto_driver_contexts_composites.h, and the
+         -- psa_key_derivation_operation_t of psa/crypto.h, which includes that by crypto_struct.h,
+         -- after the structures which it uses, so that, ahead of psa/crypto.h, gcc met
+         -- 'struct psa_hash_operation_s' incomplete, and the wrapper's check of the layout of
+         -- mbedtls_psa_hmac_operation_t failed. Not php's ext/session/php_session.h, which comes to
+         -- main/php.h only after ext/standard/php_filestat.h, which uses its PHP_RINIT_FUNCTION
+         -- without including it. It is the other which is moved, so that those between them keep
+         -- their places: X11's lbxproto.h uses X11/Xmd.h, X11/X.h and X11/Xproto.h, which includes
+         -- Xmd.h, and defines Window, KeyCode and the like as macros, which it undefines at its
+         -- end, and to put it ahead of X.h made swig4ada take X.h's typedefs of them for
+         -- redefinitions, and leave them out.
+         --
+         is
+         begin
+            for Ahead in Added.first_Index .. Added.last_Index
+            loop
+               for Later in Ahead + 1 .. Added.last_Index
+               loop
+                  if         is_Under (Added (Ahead), Includer => Added (Later))
+                    and then not is_Under (Added (Later), Includer => Added (Ahead))
+                    and then not Refused.contains (Added (Later) & "|" & Added (Ahead))
+                  then
+                     declare
+                        Moved     : Filenames.Vector := Added;
+                        Asked     : Filenames.Vector := Outside_Files;
+                        new_Stops : Header.Name_Set;
+                     begin
+                        Moved.insert (Later + 1, Added (Ahead));
+                        Moved.delete (Ahead);
+
+                        Asked.append (Moved);
+                        Asked.append (First_Outer);
+
+                        if         unknown_Names (Asked, new_Stops).is_Subset (of_Set => Unknown)
+                          and then new_Stops.is_Subset (of_Set => Stops)
+                        then
+                           Added := Moved;
+                           return True;
+                        end if;
+
+                        Refused.insert (Added (Later) & "|" & Added (Ahead));
+                     end;
+                  end if;
+               end loop;
+            end loop;
+
+            return False;
+         end moved_After;
+
       begin
          if is_CPP
          then
@@ -4161,6 +4261,12 @@ is
          if not Added.is_Empty
          then
             order;
+
+            for Round in 1 .. 10     -- As each move but puts an includer ahead of what it includes.
+            loop
+               exit when not moved_After;
+               order;
+            end loop;
          end if;
       end find_Missing;
 
