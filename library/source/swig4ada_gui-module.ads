@@ -126,12 +126,17 @@ is
    --
    -- That which gives swig4ada the Standard, as '-std=c++17'.
 
-   function define_Line (Definition : in String) return String;
+   function define_Line (Definition : in String;
+                         Among      : in Header.Definition_Map := Header.Definition_Maps.empty_Map) return String;
    --
    -- The line by which an interface file defines a macro of the Definition ('NAME BODY', as
    -- Header.Definition_Map has it): '%define NAME BODY %enddef' where it has a body, of one
    -- line, and no parameters, as swig4ada binds a '#define' of a value as a constant of the
-   -- module ('__x86_64__'), else '#define NAME BODY'.
+   -- module ('__x86_64__'), else '#define NAME BODY'; and so where the body is but the name
+   -- of a macro which the definitions Among it have with parameters, as swig4ada does not
+   -- read a '%define' whose body is such a name with the arguments after it (gnulib's
+   -- '_GL_ATTRIBUTE_DEALLOC _UC_ATTRIBUTE_DEALLOC', of uninorm.h's '_GL_ATTRIBUTE_DEALLOC
+   -- (uninorm_filter_free, 1)'), and binds no constant of a '#define' of it.
 
    function with_Standard (Options : in String;   Option : in String) return String;
    --

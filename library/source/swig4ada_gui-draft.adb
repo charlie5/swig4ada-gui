@@ -5339,7 +5339,7 @@ is
 
                   for Each of Named
                   loop
-                     add_Line (Module.define_Line (Elsewhere (Each)));
+                     add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
                   end loop;
 
                   Defined.union (Named);
@@ -5386,7 +5386,7 @@ is
 
                   for Each of Named
                   loop
-                     add_Line (Module.define_Line (Elsewhere (Each)));
+                     add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
                   end loop;
 
                   Defined.union (Named);
@@ -5649,7 +5649,7 @@ is
 
                   for Each of Foreign
                   loop
-                     add_Line (Module.define_Line (Elsewhere (Each)));
+                     add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
                   end loop;
 
                   Defined.union (Foreign);
@@ -5749,7 +5749,7 @@ is
 
                for Each of Chosen
                loop
-                  add_Line (Module.define_Line (Elsewhere (Each)));
+                  add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
                end loop;
 
                add_Line;
@@ -5934,7 +5934,7 @@ is
                   if not (        Own                   .contains (Each)
                           or else ahead_of_Headers.Names.contains (Each))
                   then
-                     add_Line (Module.define_Line (Values (Each)));
+                     add_Line (Module.define_Line (Values (Each), Among => Values));
                   end if;
                end loop;
 
@@ -6077,7 +6077,7 @@ is
                if not (        Own                   .contains (Each)
                        or else ahead_of_Headers.Names.contains (Each))
                then
-                  add_Line (Module.define_Line (Values (Each)));
+                  add_Line (Module.define_Line (Values (Each), Among => Values));
                end if;
             end loop;
 

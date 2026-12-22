@@ -948,9 +948,29 @@ is
 
 
 
-   function define_Line (Definition : in String) return String
+   function define_Line (Definition : in String;
+                         Among      : in Header.Definition_Map := Header.Definition_Maps.empty_Map) return String
    is
       Name_Last : Natural := Definition'First - 1;
+
+
+      function names_Function return Boolean     -- Whether the body is but the name of a macro with parameters, Among the definitions.
+      is
+         Named : constant String := trim (Definition (Name_Last + 1 .. Definition'Last), Blanks, Blanks);
+      begin
+         if not Among.contains (Named)
+         then
+            return False;
+         end if;
+
+         declare
+            Other : constant String := Among (Named);
+         begin
+            return         Other'Length > Named'Length
+                   and then Other (Other'First + Named'Length) = '(';
+         end;
+      end names_Function;
+
    begin
       while         Name_Last < Definition'Last
            and then Definition (Name_Last + 1) not in ' ' | HT | '('
@@ -963,6 +983,7 @@ is
         or else trim (Definition (Name_Last + 1 .. Definition'Last), Blanks, Blanks) = ""
         or else Index (Definition, [1 => LF]) /= 0                                                -- or more than a line.
         or else Index (Definition, "\") /= 0
+        or else names_Function
       then
          return "#define " & Definition;
       end if;

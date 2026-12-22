@@ -878,9 +878,10 @@ is
    procedure define_Line_Test
    --
    -- A macro with a value is defined by '%define', of which swig4ada makes no constant, and
-   -- others by '#define'.
+   -- others by '#define', as one whose value is but the name of a macro with parameters.
    --
    is
+      Among : swig4ada_GUI.Header.Definition_Map;
       procedure check (Actual : in String;   Expected : in String)
       is
       begin
@@ -898,6 +899,17 @@ is
       check (define_Line ("GUARD " & ASCII.HT),                         "#define GUARD " & ASCII.HT);
       check (define_Line ("M 1 \"),                                     "#define M 1 \");                                  -- nor of more than a line,
       check (define_Line ("M 1" & ASCII.LF & "  + 2"),                  "#define M 1" & ASCII.LF & "  + 2");               -- as Header may give them.
+
+      Among.insert ("_UC_DEALLOC",  "_UC_DEALLOC(f,i) ");
+      Among.insert ("_UC_VALUE",    "_UC_VALUE 1");
+      Among.insert ("_UC_SPACED",   "_UC_SPACED (x)");
+
+      check (define_Line ("_GL_DEALLOC _UC_DEALLOC",    Among),         "#define _GL_DEALLOC _UC_DEALLOC");                -- swig4ada does not read
+      check (define_Line ("_GL_DEALLOC  _UC_DEALLOC ",  Among),         "#define _GL_DEALLOC  _UC_DEALLOC ");              -- such a '%define' with
+      check (define_Line ("_GL_DEALLOC _UC_DEALLOC"),                   "%define _GL_DEALLOC _UC_DEALLOC %enddef");        -- the arguments after it.
+      check (define_Line ("_GL_VALUE _UC_VALUE",        Among),         "%define _GL_VALUE _UC_VALUE %enddef");             -- Not of a value,
+      check (define_Line ("_GL_SPACED _UC_SPACED",      Among),         "%define _GL_SPACED _UC_SPACED %enddef");           -- nor of parameters.
+      check (define_Line ("_GL_TWO _UC_DEALLOC (f, 1)", Among),         "%define _GL_TWO _UC_DEALLOC (f, 1) %enddef");
    end define_Line_Test;
 
 
