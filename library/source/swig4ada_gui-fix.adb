@@ -341,6 +341,7 @@ is
       Starts      : Place_Vectors.Vector; -- and where each of its lines begins.
 
       the_User    : unbounded_String;     -- That by which an '%ignore' leaves out the function which the linker told the references after are in.
+      in_Header   : unbounded_String;     -- The line before, where it tells that a name is not declared at a line of a header.
 
 
       function Line_of (Message : in String) return String
@@ -606,6 +607,23 @@ is
             Scope  : constant String := Compiler.undeclared_Scope (Line);
             User   : constant String := Compiler.referring_Function (Line);
          begin
+            -- gcc tells of a name which is not declared within the body of a macro of a header at
+            -- the header's line, and then of the line of the wrapper which expands it, as the
+            -- Expanding of the place of the first: php's main/php.h defines 'zendlex' as 'phplex',
+            -- which nothing declares, and the wrapper's call of the zendlex of Zend's
+            -- zend_compile.h told "php.h:324:17: error: implicit declaration of function
+            -- 'phplex'", and "d_wrap.c:18512:17: note: in expansion of macro 'zendlex'".
+            --
+            if         in_Header /= ""
+              and then Compiler.expanded_Macro (Line) /= ""
+            then
+               Context.Expanding.include (Place_of (to_String (in_Header)), Compiler.expanded_Macro (Line));
+            end if;
+
+            in_Header := (if   Hidden = "" and then Compiler.undeclared_Name (Line, in_Header => True) /= ""
+                          then to_unbounded_String (Line)
+                          else null_unbounded_String);
+
             if User /= ""     -- The linker tells the function which each reference after the line is in, once for those which follow each other.
             then
                the_User := to_unbounded_String (user_Name (User));
@@ -4108,7 +4126,8 @@ is
       Operator  : constant String  := Quoted (Message, "Can't wrap", After => " unless renamed");
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
       Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have,
-      Declared  : constant String  := Compiler.undeclared_Name (Message);        -- or which the compiler does not see declared,
+      Declared  : constant String  := Compiler.undeclared_Name (Message,                                                -- or which the compiler does not see declared,
+                                                                in_Header => Within.Expanding.contains (Place_of (Message)));     -- as where the wrapper expands a macro of a header,
       Hidden    : constant String  := (if    Declared /= ""                   then Declared
                                        elsif Within.Scoped.contains (Message) then Within.Scoped (Message)     -- as within a scope which it does not see,
                                        else  "");
@@ -4116,7 +4135,9 @@ is
                                       or else Index (Message, ": Warning 205: CPP #error ") /= 0;    -- or one which '-cpperraswarn' passes.
 
    begin
-      if Within.feature_Users.contains (Message)     -- A function which a header calls, which the C library declares only with a macro of its features.
+      if         Within.feature_Users.contains (Message)     -- A function which a header calls, which the C library declares only with a macro of its features,
+        and then (        not Within.Features.is_Empty
+                  or else not Within.Expanding.contains (Place_of (Message)))     -- but where the wrapper calls it by a macro of a header.
       then
          if not Within.Features.is_Empty
          then

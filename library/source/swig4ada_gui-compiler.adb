@@ -1326,7 +1326,53 @@ is
 
 
 
-   function undeclared_Name (Line : in String) return String
+   function is_of_Wrapper (Line : in String;   Before : in Natural) return Boolean
+   --
+   -- Whether the file of the Line, ahead of its line and column, which end Before, is of C or
+   -- C++ rather than a header: the wrapper, which alone is compiled.
+   --
+   is
+      Last : Natural := Before;
+   begin
+      for Each in 1 .. 2     -- Its column and its line.
+      loop
+         declare
+            Colon : constant Natural := Index (Line (Line'First .. Last), ":", Going => ada.Strings.Backward);
+         begin
+            if        Colon = 0
+              or else Colon = Last
+              or else (for some Each of Line (Colon + 1 .. Last) => Each not in '0' .. '9')
+            then
+               return False;
+            end if;
+
+            Last := Colon - 1;
+         end;
+      end loop;
+
+      return Extension (Line (Line'First .. Last)) in "c" | "cxx" | "cpp" | "cc" | "C" | "c++";
+   end is_of_Wrapper;
+
+
+
+   function expanded_Macro (Line : in String) return String
+   is
+      Marker : constant String  := ": note: in expansion of macro '";
+      Note   : constant Natural := Index (Line, Marker);
+      Quote  : constant Natural := (if Note = 0 then 0 else Index (Line, "'", From => Note + Marker'Length));
+   begin
+      if        Quote = 0
+        or else not is_of_Wrapper (Line, Before => Note - 1)
+      then
+         return "";
+      end if;
+
+      return Line (Note + Marker'Length .. Quote - 1);
+   end expanded_Macro;
+
+
+
+   function undeclared_Name (Line : in String;   in_Header : in Boolean := False) return String
    is
       Marker  : constant String  := ": error: ";
       Error   : constant Natural := Index (Line, Marker);
@@ -1343,34 +1389,6 @@ is
       begin
          return (if Last = 0 then "" else Message (First + 1 .. Last - 1));
       end Quoted;
-
-
-      function is_of_Wrapper return Boolean
-      --
-      -- Whether the file of the Line, ahead of its line and column, is of C or C++ rather than a
-      -- header: the wrapper, which alone is compiled.
-      --
-      is
-         Last : Natural := Error - 1;
-      begin
-         for Each in 1 .. 2     -- Its column and its line.
-         loop
-            declare
-               Colon : constant Natural := Index (Line (Line'First .. Last), ":", Going => ada.Strings.Backward);
-            begin
-               if        Colon = 0
-                 or else Colon = Last
-                 or else (for some Each of Line (Colon + 1 .. Last) => Each not in '0' .. '9')
-               then
-                  return False;
-               end if;
-
-               Last := Colon - 1;
-            end;
-         end loop;
-
-         return Extension (Line (Line'First .. Last)) in "c" | "cxx" | "cpp" | "cc" | "C" | "c++";
-      end is_of_Wrapper;
 
 
       function Name return String
@@ -1440,7 +1458,7 @@ is
 
    begin
       if        Error = 0
-        or else not is_of_Wrapper
+        or else not (in_Header or else is_of_Wrapper (Line, Before => Error - 1))
       then
          return "";
       end if;

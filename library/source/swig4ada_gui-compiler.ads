@@ -218,11 +218,18 @@ is
    -- gives 'upb_gmalloc'; C++ names are demangled, 'gmic_exception::gmic_exception(char const*,
    -- char const*)'), or "" when it tells of none.
 
-   function undeclared_Name (Line : in String) return String;
+   function undeclared_Name (Line : in String;   in_Header : in Boolean := False) return String;
    --
    -- That which the Line, of the compiler of the wrapper, tells that the wrapper uses though it
    -- is not declared there, with its scopes, as the compiler does not see its declaration, or
-   -- "" when it tells of none, or of one in a header, or in namespace 'std'.
+   -- "" when it tells of none, or of one in a header, unless in_Header, or in namespace 'std'.
+
+   function expanded_Macro  (Line : in String) return String;
+   --
+   -- The macro which the Line, a note of the compiler at a line of the wrapper, tells that the
+   -- wrapper expands there ('zendlex' of "d_wrap.c:18512:17: note: in expansion of macro
+   -- 'zendlex'"), as the compiler tells of an error in the body of a macro of a header at the
+   -- header's line, and then where the wrapper expands it. Else "".
 
    function undeclared_Scope (Line : in String) return String;
    --

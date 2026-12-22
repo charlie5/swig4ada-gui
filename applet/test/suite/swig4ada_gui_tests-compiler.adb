@@ -644,6 +644,12 @@ is
       check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'string_view' is not a member of 'std'"),                               "");     -- nor one of the library,
       check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'g' is not a member of 'std::vector<int>'"),                           "");
       check (undeclared_Name ("/usr/include/foo.h:12:28: error: implicit declaration of function 'f'"),                          "");     -- nor of a header,
+      check (undeclared_Name ("/usr/include/foo.h:12:28: error: implicit declaration of function 'f'", in_Header => True),      "f");    -- unless it is asked for.
+
+      check (expanded_Macro ("d_wrap.c:18512:17: note: in expansion of macro 'zendlex'"),                                       "zendlex");     -- The macro which the wrapper expands,
+      check (expanded_Macro ("/a/d_wrap.cxx:18:7: note: in expansion of macro 'zendlex'"),                                      "zendlex");
+      check (expanded_Macro ("/usr/include/php/main/php.h:30:1: note: in expansion of macro 'zendlex'"),                       "");            -- not a header,
+      check (expanded_Macro ("d_wrap.c:18512:17: error: in expansion of macro 'zendlex'"),                                      "");            -- nor what is no such note.
       check (undeclared_Name ("foo_wrap.c:12: error: implicit declaration of function 'f'"),                                     "");     -- nor what does not give a line and a column,
       check (undeclared_Name ("foo_wrap.c:in:28: error: implicit declaration of function 'f'"),                                  "");
       check (undeclared_Name ("foo_wrap.c:12:28: warning: implicit declaration of function 'f'"),                                "");     -- nor what is not an error,

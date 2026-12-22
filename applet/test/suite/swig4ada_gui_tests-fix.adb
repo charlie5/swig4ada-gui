@@ -1161,6 +1161,18 @@ is
       check (Labels (Fixes (Typed (9, 3, "shell_class"))),     "");
       check (Labels (Fixes (Typed (9, 17, "arg1"))),           "");     -- nor where the line has the name.
 
+      -- So where gcc tells of the name at the line of the header whose macro uses it, and then
+      -- of the line of the wrapper which expands the macro, as php's main/php.h defines zendlex,
+      -- which the wrapper calls, as phplex, which nothing declares.
+      --
+      check (Labels (Fixes ("foo.h:7:20: error: implicit declaration of function 'shell_lex' [-Wimplicit-function-declaration]",
+                            Besides => "foo_wrap.c:9:17: note: in expansion of macro 'is_shell'")),
+             "Add %ignore is_shell; (its macro uses shell_lex)|");
+      check (Labels (Fixes ("foo.h:7:20: error: implicit declaration of function 'shell_lex' [-Wimplicit-function-declaration]",
+                            Besides => "foo.h:9:3: note: in expansion of macro 'is_shell'")),        "");     -- Not where a header expands it,
+      check (Labels (Fixes ("foo.h:7:20: error: implicit declaration of function 'shell_lex' [-Wimplicit-function-declaration]",
+                            Besides => "foo_wrap.c:9:17: note: in expansion of macro 'shell'")),     "");     -- nor a macro which they do not define.
+
       the_Fixes := Fixes (Implicit ("f"), Besides => the_Others);
       check (Labels (the_Fixes),   "Add %ignore f;|Leave out all 3 declarations which the compiler of the wrapper does not see|");
       check (applied (the_Fixes (2), Plain),   with_Ignores (  "%ignore f;"     & LF
