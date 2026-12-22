@@ -27,6 +27,7 @@ is
         ada.Strings.unbounded;
 
 
+
    function shown_Root (Filename : in String;   the_Header : in Header.item) return String
    --
    -- The folder which a header is included from, as shown by what the header itself includes.
@@ -454,7 +455,8 @@ is
                            and then (        the_Include.is_Quoted
                                      or else not system_Folders.contains (Root_of (Filename))
                                      or else (         Subfolder (Includer) /= ""
-                                              and then Subfolder (Includer) = Subfolder (Filename))));
+                                              and then Subfolder (Includer) = Subfolder (Filename))
+                                     or else named_Alike (Filename, Includer => Includer)));
          end is_of_Library;
 
 

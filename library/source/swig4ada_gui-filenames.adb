@@ -1,6 +1,7 @@
 with
      GNAT.OS_Lib,
 
+     ada.Characters.handling,
      ada.Directories,
      ada.IO_Exceptions,
      ada.Strings.fixed;
@@ -71,6 +72,53 @@ is
    begin
       return ["/usr/include", "/usr/local/include"];
    end system_Folders;
+
+
+
+   C_Library_Headers : constant Vector :=     -- Those of the C library in a folder of the system itself: of the standards of C and of POSIX, and GNU's.
+     ["aio.h",         "alloca.h",      "argp.h",        "argz.h",        "assert.h",      "byteswap.h",    "complex.h",     "cpio.h",
+      "crypt.h",       "ctype.h",       "dirent.h",      "dlfcn.h",       "elf.h",         "endian.h",      "envz.h",        "err.h",
+      "errno.h",       "error.h",       "execinfo.h",    "fcntl.h",       "features.h",    "fenv.h",        "float.h",       "fmtmsg.h",
+      "fnmatch.h",     "fstab.h",       "fts.h",         "ftw.h",         "getopt.h",      "glob.h",        "grp.h",         "iconv.h",
+      "inttypes.h",    "iso646.h",      "langinfo.h",    "libgen.h",      "libintl.h",     "limits.h",      "link.h",        "locale.h",
+      "malloc.h",      "math.h",        "memory.h",      "monetary.h",    "mqueue.h",      "ndbm.h",        "netdb.h",       "nl_types.h",
+      "obstack.h",     "paths.h",       "poll.h",        "printf.h",      "pthread.h",     "pty.h",         "pwd.h",         "regex.h",
+      "resolv.h",      "sched.h",       "search.h",      "semaphore.h",   "setjmp.h",      "shadow.h",      "signal.h",      "spawn.h",
+      "stdalign.h",    "stdarg.h",      "stdatomic.h",   "stdbit.h",      "stdbool.h",     "stdckdint.h",   "stddef.h",      "stdint.h",
+      "stdio.h",       "stdlib.h",      "stdnoreturn.h", "string.h",      "strings.h",     "syslog.h",      "tar.h",         "termios.h",
+      "tgmath.h",      "threads.h",     "time.h",        "uchar.h",       "ucontext.h",    "ulimit.h",      "unistd.h",      "utime.h",
+      "utmp.h",        "utmpx.h",       "values.h",      "wchar.h",       "wctype.h",      "wordexp.h"];
+
+
+   function named_Alike (Filename : in String;   Includer : in String) return Boolean
+   is
+      use ada.Characters.handling,
+          ada.Directories;
+
+      Name  : constant String  := to_Lower (simple_Name (Filename));
+      Other : constant String  := to_Lower (simple_Name (Includer));
+      Alike :          Natural := 0;
+   begin
+      if        not system_Folders.contains (containing_Directory (Filename))
+        or else not system_Folders.contains (containing_Directory (Includer))
+        or else C_Library_Headers.contains (Name)
+      then
+         return False;
+      end if;
+
+      while         Alike < Name'Length
+        and then Alike < Other'Length
+        and then Name (Name'First + Alike) = Other (Other'First + Alike)
+      loop
+         Alike := Alike + 1;
+      end loop;
+
+      return Alike >= 4;
+
+   exception
+      when ada.IO_Exceptions.Name_Error =>
+         return False;     -- As where a name has no folder.
+   end named_Alike;
 
 
 

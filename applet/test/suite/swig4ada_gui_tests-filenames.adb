@@ -51,6 +51,28 @@ is
 
 
 
+   procedure named_Alike_Test
+   is
+      procedure check_Alike (Filename : in String;   Includer : in String;   Expected : in Boolean)
+      is
+      begin
+         assert (named_Alike (Filename, Includer) = Expected,   "'" & Filename & "' of '" & Includer & "' ... failed !");
+      end check_Alike;
+
+   begin
+      check_Alike ("/usr/include/antlr3defs.h",      "/usr/include/antlr3collections.h",   True);      -- Of a folder of the system itself,
+      check_Alike ("/usr/include/caca.h",            "/usr/include/caca0.h",               True);      -- whose names begin alike in 4 or more,
+      check_Alike ("/usr/local/include/OMX_Core.h",  "/usr/local/include/omx_other.h",     True);      -- as the case may be.
+      check_Alike ("/usr/include/abc.h",             "/usr/include/abd.h",                 False);     -- Not in 3,
+      check_Alike ("/usr/include/regex.h",           "/usr/include/regexp.h",              False);     -- nor a header of the C library,
+      check_Alike ("/usr/include/x/antlr3defs.h",    "/usr/include/x/antlr3collections.h", False);     -- nor of a folder below one of the system,
+      check_Alike ("/usr/include/antlr3defs.h",      "/usr/include/x/antlr3collections.h", False);
+      check_Alike ("/opt/antlr3/antlr3defs.h",       "/opt/antlr3/antlr3collections.h",    False);     -- nor of another,
+      check_Alike ("antlr3defs.h",                   "antlr3collections.h",                False);     -- nor without a folder.
+   end named_Alike_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -59,6 +81,7 @@ is
 
       Framework.add_test_Routine (T, is_Within_Test'Access, "is_Within Test");
       Framework.add_test_Routine (T, from_Home_Test'Access, "from_Home Test");
+      Framework.add_test_Routine (T, named_Alike_Test'Access, "named_Alike Test");
    end initialize;
 
 

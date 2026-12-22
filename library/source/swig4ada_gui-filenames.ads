@@ -40,6 +40,15 @@ is
    --
    -- Those which have the headers of many libraries.
 
+   function named_Alike (Filename : in String;   Includer : in String) return Boolean;
+   --
+   -- Whether the header of the Filename and its Includer are both in a folder of the system
+   -- itself, not one below it, and their names begin alike, in 4 characters or more, as those
+   -- of a library which keeps its headers there may, which include each other by brackets:
+   -- antlr3collections.h includes <antlr3defs.h>, pgtypes_numeric.h <pgtypes.h>, caca0.h
+   -- <caca.h>. But not where the Filename is a header of the C library, whose name may begin as
+   -- a library's does (a regexp.h's <regex.h>).
+
 
    function likely_Root (Filename : in String) return String;
    --
