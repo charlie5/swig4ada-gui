@@ -1120,9 +1120,13 @@ is
 
       type Opener is     -- A parenthesis, for the odd_Names.
          record
-            Kind      : Piece_Kind;     -- Of the piece ahead of it, or Attribute for a macro's which is no parameters,
-            was_After : Boolean;        -- whether it came after_Parameters,
-            of_Macro  : Boolean;        -- and whether it opens the arguments of a macro used at the start of a declaration, or after another.
+            Kind       : Piece_Kind;     -- Of the piece ahead of it, or Attribute for a macro's which is no parameters,
+            was_After  : Boolean;        -- whether it came after_Parameters,
+            of_Macro   : Boolean;        -- whether it opens the arguments of a macro used at the start of a declaration, or after another,
+            is_Empty   : Boolean := True;      -- and of what is within it, outside those within it, whether it is nothing,
+            Declares   : Boolean := False;     -- or declares, as parameters do, by a '*' or '&', a fundamental type, a tag, a qualifier, two
+            after_Name : Boolean := False;     -- names in a row or a '...' (not the arguments of a macro, as '(2, 3)' or '(free, 1)'), and
+            after_Dot  : Boolean := False;     -- whether the latest piece of it is a name, or a '.'.
          end record;
 
       package Opener_Vectors is new ada.Containers.Vectors (Positive, Opener);
@@ -1379,7 +1383,13 @@ is
       in_Arguments     : Natural := 0;              -- How many of them open the arguments of a macro.
       in_Operator      : Boolean := False;          -- The latest pieces are the name of an operator, as 'operator ==' or 'operator ()'.
       after_Parameters : Boolean := False;          -- The latest pieces are the ')' of parameters, and what may follow it,
-      Pending          : unbounded_String;          -- and the name of those which is odd where the declaration ends after it.
+      Pending          : unbounded_String;          -- and the name of those which is odd where the declaration ends after it,
+      pending_Called   : unbounded_String;          -- or such a name followed by its arguments ('f (x) G_GNUC_PRINTF (1, 2);'), one of the
+      called_Pending   : Positive := 1;             -- called_Names where the declaration ends after its ')', the part of it,
+      called_Depth     : Natural  := 0;             -- how many of the Openers its '(' made,
+      called_Ended     : Boolean  := False;         -- and whether its ')' is the latest piece; only where it follows the ')' or 'const' of parentheses
+      pending_Direct   : Boolean  := False;         -- which declare, or are empty, and its own arguments do not, as else it may be a function after a
+      closed_Declares  : Boolean  := False;         -- macro ('M (x, "y") f (T *p);', curl's CURL_DEPRECATED); and whether those of the latest ')' so are.
       opens_Body       : Boolean := False;          -- The latest is the '{' of the body of a function.
       Suspect          : a_Name;                    -- A name ahead of a specifier, as 'GPR_INLINE inline T f ()' or 'iterator constexpr f ()',
       suspect_Part     : Positive := 1;
@@ -1512,6 +1522,9 @@ is
       -- (X, YOU MADE A MISTAKE)', Eigen's 'M (sqrt, ...) M (exp, the exponential)', 'typedef M (x)
       -- T;'), as only a constructor has parameters there, which are passed over too. The called_Names
       -- are the names of such macros ('G_DEFINE_AUTOPTR_CLEANUP_FUNC (T, f)', 'M (x) Type f ();'),
+      -- and of one with its arguments after the ')' of parameters where the declaration ends after
+      -- its own ('f (x) G_GNUC_PRINTF (1, 2);', which syslog-ng's evtlog.h has of GLib's, and which
+      -- asked gcc of GLib's macros only where another odd name did),
       -- but within a class, where one may be a constructor, where a '*' or '&' follows the '(', as
       -- the name is then a type ('T (*f) (int);'), and after a type and a keyword, as it is then a
       -- function ('bool constexpr f (T x)'), and after another's ')', as ahead of a function's name
@@ -1648,6 +1661,22 @@ is
             return;
          end if;
 
+         if         not Openers.is_Empty
+           and then Kind /= Closing
+         then
+            declare
+               the_Group : Opener renames Openers (Openers.last_Index);
+            begin
+               the_Group.Declares   :=         the_Group.Declares
+                                       or else Kind in Star | Fundamental | Tag | Qualifier | Typename
+                                       or else (Kind  = Name and then the_Group.after_Name)
+                                       or else (Piece = "."  and then the_Group.after_Dot);
+               the_Group.is_Empty   := False;
+               the_Group.after_Name := Kind  = Name;
+               the_Group.after_Dot  := Piece = ".";
+            end;
+         end if;
+
          if is_Called
          then
             if Piece not in "*" | "&" | "^"
@@ -1680,11 +1709,30 @@ is
                end if;
          end case;
 
+         if called_Ended
+         then
+            if Piece in ";" | "{" | "," | "="
+            then
+               add_Odd (to_String (pending_Called), Macros_of (called_Pending, called_Pending), To => Result.called_Names);
+            end if;
+
+            pending_Called := null_unbounded_String;
+            called_Ended   := False;
+         end if;
+
          if Pending /= ""
          then
             if Piece in ";" | "{" | "," | "="
             then
                add_Odd (to_String (Pending), Macros_of (pending_Part, pending_Part), To => Result.odd_Names);
+
+            elsif         Piece        = "("
+              and then in_Arguments = 0
+              and then pending_Direct
+            then
+               pending_Called := Pending;
+               called_Pending := pending_Part;
+               called_Depth   := Natural (Openers.Length) + 1;
             end if;
 
             Pending := null_unbounded_String;
@@ -1715,8 +1763,9 @@ is
          then
             if after_Parameters
             then
-               Pending      := to_unbounded_String (Piece);
-               pending_Part := the_Part;
+               Pending        := to_unbounded_String (Piece);
+               pending_Part   := the_Part;
+               pending_Direct := code_Latest in Closing | Qualifier and then closed_Declares;
 
             elsif code_Latest = Name and then code_Prior = Name
             then
@@ -1792,7 +1841,8 @@ is
                                      was_After => after_Parameters,
                                      of_Macro  =>          code_Latest = Name
                                                   and then code_Prior in Ender | Closing | Declarer | Specifier
-                                                  and then not after_Parameters));
+                                                  and then not after_Parameters,
+                                     others    => <>));
 
             in_Operator := in_Operator and then code_Latest = Operator;
 
@@ -1825,6 +1875,19 @@ is
                begin
                   Openers.delete_last;
 
+                  closed_Declares := the_Opener.Declares or else the_Opener.is_Empty;
+
+                  if         pending_Called /= ""
+                    and then Natural (Openers.Length) + 1 = called_Depth
+                  then
+                     called_Ended := not the_Opener.Declares;
+
+                     if not called_Ended
+                     then
+                        pending_Called := null_unbounded_String;
+                     end if;
+                  end if;
+
                   if Openers.is_Empty and then maybe_Called = Opened
                   then
                      maybe_Called := Closed;
@@ -1845,6 +1908,7 @@ is
          then
             opens_Body       := Piece = "{" and then after_Parameters;
             after_Parameters := False;
+            pending_Called   := null_unbounded_String;     -- Where its ')' did not come.
             in_Arguments     := 0;
             in_Operator      := False;
             Openers.clear;     -- As where the parts of an '#if' open more than they close.

@@ -870,6 +870,8 @@ is
                                   & "using T = int;"                                        & LF
                                   & "absl::StatusOr<STACK_OF (X509) *> roots ();"           & LF     -- Where the arguments of a template
                                   & "std::vector<PTR_OF (Q, (R)) *> ptrs;"                  & LF     -- begin, where a '*' follows,
+                                  & "T f5 (int) ATTR (1, 2);"                               & LF     -- After the ')' of parameters, where the
+                                  & "void (*fp) (int, ...) FMT (2, 3);"                     & LF     -- declaration ends after its own.
                                   & "G_END_DECLS";
 
       Plain : constant String :=   "typedef GType (*F) (void);"                             & LF     -- None which is a type,
@@ -878,12 +880,15 @@ is
                                  & "class C { C (int); OBJECT (C) };"                       & LF     -- nor a constructor,
                                  & "int m (int a) { CHECK (x); return a; }"                 & LF     -- nor within a function,
                                  & "GType t_get_type (void) G_GNUC_CONST;"                  & LF     -- nor a function,
-                                 & "T f (int) ATTR (1, 2);"                                 & LF
                                  & "bool constexpr pow2 (T x) { return x; }"                & LF
                                  & "shared_ptr<T> inline exch (T p);"                       & LF
                                  & "template <class T> inline T (max) () { return 0; }"     & LF
                                  & "T g (int) const;"                                       & LF
                                  & "T k (int) { return 0; }"                                & LF
+                                 & "T f (int) ATTR2 (1, 2) ATTR3;"                          & LF     -- nor arguments after parameters, with more after them,
+                                 & "T DEPR (7.1, ""Use g"") f6 (T *p, int n);"               & LF     -- nor a function after a macro, as its
+                                 & "T DEPR (x) f7 (y);"                                     & LF     -- parameters declare, or those ahead
+                                 & "T f8 (T) ATTR4 (1);"                                    & LF     -- of it do not,
                                  & "enum V { W = SHIFT (2), X = (Y) (3) };"                 & LF     -- nor a value of an enumerator,
                                  & "std::function<Status (int)> cb;"                        & LF     -- nor the type of a function.
                                  & "std::function<Status (*) (int)> pcb;"                   & LF
@@ -891,7 +896,7 @@ is
                                  & "std::map<K, Status (int)> m;"                           & LF
                                  & "void n (void);";
    begin
-      check (Image (to_Header (Called).called_Names),   "BRACED ENUM_FIRST EXPORT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED PTR_OF SPA_DEFINE STACK_OF STATIC_TYPE TAGGED WHOLE WRAP ");
+      check (Image (to_Header (Called).called_Names),   "ATTR BRACED ENUM_FIRST EXPORT FMT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED PTR_OF SPA_DEFINE STACK_OF STATIC_TYPE TAGGED WHOLE WRAP ");
       check (Image (to_Header (Called).odd_Names),      "AVAIL POPPING ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
 

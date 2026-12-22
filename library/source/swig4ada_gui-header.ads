@@ -145,7 +145,7 @@ is
          --
          odd_Names        : Definition_Map;       -- Those where only a macro may be, as glib's 'G_GNUC_PURE' after the ')' of parameters,
          odd_Groups       : Definition_Map;       -- and two or three in a row, as "UPB_INLINE size_t f", one of which is one,
-         called_Names     : Definition_Map;       -- and those whose arguments begin a declaration outside a class, as 'G_DEFINE_AUTOPTR_CLEANUP_FUNC (T, f)', or an enumerator,
+         called_Names     : Definition_Map;       -- and those whose arguments begin a declaration outside a class, as 'G_DEFINE_AUTOPTR_CLEANUP_FUNC (T, f)', or an enumerator, or end one ('f (x) G_GNUC_PRINTF (1, 2);'),
          attribute_Names  : Definition_Map;       -- and those between the name of an alias and its '=', where only an attribute may be, with "(...)" of arguments.
       end record;
 
