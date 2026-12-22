@@ -1743,6 +1743,75 @@ is
 
 
 
+   procedure Renamed_Test
+   --
+   -- A call of the wrapper which a macro of the headers of the name makes one of another
+   -- function, whose parameters differ, as ncurses' cursesw.h defines curses.h's addchstr as
+   -- its own CUR_addchstr, is had by undefining the macro after the headers.
+   --
+   is
+      Text : constant String :=   "%module foo_c"         & LF
+                                & LF
+                                & "%{"                    & LF
+                                & "#include ""ren.h"""    & LF
+                                & "%}"                    & LF
+                                & LF
+                                & "%include ""ren.h"""    & LF;
+
+      Wrapper : constant String :=   "int x;"                                                & LF
+                                   & "  result = (int)addstr((unsigned int const *)arg1);"   & LF     -- 2
+                                   & "  result = (int)other((char *)arg1);"                  & LF
+                                   & "  result = (int)CUR_addstr(arg1);"                     & LF;
+
+      function Error (Line : in Positive) return String
+      is (full ("foo_wrap.cxx") & ":" & ada.Strings.Fixed.trim (Line'Image, ada.Strings.Left)
+          & ":26: error: invalid conversion from 'const unsigned int*' to 'chtype*' {aka 'unsigned int*'} [-fpermissive]");
+
+      Note  : constant String := full ("ren.h") & ":4:36: note: initializing argument 1 of 'int CUR_addstr(chtype*)'";
+      Label : constant String :=   "Add #undef addstr to the code, after the headers, whose macro of it calls CUR_addstr, whose parameters are not "
+                                 & "those of its declaration";
+
+      function Fixes_of (Messages : in String;   Message : in String := Error (2);
+                                                 Text    : in String := Renamed_Test.Text) return Vector
+      is
+      begin
+         make ("foo.i", Text);
+         return Fixes_for (Message, Within => to_Context (full ("foo.i"), "-c++", Messages => Messages), Text => Text);
+      end Fixes_of;
+
+      function Labels_of (Messages : in String;   Message : in String := Error (2);
+                                                  Text    : in String := Renamed_Test.Text) return String
+      is (Labels (Fixes_of (Messages, Message, Text)));
+
+      the_Fix : Item;
+   begin
+      make ("ren.h",          "typedef unsigned int chtype;"                                     & LF
+                            & "int addstr (const chtype *s);"                                    & LF
+                            & "#define UNDEF(name) CUR_ ##name"                                  & LF
+                            & "inline int UNDEF(addstr) (chtype *s) { return addstr (s); }"      & LF
+                            & "#define addstr UNDEF(addstr)"                                     & LF
+                            & "int other (char *s);"                                             & LF);
+      make ("foo_wrap.cxx",   Wrapper);
+
+      check (Labels_of (Error (2) & LF & Note),   Label & "|");
+      check (to_String (Fixes_of (Error (2) & LF & Note).first_Element.Pieces (1).Text),   "#undef addstr" & LF);
+      check (Fixes_of (Error (2) & LF & Note).first_Element.Pieces (1).Line'Image,          " 5");     -- After the last '#include' of the code.
+
+      check (Labels_of (Error (3) & LF & Note, Message => Error (3)),   "");     -- Not of a call of what no macro is,
+      check (Labels_of (Error (4) & LF & Note, Message => Error (4)),   "");     -- nor of one of the function which the note tells of,
+      check (Labels_of (Error (2)),                                       "");     -- nor without the note,
+      check (Labels_of (Error (2) & LF & Note, Text => Text & "%{" & LF & "#undef addstr" & LF & "%}" & LF),
+             "");     -- nor where the code undefines it.
+
+      make ("foo.i", Text);
+      the_Fix := sure_Fix (Error (2) & LF & Note,
+                           Within => to_Context (full ("foo.i"), "-c++", Messages => Error (2) & LF & Note),
+                           Text   => Text);
+      check (to_String (the_Fix.Label),   Label);
+   end Renamed_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -1877,6 +1946,7 @@ is
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
       Framework.add_test_Routine (T, Standards_Test       'Access, "Standards Test");
+      Framework.add_test_Routine (T, Renamed_Test         'Access, "Renamed Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

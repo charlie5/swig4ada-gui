@@ -150,6 +150,8 @@ private
          Definitions   : Definition_Maps.Map;    -- Of each message that the wrapper uses a class whole which the headers but declare, the header which defines it,
          Defaulted     : Name_Maps.Map;          -- or, where none does, the function of a header which C++ is to define by it, as an '%ignore' names it.
          Standards     : Definition_Maps.Map;    -- Of each message that a header uses a name of the C or C++ library without including its header, the name and that header.
+         Renaming      : Name_Maps.Map;          -- Of each message of the wrapper's call of a function which a macro of the headers makes a call of another, that macro,
+         Reached       : Name_Maps.Map;          -- and the other.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
          the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,

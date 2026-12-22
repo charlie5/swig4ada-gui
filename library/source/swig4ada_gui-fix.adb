@@ -1342,6 +1342,179 @@ is
 
 
 
+   procedure find_Renamed (Messages : in String;   Filename : in String;
+                                                   Context  : in out Fix.Context)
+   --
+   -- Of each error of the compiler of the wrapper at a call, where its note after it tells of
+   -- an argument of another function, of a header, which a macro of the headers of the name
+   -- which the wrapper calls makes the call one of (Context.Macros, so after read_Headers), that
+   -- macro, which is to be undefined after the headers, so that the wrapper calls the function
+   -- which they declare by the name: ncurses' C++ header cursesw.h defines curses.h's addchstr
+   -- as CUR_addchstr, an inline function of its own whose parameter is a 'chtype *', where
+   -- curses.h declares one of 'const chtype *', and the wrapper's call of it failed ("invalid
+   -- conversion from 'const unsigned int*' to 'chtype*'"). Where the libraries lack the
+   -- function, the link of the next run tells so.
+   --
+   is
+      the_Wrapper : constant String := Compiler.wrapper_Name (Filename, to_String (Context.Options));
+      Noted       : constant String := ": note: initializing argument ";
+      Text        : unbounded_String;
+      Read        : Boolean := False;     -- Whether the Text has been read.
+      Error       : unbounded_String;     -- The latest error, where it is of the wrapper,
+      Error_Line  : Natural  := 0;        -- and its line.
+      First       : Positive := Messages'First;
+      Last        : Natural;
+
+
+      function wrapper_Line (Number : in Positive) return String
+      is
+         Start : Natural := 1;
+      begin
+         if not Read
+         then
+            Text := to_unbounded_String (if is_Readable (the_Wrapper) then text_File.load (the_Wrapper) else "");
+            Read := True;
+         end if;
+
+         for Each in 2 .. Number
+         loop
+            Start := Index (Text, [1 => LF], From => Start);
+
+            if Start = 0
+            then
+               return "";
+            end if;
+
+            Start := Start + 1;
+         end loop;
+
+         declare
+            Line_End : constant Natural := Index (Text, [1 => LF], From => Start);
+         begin
+            return Slice (Text, Start, (if Line_End = 0 then Length (Text) else Line_End - 1));
+         end;
+      end wrapper_Line;
+
+
+      function reached_Function (Note : in String) return String
+      --
+      -- 'CUR_addchstr' of "note: initializing argument 1 of 'int CUR_addchstr(chtype*)'", less
+      -- its type and its scopes, else "".
+      --
+      is
+         Of_Quote : constant Natural := Index (Note, " of '", From => Index (Note, Noted));
+         Open     : constant Natural := (if Of_Quote = 0 then 0 else Index (Note, "(", From => Of_Quote));
+         Start    :          Natural;
+      begin
+         if Open = 0
+         then
+            return "";
+         end if;
+
+         Start := Open - 1;
+
+         while Start > Of_Quote + 4 and then Note (Start) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_'
+         loop
+            Start := Start - 1;
+         end loop;
+
+         return Note (Start + 1 .. Open - 1);
+      end reached_Function;
+
+
+      procedure add_Called (Line : in String;   Reached : in String)
+      --
+      -- Of the names which the Line calls, the first which is a macro of the headers but the
+      -- Reached.
+      --
+      is
+         Cursor : Positive := Line'First;
+      begin
+         while Cursor <= Line'Last
+         loop
+            if Line (Cursor) in 'A' .. 'Z' | 'a' .. 'z' | '_'
+              and then (Cursor = Line'First or else Line (Cursor - 1) not in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '.' | '>')
+            then
+               declare
+                  Name_Last : Positive := Cursor;
+                  After     : Natural;
+               begin
+                  while Name_Last < Line'Last and then Line (Name_Last + 1) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_'
+                  loop
+                     Name_Last := Name_Last + 1;
+                  end loop;
+
+                  After := Name_Last + 1;
+
+                  while After <= Line'Last and then Line (After) = ' '
+                  loop
+                     After := After + 1;
+                  end loop;
+
+                  if         After <= Line'Last
+                    and then Line (After) = '('
+                    and then Line (Cursor .. Name_Last) /= Reached
+                    and then Context.Macros.contains (Line (Cursor .. Name_Last))
+                  then
+                     Context.Renaming.include (to_String (Error), Line (Cursor .. Name_Last));
+                     Context.Reached .include (to_String (Error), Reached);
+                     return;
+                  end if;
+
+                  Cursor := Name_Last + 1;
+               end;
+            else
+               Cursor := Cursor + 1;
+            end if;
+         end loop;
+      end add_Called;
+
+   begin
+      while First <= Messages'Last
+      loop
+         Last := Index (Messages, [1 => LF], From => First);
+         Last := (if Last = 0 then Messages'Last else Last - 1);
+
+         declare
+            Line      : String renames Messages (First .. Last);
+            the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+            File      : constant String := (if the_Place.Line = 0 then ""
+                                            else absolute (to_String (the_Place.Filename), to_String (Context.Folder)));
+         begin
+            if Index (Line, ": error: ") /= 0
+            then
+               if File = the_Wrapper
+               then
+                  Error      := to_unbounded_String (Line);
+                  Error_Line := the_Place.Line;
+               else
+                  Error      := Null_unbounded_String;
+               end if;
+
+            elsif         Error /= ""
+              and then Index (Line, Noted) /= 0
+              and then File /= ""
+              and then File /= the_Wrapper
+            then
+               declare
+                  Reached : constant String := reached_Function (Line);
+               begin
+                  if Reached /= ""
+                  then
+                     add_Called (wrapper_Line (Error_Line), Reached);
+                  end if;
+               end;
+
+               Error := Null_unbounded_String;     -- As a note tells but of the error ahead of it.
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+   end find_Renamed;
+
+
+
    procedure find_Standards (Messages : in String;   Filename : in String;
                                                      Context  : in out Fix.Context)
    --
@@ -2629,8 +2802,9 @@ is
       end if;
 
       read_Headers (the_Module, Result);
+      find_Renamed (Messages, Filename, Result);     -- Only now are the macros of the headers known, which it reads,
 
-      for Each of Result.Expanding     -- Only now are the macros of the headers known, of which it is to be one.
+      for Each of Result.Expanding     -- as each of these is to be one of them.
       loop
          if Result.Macros.contains (Each)
          then
@@ -4222,6 +4396,22 @@ is
          return Result;
       end if;
 
+      if Within.Renaming.contains (Message)     -- A call of the wrapper which a macro of the headers makes a call of another function.
+      then
+         declare
+            Name : constant String := Within.Renaming (Message);
+         begin
+            if Index (Text, "#undef " & Name & LF) = 0
+            then
+               add (Label =>   "Add #undef " & Name & " to the code, after the headers, whose macro of it calls "
+                             & Within.Reached (Message) & ", whose parameters are not those of its declaration",
+                    Code  => "#undef " & Name & LF);
+            end if;
+         end;
+
+         return Result;
+      end if;
+
       if Within.Standards.contains (Message)     -- A name of the C or C++ library which a header uses without including its header.
       then
          declare
@@ -4485,7 +4675,8 @@ is
                                              or else Within.feature_Users.contains (the_Message)
                                              or else Within.Definitions  .contains (the_Message)
                                              or else Within.Defaulted    .contains (the_Message)
-                                             or else Within.Standards    .contains (the_Message);
+                                             or else Within.Standards    .contains (the_Message)
+                                             or else Within.Renaming     .contains (the_Message);
          begin
             if Stopped or else Left_out or else Lost
             then
