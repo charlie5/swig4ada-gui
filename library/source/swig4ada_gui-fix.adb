@@ -2462,8 +2462,10 @@ is
       -- Whether the name of the library File, less its version and any '_lib', in small letters,
       -- begins the plain Symbol, less any '_' ahead, in small letters, where a capital, a digit,
       -- a '_' or the end follows it: 'upb' of libupb.a, of _upb_UnreachableFailure, and
-      -- 'utf8_range' of libutf8_range_lib.so, of utf8_range_IsValid; or, where it has scopes, is
-      -- the outermost of them, as 're2' of re2::RE2, with its digits.
+      -- 'utf8_range' of libutf8_range_lib.so, of utf8_range_IsValid; or less a 'stub', as of a
+      -- stub library of Tcl's, which defines the pointer to the table of the functions of its
+      -- library ('itcl' of libitclstub4.3.2.a, of itclStubsPtr, which itcl.h calls each by); or,
+      -- where it has scopes, is the outermost of them, as 're2' of re2::RE2, with its digits.
       --
       is
          use ada.Characters.handling;
@@ -2478,6 +2480,11 @@ is
          end loop;
 
          if ends_with (Name (Name'First .. Last), "_lib")
+         then
+            Last := Last - 4;
+
+         elsif         ends_with (Name (Name'First .. Last), "stub")
+               and then ends_with (Symbol, "StubsPtr")
          then
             Last := Last - 4;
          end if;

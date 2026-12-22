@@ -753,6 +753,8 @@ is
              is_CPP => True);
       build ("lk/libzq2.so",       "namespace zq2 { struct Box { ~Box (); };  Box::~Box () {} }",
              is_CPP => True);     -- Ahead of the checks, as each library of the folder reads the index again.
+      build ("lk/libpqstub2.5.a",  "void *pqStubsPtr = 0;");      -- A stub library of Tcl's,
+      build ("lk/libqqstub.a",     "void *qqStubber = 0;");       -- but not one of another symbol.
 
       check (Labels_of (Missing ("geo_open")),     Link ("-lgeo", "geo_open") & "Add %ignore geo_open;|");     -- Shared,
       check (Labels_of (Missing ("geo_Count")),    Link ("-lgeo", "geo_Count") & "Add %ignore geo_Count;|");   -- ahead of static,
@@ -767,6 +769,8 @@ is
       check (Labels_of (Missing ("geo_open"), Linked => "-lxml2"),
                                                    "Add %ignore geo_open;|");     -- nor one of a folder in which the linker does not look,
       check (Labels_of (Missing ("geo::open()")),   "Add %ignore geo::open;|");     -- nor of another scope.
+      check (Labels_of (Missing ("pqStubsPtr")),   Link ("-lpqstub2.5", "pqStubsPtr") & "Add %ignore pqStubsPtr;|");     -- Named after it less a 'stub',
+      check (Labels_of (Missing ("qqStubber")),    "Add %ignore qqStubber;|");                                             -- where it is its table's pointer.
 
       -- Of C++, by its plain name, of which the library's outermost scope is named.
       --
