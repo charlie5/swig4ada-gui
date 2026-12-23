@@ -1964,6 +1964,17 @@ is
          system_Types : constant Header.Name_Set := ["blkcnt_t", "clock_t", "clockid_t", "dev_t",   "gid_t",  "ino_t",
                                                      "mode_t",   "off_t",   "pid_t",     "ssize_t", "time_t", "uid_t"];
 
+         -- Those of <stdint.h> which swig4ada does not know of itself, as it knows those of a
+         -- fixed width ('int32_t'), which stdint.i declares: boost's cstdint.hpp has
+         -- 'boost::uint_least32_t' by 'using ::uint_least32_t;' where its platform/linux.hpp
+         -- defines BOOST_HAS_STDINT_H, and its source_location's 'line ()' returns one.
+         --
+         integer_Types : constant Header.Name_Set := ["int_least8_t",  "int_least16_t",  "int_least32_t",  "int_least64_t",
+                                                      "uint_least8_t", "uint_least16_t", "uint_least32_t", "uint_least64_t",
+                                                      "int_fast8_t",   "int_fast16_t",   "int_fast32_t",   "int_fast64_t",
+                                                      "uint_fast8_t",  "uint_fast16_t",  "uint_fast32_t",  "uint_fast64_t",
+                                                      "intmax_t",      "uintmax_t"];
+
          Exceptions   : constant Header.Name_Set := ["bad_cast",     "bad_exception", "domain_error", "exception",
                                                      "invalid_argument",              "length_error", "logic_error",
                                                      "out_of_range", "overflow_error", "range_error", "runtime_error",
@@ -2000,6 +2011,7 @@ is
          add ("file",           when_Needed => are_Used (["FILE"]));
          add ("limits",         when_Needed => are_Used (file_Limits));
          add ("sys_types",      when_Needed => are_Used (system_Types));
+         add ("stdint",         when_Needed => are_Used (integer_Types));
 
          add ("std_except",     when_Needed => standard_Names.overlap (Exceptions));
          add ("std_iostream",   when_Needed => standard_Names.overlap (Streams));

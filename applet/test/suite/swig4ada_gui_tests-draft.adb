@@ -3324,6 +3324,15 @@ is
                                               & "%include <std_iostream.i>|%include <std_string.i>|%include <std_vector.i>|"
                                               & "%include ""foo.hpp""|");
       assert (Index (the_Draft.Text, "%template (") /= 0,   "there should be advice on templates ... failed !");
+
+      -- A type of <stdint.h> which swig4ada does not know of itself, but not one of a fixed width,
+      -- which it does.
+      --
+      make ("least.h",   "#include <stdint.h>" & LF & "uint_least32_t line (int32_t i);");
+      make ("fixed.h",   "#include <stdint.h>" & LF & "uint32_t line (int32_t i);");
+
+      check (Lines (to_Draft ([full ("least.h")])),   "%module least_c|%{|#include ""least.h""|%}|%include <stdint.i>|%include ""least.h""|");
+      check (Lines (to_Draft ([full ("fixed.h")])),   "%module fixed_c|%{|#include ""fixed.h""|%}|%include ""fixed.h""|");
    end library_Files_Test;
 
 
