@@ -886,7 +886,7 @@ is
    is
       Called : constant String :=   "G_DEFINE_AUTOPTR_CLEANUP_FUNC (Thing, thing_free)"     & LF     -- At the start of a declaration,
                                   & "int i;"                                                & LF
-                                  & "SPA_DEFINE (pw, struct pw, {"                          & LF     -- with braces in its arguments,
+                                  & "SPA_DEFINE (pw, struct pw, {"                          & LF     -- with braces in its arguments, which have no member,
                                   & "   spa_clear (*thing, f);"                             & LF
                                   & "})"                                                    & LF
                                   & "TAGGED (C)"                                            & LF     -- after another's ')', where the start
@@ -934,12 +934,42 @@ is
                                   & "  REQUIRES (((Concept<T>)), (V &)) operator*= (T t);"  & LF     -- a declaration follows its ')'.
                                   & "  template <class T, class = W<T>> TYPED (x) int f9 ();" & LF
                                   & "};"                                                    & LF
+                                  & "class Q {"                                             & LF     -- At the start of a member, where its ')'
+                                  & "private:"                                              & LF     -- is followed by what can not follow
+                                  & "  PRIV (Q)"                                            & LF     -- a constructor's.
+                                  & "  const int *p;"                                       & LF
+                                  & "  COPY (Q)"                                            & LF
+                                  & "public:"                                               & LF
+                                  & "  int q;"                                              & LF
+                                  & "  PAIR1 (Q) PAIR2 (Q)"                                 & LF
+                                  & "  ~Q ();"                                              & LF
+                                  & "  TYPE2 (Q) QString s;"                                & LF
+                                  & "  LAST2 (Q)"                                           & LF
+                                  & "};"                                                    & LF
                                   & "G_END_DECLS";
 
       Plain : constant String :=   "typedef GType (*F) (void);"                             & LF     -- None which is a type,
                                  & "T (*fp) (int);"                                         & LF
                                  & "T (&rf) (int);"                                         & LF
-                                 & "class C { C (int); OBJECT (C) };"                       & LF     -- nor a constructor,
+                                 & "class C {"                                              & LF     -- nor a constructor,
+                                 & "  C (int);"                                             & LF
+                                 & "  C (int, int) ATTR7;"                                  & LF
+                                 & "  C (long) : c (1) {}"                                  & LF
+                                 & "  C (const C &) = delete;"                              & LF
+                                 & "  C (short) noexcept;"                                  & LF
+                                 & "public:"                                                & LF
+                                 & "  C (char) {}"                                          & LF
+                                 & "  explicit C (float) {"                                 & LF     -- nor within its body, which is a function's,
+                                 & "    BODY1 (x)"                                          & LF
+                                 & "    BODY2 (y)"                                          & LF
+                                 & "  }"                                                    & LF
+                                 & "};"                                                     & LF
+                                 & "struct E {"                                             & LF
+                                 & "  E () {"                                               & LF
+                                 & "    BODY3 (x)"                                          & LF
+                                 & "    BODY4 (y)"                                          & LF
+                                 & "  }"                                                    & LF
+                                 & "};"                                                     & LF
                                  & "int m (int a) { CHECK (x); return a; }"                 & LF     -- nor within a function,
                                  & "GType t_get_type (void) G_GNUC_CONST;"                  & LF     -- nor a function,
                                  & "bool constexpr pow2 (T x) { return x; }"                & LF
@@ -965,7 +995,7 @@ is
                                  & "template <typename X> U (X) -> U<X>;"                   & LF     -- nor a guide.
                                  & "void n (void);";
    begin
-      check (Image (to_Header (Called).called_Names),   "ATTR BRACED ENUM_FIRST EXPORT FMT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED PTR_OF REQUIRES SPA_DEFINE STACK_OF STATIC_TYPE TAGGED TYPED WHOLE WRAP ");
+      check (Image (to_Header (Called).called_Names),   "ATTR BRACED COPY ENUM_FIRST EXPORT FMT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] LAST2 M M2 MARK_BITS NS_BEGIN OUTER PAIR1 PAIR2 POINTED PRIV PTR_OF REQUIRES SPA_DEFINE STACK_OF STATIC_TYPE TAGGED TYPE2 TYPED WHOLE WRAP ");
       check (Image (to_Header (Called).odd_Names),      "AVAIL POPPING ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
 

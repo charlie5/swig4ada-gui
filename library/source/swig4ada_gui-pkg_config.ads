@@ -16,20 +16,24 @@ is
    -- pkg-config gives them, with those of the packages which a package requires: of a package
    -- one of whose own folders has the Includer, as that of its library (not one of the
    -- system's, which many packages' are, as /usr/include), where they have it, as glibmm-2.68's
-   -- have the glib.h of glib-2.0, which it requires, not that of glib 1.2; else of one whose own
-   -- folders have it, where all such have it in one folder, as gio-2.0 and glib-2.0 do, and
-   -- glib-2.0's have glibconfig.h too, of /usr/lib/glib-2.0/include; or where one of the folders
-   -- is given by a package whose file is a link to another's, as pkg-config names the default
-   -- of several versions (python3.pc is a link to python-3.14.pc, whose folder has a Python.h,
-   -- as python-3.13's does), of a later version than those of any others so given (python2.pc
-   -- is a link to python-2.7.pc, whose folder has one too); or, of a Name with a folder, where
-   -- one of the folders is given by a package named after that folder, and none by another of
-   -- a name which begins alike, but for digits (eigen3's /usr/include/eigen3 of 'Eigen/Core',
-   -- rather than TensorFlow's copy of it; not gtk4's 'gtk/gtk.h', as gtk+-3.0's has it too).
-   -- Of several, those of the package with the fewest. None where no package has it, or pkg-config is not found. The
-   -- packages are read from their files once, as to ask pkg-config of each of 2,000 takes 2.7 s,
-   -- and again where PKG_CONFIG_PATH, or the time of one of the folders of the files, changes,
-   -- as where a library is installed.
+   -- have the glib.h of glib-2.0, which it requires, not that of glib 1.2; else of a package
+   -- named after the first folder below one of the system's which has the Includer, whose own
+   -- folders are but the system's, where they have it, as adwaita-qt, of
+   -- /usr/include/AdwaitaQt, requires Qt5Widgets, which requires Qt5Gui, whose folder has the
+   -- <QColor> of its adwaita.h, as Qt6Gui's has too; else of one whose own folders have it,
+   -- where all such have it in one folder, as gio-2.0 and glib-2.0 do, and glib-2.0's have
+   -- glibconfig.h too, of /usr/lib/glib-2.0/include; or where one of the folders is given by a
+   -- package whose file is a link to another's, as pkg-config names the default of several
+   -- versions (python3.pc is a link to python-3.14.pc, whose folder has a Python.h, as
+   -- python-3.13's does), of a later version than those of any others so given (python2.pc is a
+   -- link to python-2.7.pc, whose folder has one too); or, of a Name with a folder, where one
+   -- of the folders is given by a package named after that folder, and none by another of a
+   -- name which begins alike, but for digits (eigen3's /usr/include/eigen3 of 'Eigen/Core',
+   -- rather than TensorFlow's copy of it; not gtk4's 'gtk/gtk.h', as gtk+-3.0's has it too). Of
+   -- several, those of the package with the fewest. None where no package has it, or pkg-config
+   -- is not found. The packages are read from their files once, as to ask pkg-config of each of
+   -- 2,000 takes 2.7 s, and again where PKG_CONFIG_PATH, or the time of one of the folders of
+   -- the files, changes, as where a library is installed.
 
 
    function Packages_having (Filename : in String) return Filenames.Vector;
@@ -66,6 +70,12 @@ is
    --
    -- The Name less case, any 'lib' ahead, and any version after it: 'png' of 'libpng16' and of
    -- 'PNG', 'xml' of 'libxml-2.0' and of 'libxml2', 'gtk+' of 'gtk+-3.0'.
+
+
+   function Packages_giving (Library : in String) return Filenames.Vector;
+   --
+   -- Those whose Libs name the Library first ('-lX'), as their own, as adwaita-qt6's name
+   -- '-ladwaitaqt6'; not those which name it after their own, as many do '-lpthread' or '-lz'.
 
 
    function Packages_named (Name : in String) return Filenames.Vector;

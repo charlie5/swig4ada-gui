@@ -3048,6 +3048,7 @@ is
       build ("s4gmacro",        "int macro_f (void) { return 11; }");
       build ("s4gpres",         "int pres_f (void) { return 12; }");
       build ("s4gsync",         "int sync_f (void) { return 13; }");
+      build ("s4gadwl",         "int adwl_f (void) { return 14; }");
 
       make_Package ("s4gzorb",         "Cflags: -I${prefix}/include/zorb-1" & LF & "Libs: -L${prefix}/lib -ls4gzorb");
       make_Package ("s4gzorb_extra",   "Requires: s4gzorb" & LF & "Cflags: -I${prefix}/include/zorb-1" & LF & "Libs: -L${prefix}/lib -ls4gzorb_extra");
@@ -3060,6 +3061,7 @@ is
       make_Package ("s4gpres",         "Requires.private: s4gxsync" & LF & "Cflags: -I${prefix}/s4gpresx" & LF & "Libs: -L${prefix}/lib -ls4gpres");
       make_Package ("s4gxsync",        "Libs: -L${prefix}/lib -ls4gsync");
       make_Package ("s4gpriv",         "Requires.private: s4gzorb" & LF & "Cflags: -I${prefix}/include/zorb-1" & LF & "Libs: -L${prefix}/lib -ls4gpriv");
+      make_Package ("s4g-adwl",        "Libs: -L${prefix}/lib -ls4gadwl -ls4gzorb");
 
       make ("lb/include/zorb-1/s4gzorb.h",   "struct zorb { int a; };" & LF & "int zorb_open (void);");     -- So that a draft binds it.
       make ("lb/include/zorb-1/s4gextra.h",  "int zorb_extra (void);");
@@ -3080,6 +3082,7 @@ is
       make ("lb/include/zorb-1/s4gcommon/common.h",
                                              "struct common { int a; };" & LF & "int common_f (void);");
       make ("lb/n/s4gnone.h",                "int none_f (void);");
+      make ("lb/a/s4gadwl.h",                "int adwl_f (void);");
 
       -- That of a name is then that of a package, which pkg-config gives without its '-L'.
       --
@@ -3094,7 +3097,8 @@ is
       check (Libraries_of ("lb/m/s4gmacro.h"),                "-ls4gmacro");                        -- Of a word, which a macro declares,
       check (Libraries_of ("lb/w/s4gwrong.h"),                "");                                  -- not where that does not export it,
       check (Libraries_of ("lb/p/s4gplain.h"),                "-ls4gplain");                        -- else of a library of its name,
-      check (Libraries_of ("lb/k/s4gpk.h"),                   "-ls4gpk -ls4gzorb");                 -- but a package first.
+      check (Libraries_of ("lb/k/s4gpk.h"),                   "-ls4gpk -ls4gzorb");                 -- but a package first,
+      check (Libraries_of ("lb/a/s4gadwl.h"),                 "-ls4gadwl -ls4gzorb");               -- as one which gives it, of no name of the header.
       check (Libraries_of ("lb/n/s4gnone.h"),                 "");
 
       -- Then those of what the other headers declare: of the package which another requires only

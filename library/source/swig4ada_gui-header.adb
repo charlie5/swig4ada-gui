@@ -692,8 +692,9 @@ is
 
 
    body_Brace        : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ('2');     -- That of the body of a function, in Braces,
-   declaration_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ("13");    -- and that of a declaration, as of a class or an enumeration,
+   declaration_Brace : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set ("135");   -- and that of a declaration, as of a class or an enumeration,
    enumeration_Brace : constant Character                       := '3';                              -- and of these that of an enumeration,
+   class_Brace       : constant Character                       := '5';                              -- and that of a structure, a union or a class by its head,
    namespace_Brace   : constant Character                       := '4';                              -- and that of a namespace.
 
 
@@ -1111,13 +1112,65 @@ is
       in_Typedef      : Boolean := False;     -- From the word 'typedef' to the end of its declaration.
 
       -- The braces which the latest piece is within, each as '1' where it is of a declaration, as
-      -- '3' where that is an enumeration, as '2' where it is of the body of a function, as '4'
+      -- '3' where that is an enumeration, as '5' where that is a structure, a union or a class by
+      -- its head, whose name class_Names has, as '2' where it is of the body of a function, as '4'
       -- where it is of a namespace, whose name Spaces has, else as '0', as of 'extern "C"'. Those
       -- of the body of a '#define' are not counted, as the macro may be used anywhere. Each part
       -- of an '#if' begins with the braces which it began with, and they are those which its first
       -- part ended with after its '#endif', as each part is but one way to write the same.
       --
       Braces          : unbounded_String;
+
+      -- Of the head of a structure, a union or a class, from its word outside the parameters of
+      -- a template ('template <class T>') and parentheses to its '{' or ';', its name: the last
+      -- identifier ahead of its ':' or '<', outside parentheses ('class EXPORT C final : public B
+      -- {', 'struct S<T *> {'), which a name at the start of the declaration of a member is where
+      -- it is a constructor.
+      --
+      template_Word   : Boolean := False;          -- The latest piece is 'template',
+      template_Angles : Natural := 0;              -- how many of the '<' of its parameters are open,
+      class_Head      : Boolean := False;          -- whether the latest piece is within the head,
+      head_Done       : Boolean := False;          -- whether its ':' or '<' has come,
+      head_Name       : a_Name;                    -- and the latest identifier ahead of that.
+
+      package Name_Vectors is new ada.Containers.Vectors (Positive, a_Name);
+
+      class_Names     : Name_Vectors.Vector;       -- Of each of the Braces which is a class's, in turn, its name, kept so, as a
+                                                   -- string of the heap of each made the reading of TensorFlow's headers longer.
+
+      function the_Class return Natural     -- That of the class whose braces the latest piece is directly within, if it has a name, else 0.
+      is
+      begin
+         if        length (Braces) = 0
+           or else Element (Braces, length (Braces)) /= class_Brace
+         then
+            return 0;
+         end if;
+
+         declare
+            Count : constant Natural := ada.Strings.unbounded.Count (Braces, [1 => class_Brace]);
+         begin
+            return (if Count <= Natural (class_Names.Length) and then class_Names.Element (Count).Length > 0 then Count else 0);
+         end;
+      end the_Class;
+
+
+      function is_Class_Name (the_Name : in a_Name) return Boolean     -- Whether it is that of the class, as a constructor's.
+      is
+         Class : constant Natural := the_Class;
+      begin
+         if Class = 0
+         then
+            return False;
+         end if;
+
+         declare
+            Named : constant a_Name := class_Names.Element (Class);
+         begin
+            return     Named.Length = the_Name.Length
+              and then Named.Text (1 .. Named.Length) = the_Name.Text (1 .. the_Name.Length);
+         end;
+      end is_Class_Name;
       Spaces          : unbounded_String;     -- The name of each namespace of the Braces, each with a ';' after it ('clang;diag;').
       space_Name      : unbounded_String;     -- That of the namespace whose name is being read, as 'a::b' of 'namespace a::b {',
       odd_Space       : Boolean := False;     -- and whether it has more than names and '::', as an attribute, or a macro of one.
@@ -1541,7 +1594,18 @@ is
       maybe_Part   : Positive   := 1;
       maybe_Prior  : a_Name;                -- The name ahead of it, if any,
       before_Part  : Positive   := 1;       -- and the part of that,
-      maybe_Templated : Boolean := False;   -- and whether it follows the parameters of a template, as 'template <typename T> M (x) operator*= (...)'.
+      maybe_Templated : Boolean := False;   -- and whether it follows the parameters of a template, as 'template <typename T> M (x) operator*= (...)',
+      maybe_Member    : Boolean := False;   -- or begins the declaration of a member, as 'Q_DECLARE_PRIVATE (Options) const QScopedPointer<P> d;'.
+
+      -- Of a name at the start of the declaration of a member of a class, which a name with
+      -- arguments may be, which is one of the called_Names where its ')' is followed by what can
+      -- not follow a constructor's, as a type, a qualifier, an access specifier or the class's
+      -- '}' (maybe_Called): AdwaitaQt's adwaita.h has 'private: Q_DECLARE_PRIVATE (StyleOptions)
+      -- const QScopedPointer<StyleOptionsPrivate> d_ptr;', of Qt's qglobal.h.
+      --
+      latest_Access : Boolean := False;   -- The latest piece is 'public', 'private' or 'protected',
+      after_Access  : Boolean := False;   -- whether it is the ':' which follows such,
+      member_Named  : Boolean := False;   -- and whether it is a name at the start of the declaration of a member.
 
       -- Of the parameters of a template, which a name with arguments may follow, which is one of
       -- the called_Names where its ')' is followed by the start of a declaration (maybe_Called),
@@ -1612,6 +1676,7 @@ is
 
          maybe_Called    := None;
          maybe_Templated := False;
+         maybe_Member    := False;
       end take_Maybe;
 
 
@@ -1639,7 +1704,8 @@ is
       -- and of one with its arguments after the ')' of parameters where the declaration ends after
       -- its own ('f (x) G_GNUC_PRINTF (1, 2);', which syslog-ng's evtlog.h has of GLib's, and which
       -- asked gcc of GLib's macros only where another odd name did),
-      -- but within a class, where one may be a constructor, where a '*' or '&' follows the '(', as
+      -- but within a class, where one may be a constructor, unless what follows its ')' can not
+      -- follow a constructor's (maybe_Member), where a '*' or '&' follows the '(', as
       -- the name is then a type ('T (*f) (int);'), and after a type and a keyword, as it is then a
       -- function ('bool constexpr f (T x)'), and after another's ')', as ahead of a function's name
       -- ('EXPORT (int) f (void);'), where maybe_Called decides.
@@ -1816,6 +1882,16 @@ is
                      maybe_Called := (if Kind = Name then after_Name else None);
                   end if;
 
+               elsif maybe_Member     -- Not as 'T (*f) (int);'.
+               then
+                  if        Kind in Tag | Declarer | Fundamental | Specifier | Qualifier | Typename | Operator | Scope
+                    or else Piece in "}" | ";" | "using" | "public" | "private" | "protected"
+                  then
+                     take_Maybe;
+                  else
+                     maybe_Called := (if Kind = Name then after_Name else None);
+                  end if;
+
                elsif Kind in Tag | Declarer | Fundamental | Specifier or else Piece in "}" | "using" | "namespace"
                then
                   take_Maybe;
@@ -1824,7 +1900,8 @@ is
                end if;
 
             when after_Name =>     -- As 'A M (x) B T f ();' or 'A M (x) T *f ();', not 'T f (x) ATTR;' nor 'T f (x) ATTR (1, 2);'.
-               if Kind in Name | Star | Tag | Fundamental | Declarer | Specifier | Scope
+               if        Kind in Name | Star | Tag | Fundamental | Declarer | Specifier | Scope
+                 or else (maybe_Member and then Piece = "(")     -- As 'M (x) N (y)', within a class.
                then
                   take_Maybe;
                else
@@ -1948,7 +2025,10 @@ is
               and then in_Arguments = 0
               and then code_Latest = Name
               and then (        (code_Prior in Name | Closing and then Index (Braces, declaration_Brace) = 0)
-                        or else template_Named)
+                        or else template_Named
+                        or else (         member_Named
+                                 and then the_Class /= 0
+                                 and then not is_Class_Name (latest_Name)))     -- Within a class, not its constructor.
             then
                maybe_Called    := Opened;
                maybe_Name      := latest_Name;
@@ -1956,6 +2036,7 @@ is
                maybe_Prior     := (if code_Prior = Name and then not template_Named then prior_Name else (Text => <>, Length => 0));
                before_Part     := prior_Part;
                maybe_Templated := template_Named;
+               maybe_Member    := not template_Named and then member_Named;
             end if;
 
             Openers.append (Opener' (Kind      => (if    in_Operator and then code_Latest /= Operator   then Operator     -- Its parameters, but
@@ -1965,7 +2046,8 @@ is
                                      was_After => after_Parameters,
                                      of_Macro  =>          code_Latest = Name
                                                   and then code_Prior in Ender | Closing | Declarer | Specifier
-                                                  and then not after_Parameters,
+                                                  and then not after_Parameters
+                                                  and then not is_Class_Name (latest_Name),     -- Not a constructor, as 'explicit C (int) {', whose body is a function's.
                                      others    => <>));
 
             in_Operator := in_Operator and then code_Latest = Operator;
@@ -2076,6 +2158,12 @@ is
             template_Depth := 1;
          end if;
 
+         member_Named     :=          Kind = Name
+                             and then (        code_Latest = Ender
+                                       or else after_Access
+                                       or else (maybe_Member and then maybe_Called = after_Name));
+         after_Access     := latest_Access and then Piece = ":";
+         latest_Access    := Piece in "public" | "private" | "protected";
          latest_Template  := Piece = "template";
          code_Earlier     := code_Prior;
          code_Prior       := code_Latest;
@@ -2180,7 +2268,7 @@ is
             end if;
 
             if         Directive in "if" | "ifdef" | "ifndef" | "elif"
-              and then Index (Braces, "1")        /= 0     -- Within the braces of a structure, a union or a class,
+              and then Index (Braces, ada.Strings.maps.to_Set ("15")) /= 0     -- Within the braces of a structure, a union or a class,
               and then Index (Braces, body_Brace)  = 0     -- not of the body of a function.
             then
                for Each of Names_of (Rest)
@@ -2634,7 +2722,7 @@ is
                                                           is_Quoted       => is_Quoted,
                                                           is_Doubtful     => is_Within (Doubtful) and then not Sure,
                                                           is_Late         => False,     -- Set when the declarations have been counted.
-                                                          in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("123")) /= 0,
+                                                          in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("1235")) /= 0,
                                                           Scope           => to_unbounded_String (Scope_of (to_String (Spaces))),
                                                           needed_Macro    => to_unbounded_String (needed_Macro),
                                                           value_Condition => to_unbounded_String (value_Condition),
@@ -2665,6 +2753,57 @@ is
          if not in_Definition
          then
             note_Odd (Piece);
+         end if;
+
+         if not in_Definition
+         then
+            if         Piece in "struct" | "union" | "class"
+              and then template_Angles = 0
+              and then Depth = 0            -- Not within the arguments of a macro, as 'SPA_DEFINE (pw, struct pw, { ... })'.
+              and then Latest /= "enum"     -- As 'enum class E {'.
+            then
+               class_Head := True;
+               head_Done  := False;
+               head_Name.Length := 0;
+
+            elsif class_Head
+            then
+               if Piece in ":" | "<"
+               then
+                  head_Done := True;
+
+               elsif     is_Identifier
+                 and then not head_Done
+                 and then Depth = 0     -- As 'class alignas (16) C'.
+                 and then Piece'Length <= name_Room
+                 and then Kind_of (Piece) = Name
+               then
+                  head_Name.Text (1 .. Piece'Length) := Piece;
+                  head_Name.Length                   := Piece'Length;
+               end if;
+            end if;
+
+            if template_Angles > 0
+            then
+               if Piece = "<"
+               then
+                  template_Angles := template_Angles + 1;
+
+               elsif Piece in ">" | ">>"
+               then
+                  template_Angles := Natural'Max (0, template_Angles - Piece'Length);
+
+               elsif Piece in ";" | "{" | "}"
+               then
+                  template_Angles := 0;
+               end if;
+
+            elsif template_Word and then Piece = "<"
+            then
+               template_Angles := 1;
+            end if;
+
+            template_Word := Piece = "template";
          end if;
 
          if         in_Namespace     -- Its name, or a part of it.
@@ -2756,12 +2895,14 @@ is
               and then Latest /= "class"
             then
                in_Structure := False;
+               class_Head   := False;
             end if;
 
          elsif Piece = ";"
          then
             declaration_Count := declaration_Count + 1;
             in_Structure      := False;
+            class_Head        := False;
             in_Typedef        := False;
             in_Namespace      := False;     -- As 'namespace fs = std::filesystem;'.
 
@@ -2778,6 +2919,12 @@ is
                end if;
 
                delete (Braces, length (Braces), length (Braces));
+
+               if not class_Names.is_Empty     -- As in most of the braces of C.
+               then
+                  class_Names.set_Length (ada.Containers.Count_Type'Min (class_Names.Length,
+                                                                         ada.Containers.Count_Type (ada.Strings.unbounded.Count (Braces, [1 => class_Brace]))));
+               end if;
             end if;
 
          elsif Piece = "{"
@@ -2801,10 +2948,18 @@ is
                                 elsif Latest = "extern"                      then '0'     -- The "C" of 'extern "C"' is no piece.
                                 elsif opens_Body                             then '2'
                                 elsif in_Structure and then is_Enumeration   then enumeration_Brace
+                                elsif class_Head                             then class_Brace
                                 else                                              '1'));
+
+               if Element (Braces, length (Braces)) = class_Brace
+               then
+                  class_Names.set_Length (ada.Containers.Count_Type (ada.Strings.unbounded.Count (Braces, [1 => class_Brace]) - 1));
+                  class_Names.append (head_Name);
+               end if;
             end if;
 
             in_Namespace := False;
+            class_Head   := False;
          end if;
 
          if Prior = "std" and then Latest = "::" and then is_Identifier

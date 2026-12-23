@@ -205,6 +205,13 @@ is
       make ("include/tk-4/s4gtk/s4gtk.h", "");
       make ("include/tk-3/s4gtk/s4gtk.h", "");
 
+      make_Package ("s4g-adwq",     "Requires: s4g_adwqdep"  & LF & "Cflags: -I/usr/include");     -- Of a package named after the folder of
+      make_Package ("s4g-adwq6",    "Requires: s4g_adwqdep6" & LF & "Cflags: -I/usr/include");     -- the system's which has the includer, as
+      make_Package ("s4g_adwqdep",  "Cflags: -I${includedir}/adwq-5");                              -- adwaita-qt is of /usr/include/AdwaitaQt,
+      make_Package ("s4g_adwqdep6", "Cflags: -I${includedir}/adwq-6");                              -- with its digits.
+      make ("include/adwq-5/s4g_adwqcolor.h", "");
+      make ("include/adwq-6/s4g_adwqcolor.h", "");
+
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
 
       check (Folders_of ("s4g_base.h",       "include/app-2/app/app.h"),     " include/app-2 include/base-1 lib/base-1/include");     -- Of the includer's library, with those which it requires.
@@ -221,6 +228,10 @@ is
       check (Folders_of ("s4g_nowhere.h",    "elsewhere/user.h"),            "");
       check (Folders_of ("s4g_nowhere.h",    "include/app-2/app/app.h"),     "");                                                     -- Nor of the includer's library.
       check (Folders_of ("../base-1/s4g_more.h", "include/base-0/x.h"),      "");                                                     -- One from the includer's folder is none.
+
+      check (Image (swig4ada_GUI.pkg_Config.Folders_of ("s4g_adwqcolor.h", Includer => "/usr/include/S4gAdwq/s4g_adwq.h")),    " include/adwq-5");
+      check (Image (swig4ada_GUI.pkg_Config.Folders_of ("s4g_adwqcolor.h", Includer => "/usr/include/S4gAdwq6/s4g_adwq.h")),   " include/adwq-6");
+      check (Image (swig4ada_GUI.pkg_Config.Folders_of ("s4g_adwqcolor.h", Includer => "/usr/include/s4g_adwq.h")),            "");     -- Not of the folder itself.
 
       make_Package ("s4g_late",   "Cflags: -I${includedir}/late-1");     -- They are read again where a package is installed.
       make ("include/late-1/s4g_late.h", "");
@@ -266,6 +277,8 @@ is
       make_Package ("s4gzorb_extra",   "Requires: s4gzorb" & LF & "Cflags: -I${includedir}/zorb-1" & LF & "Libs: -ls4gzorb_extra");
       make_Package ("s4gsys",          "Cflags: -I/usr/include" & LF & "Libs: -ls4gsys");
       make_Package ("s4gprivy",        "Requires.private: s4gzorb >= 0.5, s4gzorb_extra" & LF & "Libs: -ls4gprivy");
+      make_Package ("s4gafter",        "Libs: -L${prefix}/lib -ls4gafter -ls4gzorb -ls4gthr");
+      make_Package ("s4gfile",         "Libs: -Wl,--start-group ${prefix}/lib/libs4gfile.a -Wl,--end-group -ls4gthr");
 
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("pc"));
 
@@ -287,6 +300,12 @@ is
       check (sorted_Image (Packages_named ("S4GZORB-1.0")),     " libs4gzorb2 s4gzorb");
       check (sorted_Image (Packages_named ("s4gzorb_extra")),   " s4gzorb_extra");
       check (sorted_Image (Packages_named ("2.0")),             "");
+
+      check (sorted_Image (Packages_giving ("s4gzorb")),         " s4gzorb");           -- By the first library of their Libs,
+      check (sorted_Image (Packages_giving ("s4gafter")),        " s4gafter");          -- not by those after it,
+      check (sorted_Image (Packages_giving ("s4gthr")),          "");                   -- nor by one after a file.
+      check (sorted_Image (Packages_giving ("s4gzorb_extra")),   " s4gzorb_extra");     -- nor by those of what they require.
+      check (sorted_Image (Packages_giving ("s4gnone")),         "");
 
       check (Libraries_of ("s4gzorb_extra"),   "-ls4gzorb_extra -L" & full ("lib") & " -ls4gzorb");     -- With those which it requires.
       check (Libraries_of ("s4gnone"),         "");

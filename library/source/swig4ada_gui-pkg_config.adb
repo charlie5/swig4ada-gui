@@ -42,6 +42,8 @@ is
    Publics      : Folder_Maps.Map;      -- and the packages which it requires,
    Privates     : Folder_Maps.Map;      -- and those which it requires only for its library;
    Linked       : Filenames.Vector;     -- the folders which the Libs of all the packages give ('-L');
+   Givers       : Folder_Maps.Map;      -- of each library which the Libs of a package name first ('-lX'), the packages which so give it;
+   System_Only  : Folder_Maps.Map;      -- of each name less 'lib', '-', '_', '.' and case (plain_Of), the packages of it whose own folders are but the system's;
    read_State   : unbounded_String;     -- for the folders of the packages, and their times, when they were read (State_of),
    is_Read      : Boolean := False;     -- once they have been.
 
@@ -191,6 +193,33 @@ is
 
       return Lower (First .. Last);
    end stem_Of;
+
+
+
+   function plain_Of (Name : in String) return String
+   --
+   -- The Name less a 'lib' ahead, '-', '_', '.' and case, but with its digits: 'adwaitaqt6' of
+   -- 'adwaita-qt6' and of 'AdwaitaQt6'.
+   --
+   is
+      Lower  : constant String   := ada.Characters.handling.to_Lower (Name);
+      First  : constant Positive := (if         Lower'Length > 3
+                                       and then Lower (Lower'First .. Lower'First + 2) = "lib" then Lower'First + 3
+                                                                                              else Lower'First);
+      Result : String (1 .. Lower'Length);
+      Last   : Natural := 0;
+   begin
+      for Each of Lower (First .. Lower'Last)
+      loop
+         if Each not in '-' | '_' | '.'
+         then
+            Last          := Last + 1;
+            Result (Last) := Each;
+         end if;
+      end loop;
+
+      return Result (1 .. Last);
+   end plain_Of;
 
 
 
@@ -367,12 +396,64 @@ is
                   loop
                      Filenames.add (Folder, To => Linked);
                   end loop;
+
+                  declare
+                     -- Its own library, the first which they name, as many name those which theirs
+                     -- needs after it ('-lpthread', '-lm', '-lz'); none where that is a file, as
+                     -- mkl-static-lp64-seq's '-Wl,--start-group ${libdir}/libmkl_core.a ...
+                     -- -Wl,--end-group -lpthread'.
+                     --
+                     Libs  : constant String := expanded (Line (Colon + 1 .. Line'Last));
+                     First : Positive        := Libs'First;
+                     Last  : Natural;
+                  begin
+                     while First <= Libs'Last
+                     loop
+                        Last := Index (Libs, Spaces, From => First);
+                        Last := (if Last = 0 then Libs'Last else Last - 1);
+
+                        if         Last - First + 1 > 2
+                          and then Libs (First .. First + 1) = "-l"
+                        then
+                           if not Givers.contains (Libs (First + 2 .. Last))
+                           then
+                              Givers.insert (Libs (First + 2 .. Last), Filenames.Vectors.empty_Vector);
+                           end if;
+
+                           Filenames.add (Name, To => Givers (Libs (First + 2 .. Last)));
+                           exit;
+
+                        elsif         Last >= First
+                             and then Libs (First) /= '-'     -- An option, as '-L' or '-Wl,--start-group'.
+                        then
+                           exit;
+                        end if;
+
+                        First := Last + 2;
+                     end loop;
+                  end;
                end if;
             end;
 
             First := Last + 2;
          end loop;
       end;
+
+      if (for all Folder of own_Folders (Name) => system_Folders.contains (Folder))
+      then
+         declare
+            Key    : constant String := plain_Of (Name);
+            Having :          Filenames.Vector;
+         begin
+            if System_Only.contains (Key)
+            then
+               Having := System_Only (Key);
+            end if;
+
+            Having.append (Name);
+            System_Only.include (Key, Having);
+         end;
+      end if;
 
    exception
       when others =>
@@ -543,6 +624,8 @@ is
          Publics    .clear;
          Privates   .clear;
          Linked     .clear;
+         Givers     .clear;
+         System_Only.clear;
          read_Packages (Path);
 
          read_State := to_unbounded_String (State);
@@ -594,6 +677,36 @@ is
                consider (full_Folders (Folder_Maps.Key (Each)));
             end if;
          end loop;
+
+         if not has_Best
+         then
+            -- Else of a package named after the folder of the system's which has the Includer, its
+            -- first below it, by the name less 'lib', '-', '_', '.' and case, but with its digits,
+            -- whose own folders are but the system's, as adwaita-qt's, which gives '-I/usr/include',
+            -- is of /usr/include/AdwaitaQt, and requires Qt5Widgets, which requires Qt5Gui, whose
+            -- folder has the <QColor> of its adwaita.h, as Qt6Gui's has too, and adwaita-qt6 is of
+            -- /usr/include/AdwaitaQt6.
+            --
+            for System of Filenames.system_Folders
+            loop
+               if Filenames.is_Within (Includer, System)
+               then
+                  declare
+                     Rest  : constant String  := Includer (Includer'First + System'Length + 1 .. Includer'Last);
+                     Slash : constant Natural := Index (Rest, "/");
+                  begin
+                     if         Slash > Rest'First
+                       and then System_Only.contains (plain_Of (Rest (Rest'First .. Slash - 1)))
+                     then
+                        for Each of System_Only (plain_Of (Rest (Rest'First .. Slash - 1)))
+                        loop
+                           consider (full_Folders (Each));
+                        end loop;
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end if;
 
          if         not has_Best
            and then not by_Name.contains (Name)     -- As each folder of each package would be looked in again.
@@ -838,6 +951,15 @@ is
          end loop;
       end return;
    end packaged_Libraries;
+
+
+
+   function Packages_giving (Library : in String) return Filenames.Vector
+   is
+   begin
+      read_All;
+      return (if Givers.contains (Library) then Givers (Library) else Filenames.Vectors.empty_Vector);
+   end Packages_giving;
 
 
 

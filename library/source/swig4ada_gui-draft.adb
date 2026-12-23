@@ -1334,6 +1334,23 @@ is
               and then not (for some Each of Candidates => Each.Libraries = Libraries)
             then
                Candidates.append (Candidate'(to_unbounded_String (Libraries), to_unbounded_String (Package_Name), Files_of (Libraries)));
+
+               -- A library of a name is given with the packages whose Libs name it first, as their
+               -- own (pkg_Config.Packages_giving), as one of them, which gives those of the packages
+               -- which it requires too, is chosen ahead of it (better): adwaita-qt6 gives
+               -- -ladwaitaqt6, of AdwaitaQt6/adwaita.h, with Qt6's, and no name of the header leads
+               -- to it, as its stem is 'adwaita-qt'.
+               --
+               if         Package_Name = ""
+                 and then Libraries'Length > 2
+                 and then Libraries (Libraries'First .. Libraries'First + 1) = "-l"
+                 and then ada.Strings.fixed.Index (Libraries, " ") = 0
+               then
+                  for Each of pkg_Config.Packages_giving (Libraries (Libraries'First + 2 .. Libraries'Last))
+                  loop
+                     add (pkg_Config.Libraries_of (Each), Each);
+                  end loop;
+               end if;
             end if;
          end add;
 
