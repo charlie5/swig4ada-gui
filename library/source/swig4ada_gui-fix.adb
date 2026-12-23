@@ -824,7 +824,8 @@ is
                                                          Folder  => ada.Directories.containing_Directory (Filename),
                                                          Folders => Context.Folders);
                begin
-                  if Found /= ""
+                  if         Found /= ""
+                    and then Each.Name /= ""     -- Not a computed include, whose header is not known.
                   then
                      add (Found, To => the_Headers);
                   end if;

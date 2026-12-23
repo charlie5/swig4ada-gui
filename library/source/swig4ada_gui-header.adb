@@ -2689,17 +2689,21 @@ is
                end if;
 
             elsif         Directive = "include"
-                 and then Rest'Length > 2
-                 and then Rest (Rest'First) in '"' | '<'
+                 and then (        (Rest'Length > 2 and then Rest (Rest'First) in '"' | '<')
+                           or else (         Rest /= ""                                       -- A computed include, of a macro, whose
+                                    and then Rest (Rest'First) not in '0' .. '9'              -- Name Draft finds as it visits the header.
+                                    and then (for all Each of Rest => is_Word (Each))))
             then
                declare
-                  is_Quoted : constant Boolean := Rest (Rest'First) = '"';
-                  Last      : constant Natural := Index (Rest, (if is_Quoted then """" else ">"), From => Rest'First + 1);
+                  is_Computed : constant Boolean := Rest (Rest'First) not in '"' | '<';
+                  is_Quoted   : constant Boolean := Rest (Rest'First) = '"';
+                  Last        : constant Natural := (if is_Computed then Rest'Last + 1
+                                                     else Index (Rest, (if is_Quoted then """" else ">"), From => Rest'First + 1));
                begin
                   if Last /= 0
                   then
                      declare
-                        Name   : constant String  := Rest (Rest'First + 1 .. Last - 1);
+                        Name   : constant String  := (if is_Computed then "" else Rest (Rest'First + 1 .. Last - 1));
                         Needed : constant Name_Set := Names_of (needed_Macro);
                         Sure   : constant Boolean  := (for some Each of Needed => Result.sure_Macros.contains (Each));
                         Hiding : unbounded_String  := to_unbounded_String (hidden_By);
@@ -2726,10 +2730,12 @@ is
                                                           Scope           => to_unbounded_String (Scope_of (to_String (Spaces))),
                                                           needed_Macro    => to_unbounded_String (needed_Macro),
                                                           value_Condition => to_unbounded_String (value_Condition),
-                                                          hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " ")));
+                                                          hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " "),
+                                                          Macro           => to_unbounded_String (if is_Computed then Rest else "")));
                         prior_Counts.append (declaration_Count);
 
                         if         not is_Quoted
+                          and then not is_Computed
                           and then Index (Name, ".") = 0     -- As <string>, which only C++ has.
                         then
                            Result.is_CPP := True;

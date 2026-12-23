@@ -37,7 +37,7 @@ is
 
    type Include is
       record
-         Name        : ada.Strings.unbounded.unbounded_String;
+         Name        : ada.Strings.unbounded.unbounded_String;     -- "" where it is computed and what it names is not yet known (Macro).
          is_Quoted   : Boolean;     -- As "foo.h", rather than <foo.h>.
          is_Doubtful : Boolean;     -- It is made only on some condition, which is likely to be False: not where it is but that a macro
                                     -- is defined, which the header has defined by then.
@@ -59,9 +59,12 @@ is
                                                                      -- defined (B)'), as needed_Names gives them.
 
          value_Condition : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful for but one part, which turns on more than whether a
-      end record;                                                       -- macro is defined, the condition of that part ('(LIMIT == 256)'), with
+                                                                        -- macro is defined, the condition of that part ('(LIMIT == 256)'), with
                                                                         -- those of the parts ahead of an '#elif' or '#else' negated ('!(LIMIT ==
                                                                         -- 256) && (LIMIT == 512)'), else "" (is_Likely).
+
+         Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is computed, as boost/config.hpp's '#include BOOST_PLATFORM_CONFIG', the macro
+      end record;                                             -- which names the header, else "".
 
    package Include_Vectors is new ada.Containers.Vectors (Positive, Include);
    subtype Include_Vector  is     Include_Vectors.Vector;

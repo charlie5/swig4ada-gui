@@ -68,15 +68,17 @@ is
 
    function Image (Includes : in Include_Vector) return String
    --
-   -- Each is as <foo.h> or "foo.h", with a '?' when it is doubtful, and the macro which it needs,
-   -- and a '+' when it is late.
+   -- Each is as <foo.h> or "foo.h", or the macro of a computed one, with a '?' when it is
+   -- doubtful, and the macro which it needs, and a '+' when it is late.
    --
    is
       Result : unbounded_String;
    begin
       for Each of Includes
       loop
-         append (Result,   (if Each.is_Quoted then '"' & Each.Name & '"' else '<' & Each.Name & '>')
+         append (Result,   (if    Each.Macro /= "" then Each.Macro
+                            elsif Each.is_Quoted   then '"' & Each.Name & '"'
+                            else                        '<' & Each.Name & '>')
                          & (if Each.is_Doubtful then "?" & to_String (Each.needed_Macro) else "")
                          & (if Each.is_Late     then "+" else "")
                          & ' ');
@@ -105,9 +107,11 @@ is
                                & "/* #include ""not.h"" */"  & LF
                                & "// #include ""not.h"""     & LF
                                & "#include /* d */ ""c.h"""  & LF
-                               & "#include MACRO"            & LF
+                               & "#include MACRO"            & LF     -- A computed include, whose header Draft finds,
+                               & "#include 12"               & LF     -- but not a number,
+                               & "#include A B"              & LF     -- nor words.
                                & "#endif").Includes),
-             "<stdio.h> ""a b.h"" ""c.h"" ");
+             "<stdio.h> ""a b.h"" ""c.h"" MACRO ");
    end Includes_Test;
 
 

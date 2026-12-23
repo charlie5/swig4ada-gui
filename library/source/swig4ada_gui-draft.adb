@@ -503,7 +503,11 @@ is
 
          Beside : constant String := absolute (Name, Folder => ada.Directories.containing_Directory (Includer));
       begin
-         if         is_of_Library (Beside)
+         if Name = ""     -- A computed include, whose header is not known (visit).
+         then
+            return "";
+
+         elsif         is_of_Library (Beside)
            and then (the_Include.is_Quoted or else not gcc_Finds_Other (Beside))
          then
             return Beside;
@@ -812,7 +816,8 @@ is
       --
       is
       begin
-         if the_Include.in_Declaration
+         if        the_Include.in_Declaration
+           or else the_Include.Name = ""     -- A computed include, whose header is not known (visit).
          then
             return False;
 
@@ -872,6 +877,160 @@ is
          Used   : Header.Definition_Map;     -- and those which it names, of which Defines takes those of its code.
 
 
+         function computed_Name (Macro : in String) return String
+         --
+         -- The name which the Macro gives the header of a computed include ('"boost/config/
+         -- compiler/gcc.hpp"', quoted or in brackets), where each definition of it which swig4ada
+         -- may see in the headers visited gives the same, else "". Each which defines it in any
+         -- part is read as swig4ada sees it (Header.as_Seen), with the macros which it defines of
+         -- itself, by '-compiler-macros', which a draft is given where it knows it, else by
+         -- '-platform-macros', and those which the headers visited define, in any part, as they
+         -- may be defined ahead: boost's select_compiler_config.hpp defines BOOST_COMPILER_CONFIG
+         -- in a part for each compiler, and swig4ada sees that of '#elif defined (__GNUC__)'.
+         --
+         is
+            use ada.Strings.fixed;
+
+            CPP    : constant Boolean := is_CPP or else the_Headers (Filename).is_CPP;
+            Known  : Header.Known_Macros;
+            Values : Header.Name_Set;     -- Each value which a definition may give it.
+
+
+            procedure add_Values (Text : in String)
+            --
+            -- Those of the definitions of the Macro which the Text, a header as swig4ada sees it, has.
+            --
+            is
+               Blanks : constant ada.Strings.maps.Character_set := ada.Strings.maps.to_Set (' ' & HT);
+
+               First : Positive := Text'First;
+               Last  : Natural;
+            begin
+               while First <= Text'Last
+               loop
+                  Last := Index (Text, [1 => LF], From => First);
+                  Last := (if Last = 0 then Text'Last else Last - 1);
+
+                  declare
+                     Line : constant String := trim (Text (First .. Last), Blanks, Blanks);
+                  begin
+                     if         Line'Length > 1
+                       and then Line (Line'First) = '#'
+                     then
+                        declare
+                           Directive : constant String := trim (Line (Line'First + 1 .. Line'Last), Blanks, Blanks);
+                           Rest      : constant String := (if Directive'Length > 6 and then Head (Directive, 6) = "define"
+                                                           then trim (Directive (Directive'First + 6 .. Directive'Last), Blanks, Blanks)
+                                                           else "");
+                        begin
+                           if         Rest'Length > Macro'Length
+                             and then Head (Rest, Macro'Length) = Macro
+                             and then Rest (Rest'First + Macro'Length) in ' ' | HT
+                           then
+                              Values.include (trim (Rest (Rest'First + Macro'Length .. Rest'Last), Blanks, Blanks));
+                           end if;
+                        end;
+                     end if;
+                  end;
+
+                  First := Last + 2;
+               end loop;
+            end add_Values;
+
+         begin
+            Known.Predefined := Compiler.swig_compiler_Macros (CPP);
+
+            if Known.Predefined.is_Empty
+            then
+               Known.Predefined := Compiler.swig_platform_Macros;
+            end if;
+
+            for Each in Known.Predefined.iterate
+            loop
+               Known.Names.include (Header.Definition_Maps.Key (Each));
+            end loop;
+
+            for Each of Visited
+            loop
+               Known.Names.union (the_Headers (Each).Macros);
+            end loop;
+
+            Known.is_Whole := Modules.is_Empty;     -- As a module may define any.
+
+            for Each of Visited
+            loop
+               if the_Headers (Each).Macros.contains (Macro)
+               then
+                  add_Values (Header.as_Seen (text_File.load (Each), CPP, Known));
+               end if;
+            end loop;
+
+            if Natural (Values.Length) = 1
+            then
+               declare
+                  Value : constant String := Values.first_Element;
+               begin
+                  if         Value'Length > 2
+                    and then (   (Value (Value'First) = '"' and then Value (Value'Last) = '"')
+                              or (Value (Value'First) = '<' and then Value (Value'Last) = '>'))
+                    and then Index (Value (Value'First + 1 .. Value'Last - 1), ada.Strings.maps.to_Set ("""<> " & HT)) = 0
+                  then
+                     return Value;
+                  end if;
+               end;
+            end if;
+
+            return "";
+         end computed_Name;
+
+
+         function computed (the_Include : in Header.Include;   Number : in Positive) return Header.Include
+         --
+         -- The Include, and where it is computed, of a macro (Header.Include.Macro), as boost/
+         -- config.hpp's '#include BOOST_PLATFORM_CONFIG', with the name which the macro gives it
+         -- (computed_Name), which is kept in the header, so that the draft follows it as any other:
+         -- swig4ada does not follow it either, so the draft names the header, as a compiler would
+         -- read it there, as boost's platform/linux.hpp, which defines BOOST_HAS_UNISTD_H and
+         -- includes detail/posix_features.hpp, of BOOST_HAS_PTHREADS. Where it is doubtful but for
+         -- whether the macro is defined, as within '#ifdef BOOST_PLATFORM_CONFIG', it is not, as
+         -- the macro is.
+         --
+         is
+            Macro : constant String := to_String (the_Include.Macro);
+         begin
+            if Macro = "" or else the_Include.Name /= ""     -- Not computed, or found already.
+            then
+               return the_Include;
+            end if;
+
+            declare
+               Name   : constant String          := computed_Name (Macro);
+               Needed : constant Header.Name_Set := Header.needed_Names (the_Include);
+            begin
+               if Name = ""
+               then
+                  return the_Include;
+               end if;
+
+               return Result : Header.Include := the_Include
+               do
+                  Result.Name      := to_unbounded_String (Name (Name'First + 1 .. Name'Last - 1));
+                  Result.is_Quoted := Name (Name'First) = '"';
+
+                  if         Result.is_Doubtful
+                    and then Natural (Needed.Length) = 1
+                    and then Needed.contains (Macro)
+                    and then the_Include.value_Condition = ""
+                  then
+                     Result.is_Doubtful := False;
+                  end if;
+
+                  the_Headers (Filename).Includes (Number) := Result;
+               end return;
+            end;
+         end computed;
+
+
          procedure visit_Includes (are_Late : in Boolean)
          is
             the_Includes : constant Header.Include_Vector := the_Headers (Filename).Includes;     -- A copy, as the visits add to the headers.
@@ -879,7 +1038,7 @@ is
             for Number in the_Includes.first_Index .. the_Includes.last_Index
             loop
                declare
-                  Each : Header.Include renames the_Includes (Number);
+                  Each : constant Header.Include := computed (the_Includes (Number), Number);
 
 
                   function is_Late (Found : in String) return Boolean
@@ -3937,7 +4096,10 @@ is
                            begin
                               if Found = ""
                               then
-                                 consider (to_String (the_Include.Name), Includer => Includer);
+                                 if the_Include.Name /= ""     -- As of a computed include, whose header is not known.
+                                 then
+                                    consider (to_String (the_Include.Name), Includer => Includer);
+                                 end if;
 
                               elsif not (Read.contains (Found) or else Reached.contains (Found))
                               then

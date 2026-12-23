@@ -278,6 +278,35 @@ is
 
 
 
+   procedure computed_Includes_Test
+   --
+   -- A computed include, as boost/config.hpp's '#include BOOST_PLATFORM_CONFIG', is followed
+   -- where each definition of its macro which swig4ada may see names the same header, as of
+   -- select_platform_config.hpp's '#elif defined (__linux__)', but not where two may.
+   --
+   is
+   begin
+      make ("ci/lib/select.h",  "#if defined (LIB_OTHER)"             & LF & "#  define LIB_PLATFORM ""lib/other.h""" & LF
+                              & "#elif !defined (LIB_NONE)"           & LF & "#  define LIB_PLATFORM ""lib/plain.h""" & LF & "#endif");
+      make ("ci/lib/plain.h",   "#define LIB_PLAIN 1"                 & LF & "int plain (void);");
+      make ("ci/lib/other.h",   "int other (void);");
+      make ("ci/lib/config.h",  "#include ""lib/select.h"""           & LF & "#ifdef LIB_PLATFORM" & LF & "#  include LIB_PLATFORM" & LF & "#endif" & LF
+                              & "int f (void);");
+
+      make ("ci/lib/either.h",  "#ifdef LIB_Z"                        & LF & "#  define LIB_X 1"                      & LF & "#endif"   & LF
+                              & "#ifdef LIB_X"                        & LF & "#  define LIB_TWO ""lib/plain.h"""      & LF
+                              & "#else"                               & LF & "#  define LIB_TWO ""lib/other.h"""      & LF & "#endif");
+      make ("ci/lib/two.h",     "#include ""lib/either.h"""           & LF & "#include LIB_TWO"    & LF & "int g (void);");
+
+      check (Lines (to_Draft ([full ("ci/lib/config.h")])),
+             "%module config_c|%{|#include ""lib/config.h""|%}|%import  ""lib/select.h""     // a constant"
+             & "|%import  ""lib/plain.h""      // a function and a constant|%include ""lib/config.h""|");
+      check (Lines (to_Draft ([full ("ci/lib/two.h")])),
+             "%module two_c|%{|#include ""lib/two.h""|%}|%import  ""lib/either.h""     // a constant|%include ""lib/two.h""|");
+   end computed_Includes_Test;
+
+
+
    procedure Enumerations_Test
    --
    -- An enumeration has no literal but 'nil' when its header is imported, so no value of it
@@ -3806,6 +3835,7 @@ is
       Framework.add_test_Routine (T, Order_Test              'Access, "Order Test");
       Framework.add_test_Routine (T, only_Chosen_Test        'Access, "only Chosen Test");
       Framework.add_test_Routine (T, late_Macros_Test        'Access, "late Macros Test");
+      Framework.add_test_Routine (T, computed_Includes_Test  'Access, "computed Includes Test");
       Framework.add_test_Routine (T, hidden_Functions_Test   'Access, "hidden Functions Test");
       Framework.add_test_Routine (T, Enumerations_Test       'Access, "Enumerations Test");
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
