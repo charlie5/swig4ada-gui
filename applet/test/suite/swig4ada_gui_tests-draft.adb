@@ -1577,6 +1577,70 @@ is
 
 
 
+   procedure Repeated_Test
+   --
+   -- A macro of another library which the headers call where a declaration begins is defined
+   -- with those which its body names or pastes together, those of a table which a number
+   -- indexes, and those which a word that it passes to a macro which pastes begins, as boost's
+   -- 'BOOST_PP_CAT (BOOST_PP_REPEAT_CHECK_, ...)': 2geom's multi-index.h calls boost's
+   -- BOOST_PP_REPEAT_FROM_TO, which is such a call, so it is defined by '#define', as swig4ada
+   -- does not read a '%define' whose body comes to the name of a macro with parameters with the
+   -- arguments after it. And where the bodies of their own macros which their code so expands
+   -- name another library's, those are defined too (multi-index.h's BOOST_PP_ENUM_PARAMS).
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Rep   : unbounded_String;
+      Times : unbounded_String;
+   begin
+      make ("rp_pc/s4g_rpo.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_rpo" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/rp_oth");
+      make ("rp_oth/s4g_rpo.h",   "#define RPO_REPEAT(m) m (1) m (2)"            & LF     -- Another library.
+                                & "#define RPO_PARAMS(n) int p##n __attribute__ ((unused))" & LF
+                                & "#define RPO_CAT(a,b) RPO_CAT_I(a, b)"         & LF
+                                & "#define RPO_CAT_I(a,b) a ## b"                & LF
+                                & "#define RPO_TIMES RPO_CAT (RPO_TIMES_, 1)"    & LF
+                                & "#define RPO_TIMES_1(m) m (3)"                 & LF
+                                & "#define RPO_TIMES_2(m) m (4)"                 & LF
+                                & "#ifndef __GNUC__"                             & LF     -- As glibc's sys/cdefs.h,
+                                & "#define __attribute__(xyz)"                   & LF
+                                & "#endif");
+      make ("rp/rep.h",           "#include <s4g_rpo.h>"                          & LF
+                                & "#define REP_MAKE(n) int rep (RPO_PARAMS (n)) __attribute__ ((pure));" & LF
+                                & "int x;"                                       & LF
+                                & "RPO_REPEAT (REP_MAKE)");
+      make ("rp/times.h",         "#include <s4g_rpo.h>"                          & LF
+                                & "#define TIMES_MAKE(n) int times##n (void);"    & LF
+                                & "int y;"                                       & LF
+                                & "RPO_TIMES (TIMES_MAKE)");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("rp_pc"));
+      Rep   := to_Draft ([full ("rp/rep.h")])  .Text;
+      Times := to_Draft ([full ("rp/times.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Index (Rep, LF & "#define RPO_REPEAT(m) m (1) m (2)" & LF) /= 0,
+              "the macro which the header calls should be defined ... failed !");
+      assert (Index (Rep, LF & "#define RPO_PARAMS(n) int p ##n __attribute__ ((unused))" & LF) /= 0,     -- As gcc writes it.
+              "so should one which the body of its own macro, which it passes, names ... failed !");
+      assert (Index (Rep, "define __attribute__") = 0,
+              "but not a keyword ... failed !");
+      assert (Index (Times, LF & "#define RPO_TIMES RPO_CAT (RPO_TIMES_, 1)" & LF) /= 0,
+              "a call which pastes should be defined by '#define' ... failed !");
+      assert (         Index (Times, LF & "#define RPO_TIMES_1(m) m (3)" & LF) /= 0
+              and then Index (Times, LF & "#define RPO_TIMES_2(m) m (4)" & LF) /= 0
+              and then Index (Times, LF & "#define RPO_CAT_I(a,b) a ## b" & LF) /= 0,
+              "so should those which it pastes together ... failed !");
+   end Repeated_Test;
+
+
+
    procedure Features_Test
    --
    -- A macro of the features of the C library which a header that the draft follows defines
@@ -3750,6 +3814,7 @@ is
       Framework.add_test_Routine (T, Attribute_Test          'Access, "Attribute Test");
       Framework.add_test_Routine (T, Foreign_Test            'Access, "Foreign Test");
       Framework.add_test_Routine (T, Borrowed_Test           'Access, "Borrowed Test");
+      Framework.add_test_Routine (T, Repeated_Test           'Access, "Repeated Test");
       Framework.add_test_Routine (T, Namespace_Test          'Access, "Namespace Test");
       Framework.add_test_Routine (T, Features_Test           'Access, "Features Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");

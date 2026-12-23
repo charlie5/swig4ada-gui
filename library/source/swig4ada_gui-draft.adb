@@ -5799,7 +5799,14 @@ is
       -- stopped at it.
       --
       -- So is a macro of another library which a call of one of the headers' own expands to a
-      -- call of (reached_Heads).
+      -- call of (reached_Heads). And where gcc is so asked, so are the macros which it defines of
+      -- another library which the bodies of the headers' own macros, which their code expands,
+      -- name (Header.Item.expanded_Names), but those which add_Declaring has defined, with those
+      -- which their bodies name or paste together: 2geom's multi-index.h has boost's
+      -- 'BOOST_PP_REPEAT_FROM_TO (0, GEOM_SL_MAX_RANK, GEOM_SL_MAKE_MULTI_INDEX, unused)', whose
+      -- own macro's body has 'make_multi_index (BOOST_PP_ENUM_PARAMS (N, size_t i))', and as it
+      -- has no odd name, add_Declaring asks gcc nothing, and the wrapper took the address of a
+      -- function of the parameter 'BOOST_PP_ENUM_PARAMS (0, size_t i)'.
       --
       is
          Own    : Header.Name_Set;           -- Those which the headers define,
@@ -5847,7 +5854,7 @@ is
                end if;
             end loop;
 
-            for Each of Header.with_Bodies (Defined, Elsewhere)
+            for Each of Header.with_Pasted (Defined, Elsewhere)     -- As boost's BOOST_PP_REPEAT_FROM_TO, which pastes the names of tables.
             loop
                if not (        Own                   .contains (Each)
                        or else ahead_of_Headers.Names.contains (Each))
@@ -5866,8 +5873,60 @@ is
                   add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
                end loop;
 
-               add_Line;
                ahead_of_Headers.Names.union (Chosen);
+
+               declare
+                  Start   : Header.Name_Set;     -- Those which the bodies of their own macros, which their code expands, name,
+                  Reached : Header.Name_Set;     -- with those which their bodies name or paste together.
+               begin
+                  for Each of Ordered
+                  loop
+                     for Name of the_Headers (Each).expanded_Names
+                     loop
+                        if         Elsewhere.contains (Name)
+                          and then not Own                   .contains (Name)
+                          and then not ahead_of_Headers.Names.contains (Name)
+                          and then (for all Other of Ordered => not the_Headers (Other).tested_Names.contains (Name))     -- As an X-macro of its includer's.
+                        then
+                           Start.include (Name);
+                        end if;
+                     end loop;
+                  end loop;
+
+                  if not Start.is_Empty     -- As the library is asked of only then.
+                  then
+                     declare
+                        Library : constant Header.Name_Set := Compiler.library_Names (as_CPP);     -- As 'NULL'.
+                     begin
+                        Start.difference (Library);
+
+                        for Each of Header.with_Pasted (Start, Elsewhere)
+                        loop
+                           if not (        Own                   .contains (Each)
+                                   or else ahead_of_Headers.Names.contains (Each)
+                                   or else Library               .contains (Each)
+                                   or else Header.is_Keyword (Each))     -- As '__attribute__', which glibc's sys/cdefs.h defines as nothing for a
+                           then                                           -- compiler which is not GNU C, by which swig4ada lays out a structure.
+                              Reached.include (Each);
+                           end if;
+                        end loop;
+                     end;
+                  end if;
+
+                  if not Reached.is_Empty
+                  then
+                     add_Line ("// So are these of other libraries, which the headers' macros name, with those which their bodies name or paste together.");
+
+                     for Each of Reached
+                     loop
+                        add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
+                     end loop;
+
+                     ahead_of_Headers.Names.union (Reached);
+                  end if;
+               end;
+
+               add_Line;
             end if;
          end;
       end add_Called;

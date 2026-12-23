@@ -954,9 +954,8 @@ is
       Name_Last : Natural := Definition'First - 1;
 
 
-      function names_Function return Boolean     -- Whether the body is but the name of a macro with parameters, Among the definitions.
+      function has_Parameters (Named : in String) return Boolean     -- Whether the Named is a macro with parameters, Among the definitions.
       is
-         Named : constant String := trim (Definition (Name_Last + 1 .. Definition'Last), Blanks, Blanks);
       begin
          if not Among.contains (Named)
          then
@@ -969,7 +968,121 @@ is
             return         Other'Length > Named'Length
                    and then Other (Other'First + Named'Length) = '(';
          end;
-      end names_Function;
+      end has_Parameters;
+
+
+      function pastes (Named : in String;   Depth : in Natural := 0) return Boolean
+      --
+      -- Whether the body of the macro Named, Among the definitions, has a '##', or begins with a
+      -- call of a macro whose body does, and so on, as boost's 'BOOST_PP_CAT(a,b) BOOST_PP_CAT_I(a, b)'.
+      --
+      is
+         Other : constant String := Among (Named);
+         First : Natural         := Index (Other, ")");
+         Last  : Natural;
+      begin
+         if Index (Other, "##") /= 0
+         then
+            return True;
+         end if;
+
+         if First = 0 or else Depth = 8
+         then
+            return False;
+         end if;
+
+         First := First + 1;
+
+         while First <= Other'Last and then Other (First) in ' ' | HT
+         loop
+            First := First + 1;
+         end loop;
+
+         Last := First - 1;
+
+         while Last < Other'Last and then Header.is_Word (Other (Last + 1))
+         loop
+            Last := Last + 1;
+         end loop;
+
+         return         Last >= First
+                and then has_Parameters (Other (First .. Last))
+                and then pastes (Other (First .. Last), Depth + 1);
+      end pastes;
+
+
+      function comes_to_Function (Text : in String;   Depth : in Natural := 0) return Boolean
+      --
+      -- Whether the body Text is but the name of a macro with parameters, Among the definitions,
+      -- or a call of one which pastes, which may come to such a name, as boost's 'BOOST_PP_CAT
+      -- (BOOST_PP_REPEAT_FROM_TO_, ...)', or the name of a macro whose body is such, and so on
+      -- ('BOOST_PP_LIST_FOLD_LEFT_2ND BOOST_PP_LIST_FOLD_LEFT').
+      --
+      is
+         Name_Ended : Natural := Text'First - 1;
+         Depth_of   : Natural := 0;     -- Of the parentheses of a call.
+      begin
+         if has_Parameters (Text)
+         then
+            return True;
+         end if;
+
+         if Among.contains (Text)
+         then
+            declare
+               Other : constant String  := Among (Text);
+               Blank : constant Natural := Index (Other, " ");
+            begin
+               return         Blank /= 0
+                      and then Depth < 8
+                      and then comes_to_Function (trim (Other (Blank + 1 .. Other'Last), Blanks, Blanks), Depth + 1);
+            end;
+         end if;
+
+         while Name_Ended < Text'Last and then Header.is_Word (Text (Name_Ended + 1))
+         loop
+            Name_Ended := Name_Ended + 1;
+         end loop;
+
+         if         not has_Parameters (Text (Text'First .. Name_Ended))
+           or else not pastes         (Text (Text'First .. Name_Ended))     -- As else it may be a value ('_UC_DEALLOC (f, 1)').
+         then
+            return False;
+         end if;
+
+         declare
+            Open : Natural := Name_Ended + 1;
+         begin
+            while Open <= Text'Last and then Text (Open) in ' ' | HT
+            loop
+               Open := Open + 1;
+            end loop;
+
+            if Open > Text'Last or else Text (Open) /= '('
+            then
+               return False;
+            end if;
+
+            for Each in Open .. Text'Last     -- Its ')' ends the body.
+            loop
+               if Text (Each) = '('
+               then
+                  Depth_of := Depth_of + 1;
+
+               elsif Text (Each) = ')'
+               then
+                  Depth_of := Depth_of - 1;
+
+                  if Depth_of = 0
+                  then
+                     return Each = Text'Last;
+                  end if;
+               end if;
+            end loop;
+
+            return False;
+         end;
+      end comes_to_Function;
 
    begin
       while         Name_Last < Definition'Last
@@ -983,7 +1096,7 @@ is
         or else trim (Definition (Name_Last + 1 .. Definition'Last), Blanks, Blanks) = ""
         or else Index (Definition, [1 => LF]) /= 0                                                -- or more than a line.
         or else Index (Definition, "\") /= 0
-        or else names_Function
+        or else comes_to_Function (trim (Definition (Name_Last + 1 .. Definition'Last), Blanks, Blanks))
       then
          return "#define " & Definition;
       end if;

@@ -136,7 +136,10 @@ is
    -- of a macro which the definitions Among it have with parameters, as swig4ada does not
    -- read a '%define' whose body is such a name with the arguments after it (gnulib's
    -- '_GL_ATTRIBUTE_DEALLOC _UC_ATTRIBUTE_DEALLOC', of uninorm.h's '_GL_ATTRIBUTE_DEALLOC
-   -- (uninorm_filter_free, 1)'), and binds no constant of a '#define' of it.
+   -- (uninorm_filter_free, 1)'), and binds no constant of a '#define' of it, or but a call of
+   -- one which pastes, by its body or by the macro which that begins with, and so on, which
+   -- may come to such a name ('BOOST_PP_REPEAT_FROM_TO BOOST_PP_CAT (BOOST_PP_REPEAT_FROM_TO_,
+   -- BOOST_PP_AUTO_REC (BOOST_PP_REPEAT_P, 4))'), as a call of another may come to a value.
 
    function with_Standard (Options : in String;   Option : in String) return String;
    --

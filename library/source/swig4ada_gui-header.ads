@@ -291,7 +291,12 @@ is
    -- in the body of one of them, but a parameter, and theirs, as such a name is pasted
    -- together: libcudacxx's '_CCCL_PP_SPLICE_WITH_IMPL_DISPATCH(N) _CCCL_PP_SPLICE_WITH_IMPL##N'
    -- names each of '_CCCL_PP_SPLICE_WITH_IMPL1' to '_CCCL_PP_SPLICE_WITH_IMPL30'. Not where more
-   -- than 64 begin with the word, which is then shared by several families of them.
+   -- than 64 begin with the word, which is then shared by several families of them, but those
+   -- of them whose names go on from it with a digit, as a table which a number indexes (boost's
+   -- 'BOOST_PP_WHILE_ ## n', of 256). And so of a word of a body which is no macro, ends in a
+   -- '_' and is a whole argument of a call, as one which a macro pastes, as boost's 'BOOST_PP_CAT
+   -- (BOOST_PP_REPEAT_CHECK_, ...)',
+   -- but where up to 2,048 begin with it, as the 258 of BOOST_PP_NOT_EQUAL_CHECK_.
 
    function declaring_Definition (Definition : in String;   Macros : in Definition_Map) return String;
    --

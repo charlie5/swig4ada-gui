@@ -929,6 +929,11 @@ is
                                   & "std::vector<PTR_OF (Q, (R)) *> ptrs;"                  & LF     -- begin, where a '*' follows,
                                   & "T f5 (int) ATTR (1, 2);"                               & LF     -- After the ')' of parameters, where the
                                   & "void (*fp) (int, ...) FMT (2, 3);"                     & LF     -- declaration ends after its own.
+                                  & "class V {"                                             & LF     -- After the parameters of a template,
+                                  & "  template <typename T>"                               & LF     -- in a class too, where the start of
+                                  & "  REQUIRES (((Concept<T>)), (V &)) operator*= (T t);"  & LF     -- a declaration follows its ')'.
+                                  & "  template <class T, class = W<T>> TYPED (x) int f9 ();" & LF
+                                  & "};"                                                    & LF
                                   & "G_END_DECLS";
 
       Plain : constant String :=   "typedef GType (*F) (void);"                             & LF     -- None which is a type,
@@ -951,9 +956,16 @@ is
                                  & "std::function<Status (*) (int)> pcb;"                   & LF
                                  & "move_only_function<R (Args...) &> mf;"                  & LF
                                  & "std::map<K, Status (int)> m;"                           & LF
+                                 & "class U {"                                              & LF     -- Nor a constructor of a template,
+                                 & "  template <class X> U (X x) noexcept;"                 & LF
+                                 & "  template <class X> U (X x) ATTR5 : u (x) {}"          & LF
+                                 & "  template <class X> U (X x, int) ATTR6;"               & LF
+                                 & "  template <class X> U (X *x) {}"                       & LF
+                                 & "};"                                                     & LF
+                                 & "template <typename X> U (X) -> U<X>;"                   & LF     -- nor a guide.
                                  & "void n (void);";
    begin
-      check (Image (to_Header (Called).called_Names),   "ATTR BRACED ENUM_FIRST EXPORT FMT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED PTR_OF SPA_DEFINE STACK_OF STATIC_TYPE TAGGED WHOLE WRAP ");
+      check (Image (to_Header (Called).called_Names),   "ATTR BRACED ENUM_FIRST EXPORT FMT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] M M2 MARK_BITS NS_BEGIN OUTER POINTED PTR_OF REQUIRES SPA_DEFINE STACK_OF STATIC_TYPE TAGGED TYPED WHOLE WRAP ");
       check (Image (to_Header (Called).odd_Names),      "AVAIL POPPING ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
 
@@ -1557,6 +1569,58 @@ is
 
 
 
+   procedure Pasted_Test
+   --
+   -- with_Pasted takes the names which a '##' of a body begins, where they are at most 64, but
+   -- those of a table which a number indexes in any case, and so those which a word of a body
+   -- begins that a macro pastes, as boost's 'BOOST_PP_CAT (BOOST_PP_REPEAT_CHECK_, ...)'.
+   --
+   is
+      Macros : Definition_Map;
+   begin
+      Macros.include ("P_CAT",       "P_CAT(a,b) P_CAT_I(a, b)");
+      Macros.include ("P_CAT_I",     "P_CAT_I(a,b) a ## b");
+      Macros.include ("P_WHILE",     "P_WHILE(n) P_WHILE_ ## n");
+      Macros.include ("P_SIZE",      "P_SIZE(s) P_CAT (P_SIZE_, P_SIZE_0 s)");
+      Macros.include ("P_WORDS",     "P_WORDS(w) P_WORD_ ## w");
+
+      for Each in 0 .. 99
+      loop
+         declare
+            Number : constant String := ada.Strings.fixed.trim (Each'Image, ada.Strings.Left);
+         begin
+            Macros.include ("P_WHILE_" & Number, "P_WHILE_" & Number & "(x) x");
+            Macros.include ("P_WORD_A" & Number, "P_WORD_A" & Number & " 1");     -- Not a table of numbers.
+         end;
+      end loop;
+
+      Macros.include ("P_SIZE_0",    "P_SIZE_0(_) P_SIZE_1");
+      Macros.include ("P_SIZE_1",    "P_SIZE_1 1");
+      Macros.include ("P_SIZE_NIL",  "P_SIZE_NIL 2");
+      Macros.include ("P_CHECK",     "P_CHECK(n) P_CAT (P_WORD_, n)");     -- A family of more than 64 by a call.
+      Macros.include ("P_BARE",      "P_BARE(n) P_CAT (__, n)");           -- Not one of no letter.
+      Macros.include ("__P_ONE",     "__P_ONE 1");
+
+      declare
+         Result : constant Name_Set := with_Pasted (Name_Sets.to_Set ("P_WHILE"), Macros);
+      begin
+         assert (Natural (Result.Length) = 101,   "a table of 100 should be pasted ... failed !" & Result.Length'Image);
+      end;
+
+      check (Image (with_Pasted (Name_Sets.to_Set ("P_SIZE"),  Macros)),   "P_CAT P_CAT_I P_SIZE P_SIZE_0 P_SIZE_1 P_SIZE_NIL ");     -- The word which P_CAT pastes,
+      check (Image (with_Pasted (Name_Sets.to_Set ("P_WORDS"), Macros)),   "P_WORDS ");                                                -- but not a family of more than 64 by a '##',
+
+      check (Image (with_Pasted (Name_Sets.to_Set ("P_BARE"),  Macros)),   "P_BARE P_CAT P_CAT_I ");
+
+      declare
+         Result : constant Name_Set := with_Pasted (Name_Sets.to_Set ("P_CHECK"), Macros);
+      begin
+         assert (Natural (Result.Length) = 103,   "a family of 100 should be pasted by a call ... failed !" & Result.Length'Image);     -- though by a call.
+      end;
+   end Pasted_Test;
+
+
+
    procedure unseen_Parts_Test
    --
    -- Of each line, the part which swig4ada does not see that it is within, or may not see.
@@ -1706,6 +1770,7 @@ is
       Framework.add_test_Routine (T, unseen_Parts_Test     'Access, "unseen Parts Test");
       Framework.add_test_Routine (T, seen_Errors_Test      'Access, "seen Errors Test");
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");
+      Framework.add_test_Routine (T, Pasted_Test           'Access, "Pasted Test");
       Framework.add_test_Routine (T, layout_Tests_Test     'Access, "layout Tests Test");
       Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
       Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");

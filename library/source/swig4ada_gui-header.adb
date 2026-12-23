@@ -1540,7 +1540,19 @@ is
       maybe_Name   : a_Name;
       maybe_Part   : Positive   := 1;
       maybe_Prior  : a_Name;                -- The name ahead of it, if any,
-      before_Part  : Positive   := 1;       -- and the part of that.
+      before_Part  : Positive   := 1;       -- and the part of that,
+      maybe_Templated : Boolean := False;   -- and whether it follows the parameters of a template, as 'template <typename T> M (x) operator*= (...)'.
+
+      -- Of the parameters of a template, which a name with arguments may follow, which is one of
+      -- the called_Names where its ')' is followed by the start of a declaration (maybe_Called),
+      -- within a class too, as a constructor's ')' is not ('template <class U> C (U u) : ...'):
+      -- 2geom's pathvector.h has 'template <typename T> BOOST_CONCEPT_REQUIRES (((TransformConcept<T>)),
+      -- (PathVector &)) operator*= (T const &t)', of boost's concept/requires.hpp.
+      --
+      latest_Template : Boolean := False;   -- The latest piece is 'template',
+      template_Depth  : Natural := 0;       -- how many of the '<' of its parameters are open,
+      after_Template  : Boolean := False;   -- whether the latest piece is the '>' which closes them,
+      template_Named  : Boolean := False;   -- and whether it is a name which follows that.
 
       part_Macros : Macro_Vectors.Vector := Macro_Vectors.to_Vector (null_unbounded_String, Length => 1);     -- Of each part begun, in turn (odd_Names),
       the_Part    : Positive             := 1;                                                                 -- and the latest.
@@ -1598,7 +1610,8 @@ is
             add_Odd (Text_of (maybe_Prior), Macros_of (before_Part, before_Part), To => Result.odd_Names);
          end if;
 
-         maybe_Called := None;
+         maybe_Called    := None;
+         maybe_Templated := False;
       end take_Maybe;
 
 
@@ -1794,7 +1807,16 @@ is
                null;
 
             when Closed =>     -- As 'A M (x) struct S ...' or 'A M (x) using T = U;', not 'T f (x);' nor 'T f (x) const' nor 'T f (x) ATTR;'.
-               if Kind in Tag | Declarer | Fundamental | Specifier or else Piece in "}" | "using" | "namespace"
+               if maybe_Templated     -- Not as 'template <class U> C (U u) noexcept;'.
+               then
+                  if Kind in Tag | Fundamental | Operator | Typename | Scope
+                  then
+                     take_Maybe;
+                  else
+                     maybe_Called := (if Kind = Name then after_Name else None);
+                  end if;
+
+               elsif Kind in Tag | Declarer | Fundamental | Specifier or else Piece in "}" | "using" | "namespace"
                then
                   take_Maybe;
                else
@@ -1925,14 +1947,15 @@ is
             if         Openers.is_Empty
               and then in_Arguments = 0
               and then code_Latest = Name
-              and then code_Prior  in Name | Closing
-              and then Index (Braces, declaration_Brace) = 0
+              and then (        (code_Prior in Name | Closing and then Index (Braces, declaration_Brace) = 0)
+                        or else template_Named)
             then
-               maybe_Called := Opened;
-               maybe_Name   := latest_Name;
-               maybe_Part   := latest_Part;
-               maybe_Prior  := (if code_Prior = Name then prior_Name else (Text => <>, Length => 0));
-               before_Part  := prior_Part;
+               maybe_Called    := Opened;
+               maybe_Name      := latest_Name;
+               maybe_Part      := latest_Part;
+               maybe_Prior     := (if code_Prior = Name and then not template_Named then prior_Name else (Text => <>, Length => 0));
+               before_Part     := prior_Part;
+               maybe_Templated := template_Named;
             end if;
 
             Openers.append (Opener' (Kind      => (if    in_Operator and then code_Latest /= Operator   then Operator     -- Its parameters, but
@@ -2029,6 +2052,31 @@ is
             after_Parameters := False;
          end if;
 
+         template_Named := after_Template and then Kind = Name;
+         after_Template := False;
+
+         if template_Depth > 0
+         then
+            if Piece = "<"
+            then
+               template_Depth := template_Depth + 1;
+
+            elsif Piece in ">" | ">>"
+            then
+               template_Depth := Natural'Max (0, template_Depth - Piece'Length);
+               after_Template := template_Depth = 0;
+
+            elsif Kind = Ender
+            then
+               template_Depth := 0;
+            end if;
+
+         elsif latest_Template and then Piece = "<"
+         then
+            template_Depth := 1;
+         end if;
+
+         latest_Template  := Piece = "template";
          code_Earlier     := code_Prior;
          code_Prior       := code_Latest;
          code_Latest      := Kind;
@@ -4374,14 +4422,68 @@ is
    function with_Pasted (Names : in Name_Set;   Macros : in Definition_Map) return Name_Set
    is
       Result : Name_Set := Names;
+      Done   : Name_Set;     -- Those whose bodies have been read for what they paste.
       Count  : Natural;
+
+
+      most_Tabled : constant := 2_048;
+
+
+      procedure add_Prefix (Prefix : in String;   most_Pasted : in Natural)
+      --
+      -- Those of the Macros whose names begin with the Prefix, where they are at most
+      -- most_Pasted, as a prefix which more begin with is shared by several families, as absl's
+      -- 'ABSL_LOG_INTERNAL_ ##type'; but those whose names go on from it with a digit in any
+      -- case, as a table which a number indexes, as boost's 'BOOST_PP_WHILE_ ## n' pastes each
+      -- of BOOST_PP_WHILE_1 to BOOST_PP_WHILE_256.
+      --
+      is
+
+         Cursor : Definition_Maps.Cursor := Macros.Ceiling (Prefix);
+         Pasted : Name_Set;
+         Tabled : Name_Set;     -- Of the Pasted, those which go on with a digit.
+      begin
+         while Definition_Maps.has_Element (Cursor)
+         loop
+            declare
+               Name : constant String := Definition_Maps.Key (Cursor);
+            begin
+               exit when Name'Length < Prefix'Length
+                         or else Name (Name'First .. Name'First + Prefix'Length - 1) /= Prefix
+                         or else Natural (Tabled.Length) > most_Tabled;
+
+               if Name'Length > Prefix'Length and then ada.Characters.handling.is_Digit (Name (Name'First + Prefix'Length))
+               then
+                  Tabled.include (Name);
+               end if;
+
+               if Natural (Pasted.Length) <= most_Pasted
+               then
+                  Pasted.include (Name);
+               end if;
+            end;
+
+            Definition_Maps.next (Cursor);
+         end loop;
+
+         if Natural (Pasted.Length) <= most_Pasted
+         then
+            Result.union (Pasted);
+
+         elsif Natural (Tabled.Length) <= most_Tabled
+         then
+            Result.union (Tabled);
+         end if;
+      end add_Prefix;
 
 
       procedure add_Pasted (Definition : in String)
       --
       -- Those of the Macros whose names begin with a word which a '##' follows in the body of
       -- the Definition, but a parameter: '_CCCL_PP_SPLICE_WITH_IMPL ## N' pastes
-      -- '_CCCL_PP_SPLICE_WITH_IMPL6'.
+      -- '_CCCL_PP_SPLICE_WITH_IMPL6' (add_Prefix); and so of a word of the body, but a macro,
+      -- which ends in a '_' and is a whole argument of a call, as one which a macro pastes, of a
+      -- family of up to most_Tabled.
       --
       is
          Blank      : constant Natural  := Index (Definition, " ");
@@ -4414,37 +4516,58 @@ is
                  and then not ada.Characters.handling.is_Digit (Definition (First))
                  and then not Parameters.contains (Definition (First .. Last))
                then
-                  declare
-                     most_Pasted : constant := 64;     -- As a prefix which more begin with is shared by several families, as absl's 'ABSL_LOG_INTERNAL_ ##type'.
-
-                     Prefix : constant String                 := Definition (First .. Last);
-                     Cursor :          Definition_Maps.Cursor := Macros.Ceiling (Prefix);
-                     Pasted :          Name_Set;
-                  begin
-                     while Definition_Maps.has_Element (Cursor)
-                     loop
-                        declare
-                           Name : constant String := Definition_Maps.Key (Cursor);
-                        begin
-                           exit when Name'Length < Prefix'Length
-                                     or else Name (Name'First .. Name'First + Prefix'Length - 1) /= Prefix
-                                     or else Natural (Pasted.Length) > most_Pasted;
-                           Pasted.include (Name);
-                        end;
-
-                        Definition_Maps.next (Cursor);
-                     end loop;
-
-                     if Natural (Pasted.Length) <= most_Pasted
-                     then
-                        Result.union (Pasted);
-                     end if;
-                  end;
+                  add_Prefix (Definition (First .. Last), most_Pasted => 64);
                end if;
             end;
 
             Paste := Index (Definition, "##", From => Paste + 2);
          end loop;
+
+         declare     -- A word which is a whole argument of a call, which a macro may paste, as boost's 'BOOST_PP_CAT (BOOST_PP_REPEAT_CHECK_, ...)'.
+            First : Positive := body_First (Definition);
+            Last  : Natural;
+
+
+            function Neighbour (From : in Natural;   Step : in Integer) return Character     -- The first which is not a blank from From.
+            is
+               At_Now : Integer := From;
+            begin
+               while At_Now in Definition'Range and then Definition (At_Now) in ' ' | ASCII.HT
+               loop
+                  At_Now := At_Now + Step;
+               end loop;
+
+               return (if At_Now in Definition'Range then Definition (At_Now) else ' ');
+            end Neighbour;
+
+         begin
+            while First <= Definition'Last
+            loop
+               if is_Word (Definition (First)) and then (First = Definition'First or else not is_Word (Definition (First - 1)))
+               then
+                  Last := First;
+
+                  while Last < Definition'Last and then is_Word (Definition (Last + 1))
+                  loop
+                     Last := Last + 1;
+                  end loop;
+
+                  if         Definition (Last) = '_'
+                    and then (for some Each of Definition (First .. Last) => ada.Characters.handling.is_Letter (Each))     -- Not libcudacxx's
+                    and then Neighbour (First - 1, -1) in '(' | ','                                                        -- '_LIBCUDACXX_CONCAT (__, ...)',
+                    and then Neighbour (Last  + 1, +1) in ',' | ')'                                                        -- which begins most of gcc's.
+                    and then not Parameters.contains (Definition (First .. Last))
+                    and then not Macros    .contains (Definition (First .. Last))
+                  then
+                     add_Prefix (Definition (First .. Last), most_Pasted => most_Tabled);     -- As boost's 258 of BOOST_PP_NOT_EQUAL_CHECK_.
+                  end if;
+
+                  First := Last + 1;
+               else
+                  First := First + 1;
+               end if;
+            end loop;
+         end;
       end add_Pasted;
 
    begin
@@ -4457,8 +4580,10 @@ is
          begin
             for Each of So_Far
             loop
-               if Macros.contains (Each)
+               if         not Done.contains (Each)     -- As boost's preprocessor pastes thousands.
+                 and then Macros.contains (Each)
                then
+                  Done.include (Each);
                   add_Pasted (Macros (Each));
                end if;
             end loop;

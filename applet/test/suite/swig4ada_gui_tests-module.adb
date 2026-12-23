@@ -909,7 +909,17 @@ is
       check (define_Line ("_GL_DEALLOC _UC_DEALLOC"),                   "%define _GL_DEALLOC _UC_DEALLOC %enddef");        -- the arguments after it.
       check (define_Line ("_GL_VALUE _UC_VALUE",        Among),         "%define _GL_VALUE _UC_VALUE %enddef");             -- Not of a value,
       check (define_Line ("_GL_SPACED _UC_SPACED",      Among),         "%define _GL_SPACED _UC_SPACED %enddef");           -- nor of parameters.
-      check (define_Line ("_GL_TWO _UC_DEALLOC (f, 1)", Among),         "%define _GL_TWO _UC_DEALLOC (f, 1) %enddef");
+      check (define_Line ("_GL_TWO _UC_DEALLOC (f, 1)", Among),         "%define _GL_TWO _UC_DEALLOC (f, 1) %enddef");     -- nor of a call, which may be a value,
+
+      Among.insert ("P_CAT",   "P_CAT(a,b) P_CAT_I(a, b)");
+      Among.insert ("P_CAT_I", "P_CAT_I(a,b) a ## b");
+
+      check (define_Line ("P_REP P_CAT (P_REP_, 1)",    Among),         "#define P_REP P_CAT (P_REP_, 1)");                 -- but for one which pastes,
+      check (define_Line ("P_REP P_CAT (P_REP_, 1) x",  Among),         "%define P_REP P_CAT (P_REP_, 1) x %enddef");       -- where it is the whole body,
+
+      Among.insert ("P_FOLD",  "P_FOLD P_CAT (P_FOLD_, 1)");
+
+      check (define_Line ("P_FOLD_2ND P_FOLD",          Among),         "#define P_FOLD_2ND P_FOLD");                       -- and so of the name of such.
    end define_Line_Test;
 
 
