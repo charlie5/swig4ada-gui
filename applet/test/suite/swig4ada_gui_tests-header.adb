@@ -659,6 +659,8 @@ is
       check ("namespace foo { int f (); }",                                            True);
       check ("template <typename T> T f (T t);",                                       True);
       check ("int f (std::string s);",                                                 True);
+      check ("int C::*p;",                                                             True);
+      check ("C::~C ();",                                                              True);
       check ("#include <vector>",                                                      True);
       check ("",                                                                       False);
       check ("struct foo { int class; };",                                             False);
@@ -672,6 +674,8 @@ is
       check ("int f (int **&p);",                                                      True);
       check ("int f (int n) { return n * &g == 0; }",                                  False);     -- not a product of an address,
       check ("#define M(n) ((n) * &g)",                                                False);     -- nor in a macro.
+      check ("#define CHECK(m) __asm__ volatile ("""" ::""r"" (m))",                   False);     -- Nor the operands of an 'asm',
+      check ("void f (void) { __asm__ volatile (""mf"" ::: ""memory""); }",            False);     -- whose literals are passed over.
       check ("#define c_class class" & LF & "MODULE_SCOPE int f (void);",              False);     -- The end of a macro's body is not
    end CPP_Test;                                                                                    -- ahead of the code which follows it.
 

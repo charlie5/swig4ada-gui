@@ -2973,7 +2973,12 @@ is
             Result.standard_Names.include (Piece);
          end if;
 
-         if        Piece = "::"
+         -- A '::' counts by what follows it, a name, a '~' or a '*' ('std::string', '::~C', 'C::*p'),
+         -- as C has it between the operands of an 'asm', whose literals are passed over ('__asm__
+         -- volatile ("" ::"r" (m))', '::: "memory"'): upb's port/def.inc has one in the body of a
+         -- macro, and its port/sanitizers.h in an inline function.
+         --
+         if        (Latest = "::"        and then (is_Identifier or else Piece in "~" | "*"))
            or else (Latest = "class"     and then is_Identifier)
            or else (Latest = "namespace" and then (is_Identifier or else Piece = "{"))
            or else (Latest = "template"  and then Piece = "<")
