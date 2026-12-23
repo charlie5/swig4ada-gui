@@ -1538,6 +1538,37 @@ is
 
 
 
+   procedure call_Tests_Test
+   --
+   -- Of each name which a condition calls with arguments, as boost asio's config.hpp calls the
+   -- KERNEL_VERSION of <linux/version.h>, the names which such conditions test.
+   --
+   is
+      Text : constant String :=   "#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,5,45)"         & LF     -- Of a call, with the names of its condition,
+                                & "#endif"                                                   & LF
+                                & "#if FOO_CHECK (1, 2) || KERNEL_VERSION (3, 0, 0) > OTHER" & LF     -- each once,
+                                & "#elif BAR (x)"                                            & LF     -- of an '#elif' too,
+                                & "#endif"                                                   & LF
+                                & "#if defined (A) && __has_include (<b/c.h>)"               & LF     -- but not 'defined' nor gcc's operators,
+                                & "#endif"                                                   & LF
+                                & "#if __has_builtin (__builtin_d) && E"                     & LF     -- nor what they ask of,
+                                & "#endif"                                                   & LF
+                                & "#define M(x) x"                                           & LF     -- nor outside a condition.
+                                & "int f (int x) { return M (x); }";
+
+      the_Header : constant Item := to_Header (Text);
+      Result     : unbounded_String;
+   begin
+      for Each in the_Header.call_Tests.Iterate
+      loop
+         append (Result, Names_Maps.Key (Each) & "=" & Names_Maps.Element (Each) & "|");
+      end loop;
+
+      check (to_String (Result),   "BAR=BAR x |FOO_CHECK=FOO_CHECK KERNEL_VERSION OTHER |KERNEL_VERSION=KERNEL_VERSION LINUX_VERSION_CODE FOO_CHECK OTHER |");
+   end call_Tests_Test;
+
+
+
    procedure clearing_Macros_Test
    --
    -- The fewest of the macros which clear an '#error', as those of the platform which gcc
@@ -1810,6 +1841,7 @@ is
       Framework.add_test_Routine (T, clearing_Macros_Test  'Access, "clearing Macros Test");
       Framework.add_test_Routine (T, Pasted_Test           'Access, "Pasted Test");
       Framework.add_test_Routine (T, layout_Tests_Test     'Access, "layout Tests Test");
+      Framework.add_test_Routine (T, call_Tests_Test       'Access, "call Tests Test");
       Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
       Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");
       Framework.add_test_Routine (T, attribute_Names_Test  'Access, "attribute Names Test");

@@ -2082,6 +2082,70 @@ is
 
 
 
+   procedure Calls_Test
+   --
+   -- A condition which calls a macro of another library with its arguments, which swig4ada
+   -- takes for false, as boost asio's config.hpp chooses epoll by 'LINUX_VERSION_CODE >=
+   -- KERNEL_VERSION (2,5,45)', of the <linux/version.h> which it includes within '#if defined
+   -- (__linux__)', has that macro and the names which it tests defined ahead of the headers as
+   -- gcc defines them, with those which their bodies name.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text : unbounded_String;
+      Own  : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line & LF) /= 0);
+
+      function Comment return Natural
+      is (Index (Text, "// the headers test where they call a macro of one, are defined as gcc defines them."));
+
+   begin
+      make ("cl_pc/s4g_clo.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_clo" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/cl_oth");
+      make ("cl_oth/s4g_clo.h",   "#define CLO_CODE 300"                            & LF     -- Another library,
+                                & "#define CLO_VERSION(a) ((a) * CLO_UNIT)"         & LF     -- whose body names another,
+                                & "#define CLO_UNIT 100"                            & LF
+                                & "#define CLO_UNUSED 1");
+      make ("cl/use.h",           "#if defined (__linux__)"                         & LF     -- which gcc reads, as it defines __linux__,
+                                & "#include <s4g_clo.h>"                            & LF
+                                & "#endif"                                          & LF
+                                & "#define OWN_FLAG 1"                              & LF
+                                & "#if CLO_CODE >= CLO_VERSION (2) && OWN_FLAG"     & LF     -- and whose macro a condition calls.
+                                & "int linux_only (void);"                          & LF
+                                & "#endif"                                          & LF
+                                & "int use (void);");
+      make ("cl/own.h",           "#include <s4g_clo.h>"                            & LF
+                                & "#define OWN_CHECK(a) (a)"                        & LF
+                                & "#if OWN_CHECK (1) && CLO_CODE"                   & LF     -- Not where it calls but its own.
+                                & "int own_only (void);"                            & LF
+                                & "#endif"                                          & LF
+                                & "int own (void);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("cl_pc"));
+      Text := to_Draft ([full ("cl/use.h")]).Text;
+      Own  := to_Draft ([full ("cl/own.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Comment /= 0,                                        "the draft should tell why it defines them ... failed !");
+      assert (has ("#define CLO_VERSION(a) ((a) * CLO_UNIT)"),     "the macro called should be ... failed !");
+      assert (has ("%define CLO_CODE 300 %enddef"),                "and one which the condition tests ... failed !");
+      assert (has ("%define CLO_UNIT 100 %enddef"),                "and one which its body names ... failed !");
+      assert (Index (Text, "CLO_UNUSED")      = 0,                 "but not one which neither names ... failed !");
+      assert (Index (Text, "define OWN_FLAG") = 0,                 "nor the header's own ... failed !");
+      assert (Comment < Index (Text, "%include ""use.h"""),        "they should be ahead of the headers ... failed !");
+      assert (Index (Own, "where they call a macro of one") = 0,   "none should be where the header calls but its own ... failed !");
+   end Calls_Test;
+
+
+
    procedure Umbrella_Test
    --
    -- A macro which a header of the library defines ahead of including the others, without
@@ -3862,6 +3926,7 @@ is
       Framework.add_test_Routine (T, Features_Test           'Access, "Features Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
       Framework.add_test_Routine (T, Members_Test            'Access, "Members Test");
+      Framework.add_test_Routine (T, Calls_Test              'Access, "Calls Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");
       Framework.add_test_Routine (T, Outside_Test            'Access, "Outside Test");
       Framework.add_test_Routine (T, beside_Root_Test        'Access, "beside Root Test");

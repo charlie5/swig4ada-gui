@@ -3340,19 +3340,35 @@ is
       end has_Any;
 
 
-      function unfollowed_Includes return Filenames.Vector
+      function unfollowed_Includes (by_Gcc_too : in Boolean := False) return Filenames.Vector
       --
       -- Those which the headers make that the draft does not follow, of the system and of other
-      -- libraries, but those which are doubtful or within a declaration, by their names.
+      -- libraries, but those which are doubtful or within a declaration, by their names; and
+      -- where by_Gcc_too, those which are doubtful but for whether a macro which gcc defines
+      -- itself is defined (Compiler.own_Names), as gcc makes them: boost asio's detail/config.hpp
+      -- includes <linux/version.h> within '#if defined (__linux__)', whose macros its conditions
+      -- call (add_Calls). Not always, as they are many, as of '#ifdef __cplusplus', and made gcc
+      -- take longer for the other rules, so that drafting took 2.5% longer.
       --
       is
          Result : Filenames.Vector := Outside;     -- As the draft includes them ahead of the others.
+
+
+         function by_Gcc (the_Include : in Header.Include) return Boolean
+         is
+         begin
+            return         the_Include.is_Doubtful
+                   and then not the_Include.in_Declaration
+                   and then the_Include.Name /= ""
+                   and then (for some Name of Header.needed_Names (the_Include) => Compiler.own_Names (as_CPP).contains (Name));
+         end by_Gcc;
+
       begin
          for Each of Ordered
          loop
             for the_Include of the_Headers (Each).Includes
             loop
-               if         is_Made (the_Include, Includer => Each)
+               if         (is_Made (the_Include, Includer => Each) or else (by_Gcc_too and then by_Gcc (the_Include)))
                  and then found_Header (the_Include, Includer => Each) = ""
                then
                   Filenames.add (to_String (the_Include.Name), To => Result);
@@ -6317,6 +6333,95 @@ is
       end add_Clearing;
 
 
+      function is_Defined_Elsewhere (Unknown    : in Header.Name_Set;
+                                     by_Gcc_too : in Boolean := False) return Boolean
+      --
+      -- Whether the file of an include which the draft does not follow (unfollowed_Includes, of
+      -- those which gcc makes where by_Gcc_too), as gcc finds it in its own folders or in those
+      -- of the Options (not those which it includes in turn), has a '#define' of one of the
+      -- Unknown, which is cheaper than a run of gcc.
+      --
+      is
+         use ada.Strings.fixed;
+
+         Folders : Filenames.Vector;
+
+
+         function defines_Any (Text : in String) return Boolean
+         is
+            Place : Natural := Index (Text, "define");
+            Next  : Natural;
+         begin
+            while Place /= 0
+            loop
+               Next := Place + 6;
+
+               if         Next < Text'Last
+                 and then Text (Next) in ' ' | HT
+               then
+                  Next := Index_non_Blank (Text, From => Next);
+
+                  if Next /= 0
+                  then
+                     declare
+                        Last : Natural := Next - 1;
+                     begin
+                        while Last < Text'Last and then is_Word (Text (Last + 1))
+                        loop
+                           Last := Last + 1;
+                        end loop;
+
+                        if         Last >= Next
+                          and then Unknown.contains (Text (Next .. Last))
+                        then
+                           return True;
+                        end if;
+                     end;
+                  end if;
+               end if;
+
+               Place := Index (Text, "define", From => Place + 6);
+            end loop;
+
+            return False;
+         end defines_Any;
+
+      begin
+         for Each of Compiler.Words_of (Options)
+         loop
+            if Each'Length > 2 and then Each (Each'First .. Each'First + 1) = "-I"
+            then
+               Folders.append (Each (Each'First + 2 .. Each'Last));
+            end if;
+         end loop;
+
+         Folders.append (Compiler.search_Folders (as_CPP));
+
+         for Name of unfollowed_Includes (by_Gcc_too)
+         loop
+            for Folder of Folders
+            loop
+               declare
+                  Found : constant String := absolute (Name, Folder => Folder);
+               begin
+                  if is_Readable (Found)
+                  then
+                     if defines_Any (text_File.load (Found))
+                     then
+                        return True;
+                     end if;
+
+                     exit;     -- The first which gcc finds.
+                  end if;
+               end;
+            end loop;
+         end loop;
+
+         return False;
+      end is_Defined_Elsewhere;
+
+
+
       procedure add_Members
       --
       -- Nor are the members of a structure what gcc reads where the conditions of the parts
@@ -6377,92 +6482,6 @@ is
 
             return False;
          end is_Compared;
-
-
-         function is_Defined_Elsewhere return Boolean
-         --
-         -- Whether the file of an include which the draft does not follow, as gcc finds it in its
-         -- own folders or in those of the Options (not those which it includes in turn), has a
-         -- '#define' of one of the Unknown.
-         --
-         is
-            use ada.Strings.fixed;
-
-            Folders : Filenames.Vector;
-
-
-            function defines_Any (Text : in String) return Boolean
-            is
-               Place : Natural := Index (Text, "define");
-               Next  : Natural;
-            begin
-               while Place /= 0
-               loop
-                  Next := Place + 6;
-
-                  if         Next < Text'Last
-                    and then Text (Next) in ' ' | HT
-                  then
-                     Next := Index_non_Blank (Text, From => Next);
-
-                     if Next /= 0
-                     then
-                        declare
-                           Last : Natural := Next - 1;
-                        begin
-                           while Last < Text'Last and then is_Word (Text (Last + 1))
-                           loop
-                              Last := Last + 1;
-                           end loop;
-
-                           if         Last >= Next
-                             and then Unknown.contains (Text (Next .. Last))
-                           then
-                              return True;
-                           end if;
-                        end;
-                     end if;
-                  end if;
-
-                  Place := Index (Text, "define", From => Place + 6);
-               end loop;
-
-               return False;
-            end defines_Any;
-
-         begin
-            for Each of Compiler.Words_of (Options)
-            loop
-               if Each'Length > 2 and then Each (Each'First .. Each'First + 1) = "-I"
-               then
-                  Folders.append (Each (Each'First + 2 .. Each'Last));
-               end if;
-            end loop;
-
-            Folders.append (Compiler.search_Folders (as_CPP));
-
-            for Name of unfollowed_Includes
-            loop
-               for Folder of Folders
-               loop
-                  declare
-                     Found : constant String := absolute (Name, Folder => Folder);
-                  begin
-                     if is_Readable (Found)
-                     then
-                        if defines_Any (text_File.load (Found))
-                        then
-                           return True;
-                        end if;
-
-                        exit;     -- The first which gcc finds.
-                     end if;
-                  end;
-               end loop;
-            end loop;
-
-            return False;
-         end is_Defined_Elsewhere;
 
       begin
          for Each of Ordered
@@ -6537,7 +6556,7 @@ is
          Reached.intersection (Unknown);
 
          if        Unknown.is_Empty
-           or else not (is_Elsewhere_Asked or else is_Compared or else not Reached.is_Empty or else is_Defined_Elsewhere)
+           or else not (is_Elsewhere_Asked or else is_Compared or else not Reached.is_Empty or else is_Defined_Elsewhere (Unknown))
          then
             return;
          end if;
@@ -6602,6 +6621,174 @@ is
             ahead_of_Headers.Names.union (Header.with_Bodies (Chosen, Values));
          end;
       end add_Members;
+
+
+
+      procedure add_Calls
+      --
+      -- Nor does swig4ada work out a condition which calls a macro of another library with its
+      -- arguments, as it takes one which is not defined for false (its warning 202), where gcc
+      -- stops at it, so that a header which compiles has it from an include which the draft does
+      -- not follow: boost asio's detail/config.hpp chooses epoll by 'LINUX_VERSION_CODE >=
+      -- KERNEL_VERSION (2,5,45)', of <linux/version.h>, so swig4ada laid out the data of asio's
+      -- select reactor, where g++ has epoll's, and the wrapper's check of the layout of
+      -- 'reactive_socket_service_base::base_implementation_type' failed. Where a condition of a
+      -- header of the draft calls such a macro (Header.Item.call_Tests), which the headers do not
+      -- define, and which may not be defined ahead of them, nor is gcc's own, each name which
+      -- such conditions test, and which gcc defines after the includes which the draft does not
+      -- follow (asked_Elsewhere), but those of the headers, of gcc and of swig4ada, is defined
+      -- ahead of the headers as gcc defines it, with those which its body names; but not one
+      -- whose body pastes what swig4ada can not read ('~ ##~'). Only where gcc has been asked of
+      -- the macros of the other libraries for the rules above, or where the file of an include
+      -- which the draft does not follow has a '#define' of one (is_Defined_Elsewhere), as asio's
+      -- <linux/version.h> does, as to ask gcc wherever a condition calls one, as boost's and
+      -- TensorFlow's do glibc's __GLIBC_PREREQ, made drafting take 3.5% longer. The includes
+      -- which gcc makes as it defines a macro itself are among them (unfollowed_Includes), as
+      -- asio's <linux/version.h> is made where gcc defines __linux__, and where gcc, asked of the
+      -- others, does not define a macro which is so called, it is asked again with them.
+      --
+      is
+         Own     : Header.Name_Set;     -- Those which the headers define,
+         Called  : Header.Name_Set;     -- and the macros of other libraries which their conditions call,
+         Unknown : Header.Name_Set;     -- and the names which those conditions test.
+      begin
+         for Each of Ordered
+         loop
+            Own.union (the_Headers (Each).Macros);
+         end loop;
+
+         for Each of Ordered
+         loop
+            for Cursor in the_Headers (Each).call_Tests.Iterate
+            loop
+               declare
+                  Called_Name : constant String := Header.Names_Maps.Key (Cursor);
+               begin
+                  if not (        Own                          .contains (Called_Name)
+                          or else ahead_of_Headers.Names       .contains (Called_Name)
+                          or else Compiler.own_Names (as_CPP).contains (Called_Name))
+                  then
+                     Called .include (Called_Name);
+                     Unknown.union   (Header.Names_of (to_String (Header.Names_Maps.Element (Cursor))));
+                  end if;
+               end;
+            end loop;
+         end loop;
+
+         Unknown.difference (Own);
+         Unknown.difference (ahead_of_Headers.Names);
+         Unknown.difference (Compiler.own_Names (as_CPP));
+         Unknown.difference (Compiler.limit_Names);
+
+         declare
+            So_Far : constant Header.Name_Set := Unknown;
+         begin
+            for Each of So_Far
+            loop
+               if Each'Length >= 4 and then Each (Each'First .. Each'First + 3) = "SWIG"     -- As swig4ada defines them itself.
+               then
+                  Unknown.delete (Each);
+               end if;
+            end loop;
+         end;
+
+         if        Unknown.is_Empty
+           or else not (is_Elsewhere_Asked or else is_Defined_Elsewhere (Unknown, by_Gcc_too => True))
+         then
+            return;
+         end if;
+
+         declare
+            use ada.Strings.fixed;
+
+
+            function Asked return Header.Definition_Map
+            --
+            -- What gcc defines after the includes which the draft does not follow, and where it
+            -- does not define a macro called so, after those which it makes itself too, as asio's
+            -- <linux/version.h>, asked again.
+            --
+            is
+               Usual : constant Header.Definition_Map := asked_Elsewhere;
+               Made  : constant Filenames.Vector      := unfollowed_Includes (by_Gcc_too => True);
+            begin
+               if         (for some Each of Called => not Usual.contains (Each))
+                 and then Natural (Made.Length) > Natural (unfollowed_Includes.Length)
+               then
+                  return Compiler.included_Macros (Made, as_CPP, Options, Undoing => undoing_Includes);
+               end if;
+
+               return Usual;
+            end Asked;
+
+
+            Elsewhere : constant Header.Definition_Map := Asked;
+            Chosen    :          Header.Name_Set;     -- Of the Unknown, those which gcc so defines.
+            Named     :          Header.Name_Set;     -- And those which their bodies name.
+
+
+            function is_Readable (Definition : in String) return Boolean
+            --
+            -- Whether swig4ada reads the Definition, as it stops at one which pastes what can not
+            -- be pasted ('_CCCL_PP_DEC_IMPL_TAG0 ~ ##~').
+            --
+            is
+               Paste : Natural := Index (Definition, "##");
+               Next  : Natural;
+            begin
+               while Paste /= 0
+               loop
+                  Next := Index_non_Blank (Definition, From => Paste + 2);
+
+                  if         Next /= 0
+                    and then not (ada.Characters.handling.is_Alphanumeric (Definition (Next)) or else Definition (Next) = '_')
+                  then
+                     return False;
+                  end if;
+
+                  Paste := Index (Definition, "##", From => Paste + 2);
+               end loop;
+
+               return True;
+            end is_Readable;
+
+         begin
+            for Each of Unknown
+            loop
+               if         Elsewhere.contains (Each)
+                 and then (for all Name of Header.with_Bodies ([Each], Elsewhere) => is_Readable (Elsewhere (Name)))
+               then
+                  Chosen.include (Each);
+               end if;
+            end loop;
+
+            for Each of Header.with_Bodies (Chosen, Elsewhere)
+            loop
+               if not (        Own                   .contains (Each)
+                       or else ahead_of_Headers.Names.contains (Each)
+                       or else Compiler.own_Names (as_CPP).contains (Each))
+               then
+                  Named.include (Each);
+               end if;
+            end loop;
+
+            if Named.is_Empty
+            then
+               return;
+            end if;
+
+            add_Line ("// swig4ada reads no header of the system nor of another library, so these, which the conditions of");
+            add_Line ("// the headers test where they call a macro of one, are defined as gcc defines them.");
+
+            for Each of Named
+            loop
+               add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
+            end loop;
+
+            add_Line;
+            ahead_of_Headers.Names.union (Named);
+         end;
+      end add_Calls;
 
    begin
       for Each of Headers
@@ -6861,6 +7048,7 @@ is
       add_Platform;     -- Under the standard which is chosen.
       add_Clearing;     -- So too, and with the macros of the platform.
       add_Members;
+      add_Calls;
 
       add_Line ("// SWIG does not follow an #include, so each header is named here, after those whose types it uses.");
 

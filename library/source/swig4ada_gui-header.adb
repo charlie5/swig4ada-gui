@@ -806,6 +806,69 @@ is
 
 
 
+   function called_Names_of (Condition : in String) return Name_Set
+   --
+   -- The names which the Condition, of an '#if', calls with arguments ('KERNEL_VERSION (2,5,45)'):
+   -- not 'defined', nor an operator of gcc's ('__has_include (<t.h>)'), nor what it asks of.
+   --
+   is
+      Result : Name_Set;
+      Each   : Natural := Condition'First;
+      Depth  : Natural := 0;     -- How deep in the parentheses of such an operator the Condition is.
+   begin
+      while Each <= Condition'Last
+      loop
+         if is_Word (Condition (Each))
+         then
+            declare
+               Word : constant String  := first_Word (Condition (Each .. Condition'Last));
+               Next :          Natural := Each + Word'Length;
+            begin
+               while Next <= Condition'Last and then Condition (Next) in ' ' | HT
+               loop
+                  Next := Next + 1;
+               end loop;
+
+               if         Next <= Condition'Last
+                 and then Condition (Next) = '('
+               then
+                  if         Depth = 0
+                    and then Word'Length > 6
+                    and then Word (Word'First .. Word'First + 5) = "__has_"
+                  then
+                     Depth := 1;
+                     Next  := Next + 1;
+
+                  elsif         Depth = 0
+                        and then Word (Word'First) not in '0' .. '9'
+                        and then Word /= "defined"
+                  then
+                     Result.include (Word);
+                  end if;
+               end if;
+
+               Each := Next;
+            end;
+
+         else
+            if    Condition (Each) = '(' and then Depth > 0
+            then
+               Depth := Depth + 1;
+
+            elsif Condition (Each) = ')' and then Depth > 0
+            then
+               Depth := Depth - 1;
+            end if;
+
+            Each := Each + 1;
+         end if;
+      end loop;
+
+      return Result;
+   end called_Names_of;
+
+
+
    procedure add_Tests (Condition : in     String;
                         Negated   : in out Name_Set;
                         Asserted  : in out Name_Set)
@@ -2281,6 +2344,27 @@ is
                end loop;
 
                Result.layout_Pairs.union (compared_Pairs (Rest));
+            end if;
+
+            if Directive in "if" | "elif"
+            then
+               for Called of called_Names_of (Rest)
+               loop
+                  declare
+                     Position : Names_Maps.Cursor;
+                     Inserted : Boolean;
+                  begin
+                     Result.call_Tests.insert (Called, null_unbounded_String, Position, Inserted);
+
+                     for Each of condition_Names (Rest)
+                     loop
+                        if Index (" " & Result.call_Tests (Position), " " & Each & " ") = 0
+                        then
+                           append (Result.call_Tests (Position), Each & " ");
+                        end if;
+                     end loop;
+                  end;
+               end loop;
             end if;
 
             if Directive in "if" | "ifdef" | "ifndef"
