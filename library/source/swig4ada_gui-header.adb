@@ -2511,9 +2511,16 @@ is
                      Result.empty_Macros.include (Rest);
                   end if;
                else
-                  in_Definition := True;
-                  read_Code (Rest (body_First (Rest) .. Rest'Last));     -- Its name and parameters are no use of them, as pyconfig.h's
-                  in_Definition := False;                                -- '#define HAVE_WCHAR_H 1' is not of HAVE_WCHAR_H.
+                  declare
+                     code_Prior  : constant unbounded_String := Prior;      -- The code's, as the last pieces of a body are not those ahead of the
+                     code_Latest : constant unbounded_String := Latest;     -- code after it: tkInt.h's '# define c_class class', for C alone, is not
+                  begin                                                       -- 'class MODULE_SCOPE' with the line which follows its '#else'.
+                     in_Definition := True;
+                     read_Code (Rest (body_First (Rest) .. Rest'Last));     -- Its name and parameters are no use of them, as pyconfig.h's
+                     in_Definition := False;                                -- '#define HAVE_WCHAR_H 1' is not of HAVE_WCHAR_H.
+                     Prior         := code_Prior;
+                     Latest        := code_Latest;
+                  end;
 
                   if body_First (Rest) <= Rest'Last
                   then

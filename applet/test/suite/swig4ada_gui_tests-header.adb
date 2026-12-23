@@ -668,7 +668,8 @@ is
       check ("int f (int **&p);",                                                      True);
       check ("int f (int n) { return n * &g == 0; }",                                  False);     -- not a product of an address,
       check ("#define M(n) ((n) * &g)",                                                False);     -- nor in a macro.
-   end CPP_Test;
+      check ("#define c_class class" & LF & "MODULE_SCOPE int f (void);",              False);     -- The end of a macro's body is not
+   end CPP_Test;                                                                                    -- ahead of the code which follows it.
 
 
 
