@@ -104,7 +104,8 @@ is
    -- option, the values of '__cplusplus' and '__STDC_VERSION__' which a '-std=c++11' or a
    -- '-std=c11' option, or the like, gives, and with '-platform-macros' those of the platform,
    -- as it tells them (Compiler.swig_platform_Macros), or with '-compiler-macros' those and
-   -- those of the compiler ('__GNUC__', Compiler.swig_compiler_Macros), each in the Predefined
+   -- those of the compiler ('__GNUC__', Compiler.swig_compiler_Macros), under the language and
+   -- the standard of the options, as some differ by them, each in the Predefined
    -- and the Names, of the value of a '-D' where one defines it ('-D__GNUC__=16'), as it then
    -- does. They are whole, as swig4ada defines no other but its own.
 
@@ -125,6 +126,19 @@ is
    function Option_of (the_Standard : in Standard;   is_CPP : in Boolean) return String;
    --
    -- That which gives swig4ada the Standard, as '-std=c++17'.
+
+
+   function under_Standard (Ahead  : in Header.Known_Macros;
+                            Before : in Header.Known_Macros;
+                            After  : in Header.Known_Macros;
+                            is_CPP : in Boolean) return Header.Known_Macros;
+   --
+   -- The Ahead, which may be defined ahead of a header under the options of which Before is
+   -- the option_Macros, under the standard which After adds to them (option_Macros of the
+   -- options with Option_of the standard): of its version of '__cplusplus', or of
+   -- '__STDC_VERSION__', and of the Predefined which swig4ada defines otherwise under it, where
+   -- the options give it its macros of the platform or of the compiler, as '__cpp_if_constexpr'
+   -- from C++17, which boost's config/compiler/gcc.hpp tests.
 
    function define_Line (Definition : in String;
                          Among      : in Header.Definition_Map := Header.Definition_Maps.empty_Map) return String;

@@ -848,6 +848,7 @@ is
       of_Platform   : Boolean               := False;     -- Whether swig4ada is to define its macros of the platform,
       of_Compiler   : Boolean               := False;     -- and of the compiler too,
       is_CPP        : Boolean               := False;     -- in a module of C++,
+      the_Standard  : unbounded_String;                   -- under the standard which '-std=c++20' names 'c++20', if any,
       Given         : Header.Definition_Map;              -- and the definition of each '-D', as swig4ada makes it ('X 1' of '-DX').
    begin
       for Each of the_Arguments
@@ -889,6 +890,7 @@ is
 
             elsif after ("-std=c++") /= ""
             then
+               the_Standard       := to_unbounded_String (after ("-std="));
                Result.CPP_Version := (if    after ("-std=c++") in "98" | "03" then 199711
                                       elsif after ("-std=c++") = "11"         then 201103
                                       elsif after ("-std=c++") = "14"         then 201402
@@ -898,6 +900,7 @@ is
 
             elsif after ("-std=c") /= ""
             then
+               the_Standard     := to_unbounded_String (after ("-std="));
                Result.C_Version := (if    after ("-std=c") in "89" | "90" then 0
                                     elsif after ("-std=c") = "95"         then 199409
                                     elsif after ("-std=c") = "99"         then 199901
@@ -916,8 +919,9 @@ is
       if of_Platform or else of_Compiler
       then
          declare
-            Platform : constant Header.Definition_Map := (if of_Compiler then Compiler.swig_compiler_Macros (is_CPP)
-                                                                         else Compiler.swig_platform_Macros);
+            Standard : constant String                := (if is_CPP = (Head (to_String (the_Standard), 3) = "c++") then to_String (the_Standard) else "");     -- Where it is of the language.
+            Platform : constant Header.Definition_Map := (if of_Compiler then Compiler.swig_compiler_Macros (is_CPP, Standard)
+                                                                         else Compiler.swig_platform_Macros (is_CPP, Standard));
          begin
             for Each in Platform.iterate
             loop
@@ -934,6 +938,54 @@ is
 
       return Result;
    end option_Macros;
+
+
+
+   function under_Standard (Ahead  : in Header.Known_Macros;
+                            Before : in Header.Known_Macros;
+                            After  : in Header.Known_Macros;
+                            is_CPP : in Boolean) return Header.Known_Macros
+   is
+      Result : Header.Known_Macros := Ahead;
+   begin
+      if is_CPP
+      then   Result.CPP_Version := After.CPP_Version;
+      else   Result.C_Version   := After.C_Version;
+      end if;
+
+      for Each in Before.Predefined.iterate
+      loop
+         declare
+            Name : constant String := Header.Definition_Maps.Key (Each);
+         begin
+            if not After.Predefined.contains (Name)     -- As '__GNUC_GNU_INLINE__' of C90.
+            then
+               Result.Predefined.exclude (Name);
+
+               if not After.Names.contains (Name)
+               then
+                  Result.Names.exclude (Name);
+               end if;
+            end if;
+         end;
+      end loop;
+
+      for Each in After.Predefined.iterate
+      loop
+         declare
+            Name : constant String := Header.Definition_Maps.Key (Each);
+         begin
+            if        not Before.Predefined.contains (Name)
+              or else Before.Predefined (Name) /= Header.Definition_Maps.Element (Each)
+            then
+               Result.Predefined.include (Name, Header.Definition_Maps.Element (Each));
+               Result.Names     .include (Name);
+            end if;
+         end;
+      end loop;
+
+      return Result;
+   end under_Standard;
 
 
 

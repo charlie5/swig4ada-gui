@@ -10,6 +10,7 @@ with
      ada.Characters.handling,
      ada.Characters.latin_1,
      ada.Containers.indefinite_hashed_Sets,
+     ada.Containers.indefinite_ordered_Maps,
      ada.Directories,
      ada.environment_Variables,
      ada.IO_Exceptions,
@@ -2131,63 +2132,112 @@ is
 
 
 
-   type swig_Probe is (of_Platform, of_Compiler_in_C, of_Compiler_in_CPP);     -- What swig4ada is asked of (swig_Macros):
+   -- What swig4ada told of each probe (swig_Macros), by its option, its language and its
+   -- standard ('-compiler-macros c++ c++20'): the macros, and which swig4ada it was, of what
+   -- time.
+   --
+   type swig_Answer is
+      record
+         Macros : Header.Definition_Map;
+         Asked  : unbounded_String;
+         Time   : GNAT.OS_Lib.OS_Time;
+      end record;
 
-   the_swig_Macros : array (swig_Probe) of Header.Definition_Map;     -- the macros as it told them,
-   swig_Asked      : array (swig_Probe) of unbounded_String;          -- which swig4ada it was,
-   swig_Time       : array (swig_Probe) of GNAT.OS_Lib.OS_Time;       -- and of what time.
+   package Answer_Maps is new ada.Containers.indefinite_ordered_Maps (String, swig_Answer);
+
+   swig_Answers : Answer_Maps.Map;
 
 
-   function swig_Macros (Probe_of : in swig_Probe) return Header.Definition_Map
+   function swig_Macros (of_Compiler : in Boolean;
+                         in_CPP      : in Boolean;
+                         Standard    : in String) return Header.Definition_Map
    --
    -- Those which swig4ada defines, each to its definition, given '-platform-macros', or
-   -- '-compiler-macros' in a module of C or of C++, of each which gcc, or g++, defines with
-   -- <limits.h> and <stdint.h> included, by what its preprocessor makes of the name; none
-   -- where it stops, as at an option which it does not know. Not those of the language and
-   -- its version ('__cplusplus', '__STDC_VERSION__'), which swig4ada defines of itself, as
-   -- the options decide them.
+   -- '-compiler-macros', in a module of C or of C++, under the Standard ('c++20', which
+   -- '-std=c++20' names, or none), of each which gcc, or g++, defines with <limits.h> and
+   -- <stdint.h> included, under GNU's form of the Standard, or of swig4ada's own (C90 or
+   -- C++98) where there is none, by what its preprocessor makes of
+   -- the name; none where it stops, as at an option which it does not know. Not those of the
+   -- language and its version ('__cplusplus', '__STDC_VERSION__'), which swig4ada defines of
+   -- itself, as the options decide them. swig4ada defines some otherwise under each standard,
+   -- as gcc does ('__cpp_if_constexpr' from C++17, '__cpp_concepts' from C++20), and they are
+   -- asked of g++ under the same, as it defines no '__cpp_concepts' under its own, C++17.
    --
    is
 
       use GNAT.OS_Lib;
 
       Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("swig4ada");
-      in_CPP  : constant Boolean          := Probe_of = of_Compiler_in_CPP;
+      Option  : constant String           := (if of_Compiler then "-compiler-macros" else "-platform-macros");
+      Key     : constant String           := Option & (if in_CPP then " c++ " else " c ") & Standard;
    begin
       if Program = null
       then
          return Header.Definition_Maps.empty_Map;
       end if;
 
-      if        Program.all /= swig_Asked (Probe_of)
-        or else File_Time_Stamp (Program.all) /= swig_Time (Probe_of)
+      if        not swig_Answers.contains (Key)
+        or else Program.all /= swig_Answers (Key).Asked
+        or else File_Time_Stamp (Program.all) /= swig_Answers (Key).Time
       then
          declare
-            Folder    : constant String := check_Folder & "-platform";     -- Not the check_Folder itself, which a run of Compile may be using.
-            Probe     : constant String := Folder & "/probe.i";
-            Option    : constant String := (if Probe_of = of_Platform then "-platform-macros" else "-compiler-macros");
-            Text      :          unbounded_String := to_unbounded_String ("%module probe" & LF);
-            Arguments :          Argument_List    := (if in_CPP then [new String'("-ada"), new String'("-c++"), new String'(Option), new String'("-E"), new String'(Probe)]
-                                                                else [new String'("-ada"),                       new String'(Option), new String'("-E"), new String'(Probe)]);
-            Status    : aliased  Integer          := 1;
-            Output    :          unbounded_String;
+            Folder     : constant String           := check_Folder & "-platform";     -- Not the check_Folder itself, which a run of Compile may be using.
+            Probe      : constant String           := Folder & "/probe.i";
+            Text       :          unbounded_String := to_unbounded_String ("%module probe" & LF);
+            Words      :          Filenames.Vector := ["-ada"];
+            Switches   :          Filenames.Vector;
+            Status     : aliased  Integer          := 1;
+            Output     :          unbounded_String;
+            the_Answer :          swig_Answer;
          begin
-            for Each in asked_Macros (Switches => Filenames.Vectors.empty_Vector,
+            if in_CPP
+            then
+               Words.append ("-c++");
+            end if;
+
+            Words.append (Option);
+
+            if Standard /= ""
+            then
+               Words   .append ("-std=" & Standard);
+               Switches.append ("-std=gnu" & Standard (Standard'First + 1 .. Standard'Last));     -- As the compiler of the wrapper, 'gnu++20' of 'c++20'.
+            else
+               Switches.append (if in_CPP then "-std=gnu++98" else "-std=gnu90");                -- swig4ada's own, where gcc's are later.
+            end if;
+
+            Words.append ("-E");
+            Words.append (Probe);
+
+            for Each in asked_Macros (Switches => Switches,
                                       Language => (if in_CPP then "c++" else "c"),
                                       Input    => "#include <limits.h>" & LF & "#include <stdint.h>" & LF).iterate
             loop
                append (Text, "@@ """ & Header.Definition_Maps.Key (Each) & """ @ " & Header.Definition_Maps.Key (Each) & LF);
             end loop;
 
+            declare
+               Arguments : Argument_List (1 .. Natural (Words.Length));
             begin
-               ada.Directories.create_Path (Folder);
-               text_File.save (Probe, to_String (Text));
-               Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
-                                                                              Input  => "",
-                                                                              Status => Status'Access));
-            exception
-               when GNAT.Expect.Invalid_Process | ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
-                  Status := 1;
+               for Each in Arguments'Range
+               loop
+                  Arguments (Each) := new String'(Words (Each));
+               end loop;
+
+               begin
+                  ada.Directories.create_Path (Folder);
+                  text_File.save (Probe, to_String (Text));
+                  Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
+                                                                                 Input  => "",
+                                                                                 Status => Status'Access));
+               exception
+                  when GNAT.Expect.Invalid_Process | ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                     Status := 1;
+               end;
+
+               for Each of Arguments
+               loop
+                  free (Each);
+               end loop;
             end;
 
             if ada.Directories.exists (Folder)
@@ -2195,35 +2245,32 @@ is
                ada.Directories.delete_Tree (Folder);
             end if;
 
-            for Each of Arguments
-            loop
-               free (Each);
-            end loop;
+            the_Answer.Macros := (if Status = 0 then platform_Definitions (to_String (Output))
+                                                else Header.Definition_Maps.empty_Map);
 
-            the_swig_Macros (Probe_of) := (if Status = 0 then platform_Definitions (to_String (Output))
-                                                         else Header.Definition_Maps.empty_Map);
+            the_Answer.Macros.exclude ("__cplusplus");          -- Which the options decide, as '-std=c++17' does,
+            the_Answer.Macros.exclude ("__STDC_VERSION__");
+            the_Answer.Macros.exclude ("__STDC__");             -- and which swig4ada defines of itself.
+            the_Answer.Asked := to_unbounded_String (Program.all);
+            the_Answer.Time  := File_Time_Stamp (Program.all);
 
-            the_swig_Macros (Probe_of).exclude ("__cplusplus");          -- Which the options decide, as '-std=c++17' does,
-            the_swig_Macros (Probe_of).exclude ("__STDC_VERSION__");
-            the_swig_Macros (Probe_of).exclude ("__STDC__");             -- and which swig4ada defines of itself.
-            swig_Asked      (Probe_of) := to_unbounded_String (Program.all);
-            swig_Time       (Probe_of) := File_Time_Stamp (Program.all);
+            swig_Answers.include (Key, the_Answer);
          end;
       end if;
 
       free (Program);
-      return the_swig_Macros (Probe_of);
+      return swig_Answers (Key).Macros;
    end swig_Macros;
 
 
 
-   function swig_platform_Macros return Header.Definition_Map
-   is (swig_Macros (of_Platform));
+   function swig_platform_Macros (is_CPP : in Boolean := False;   Standard : in String := "") return Header.Definition_Map
+   is (swig_Macros (of_Compiler => False, in_CPP => is_CPP, Standard => Standard));
 
 
 
-   function swig_compiler_Macros (is_CPP : in Boolean) return Header.Definition_Map
-   is (swig_Macros (if is_CPP then of_Compiler_in_CPP else of_Compiler_in_C));
+   function swig_compiler_Macros (is_CPP : in Boolean;   Standard : in String := "") return Header.Definition_Map
+   is (swig_Macros (of_Compiler => True, in_CPP => is_CPP, Standard => Standard));
 
 
 

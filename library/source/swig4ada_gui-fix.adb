@@ -4211,20 +4211,22 @@ is
          end if;
 
          declare
-            Current : constant Natural := (if Within.is_CPP then Ahead.CPP_Version else Ahead.C_Version);
+            Current : constant Natural             := (if Within.is_CPP then Ahead.CPP_Version else Ahead.C_Version);
+            Before  : constant Header.Known_Macros := Module.option_Macros (to_String (Within.Options));
          begin
             for Each of Module.Standards_of (Within.is_CPP)
             loop
                if Each.Version > Current
                then
                   declare
-                     Later : Header.Known_Macros := Ahead;
+                     -- With the macros which swig4ada defines otherwise under it, as '__cpp_if_constexpr' of C++17.
+                     --
+                     Later : constant Header.Known_Macros := Module.under_Standard (Ahead,
+                                                                                     Before,
+                                                                                     Module.option_Macros (  to_String (Within.Options)
+                                                                                                           & " " & Module.Option_of (Each, Within.is_CPP)),
+                                                                                     Within.is_CPP);
                   begin
-                     if Within.is_CPP
-                     then   Later.CPP_Version := Each.Version;
-                     else   Later.C_Version   := Each.Version;
-                     end if;
-
                      if is_Unseen (Later)
                      then
                         add (Label    =>   "Generate with " & Module.Option_of (Each, Within.is_CPP)
@@ -4240,7 +4242,7 @@ is
          if Ahead.Predefined.is_Empty     -- As where the options have no '-platform-macros'.
          then
             declare
-               Platform    : constant Header.Definition_Map := Compiler.swig_platform_Macros;
+               Platform    : constant Header.Definition_Map := Module.option_Macros (to_String (Within.Options) & " -platform-macros").Predefined;     -- Under the language and the standard of the options.
                on_Platform :          Header.Known_Macros   := Ahead;
             begin
                for Each in Platform.iterate

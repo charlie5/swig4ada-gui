@@ -2357,16 +2357,24 @@ is
          Known   : constant Module.Standards := Module.Standards_of (in_CPP);
 
 
-         function with_Version (Ahead : in Header.Known_Macros;   Version : in Natural) return Header.Known_Macros
+         -- Of the options, and of them under each of the Known, the macros which swig4ada
+         -- defines, as some differ by the standard (Module.under_Standard), each made once.
+         --
+         Before    : constant Header.Known_Macros := Module.option_Macros (Options);
+         Under     : array (Known'Range) of Header.Known_Macros;
+         has_Under : array (Known'Range) of Boolean := [others => False];
+
+
+         function with_Version (Ahead : in Header.Known_Macros;   Each : in Positive) return Header.Known_Macros
          is
-            Result : Header.Known_Macros := Ahead;
          begin
-            if in_CPP
-            then   Result.CPP_Version := Version;
-            else   Result.C_Version   := Version;
+            if not has_Under (Each)
+            then
+               Under     (Each) := Module.option_Macros (Options & " " & Module.Option_of (Known (Each), in_CPP));
+               has_Under (Each) := True;
             end if;
 
-            return Result;
+            return Module.under_Standard (Ahead, Before, Under (Each), in_CPP);
          end with_Version;
 
 
@@ -2419,16 +2427,16 @@ is
          end read_Headers;
 
 
-         function Errors (Version : in Natural) return Natural
+         function Errors (Standard : in Positive) return Natural
          --
-         -- Those of the Varying which swig4ada is sure to see under the standard of the Version.
+         -- Those of the Varying which swig4ada is sure to see under the Standard, of the Known.
          --
          is
             Result : Natural := 0;
          begin
             for Each of Varying
             loop
-               Result := Result + Header.seen_Errors (text_File.load (to_String (Each.Filename)), in_CPP, with_Version (Each.Ahead, Version));
+               Result := Result + Header.seen_Errors (text_File.load (to_String (Each.Filename)), in_CPP, with_Version (Each.Ahead, Standard));
             end loop;
 
             return Result;
@@ -2458,7 +2466,7 @@ is
          is
          begin
             the_Standard     := to_unbounded_String (Module.Option_of (Known (Each), in_CPP));
-            ahead_of_Headers := with_Version (ahead_of_Headers, Known (Each).Version);
+            ahead_of_Headers := with_Version (ahead_of_Headers, Each);
          end take;
 
 
@@ -2479,7 +2487,7 @@ is
          end if;
 
          declare
-            Least : Natural  := Errors (Known (Known'First).Version);
+            Least : Natural  := Errors (Known'First);
             Best  : Positive := Known'First;
          begin
             for Each in Known'First + 1 .. Known'Last
@@ -2487,7 +2495,7 @@ is
                exit when Least = 0;
 
                declare
-                  Count : constant Natural := Errors (Known (Each).Version);
+                  Count : constant Natural := Errors (Each);
                begin
                   if Count < Least
                   then
@@ -2502,7 +2510,7 @@ is
                take (Best);
 
             elsif     Own /= Known'First
-              and then Errors (Known (Own).Version) <= Least
+              and then Errors (Own) <= Least
             then
                take (Own);
                is_Compilers := True;

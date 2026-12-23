@@ -304,22 +304,26 @@ is
    -- tests it to use the type, nor the limits of a floating type, whose values have suffixes
    -- which it does not parse ('3.40282346638528859811704183484516925e+38F32').
 
-   function swig_platform_Macros return Header.Definition_Map;
+   function swig_platform_Macros (is_CPP : in Boolean := False;   Standard : in String := "") return Header.Definition_Map;
    --
-   -- Those which swig4ada defines where it is given '-platform-macros', each to its definition
-   -- ('__SIZEOF_LONG__ 8'): of the data, the system and the processor of the platform on which
-   -- it was built, and the limits of <limits.h> and <stdint.h> ('INT_MAX'). It is asked of
-   -- each which gcc defines with those two included, by what its preprocessor makes of the
-   -- name ('-E', which leaves one that it does not define as it is), once for each swig4ada of
-   -- the PATH and time of it; there are none where it can not be run.
+   -- Those which swig4ada defines where it is given '-platform-macros', in a module of C++
+   -- where is_CPP, under the Standard ('c++20', as '-std=c++20' names it, else none), each to
+   -- its definition ('__SIZEOF_LONG__ 8'): of the data, the system and the processor of the
+   -- platform on which it was built, and the limits of <limits.h> and <stdint.h> ('INT_MAX'),
+   -- and their constants ('UINT64_C'). It is asked of each which gcc defines with those two
+   -- included, under the Standard, by what its preprocessor makes of the name ('-E', which
+   -- leaves one that it does not define as it is), once for each language and standard, and
+   -- swig4ada of the PATH and time of it; there are none where it can not be run.
 
-   function swig_compiler_Macros (is_CPP : in Boolean) return Header.Definition_Map;
+   function swig_compiler_Macros (is_CPP : in Boolean;   Standard : in String := "") return Header.Definition_Map;
    --
    -- Those which swig4ada defines where it is given '-compiler-macros', in a module of C++
-   -- where is_CPP, each to its definition, asked alike: those of swig_platform_Macros, and
-   -- those by which gcc tells what it is ('__GNUC__ 14', '__VERSION__', and in C++ '__GNUG__',
-   -- '_GNU_SOURCE', '__cpp_rtti' and the like), as swig4ada then sees what a header has for
-   -- gcc alone. There are none where it knows it not, as an older swig4ada, which stops at it.
+   -- where is_CPP, under the Standard, each to its definition, asked alike: those of
+   -- swig_platform_Macros, and those by which gcc tells what it is ('__GNUC__ 14',
+   -- '__VERSION__', and in C++ '__GNUG__', '_GNU_SOURCE', '__cpp_rtti' and the like), as
+   -- swig4ada then sees what a header has for gcc alone. Some differ by the standard, as gcc's
+   -- do: '__cpp_if_constexpr' is defined from C++17, which boost's config/compiler/gcc.hpp
+   -- tests. There are none where it knows it not, as an older swig4ada, which stops at it.
 
    function compiler_Options (is_CPP : in Boolean) return String;
    --
