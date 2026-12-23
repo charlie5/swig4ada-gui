@@ -5056,7 +5056,8 @@ is
          Used     : Header.Name_Set;           -- and those which they name,
          Odd      : Header.Definition_Map;     -- and those where only a macro may be,
          Groups   : Header.Definition_Map;     -- and the groups of which one must be, each to the macros of where it is,
-         Heads    : Header.Name_Set;           -- and those of other libraries which calls of their own reach (reached_Heads).
+         Heads    : Header.Name_Set;           -- and those of other libraries which calls of their own reach (reached_Heads),
+         Borrowed : Header.Name_Set;           -- and those which their code reaches ahead of their own definitions (Header.Item.borrowed_Names).
 
 
          function is_Known (Name : in String) return Boolean
@@ -5317,9 +5318,24 @@ is
          hide_Own;
          Heads := reached_Heads (Own);
 
+         for Each of Ordered
+         loop
+            for Name of the_Headers (Each).borrowed_Names
+            loop
+               if         not ahead_of_Headers.Names.contains (Name)
+                 and then (for all Other of Ordered => not (         the_Headers (Other).Macros       .contains (Name)     -- As it would be redefined,
+                                                            and then not the_Headers (Other).undone_Macros.contains (Name)))
+                 and then (for all Other of Ordered => not the_Headers (Other).tested_Names.contains (Name))                 -- and not an X-macro, as LLVM's
+               then                                                                                                           -- OMPKinds.def tests and
+                  Borrowed.include (Name);                                                                                    -- undefines OMP_REQUIRES_TRAIT.
+               end if;
+            end loop;
+         end loop;
+
          if         (for all Each in Odd   .Iterate => is_Known  (Header.Definition_Maps.Key (Each)) or else is_Unseen (Odd    (Each)))
            and then (for all Each in Groups.Iterate => any_Known (Header.Definition_Maps.Key (Each)) or else is_Unseen (Groups (Each)))
-           and then Heads.is_Empty     -- As where a call of their own reaches another library's, their code may reach more.
+           and then Heads   .is_Empty     -- As where a call of their own reaches another library's, their code may reach more.
+           and then Borrowed.is_Empty
          then
             return;     -- As gcc need not be asked.
          end if;
@@ -5691,6 +5707,66 @@ is
                   end loop;
 
                   Defined.union (Foreign);
+               end if;
+            end;
+
+            declare
+               Taken : Header.Name_Set;     -- Of the Borrowed, those which gcc defines of another library,
+               Named : Header.Name_Set;     -- and those which their bodies name.
+
+
+               function has_Parameters (Name : in String) return Boolean     -- As tcl.h's Tcl_EvalObj, a function which tclDecls.h declares,
+               is                                                                 -- which it then undefines, and defines as a macro.
+                  Definition : constant String := Elsewhere.Element (Name);
+               begin
+                  return         Definition'Length > Name'Length
+                         and then Definition (Definition'First + Name'Length) = '(';
+               end has_Parameters;
+
+            begin
+               for Each of Borrowed
+               loop
+                  if         Elsewhere.contains (Each)
+                    and then not Defined.contains (Each)
+                    and then not has_Parameters (Each)
+                  then
+                     Taken.include (Each);
+                  end if;
+               end loop;
+
+               if not Taken.is_Empty
+               then
+                  declare
+                     Library : constant Header.Name_Set := Compiler.library_Names (as_CPP);     -- As 'NULL'.
+                  begin
+                     for Each of Header.with_Bodies (Taken, Elsewhere)
+                     loop
+                        if         Elsewhere.contains (Each)
+                          and then not Library.contains (Each)
+                          and then (Taken.contains (Each) or else not (is_Known (Each) or else Defined.contains (Each)))
+                        then
+                           Named.include (Each);
+                        end if;
+                     end loop;
+                  end;
+               end if;
+
+               if not Named.is_Empty
+               then
+                  if Defined.is_Empty
+                  then
+                     add_Line ("// swig4ada reads no header of another library, so these, which the headers' code uses ahead of their own");
+                     add_Line ("// definitions of them, are defined as gcc defines them, with those which their bodies name.");
+                  else
+                     add_Line ("// So are these, which the headers' code uses ahead of their own definitions of them, with those which their bodies name.");
+                  end if;
+
+                  for Each of Named
+                  loop
+                     add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
+                  end loop;
+
+                  Defined.union (Named);
                end if;
             end;
 

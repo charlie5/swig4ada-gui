@@ -124,6 +124,7 @@ is
          sure_Hiding     : Definition_Map;       -- Of each defined in a part which a macro hides (not its guard), those, and a '?' for more (hiding_Names, is_Plain).
          sure_Values     : Definition_Map;       -- Of the sure_Macros without parameters, each to its latest definition outside any doubtful part ('LIMIT 256').
          handed_Macros   : Place_Maps.Map;       -- Of the sure_Macros whose latest such definition is ahead of an include, each to the first include after it.
+         borrowed_Names  : Name_Set;             -- Those which its code reaches, by its macros' bodies too, ahead of its first '#undef' of them where swig4ada sees that (tk.h's TCL_STORAGE_CLASS).
 
          deciding_Names    : Name_Set;                      -- Those of the tested_Names which decide whether more than includes are seen.
          given_Definitions : given_Definition_Maps.Map;     -- Of each macro which is defined ahead of an include, its definitions (given_Macros).

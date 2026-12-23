@@ -268,6 +268,35 @@ is
              "A B D ");
 
       declare
+         Item : constant swig4ada_GUI.Header.Item := to_Header (  "#define EXT extern STORAGE"   & LF     -- A macro whose body names another's,
+                                                                & "#ifdef BUILD_IT"             & LF
+                                                                & "#undef STORAGE"              & LF     -- which it does not undefine where swig4ada
+                                                                & "#define STORAGE EXPORT"      & LF     -- sees it,
+                                                                & "#endif"                      & LF
+                                                                & "EXT int f (void);"           & LF     -- and uses, as tk.h does tcl.h's TCL_STORAGE_CLASS,
+                                                                & "int g (DIRECT);"             & LF     -- or one used itself,
+                                                                & "#undef STORAGE"              & LF     -- ahead of its own definition;
+                                                                & "#define STORAGE IMPORT"      & LF
+                                                                & "#undef DIRECT"               & LF
+                                                                & "#define OWN 1"               & LF     -- not one which it defined first,
+                                                                & "int h (OWN);"                & LF
+                                                                & "#undef OWN"                  & LF
+                                                                & "#undef AFTER"                & LF     -- nor one which it uses only after,
+                                                                & "int k (AFTER);"              & LF
+                                                                & "#undef UNUSED"               & LF     -- nor one which it does not use,
+                                                                & "int m (TESTED);"             & LF
+                                                                & "#ifdef TESTED"               & LF     -- nor one which it tests, as an X-macro,
+                                                                & "#endif"                      & LF
+                                                                & "#undef TESTED"               & LF
+                                                                & "#ifdef Z"                    & LF
+                                                                & "#undef EXT"                  & LF     -- nor where swig4ada may not see the '#undef'.
+                                                                & "#endif"                      & LF
+                                                                & "#define AFTER 2");
+      begin
+         check (Image (Item.borrowed_Names),   "DIRECT STORAGE ");
+      end;
+
+      declare
          Item : constant swig4ada_GUI.Header.Item := to_Header (  "#define A(x) x"               & LF & "#define B (x)"     & LF     -- Not one whose body
                                                                 & "#ifdef X"                     & LF                                -- but begins with a '('.
                                                                 & "#define C(y) C (y, 0)"        & LF & "#endif"            & LF

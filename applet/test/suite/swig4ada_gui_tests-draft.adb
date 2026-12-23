@@ -1504,6 +1504,79 @@ is
 
 
 
+   procedure Borrowed_Test
+   --
+   -- A macro which the headers define, but only after they undefine it, and which their code
+   -- uses ahead of that, as tk.h's EXTERN names tcl.h's TCL_STORAGE_CLASS, which it undefines
+   -- and defines again at its end, is defined ahead of the headers as gcc defines it, with those
+   -- which its body names; but not where a header defines it and does not undefine it, as
+   -- swig4ada would stop at the redefinition, nor where a header tests it, as an X-macro which
+   -- the includer of a header is to define, as LLVM's OMPKinds.def does OMP_REQUIRES_TRAIT, nor
+   -- one with parameters, as tclDecls.h declares Tcl_EvalObj, which tcl.h then undefines and
+   -- defines as a macro.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text   : unbounded_String;
+      Bare   : unbounded_String;
+      Tested : unbounded_String;
+   begin
+      make ("bw_pc/s4g_bwo.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_bwo" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/bw_oth");
+      make ("bw_oth/s4g_bwo.h",   "#define BWO_IMPORT"                     & LF     -- Another library.
+                                & "#define BWO_STORAGE BWO_IMPORT"         & LF
+                                & "#define bwo_call(x) bwo_call_2 (x, 0)");
+      make ("bw/use.h",           "#include <s4g_bwo.h>"                   & LF
+                                & "#define USE_EXTERN extern BWO_STORAGE"  & LF
+                                & "USE_EXTERN int use (void);"             & LF
+                                & "USE_EXTERN int bwo_call (int x);"       & LF
+                                & "#undef BWO_STORAGE"                     & LF
+                                & "#undef bwo_call"                        & LF
+                                & "#define BWO_STORAGE BWO_IMPORT");
+      make ("bw/bare.h",          "#include <s4g_bwo.h>"                   & LF
+                                & "#define BARE_EXTERN extern BWO_STORAGE" & LF
+                                & "BARE_EXTERN int bare (void);"           & LF
+                                & "#undef BWO_STORAGE"                     & LF
+                                & "#include ""again.h""");
+      make ("bw/again.h",         "#define BWO_STORAGE BWO_IMPORT"         & LF     -- Without undefining it.
+                                & "int again (void);");
+      make ("bw/tested.h",        "#include <s4g_bwo.h>"                   & LF
+                                & "#ifdef BWO_STORAGE"                     & LF
+                                & "#define TEST_EXTERN extern BWO_STORAGE" & LF
+                                & "#endif"                                 & LF
+                                & "TEST_EXTERN int tested (void);"         & LF
+                                & "#undef BWO_STORAGE");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("bw_pc"));
+      Text   := to_Draft ([full ("bw/use.h")])   .Text;
+      Bare   := to_Draft ([full ("bw/bare.h")])  .Text;
+      Tested := to_Draft ([full ("bw/tested.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (Index (Text, "which the headers' code uses ahead of their own") /= 0,
+              "the draft should tell why it defines them ... failed !");
+      assert (Index (Text, LF & "%define BWO_STORAGE BWO_IMPORT %enddef" & LF) /= 0,
+              "one which the code uses ahead of its own definition should be defined ... failed !");
+      assert (Index (Text, LF & "#define BWO_IMPORT" & LF) /= 0,
+              "so should one which its body names ... failed !");
+      assert (Index (Text, "bwo_call") = 0,
+              "but not one with parameters ... failed !");
+      assert (Index (Text, "%define BWO_STORAGE") < Index (Text, "%include ""use.h"""),
+              "they should be ahead of the headers ... failed !");
+      assert (Index (Bare, "define BWO_STORAGE") = 0,
+              "but not where a header defines it and does not undefine it ... failed !");
+      assert (Index (Tested, "define BWO_STORAGE") = 0,
+              "nor where a header tests it ... failed !");
+   end Borrowed_Test;
+
+
+
    procedure Features_Test
    --
    -- A macro of the features of the C library which a header that the draft follows defines
@@ -3676,6 +3749,7 @@ is
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");
       Framework.add_test_Routine (T, Attribute_Test          'Access, "Attribute Test");
       Framework.add_test_Routine (T, Foreign_Test            'Access, "Foreign Test");
+      Framework.add_test_Routine (T, Borrowed_Test           'Access, "Borrowed Test");
       Framework.add_test_Routine (T, Namespace_Test          'Access, "Namespace Test");
       Framework.add_test_Routine (T, Features_Test           'Access, "Features Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");

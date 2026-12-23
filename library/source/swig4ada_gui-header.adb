@@ -1250,6 +1250,72 @@ is
       is (for some Each of the_Conditions => Each = the_Condition);
 
 
+      function is_Reached (Name : in String) return Boolean
+      --
+      -- Whether the code so far names the macro of the Name, or a macro whose body names it, and
+      -- so on, as tk.h has its EXTERN, whose body names tcl.h's TCL_STORAGE_CLASS, ahead of its
+      -- '#undef' and '#define' of that at its end (borrowed_Names). Of at most a few macros, as
+      -- each is looked for in every body so far.
+      --
+      is
+         most_Users : constant := 20;
+
+         function is_Code (Each : in String) return Boolean
+         is (         Result.Names.contains (Each)
+             and then not Result.body_Names .contains (Each)
+             and then not Result.inner_Names.contains (Each));
+
+         Queue : Text_Vectors.Vector;
+         Next  : Positive := 1;
+      begin
+         if not Result.Names.contains (Name)     -- Named nowhere so far.
+         then
+            return False;
+
+         elsif is_Code (Name)
+         then
+            return True;
+         end if;
+
+         Queue.append (Name);
+
+         while         Next <= Queue.last_Index
+              and then Queue.last_Index <= most_Users
+         loop
+            for Definition of the_Bodies
+            loop
+               declare
+                  Last : Natural := Definition'First - 1;
+               begin
+                  while Last < Definition'Last and then is_Word (Definition (Last + 1))
+                  loop
+                     Last := Last + 1;
+                  end loop;
+
+                  declare
+                     User : String renames Definition (Definition'First .. Last);
+                  begin
+                     if         not Queue.contains (User)
+                       and then has_Code_Word (Definition (body_First (Definition) .. Definition'Last), Queue (Next))
+                     then
+                        if is_Code (User)
+                        then
+                           return True;
+                        end if;
+
+                        Queue.append (User);
+                     end if;
+                  end;
+               end;
+            end loop;
+
+            Next := Next + 1;
+         end loop;
+
+         return False;
+      end is_Reached;
+
+
       function tested_Macro (Directive : in String;   Rest : in String) return String
       --
       -- The macro which the condition of an '#if', '#ifdef' or '#ifndef' turns on, where it is
@@ -2457,6 +2523,16 @@ is
 
             elsif Directive = "undef"
             then
+               if         not is_Within (Doubtful)                     -- Where swig4ada sees it,
+                 and then not is_Within (for_C)
+                 and then not Result.outright_Macros.contains (Rest)     -- ahead of any definition of the header's own there,
+                 and then not Result.tested_Names   .contains (Rest)     -- but one which it tests, as an X-macro which its includer
+                 and then not Result.borrowed_Names .contains (Rest)     -- is to define, as LLVM's OMPKinds.def does OMP_REQUIRES_TRAIT,
+                 and then is_Reached (Rest)                               -- which Draft would pass over (add_Declaring).
+               then
+                  Result.borrowed_Names.include (Rest);
+               end if;
+
                forget (Rest);
                Result.undone_Macros.include (Rest);
 
