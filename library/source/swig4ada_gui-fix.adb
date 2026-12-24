@@ -553,7 +553,12 @@ is
       --
       -- The name which the wrapper has within the Scope at the place where the Message of its
       -- compiler tells that the Scope is not declared, as g++ tells the column of its last part
-      -- ('a2' of 'boost::tt_align_ns::a2'), else "".
+      -- ('a2' of 'boost::tt_align_ns::a2'), else "". Where the wrapper uses it as a type, as a
+      -- '*' or a '&' follows it, it is the whole name, with the scopes of its own, of a class
+      -- in a namespace ('detail::terminal' of 'boost::multiprecision::detail::terminal') or a
+      -- class within a class (boost hana's 'make_partial_t::secret'); else its first part, as
+      -- of a member of a class ('null_mutex' of '&boost::asio::detail::null_mutex::lock'), but
+      -- not an operator.
       --
       is
          Line   : constant String  := Line_of   (Message);
@@ -568,15 +573,54 @@ is
               and then Place <  Start + Scope'Length
               and then (Start = Line'First or else not is_Word_Part (Line (Start - 1)))
             then
-               Last := Start + Scope'Length + 1;     -- At its second ':'.
+               declare
+                  First : constant Positive := Start + Scope'Length + 2;
+                  Part  :          Natural  := 0;     -- The end of the first part.
+                  After :          Natural;
+               begin
+                  Last := First - 1;     -- At its second ':'.
 
-               while Last < Line'Last
-                 and then is_Word_Part (Line (Last + 1))
-               loop
-                  Last := Last + 1;
-               end loop;
+                  loop
+                     while Last < Line'Last
+                       and then is_Word_Part (Line (Last + 1))
+                     loop
+                        Last := Last + 1;
+                     end loop;
 
-               return Line (Start + Scope'Length + 2 .. Last);
+                     if Part = 0
+                     then
+                        Part := Last;
+                     end if;
+
+                     exit when    Last + 3 > Line'Last
+                          or else Line (Last + 1 .. Last + 2) /= "::"
+                          or else not is_Word_Part (Line (Last + 3))
+                          or else (Last + 10 <= Line'Last
+                                   and then Line (Last + 3 .. Last + 10) = "operator");
+                     Last := Last + 2;
+                  end loop;
+
+                  After := Last + 1;
+
+                  while After <= Line'Last
+                    and then Line (After) = ' '
+                  loop
+                     After := After + 1;
+                  end loop;
+
+                  if Line (First .. Part) = "operator"
+                  then
+                     return "";
+
+                  elsif After <= Line'Last
+                    and then Line (After) in '*' | '&'
+                  then
+                     return Line (First .. Last);
+
+                  else
+                     return Line (First .. Part);
+                  end if;
+               end;
             end if;
 
             Start := Index (Line, Scope & "::", From => Start + 1);
@@ -678,7 +722,7 @@ is
                begin
                   if Inner /= ""
                   then
-                     add (Scope & "::" & Inner, To => Context.member_Names);
+                     Context.scoped_Names.include (Scope & "::" & Inner, Inner);
                      Context.Scoped.include (Line, Scope & "::" & Inner);
                   end if;
                end;
@@ -2827,6 +2871,11 @@ is
       -- So is one within a scope which is not declared: with '-compiler-macros', swig4ada sees the
       -- 'namespace tt_align_ns { struct a2 ...' which type_with_alignment.hpp has for gcc, which
       -- boost's optional.hpp includes for C++98, as swig4ada reads it, and g++, of C++17, does not.
+      -- So too is a class within a class which they declare so, as the types of the headers have
+      -- no nested class, and swig4ada binds the nested classes of a class which '%ignore' leaves
+      -- out (boost hana's 'make_partial_t::secret' and 'placeholder::secret', which then clash);
+      -- and one which they declare without the outer parts of the scope, as a macro may open it,
+      -- as MPL's BOOST_MPL_AUX_ADL_BARRIER_NAMESPACE_OPEN does 'namespace mpl_ {', of 'mpl_::na'.
       --
       for Each of Result.member_Names
       loop
@@ -2834,6 +2883,42 @@ is
          then
             add (Each, To => Result.hidden_Names);
          end if;
+      end loop;
+
+      for Each in Result.scoped_Names.Iterate
+      loop
+         declare
+            Name  : constant String  := Name_Maps.Key     (Each);
+            Inner : constant String  := Name_Maps.Element (Each);
+            Scope : constant String  := Name (Name'First .. Name'Last - Inner'Length - 2);
+            From  :          Natural := Scope'First;     -- Of the parts of the Scope which are kept.
+            Last  :          Natural;
+         begin
+            Scopes:
+            loop
+               Last := Inner'Last;
+
+               loop
+                  declare
+                     Outer : constant String := Scope (From .. Scope'Last);
+                  begin
+                     if Result.full_Names.contains ((if Outer = "" then "" else Outer & "::") & Inner (Inner'First .. Last))
+                     then
+                        add (Name, To => Result.hidden_Names);
+                        exit Scopes;
+                     end if;
+                  end;
+
+                  Last := ada.Strings.fixed.Index (Inner (Inner'First .. Last), "::", Going => ada.Strings.Backward);
+                  exit when Last = 0;
+                  Last := Last - 1;
+               end loop;
+
+               exit Scopes when From > Scope'Last;
+               From := ada.Strings.fixed.Index (Scope (From .. Scope'Last), "::");
+               From := (if From = 0 then Scope'Last + 1 else From + 2);
+            end loop Scopes;
+         end;
       end loop;
 
       if Result.is_CPP
@@ -4680,7 +4765,8 @@ is
             Stopped     : constant Boolean :=         Index (the_Message, ": Error: CPP #error ")       /= 0
                                              or else Index (the_Message, ": Warning 205: CPP #error ") /= 0;
             Left_out    : constant Boolean :=        (Compiler.missing_Symbol (the_Message) /= "" and then Within.Exporters.is_Empty)
-                                             or else Compiler.undeclared_Name (the_Message) /= "";
+                                             or else Compiler.undeclared_Name  (the_Message) /= ""
+                                             or else Compiler.undeclared_Scope (the_Message) /= "";     -- Of a class within it (Context.Scoped).
             Lost        : constant Boolean :=         Within.found_Folders.contains (the_Message)
                                              or else Within.feature_Users.contains (the_Message)
                                              or else Within.Definitions  .contains (the_Message)

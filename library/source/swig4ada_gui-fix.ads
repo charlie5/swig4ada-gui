@@ -140,7 +140,8 @@ private
          missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, or what uses it, each once,
          hidden_Names  : Filenames.Vector;       -- and what the compiler does not see declared, as it tells, or which a macro of the headers that uses such is,
          Expanding     : Name_Maps.Map;          -- of the place of each message that a name is not declared, which the wrapper's line does not have, the name there, or where it is at a header's line, the macro which the wrapper expands.
-         member_Names  : Filenames.Vector;       -- Of each message that a name is not a member of its scope, or that its scope is not declared, 'S::N', each once, which may be that of a type,
+         member_Names  : Filenames.Vector;       -- Of each message that a name is not a member of its scope, 'S::N', each once, which may be that of a type,
+         scoped_Names  : Name_Maps.Map;          -- and of each that its scope is not declared, alike, which may be that of a class within a type, the name within the scope,
          Scoped        : Name_Maps.Map;          -- and of the line of each of the second, that which the wrapper uses within the scope.
          Users         : Name_Maps.Map;          -- Of the line of each message that the libraries lack a symbol, that of the function of the headers whose code refers to it.
          Exporters     : Name_Maps.Map;          -- Of each symbol of C which the libraries lack, the library of the linker's folders which defines it, as '-lupb'.

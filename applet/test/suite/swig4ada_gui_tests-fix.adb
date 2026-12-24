@@ -1070,7 +1070,10 @@ is
                    & "int is_shell (void *w);" & LF & "#define is_shell(w) check (w, shell_class)" & LF
                    & "#define SHELL_KIND shell_kind" & LF
                    & "namespace tt { struct convertible { convertible (int); }; }" & LF
-                   & "namespace geo { namespace al { struct __attribute__((__aligned__(2))) a2 {}; } }" & LF);
+                   & "namespace geo { namespace al { struct __attribute__((__aligned__(2))) a2 {}; } }" & LF
+                   & "namespace geo { namespace al { namespace in { struct a3 {}; } } }" & LF
+                   & "namespace geo { namespace al { struct a4 { struct secret {}; }; } }" & LF
+                   & "OPEN_MP struct na_t {}; CLOSE_MP" & LF);
 
       make ("foo_wrap.c",     "#include ""foo.h"""                               & LF     -- 1
                             & "void Ada_k (void * a_arg1) {"                     & LF
@@ -1098,7 +1101,14 @@ is
                             & "  tt::convertible *arg3 = (tt::convertible *) 0 ;" & LF     -- 13
                             & "  arg3 = new tt::convertible (a_arg1);"           & LF
                             & "  geo::al::a2 *arg1 = 0 ;"                        & LF     -- 15
-                            & "  arg1 = (geo::al::a2 *)a_arg1;"                  & LF);
+                            & "  arg1 = (geo::al::a2 *)a_arg1;"                  & LF
+                            & "  geo::al::in::a3 *arg1 = 0 ;"                    & LF     -- 17
+                            & "  geo::al::a4::secret *arg1 = 0 ;"                & LF
+                            & "  geo::al::a5::secret *arg1 = 0 ;"                & LF     -- 19
+                            & "  f (&geo::al::a4::lock);"                        & LF
+                            & "  geo::al::a4::operator== (a, b);"                & LF     -- 21
+                            & "  geo::al::operator+ (a, b);"                     & LF
+                            & "  mp::na_t *arg1 = 0 ;"                           & LF);   -- 23
 
       check (Labels (Fixes (Implicit ("f"))),   "Add %ignore f;|");     -- As gcc tells that it is a call, it is not looked for.
       check (Labels (Fixes ("foo_wrap.cxx:3:33: error: 'add' is not a member of 'shop::Shop'", Options => "-c++")),   "Add %ignore shop::Shop::add;|");
@@ -1126,6 +1136,20 @@ is
       check (Labels (Fixes ("foo_wrap.cxx:14:14: error: 'tt' has not been declared", Options => "-c++")),    "Add %ignore tt::convertible;|");
       check (Labels (Fixes ("foo_wrap.cxx:3:23: error: 'shop' has not been declared", Options => "-c++")),   "");     -- Not one which they do not declare,
       check (Labels (Fixes ("foo_wrap.cxx:15:3: error: 'al' has not been declared", Options => "-c++")),     "");     -- nor where the line has not the scope at the column.
+      check (Labels (Fixes ("foo_wrap.cxx:17:8: error: 'geo::al' has not been declared", Options => "-c++")),
+             "Add %ignore geo::al::in::a3;|");     -- With the scopes of its own, as boost's 'multiprecision::detail::terminal',
+      check (Labels (Fixes ("foo_wrap.cxx:18:8: error: 'geo::al' has not been declared", Options => "-c++")),
+             "Add %ignore geo::al::a4::secret;|");     -- and within a class which they declare, as boost hana's 'make_partial_t::secret',
+      check (Labels (Fixes ("foo_wrap.cxx:19:8: error: 'geo::al' has not been declared", Options => "-c++")),
+             "");                                       -- but not one which they do not.
+      check (Labels (Fixes ("foo_wrap.cxx:20:13: error: 'geo::al' has not been declared", Options => "-c++")),
+             "Add %ignore geo::al::a4;|");              -- Of a member, its class,
+      check (Labels (Fixes ("foo_wrap.cxx:21:8: error: 'geo::al' has not been declared", Options => "-c++")),
+             "Add %ignore geo::al::a4;|");              -- as of an operator of it,
+      check (Labels (Fixes ("foo_wrap.cxx:22:8: error: 'geo::al' has not been declared", Options => "-c++")),
+             "");                                       -- but nothing of an operator of the scope.
+      check (Labels (Fixes ("foo_wrap.cxx:23:3: error: 'mp' has not been declared", Options => "-c++")),
+             "Add %ignore mp::na_t;|");                 -- So of one which they declare without the scope, as a macro opens it, as MPL's 'mpl_::na'.
 
       -- Not a type, nor a name which a declaration of the wrapper declares with a type which the
       -- compiler does not know, as it then reads the declaration as an expression.
@@ -1185,6 +1209,23 @@ is
 
       check (Labels (Fixes (Implicit ("f"), Besides => the_Others, Text => with_Ignores ("%ignore f;" & LF))),
              "Leave out 2 of the 3 declarations which the compiler of the wrapper does not see|");
+
+      -- Fix all makes the fix of a class within a scope which g++ tells is not declared, as of a
+      -- name, as boost's is_enum.hpp includes add_reference.hpp and the like within '#ifndef
+      -- BOOST_IS_ENUM', which intrinsics.hpp defines for gcc, which swig4ada sees under
+      -- '-compiler-macros' and the draft did not, so that its draft of pending/integer_log2.hpp
+      -- bound the 'boost::type_traits::no_type' of yes_no_type.hpp, which g++ does not read, and
+      -- Fix all made no round.
+      --
+      declare
+         Scope : constant String := "foo_wrap.cxx:15:8: error: 'geo::al' has not been declared" & LF
+                                  & "foo_wrap.cxx:16:16: error: 'geo::al' has not been declared";
+      begin
+         make ("foo.i", Plain);
+         check (to_String (sure_Fix (Scope, Within => to_Context (full ("foo.i"), "-c++", Messages => Scope),
+                                            Text   => Plain).Label),
+                "Add %ignore geo::al::a2;");
+      end;
    end Hidden_Test;
 
 
