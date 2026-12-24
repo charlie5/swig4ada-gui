@@ -1261,7 +1261,8 @@ is
       first_Spaces : Braces_Vectors.Vector;
       has_Ended    : Boolean_Vectors.Vector;    -- Whether it has,
       was_Likely   : Boolean_Vectors.Vector;    -- and whether a part of it was taken for one which swig4ada sees, after which none is,
-      has_Elifs    : Boolean_Vectors.Vector;    -- and whether it has an '#elif'.
+      has_Elifs    : Boolean_Vectors.Vector;    -- and whether it has an '#elif',
+      is_Hidden    : Boolean_Vectors.Vector;    -- and whether the part is one which no reader sees (hides_Part).
 
       -- Of each '#if' which the latest line is within, the macros which each of its parts so far
       -- has defined, and not undefined, by its end, each with the definition of the part which
@@ -1593,6 +1594,72 @@ is
 
          return to_String (Result);
       end hidden_By;
+
+
+      function hides_Part return Boolean
+      --
+      -- Whether the latest part, which is likely, is one which no reader sees, as the header
+      -- has defined its macro by then, outside any doubtful part, and not undefined it, as of
+      -- '#ifndef FOO', or of the '#else' of '#ifdef FOO' (hidden_By): boost geometry's
+      -- promote_integral.hpp defines BOOST_GEOMETRY_NO_MULTIPRECISION_INTEGER, and then includes
+      -- multiprecision's cpp_int.hpp within '#if !defined(BOOST_GEOMETRY_NO_MULTIPRECISION_INTEGER)',
+      -- which a draft followed, as the part, which begins with a '!', is taken for one which
+      -- swig4ada sees, so that the wrapper used the 'boost::multiprecision' which g++ does not see.
+      -- A definition within likely parts which may hide it counts only where the latest part is
+      -- within each of them too (by their macros), as that is within the header's guard.
+      --
+      is
+         Macro     : constant String := to_String (the_Macros.last_Element);
+         Enclosing : unbounded_String;     -- The macros of the likely parts which the latest is within, each after a blank.
+      begin
+         if        the_Conditions.last_Element /= Likely
+           or else Macro = ""
+           or else Index (Macro, " ") /= 0
+           or else not Result.sure_Macros.contains (Macro)
+         then
+            return False;
+
+         elsif not Result.sure_Hiding.contains (Macro)
+         then
+            return True;
+         end if;
+
+         for Each in the_Conditions.first_Index .. the_Conditions.last_Index - 1
+         loop
+            if         the_Conditions (Each) = Likely
+              and then the_Macros (Each)     /= ""
+            then
+               append (Enclosing, " " & the_Macros (Each));
+            end if;
+         end loop;
+
+         append (Enclosing, " ");
+
+         declare
+            Hiding : constant String  := Result.sure_Hiding (Macro) & " ";
+            First  :          Natural := Hiding'First;
+            Last   :          Natural;
+         begin
+            loop
+               while First <= Hiding'Last and then Hiding (First) = ' '
+               loop
+                  First := First + 1;
+               end loop;
+
+               exit when First > Hiding'Last;
+               Last := Index (Hiding, " ", From => First) - 1;
+
+               if Index (Enclosing, " " & Hiding (First .. Last) & " ") = 0     -- As of a '?', which a part of more than a macro has.
+               then
+                  return False;
+               end if;
+
+               First := Last + 1;
+            end loop;
+         end;
+
+         return True;
+      end hides_Part;
 
 
       -- The latest pieces of the code, but those of the bodies of macros, for its odd_Names:
@@ -2475,6 +2542,7 @@ is
                   has_Elifs .append (False);
 
                   the_Macros.append (to_unbounded_String (tested_Macro (Directive, Rest)));     -- Of use but where the part is doubtful.
+                  is_Hidden .append (hides_Part);
                   the_Tested.append (to_unbounded_String (if    Directive = "ifdef"  then  "defined (" & Rest & ")"
                                                           elsif Directive = "ifndef" then "!defined (" & Rest & ")"
                                                           else  "(" & Rest & ")"));
@@ -2521,6 +2589,8 @@ is
                then
                   the_Macros (the_Macros.last_Index) := null_unbounded_String;
                end if;
+
+               is_Hidden (is_Hidden.last_Index) := hides_Part;
 
                if the_Tested.last_Element /= ""     -- Not after an '#else'.
                then
@@ -2629,6 +2699,7 @@ is
                has_Ended   .delete_last;
                was_Likely  .delete_last;
                has_Elifs   .delete_last;
+               is_Hidden   .delete_last;
                begin_Part;
 
             elsif         is_Within (for_CPP)
@@ -2817,24 +2888,27 @@ is
                            end loop;
                         end if;
 
-                        Result.Includes.append (Include' (Name            => to_unbounded_String (Name),
-                                                          is_Quoted       => is_Quoted,
-                                                          is_Doubtful     => (is_Within (Doubtful) and then not Sure) or else is_Within (for_CPP),
-                                                          is_Late         => False,     -- Set when the declarations have been counted.
-                                                          in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("1235")) /= 0,
-                                                          Scope           => to_unbounded_String (Scope_of (to_String (Spaces))),
-                                                          needed_Macro    => to_unbounded_String (needed_Macro),
-                                                          value_Condition => to_unbounded_String (value_Condition),
-                                                          hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " "),
-                                                          Macro           => to_unbounded_String (if is_Computed then Rest else "")));
-                        prior_Counts.append (declaration_Count);
-
-                        if         not is_Quoted
-                          and then not is_Computed
-                          and then Index (Name, ".") = 0     -- As <string>, which only C++ has.
-                          and then not is_Within (for_CPP)
+                        if not (for some Each of is_Hidden => Each)     -- Which neither swig4ada nor a compiler reads.
                         then
-                           Result.is_CPP := True;
+                           Result.Includes.append (Include' (Name            => to_unbounded_String (Name),
+                                                             is_Quoted       => is_Quoted,
+                                                             is_Doubtful     => (is_Within (Doubtful) and then not Sure) or else is_Within (for_CPP),
+                                                             is_Late         => False,     -- Set when the declarations have been counted.
+                                                             in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("1235")) /= 0,
+                                                             Scope           => to_unbounded_String (Scope_of (to_String (Spaces))),
+                                                             needed_Macro    => to_unbounded_String (needed_Macro),
+                                                             value_Condition => to_unbounded_String (value_Condition),
+                                                             hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " "),
+                                                             Macro           => to_unbounded_String (if is_Computed then Rest else "")));
+                           prior_Counts.append (declaration_Count);
+
+                           if         not is_Quoted
+                             and then not is_Computed
+                             and then Index (Name, ".") = 0     -- As <string>, which only C++ has.
+                             and then not is_Within (for_CPP)
+                           then
+                              Result.is_CPP := True;
+                           end if;
                         end if;
                      end;
                   end if;

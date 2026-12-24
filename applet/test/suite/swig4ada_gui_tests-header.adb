@@ -139,6 +139,33 @@ is
                                & "#else"               & LF & "#include ""m.h""" & LF                               -- macro which may be the
                                & "#endif"              & LF).Includes),                                             -- library's.
              """a.h""?A ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""?A ""h.h""? ""i.h""? ""j.h"" ""k.h"" ""l.h"" ""m.h""? ");
+
+      -- None within a part which no reader sees, as the header has defined its macro by then,
+      -- outside any part, as boost geometry's promote_integral.hpp does that of its include of
+      -- multiprecision's cpp_int.hpp within '#if !defined (BOOST_GEOMETRY_NO_MULTIPRECISION_INTEGER)'.
+      --
+      check (Image (to_Header (  "#define NO_MP"         & LF
+                               & "#if !defined (NO_MP)"  & LF & "#include ""a.h""" & LF     -- Not seen,
+                               & "#  ifdef B"            & LF & "#include ""b.h""" & LF     -- nor within it,
+                               & "#  endif"              & LF
+                               & "#else"                 & LF & "#include ""c.h""" & LF
+                               & "#endif"                & LF
+                               & "#ifndef NO_MP"         & LF & "#include ""d.h""" & LF
+                               & "#endif"                & LF
+                               & "#ifdef NO_MP"          & LF & "#include ""e.h""" & LF
+                               & "#else"                 & LF & "#include ""f.h""" & LF     -- nor the '#else' of an '#ifdef'.
+                               & "#endif"                & LF
+                               & "#ifndef G"             & LF & "#define G"        & LF
+                               & "#include ""g.h"""      & LF                               -- Not where it is defined within the part,
+                               & "#endif"                & LF
+                               & "#ifndef H"             & LF & "#define K"        & LF     -- nor within one which may be hidden,
+                               & "#endif"                & LF
+                               & "#ifndef K"             & LF & "#include ""k.h""" & LF
+                               & "#endif"                & LF
+                               & "#undef NO_MP"          & LF
+                               & "#ifndef NO_MP"         & LF & "#include ""m.h""" & LF     -- nor once it is undefined.
+                               & "#endif"                & LF).Includes),
+             """c.h"" ""e.h"" ""g.h"" ""k.h"" ""m.h"" ");     -- Its '#else' is sure, as of a macro which the header defines.
    end doubtful_Includes_Test;
 
 
