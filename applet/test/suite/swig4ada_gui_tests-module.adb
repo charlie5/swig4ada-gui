@@ -184,9 +184,9 @@ is
       make ("a/foo.i", "%module foo");
 
       the_Module := to_Module (full ("a/foo.i"),
-                               Options => "-c++ -outdir ../out -o ""x y.cxx"" -DA -DB=""c d"" -I. -I/usr/include -I""../my inc"" -w302 -namespace lace -cpperraswarn -std=c++17 -platform-macros");
+                               Options => "-c++ -outdir ../out -o ""x y.cxx"" -DA -DB=""c d"" -I. -I/usr/include -I""../my inc"" -w302 -namespace lace -cpperraswarn -std=c++17 -platform-macros -cpp-exceptions -no-check-layout");
 
-      check  (the_Module.Options,   "-DA|-DB=c d|-namespace|lace|-cpperraswarn|-std=c++17|-platform-macros|");
+      check  (the_Module.Options,   "-DA|-DB=c d|-namespace|lace|-cpperraswarn|-std=c++17|-platform-macros|-cpp-exceptions|");
       check  (the_Module.Folders,   "~/a|/usr/include|~/my inc|");
       assert (the_Module.is_CPP,    "'-c++' is given ... failed !");
    end Options_Test;

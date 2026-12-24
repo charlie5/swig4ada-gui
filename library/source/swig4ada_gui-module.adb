@@ -28,7 +28,10 @@ is
    procedure read_Options (Options : in String;   Folder : in String;
                                                   Module : in out Item)
    --
-   -- Those which tell of the output, rather than of how the module is read, are passed over.
+   -- Those which tell of the output, rather than of how the module is read, are passed over, but
+   -- '-cpp-exceptions', as a module which imports it must be generated alike (swig4ada's manual, 'C++
+   -- exceptions as Ada exceptions'): the packages of its classes have the exceptions which its own
+   -- run gave them, and a wrapper of the other would else catch what its functions throw.
    --
    is
       use GNAT.OS_Lib;
@@ -64,6 +67,7 @@ is
                  or else Argument = "-platform-macros"     -- as do the macros of the platform,
                  or else Argument = "-compiler-macros"     -- and of the compiler.
                  or else Argument = "-cpperraswarn"
+                 or else Argument = "-cpp-exceptions"
             then
                Module.Options.append (Argument);
 

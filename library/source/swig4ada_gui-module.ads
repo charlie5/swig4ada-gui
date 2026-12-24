@@ -22,7 +22,7 @@ is
          Own      : Filenames.Vector;                           -- Those which it binds itself, as SWIG reads a file once: those which it first comes to by an '%include', not in a module which it imports.
 
          Folders  : Filenames.Vector;                           -- Where its files are found, beside its own folder.
-         Options  : Filenames.Vector;                           -- The others which it must be read with, one to each element.
+         Options  : Filenames.Vector;                           -- The others which it must be read, or imported, with, one to each element.
          is_CPP   : Boolean := False;
       end record;
 

@@ -1061,6 +1061,10 @@ is
       check (to_String (to_Draft (Headers => [full ("std/atomic.h")],
                                   Modules => [module_From ("std/old.i", "-std=c99")]).Options),
              "-I" & full ("std") & " -std=c99");
+
+      check (to_String (to_Draft (Headers => [full ("std/atomic.h")],     -- And whether the exceptions of C++ reach Ada, as a module
+                                  Modules => [module_From ("std/old.i", "-c++ -cpp-exceptions -std=c++17")]).Options),     -- and one which
+             "-c++ -I" & full ("std") & " -cpp-exceptions -std=c++17");                                                     -- imports it must be generated alike.
    end Standard_Test;
 
 
