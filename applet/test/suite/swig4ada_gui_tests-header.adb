@@ -267,8 +267,14 @@ is
                                                & "#endif"                     & LF
                                                & "#endif");
    begin
-      check (Image (the_Header.Macros),        "FOUR G_H MSC ONE THREE TWO ");
+      check (Image (the_Header.Macros),        "CPP FOUR G_H MSC ONE THREE TWO ");     -- In any part, as that for C++ alone too,
       check (Image (the_Header.sure_Macros),   "G_H ONE THREE ");
+
+      check (Image (to_Header (  "#if defined (__cplusplus)" & LF                                          -- and those within a part
+                               & "#ifndef Q_INLINE"          & LF & "#define Q_INLINE inline" & LF         -- within it, as Qt's qglobal.h
+                               & "#endif"                    & LF & "#define Q_FAST"          & LF         -- has them.
+                               & "#endif").Macros),
+             "Q_FAST Q_INLINE ");
 
       check (Image (to_Header (  "#ifdef __cplusplus"   & LF & "#define SCOPE extern ""C"""   & LF     -- One which a part for C++ alone and one for C
                                & "#else"                & LF & "#define SCOPE extern"         & LF     -- define, as tcl.h's EXTERN,

@@ -2763,8 +2763,7 @@ is
             elsif         is_Within (for_CPP)
                  and then Directive /= "include"     -- Which is doubtful (value_Condition).
             then
-               if         Directive = "define"
-                 and then the_Conditions.last_Element = for_CPP     -- Within it, not a part within it.
+               if Directive = "define"
                then
                   declare
                      Last : Natural := Rest'First - 1;
@@ -2776,7 +2775,18 @@ is
 
                      if Last >= Rest'First
                      then
-                        append (CPP_Defined (CPP_Defined.last_Index), " " & Rest (Rest'First .. Last));
+                        -- It is defined in some part, as the Macros are, though only its name is
+                        -- read: else a macro which Qt's qglobal.h defines within '#if defined
+                        -- (__cplusplus)', as Q_ALWAYS_INLINE, was taken for one which no header
+                        -- of the draft defines, and the draft defined it ahead of them, at which
+                        -- swig4ada warned of the redefinition (its Warning 207).
+                        --
+                        Result.Macros.include (Rest (Rest'First .. Last));
+
+                        if the_Conditions.last_Element = for_CPP     -- Within it, not a part within it.
+                        then
+                           append (CPP_Defined (CPP_Defined.last_Index), " " & Rest (Rest'First .. Last));
+                        end if;
                      end if;
                   end;
                end if;
