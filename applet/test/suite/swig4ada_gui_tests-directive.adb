@@ -101,6 +101,8 @@ is
       check (Image ("%template (int_Vector) std::vector<int>;",   "geo::Point"),   "%template (Point_Vector) std::vector<geo::Point>;" & LF);
       check (Image ("%template (int_Vector) std::vector<int>;",   ""),             "%template ([int_Vector) std::vector<int]>;" & LF);
 
+      check (Image ("%exceptionclass Class;",    "geo::Failure"), "%exceptionclass geo::Failure;" & LF);
+      check (Image ("%exceptionclass Class;",    ""),             "%exceptionclass [Class];" & LF);
       check (Image ("%constant int NAME = 0;",   "MAX"),          "%constant int MAX = [0];" & LF);
       check (Image ("%extend Class { ... }",     "Shape"),        "%extend Shape" & LF & "{" & LF & "[   // The functions to add, with their code.]" & LF & "}" & LF);
 
@@ -494,6 +496,8 @@ is
       check (Explanation_at ("%feature(""director"") Foo;",      3),   Director);     -- By the feature,
       check (Explanation_at ("%feature(""notabstract"") Foo;",   3),   of_Item ("%feature(""notabstract"") Class;"));
       check (Explanation_at ("%feature(""nodefault"") Foo;",     3),   "");           -- or none, of one not of the menu.
+      check (Explanation_at ("%exceptionclass Foo;",             5),   of_Item ("%exceptionclass Class;"));
+      check (Explanation_at ("%noexceptionclass Foo;",           5),   "");           -- Which begins with another word.
 
       check (Explanation_at ("%include <std_string.i>",    12),   String_I);     -- By the library file,
       check (Explanation_at ("%include <std_string.i>",    10),   String_I);     -- from its '<'

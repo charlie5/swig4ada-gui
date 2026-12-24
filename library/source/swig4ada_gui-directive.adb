@@ -72,6 +72,10 @@ is
                     "Lets Ada override the virtual functions of a class, by the package Director of its binding. Put it ahead of the class.",
                     "%feature(""director"") @;",                      "Class",    unnamed_Selected => "Class",                 Group => 3),
 
+              make ("%exceptionclass Class;",
+                    "With -cpp-exceptions, gives a class which C++ throws an exception, Thrown, for a handler of Ada to name. Put it ahead of the class.",
+                    "%exceptionclass @;",                             "Class",    unnamed_Selected => "Class",                 Group => 3),
+
               make ("%extend Class { ... }",
                     "Adds functions to a class, whose code is compiled into the wrapper file.",
                     "%extend @" & LF & "{" & LF & extend_Text & LF & "}",
@@ -128,7 +132,7 @@ is
               File ("std_unique_ptr.i",  "Binds std::unique_ptr, for objects which are moved and not copied.",      3),
               File ("std_function.i",    "Binds std::function" & Named,                                              3),
 
-              File ("std_except.i",      "Declares the standard exceptions, so that a class derived from one is laid out.", 4),
+              File ("std_except.i",      "Declares the standard exceptions, so that a class derived from one is laid out, and with -cpp-exceptions has an exception of Ada.", 4),
               File ("std_iostream.i",    "Binds the streams, such as std::ostream, which are used by pointer.",      4),
               File ("std_sstream.i",     "Binds the string streams, which are used by pointer.",                     4),
 
