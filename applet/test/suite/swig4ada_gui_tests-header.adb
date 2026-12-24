@@ -837,6 +837,8 @@ is
                                & "int ZEXPORT h (void);"                                       & LF     -- group, of which one is,
                                & "char * G_X i (void);"                                        & LF
                                & "void j (string_view s S_ATTR, T& arg A_ATTR);"               & LF
+                               & "GLIBMM_API std::string k (void);"                            & LF     -- whose type may have scopes,
+                               & "EXPORT ns::T const *l (void);"                               & LF
                                & "class H5CPP_DLL D : public B { };"                           & LF     -- and between 'class' and its name,
                                & "struct DEPRECATED (""x"") TC { int y; };"                     & LF     -- or a '(' after it.
                                & "#ifdef A"                                                    & LF     -- Where the parts of an '#if' open more
@@ -866,6 +868,8 @@ is
                                  & "struct B { uint8_t flags : 3; Foo bar { 1 }; };"            & LF     -- nor ahead of a ':' or '{' but after a tag,
                                  & "struct S2 typedef T2;"                                     & LF     -- nor ahead of a keyword after a type.
                                  & "ns::T3 extern t3;"                                         & LF
+                                 & "std::size_t Foo::count;"                                   & LF     -- nor of the scopes of a definition.
+                                 & "Foo::Bar Foo::baz (int);"                                  & LF
                                  & "int u (int a) const noexcept { if (a) x = 1; return y; }"  & LF
                                  & "static T const *tc;"                                       & LF
                                  & "T const *tc2;"                                             & LF
@@ -900,7 +904,7 @@ is
                                   & "#endif";
    begin
       check (Image (to_Header (Odd)   .odd_Names),               "CB_ATTR CONST_F DEPRECATED GPR_INLINE G_GNUC_PURE H5CPP_DLL H5_DLLVAR LAST NS_API S_API T_ATTR W_ATTR __BEGIN_DECLS ");
-      check (Image (to_Header (Odd)   .odd_Groups, Between => "; "),   "CURL_EXTERN CURL; G_X i; UPB_API upb_Def; UPB_INLINE size_t f; ZEXPORT h; arg A_ATTR; string_view s S_ATTR; ");
+      check (Image (to_Header (Odd)   .odd_Groups, Between => "; "),   "CURL_EXTERN CURL; EXPORT T; GLIBMM_API string k; G_X i; UPB_API upb_Def; UPB_INLINE size_t f; ZEXPORT h; arg A_ATTR; string_view s S_ATTR; ");
       check (Image (to_Header (Plain) .odd_Names),               "");
       check (Image (to_Header (Plain) .odd_Groups),              "");
 

@@ -1712,6 +1712,9 @@ is
       Suspect          : a_Name;                    -- A name ahead of a specifier, as 'GPR_INLINE inline T f ()' or 'iterator constexpr f ()',
       suspect_Part     : Positive := 1;
       suspect_Names    : Natural  := 0;             -- and how many have followed it, which is odd where they are two.
+      scoped_Lead      : a_Name;                    -- The name ahead of a qualified name which follows it ('GLIBMM_API std::string f'),
+      scoped_Part      : Positive := 1;             -- the part of it,
+      in_Scoped        : Boolean  := False;         -- and whether the latest pieces are the parts of that qualified name.
       latest_Separates : Boolean  := False;         -- The latest piece is a ',' or a '{', which an enumerator may follow,
       prior_Separates  : Boolean  := False;         -- and the one ahead of it.
       is_Called        : Boolean  := False;         -- The latest is a '(' which opens the arguments of a macro used at the start of a
@@ -1859,7 +1862,8 @@ is
       -- f', 'size_t DNNL_API f', 'string_view s ABSL_ATTRIBUTE_LIFETIME_BOUND'), two which follow a
       -- fundamental type, or a '*' or '&' ('int ZEXPORT f', 'T& arg ABSL_ATTRIBUTE_LIFETIME_BOUND'),
       -- or two ahead of a '*' or '&' ('CURL_EXTERN CURL *f', 'UPB_INLINE const upb_MessageDef *f',
-      -- as a 'const' or 'volatile' after a name is passed over). Not within the body of a function,
+      -- as a 'const' or 'volatile' after a name is passed over), where the name of a type may have
+      -- scopes ('GLIBMM_API std::string f', 'EXPORT ns::T *f'). Not within the body of a function,
       -- which has names in other places, nor within the arguments of a macro which is used at the
       -- start of a declaration, or after another or a keyword which begins one ('EIGEN_STATIC_ASSERT
       -- (X, YOU MADE A MISTAKE)', Eigen's 'M (sqrt, ...) M (exp, the exponential)', 'typedef M (x)
@@ -2117,6 +2121,36 @@ is
 
                Suspect.Length := 0;
             end if;
+         end if;
+
+         if         in_Scoped     -- Of the qualified name of a type after a name, as glibmm-2.4's 'GLIBMM_API std::string f (...)',
+           and then in_Arguments = 0                                                      -- of its glibmmconfig.h, which no other odd name
+         then                                                                             -- asked gcc of.
+            if         Kind in Name | Star
+              and then code_Latest = Name
+              and then code_Prior  = Scope
+            then
+               add_Odd (Text_of (scoped_Lead) & " " & Text_of (latest_Name) & (if Kind = Name then " " & Piece else ""),
+                        Macros_of (scoped_Part, (if Kind = Name then the_Part else latest_Part)),
+                        To => Result.odd_Groups);
+               in_Scoped := False;
+
+            elsif not (        (Kind = Name and then code_Latest = Scope)
+                       or else (Piece = "::" and then code_Latest = Name))
+            then
+               in_Scoped := False;
+            end if;
+         end if;
+
+         if         Piece        = "::"
+           and then code_Latest  = Name
+           and then code_Prior   = Name
+           and then in_Arguments = 0
+           and then not after_Parameters
+         then
+            in_Scoped   := True;
+            scoped_Lead := prior_Name;
+            scoped_Part := prior_Part;
          end if;
 
          if in_Arguments > 0
