@@ -543,6 +543,39 @@ is
 
 
 
+   procedure language_Include_Test
+   --
+   -- An include within a part for C++ alone is followed in a draft of C++, as g++ reads it, as
+   -- Qt's qglobal.h includes qflags.h and the like within '#if defined(__cplusplus)', which the
+   -- draft did not follow, so that it defined Qt's macros of them as gcc does; and it is but a
+   -- comment in a draft of C, as zbar.h includes its classes so.
+   --
+   is
+   begin
+      make ("lg/top.hpp",   "#include ""glob.h"""                            & LF
+                          & "class Top { public: int t (); };");
+      make ("lg/glob.h",    "#if defined(__cplusplus)"                       & LF & "#include ""flags.hpp""" & LF
+                          & "#endif"                                         & LF
+                          & "int g (void);");
+      make ("lg/flags.hpp", "class Flags { public: int f (); };");
+      make ("lg/c.h",       "#ifdef __cplusplus"                             & LF & "#include ""cls.hpp"""   & LF
+                          & "#endif"                                         & LF
+                          & "int c (void);");
+      make ("lg/cls.hpp",   "class Cls { public: int k (); };");
+
+      check (Lines (to_Draft ([full ("lg/top.hpp")])),
+             "%module top_c|%{|#include ""top.hpp""|%}|"
+           & "%include ""flags.hpp""|%import  ""glob.h""     // a function|"
+           & "%include ""top.hpp""|");
+
+      check (Lines (to_Draft ([full ("lg/c.h")])),
+             "%module c_c|%{|#include ""c.h""|%}|"
+           & "%include ""c.h""|"
+           & "// %include ""cls.hpp""|");
+   end language_Include_Test;
+
+
+
    procedure bare_Include_Test
    --
    -- A part of an '#if', or of an '#elif' after parts which may not be seen, which swig4ada sees
@@ -3911,6 +3944,7 @@ is
       Framework.add_test_Routine (T, scoped_Include_Test     'Access, "scoped Include Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
+      Framework.add_test_Routine (T, language_Include_Test   'Access, "language Include Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, platform_Option_Test    'Access, "platform Option Test");

@@ -739,7 +739,8 @@ is
       end is_Defined;
 
 
-      function is_CPP return Boolean;     -- Whether the draft is of C++, as the headers ordered so far tell (below).
+      function is_CPP return Boolean;     -- Whether the draft is of C++, as the headers ordered so far tell (below),
+      function so_Far_CPP return Boolean;     -- and the headers visited so far, or its modules.
 
 
       function is_Likely (the_Include : in Header.Include;   Includer : in String;
@@ -751,7 +752,10 @@ is
       -- their bodies name. boost's auto_rec.hpp includes limits/auto_rec_256.hpp within '#if
       -- BOOST_PP_LIMIT_MAG == 256', which its config/limits.hpp defines as 256, and each of its
       -- headers of limits is included so, without which swig4ada did not expand its macros whole
-      -- (BOOST_MPL_AUX_NA_SPEC), and stopped at what was left of them.
+      -- (BOOST_MPL_AUX_NA_SPEC), and stopped at what was left of them. An include within a part
+      -- for C++ alone is likely where the draft is of C++, as the headers visited so far, which
+      -- come to it ahead of those which they include, or its modules tell (so_Far_CPP): Qt's
+      -- qglobal.h includes qflags.h and the like within '#if defined(__cplusplus)'.
       --
       is
          Values : Header.Definition_Map := Given;
@@ -801,7 +805,7 @@ is
             add (Each, Depth => 0);
          end loop;
 
-         return Header.is_Likely (the_Include, Values, is_CPP => is_CPP);
+         return Header.is_Likely (the_Include, Values, is_CPP => is_CPP or else so_Far_CPP);
       end is_Likely;
 
 
@@ -1385,6 +1389,13 @@ is
       -- Whether swig4ada is to read the draft as C++ ('-c++'), as it does a module of C++ too.
       --
       is (is_CPP or else (for some Each of Modules => Each.is_CPP));
+
+
+      function so_Far_CPP return Boolean
+      is (        as_CPP
+          or else (for some Each of Visited =>         the_Headers.contains (Each)
+                                               and then (        the_Headers (Each).is_CPP
+                                                         or else ada.Directories.Extension (Each) in "hh" | "hpp" | "hxx" | "h++" | "H")));
 
 
       function of_Compiler return Boolean

@@ -40,7 +40,7 @@ is
          Name        : ada.Strings.unbounded.unbounded_String;     -- "" where it is computed and what it names is not yet known (Macro).
          is_Quoted   : Boolean;     -- As "foo.h", rather than <foo.h>.
          is_Doubtful : Boolean;     -- It is made only on some condition, which is likely to be False: not where it is but that a macro
-                                    -- is defined, which the header has defined by then.
+                                    -- is defined, which the header has defined by then; and so is one within a part for C++ alone.
          is_Late     : Boolean;     -- Most of the declarations of the header come before it.
 
          in_Declaration : Boolean;     -- It is within the braces of a declaration, so is a part of it, as LLVM's Attributes.inc is of 'enum AttrKind',
@@ -58,10 +58,11 @@ is
                                                                      -- which will do, each after a blank but the first ('A B', of '#if defined (A) ||
                                                                      -- defined (B)'), as needed_Names gives them.
 
-         value_Condition : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful for but one part, which turns on more than whether a
-                                                                        -- macro is defined, the condition of that part ('(LIMIT == 256)'), with
-                                                                        -- those of the parts ahead of an '#elif' or '#else' negated ('!(LIMIT ==
-                                                                        -- 256) && (LIMIT == 512)'), else "" (is_Likely).
+         value_Condition : ada.Strings.unbounded.unbounded_String;     -- Where it is doubtful for parts of which more than whether a macro is
+                                                                        -- defined decides one, or for parts for a language, the conditions of
+                                                                        -- those parts ('(LIMIT == 256)'), with those of the parts ahead of an
+                                                                        -- '#elif' or '#else' negated ('!(LIMIT == 256) && (LIMIT == 512)'),
+                                                                        -- between '&&', else "" (is_Likely).
 
          Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is computed, as boost/config.hpp's '#include BOOST_PLATFORM_CONFIG', the macro
       end record;                                             -- which names the header, else "".

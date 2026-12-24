@@ -128,7 +128,7 @@ is
                                & "#if !defined (A)"    & LF & "#include ""f.h""" & LF
                                & "#else"               & LF & "#include ""g.h""" & LF
                                & "#endif"              & LF
-                               & "#ifdef __cplusplus"  & LF & "#include ""h.h""" & LF
+                               & "#ifdef __cplusplus"  & LF & "#include ""h.h""" & LF     -- For C++ alone, by its condition (value_Condition).
                                & "#endif"              & LF
                                & "#if !defined (__CYGWIN__) && defined (_WIN32)" & LF & "#include ""i.h""" & LF     -- As php's TSRM.h, whose
                                & "#else"               & LF & "#include ""j.h""" & LF                               -- condition begins with a
@@ -138,7 +138,7 @@ is
                                & "#if !defined (P) && defined (CFG_GCC)"         & LF & "#include ""l.h""" & LF     -- nor one which tests a
                                & "#else"               & LF & "#include ""m.h""" & LF                               -- macro which may be the
                                & "#endif"              & LF).Includes),                                             -- library's.
-             """a.h""?A ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""?A ""i.h""? ""j.h"" ""k.h"" ""l.h"" ""m.h""? ");
+             """a.h""?A ""b.h"" ""c.h"" ""d.h""? ""e.h""? ""f.h"" ""g.h""?A ""h.h""? ""i.h""? ""j.h"" ""k.h"" ""l.h"" ""m.h""? ");
    end doubtful_Includes_Test;
 
 
@@ -384,8 +384,8 @@ is
 
    procedure value_Conditions_Test
    --
-   -- The condition of the only doubtful part which an include is within, where that turns on
-   -- more than whether a macro is defined, with those of the parts ahead of an '#elif' negated;
+   -- The conditions of the doubtful parts which an include is within, where they turn on more
+   -- than whether a macro is defined, with those of the parts ahead of an '#elif' negated;
    -- whether swig4ada is sure to take it for true, by the values of the macros which are
    -- defined, as boost's auto_rec.hpp includes limits/auto_rec_256.hpp within '#if
    -- BOOST_PP_LIMIT_MAG == 256', which its config/limits.hpp defines as 256; and the values of
@@ -399,7 +399,7 @@ is
                                                & "#ifdef A"             & LF & "#include ""b.h"""       & LF     -- Not of a macro's definition alone,
                                                & "#endif"               & LF
                                                & "#if X > 1"            & LF
-                                               & "#if Y > 1"            & LF & "#include ""c.h"""       & LF     -- nor within two doubtful parts,
+                                               & "#if Y > 1"            & LF & "#include ""c.h"""       & LF     -- but within two doubtful parts, both,
                                                & "#endif"               & LF
                                                & "#endif"               & LF
                                                & "#ifndef G"            & LF
@@ -419,7 +419,7 @@ is
       check (to_String (the_Header.Includes (1).value_Condition),   "(LIMIT == 256)");
       check (to_String (the_Header.Includes (2).value_Condition),   "!((LIMIT == 256)) && (LIMIT == 512)");
       check (to_String (the_Header.Includes (3).value_Condition),   "");
-      check (to_String (the_Header.Includes (4).value_Condition),   "");
+      check (to_String (the_Header.Includes (4).value_Condition),   "(X > 1) && (Y > 1)");
       check (to_String (the_Header.Includes (5).value_Condition),   "(FOO)");
 
       Values.include ("LIMIT", "LIMIT MAG");     -- With the macros which their bodies name.
@@ -430,6 +430,11 @@ is
       assert (not is_Likely (the_Header.Includes (2), Values, is_CPP => True),   "LIMIT == 512 should not be likely ... failed !");
       assert (not is_Likely (the_Header.Includes (3), Values, is_CPP => True),   "an '#ifdef' should not be likely by value ... failed !");
       assert (not is_Likely (the_Header.Includes (1), Mag,    is_CPP => True),   "LIMIT may be anything ... failed !");
+
+      Values.include ("X", "X 2");
+      Values.include ("Y", "Y 2");
+
+      assert (    is_Likely (the_Header.Includes (4), Values, is_CPP => True),   "X > 1 && Y > 1 should be likely ... failed !");
 
       assert (Natural (Sure.sure_Values.Length) = 3,   "three should have sure values ... failed !");
       check (Sure.sure_Values ("A"),   "A 1");
@@ -1538,6 +1543,44 @@ is
 
 
 
+   procedure language_Includes_Test
+   --
+   -- An include within a part for C++ alone is doubtful, with the condition of that part, so
+   -- that it is likely in C++, as Qt's qglobal.h includes qflags.h and the like within '#if
+   -- defined(__cplusplus)', and with those of the parts around it; but an include of C++ there
+   -- does not make the header one of C++.
+   --
+   is
+      the_Header : constant Item := to_Header (  "#ifdef __cplusplus"                                  & LF & "#include ""a.hpp"""   & LF
+                                               & "#endif"                                              & LF
+                                               & "#if defined(__cplusplus) && __cplusplus > 201703L"   & LF
+                                               & "#  if defined(__GNUC__) && __GNUC__ < 10"            & LF & "#define H 0"          & LF
+                                               & "#  else"                                             & LF & "#include ""b.h"""     & LF
+                                               & "#  endif"                                            & LF
+                                               & "#endif"                                              & LF
+                                               & "#if __cplusplus >= 201103L"                          & LF & "#include <string>"    & LF
+                                               & "#endif"                                              & LF
+                                               & "#ifdef __cplusplus"                                  & LF
+                                               & "#  if X > 1"                                         & LF & "#include ""c.h"""     & LF
+                                               & "#  endif"                                            & LF
+                                               & "#endif");
+      None : Definition_Map;
+   begin
+      assert (Natural (the_Header.Includes.Length) = 4,   "each include should be kept ... failed !");
+      assert ((for all Each of the_Header.Includes => Each.is_Doubtful),   "each should be doubtful ... failed !");
+      check (to_String (the_Header.Includes (1).value_Condition),   "defined (__cplusplus)");
+      check (to_String (the_Header.Includes (2).value_Condition),   "(defined(__cplusplus) && __cplusplus > 201703L)");     -- As its '#else' is bare.
+      check (to_String (the_Header.Includes (4).value_Condition),   "defined (__cplusplus) && (X > 1)");
+
+      assert (    is_Likely (the_Header.Includes (1), None, is_CPP => True),    "a.hpp should be likely in C++ ... failed !");
+      assert (not is_Likely (the_Header.Includes (1), None, is_CPP => False),   "but not in C ... failed !");
+      assert (not is_Likely (the_Header.Includes (2), None, is_CPP => True),    "nor b.h, at swig4ada's own standard ... failed !");
+      assert (not is_Likely (the_Header.Includes (4), None, is_CPP => True),    "nor c.h, where X may be anything ... failed !");
+      assert (not the_Header.is_CPP,                                            "<string> there should not make it C++ ... failed !");
+   end language_Includes_Test;
+
+
+
    procedure call_Tests_Test
    --
    -- Of each name which a condition calls with arguments, as boost asio's config.hpp calls the
@@ -1842,6 +1885,7 @@ is
       Framework.add_test_Routine (T, Pasted_Test           'Access, "Pasted Test");
       Framework.add_test_Routine (T, layout_Tests_Test     'Access, "layout Tests Test");
       Framework.add_test_Routine (T, call_Tests_Test       'Access, "call Tests Test");
+      Framework.add_test_Routine (T, language_Includes_Test 'Access, "language Includes Test");
       Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
       Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");
       Framework.add_test_Routine (T, attribute_Names_Test  'Access, "attribute Names Test");

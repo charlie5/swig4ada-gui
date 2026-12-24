@@ -1533,30 +1533,40 @@ is
 
       function value_Condition return String
       --
-      -- That of the only part which the line is within that is doubtful, where it turns on more
-      -- than whether a macro is defined (needed_Macro), with those ahead of it negated, else "".
+      -- Of the parts which the line is within that are doubtful, or for C++ alone or for C, the
+      -- conditions, each with those of the parts ahead of it negated, between '&&', where more
+      -- than whether a macro is defined (needed_Macro) decides them, else "": Qt's qglobal.h
+      -- includes qflags.h and the like within '#if defined(__cplusplus)', which a draft of C++
+      -- follows, as g++ reads them, and a part within such a part has the conditions of both.
       --
       is
-         Count : Natural  := 0;
-         Found : Positive := 1;
+         Result   : unbounded_String;
+         by_Value : Boolean := False;
       begin
          for Each in the_Conditions.first_Index .. the_Conditions.last_Index
          loop
-            if the_Conditions (Each) = Doubtful
+            if the_Conditions (Each) in Doubtful | for_CPP | for_C
             then
-               Count := Count + 1;
-               Found := Each;
+               if        the_Conditions (Each) /= Doubtful
+                 or else the_Macros (Each)     =  ""
+               then
+                  by_Value := True;
+               end if;
+
+               declare
+                  Part : constant unbounded_String := the_Priors (Each)
+                                                      & (if the_Priors (Each) = "" or else the_Tested (Each) = "" then "" else " && ")
+                                                      & the_Tested (Each);
+               begin
+                  if Part /= ""
+                  then
+                     append (Result, (if Result = "" then "" else " && ") & Part);
+                  end if;
+               end;
             end if;
          end loop;
 
-         if Count /= 1 or else the_Macros (Found) /= ""
-         then
-            return "";
-         end if;
-
-         return to_String (the_Priors (Found)
-                           & (if the_Priors (Found) = "" or else the_Tested (Found) = "" then "" else " && ")
-                           & the_Tested (Found));
+         return (if by_Value then to_String (Result) else "");
       end value_Condition;
 
 
@@ -2621,7 +2631,8 @@ is
                has_Elifs   .delete_last;
                begin_Part;
 
-            elsif is_Within (for_CPP)
+            elsif         is_Within (for_CPP)
+                 and then Directive /= "include"     -- Which is doubtful (value_Condition).
             then
                if         Directive = "define"
                  and then the_Conditions.last_Element = for_CPP     -- Within it, not a part within it.
@@ -2808,7 +2819,7 @@ is
 
                         Result.Includes.append (Include' (Name            => to_unbounded_String (Name),
                                                           is_Quoted       => is_Quoted,
-                                                          is_Doubtful     => is_Within (Doubtful) and then not Sure,
+                                                          is_Doubtful     => (is_Within (Doubtful) and then not Sure) or else is_Within (for_CPP),
                                                           is_Late         => False,     -- Set when the declarations have been counted.
                                                           in_Declaration  => Index (Braces, ada.Strings.maps.to_Set ("1235")) /= 0,
                                                           Scope           => to_unbounded_String (Scope_of (to_String (Spaces))),
@@ -2821,6 +2832,7 @@ is
                         if         not is_Quoted
                           and then not is_Computed
                           and then Index (Name, ".") = 0     -- As <string>, which only C++ has.
+                          and then not is_Within (for_CPP)
                         then
                            Result.is_CPP := True;
                         end if;
