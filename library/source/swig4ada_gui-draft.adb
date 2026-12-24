@@ -743,19 +743,14 @@ is
       function so_Far_CPP return Boolean;     -- and the headers visited so far, or its modules.
 
 
-      function is_Likely (the_Include : in Header.Include;   Includer : in String;
-                                                           Given    : in Header.Definition_Map) return Boolean
+      function Values_of (Condition : in String;   Includer : in String;
+                                                   Given    : in Header.Definition_Map;
+                                                   Plainly  : in Boolean := False) return Header.Definition_Map
       --
-      -- Whether the Includer's include is likely by the value of macros (Header.is_Likely): as
-      -- those Given to the Includer are defined, or as a header which has been ordered defines
-      -- them surely (is_Defined), the latest (Header.Item.sure_Values), with the macros which
-      -- their bodies name. boost's auto_rec.hpp includes limits/auto_rec_256.hpp within '#if
-      -- BOOST_PP_LIMIT_MAG == 256', which its config/limits.hpp defines as 256, and each of its
-      -- headers of limits is included so, without which swig4ada did not expand its macros whole
-      -- (BOOST_MPL_AUX_NA_SPEC), and stopped at what was left of them. An include within a part
-      -- for C++ alone is likely where the draft is of C++, as the headers visited so far, which
-      -- come to it ahead of those which they include, or its modules tell (so_Far_CPP): Qt's
-      -- qglobal.h includes qflags.h and the like within '#if defined(__cplusplus)'.
+      -- The macros which the Condition of the Includer's include names, as those Given to the
+      -- Includer are defined, or as a header which has been ordered defines them surely
+      -- (is_Defined), the latest (Header.Item.sure_Values), with the macros which their bodies
+      -- name; but only where the latest is Plainly so (Header.is_Plain), where asked.
       --
       is
          Values : Header.Definition_Map := Given;
@@ -766,7 +761,7 @@ is
          begin
             if        Values.contains (Name)
               or else Depth > 9
-              or else not is_Defined (Name, Includer => Includer)
+              or else not is_Defined (Name, Includer => Includer,  Plainly => Plainly)
             then
                return;
             end if;
@@ -775,7 +770,8 @@ is
             loop
                if Each /= Includer
                then
-                  if the_Headers (Each).sure_Values.contains (Name)     -- Not where it defines it with parameters, or again where it may not.
+                  if         the_Headers (Each).sure_Values.contains (Name)     -- Not where it defines it with parameters, or again where it may not.
+                    and then (not Plainly or else Header.is_Plain (the_Headers (Each), Name))
                   then
                      declare
                         Definition : constant String := the_Headers (Each).sure_Values (Name);
@@ -795,18 +791,55 @@ is
          end add;
 
       begin
-         if the_Include.value_Condition = ""
-         then
-            return False;
-         end if;
-
-         for Each of Header.Names_of (to_String (the_Include.value_Condition))
+         for Each of Header.Names_of (Condition)
          loop
             add (Each, Depth => 0);
          end loop;
 
-         return Header.is_Likely (the_Include, Values, is_CPP => is_CPP or else so_Far_CPP);
+         return Values;
+      end Values_of;
+
+
+      function is_Likely (the_Include : in Header.Include;   Includer : in String;
+                                                           Given    : in Header.Definition_Map) return Boolean
+      --
+      -- Whether the Includer's include is likely by the value of macros (Header.is_Likely), as
+      -- Values_of has them. boost's auto_rec.hpp includes limits/auto_rec_256.hpp within '#if
+      -- BOOST_PP_LIMIT_MAG == 256', which its config/limits.hpp defines as 256, and each of its
+      -- headers of limits is included so, without which swig4ada did not expand its macros whole
+      -- (BOOST_MPL_AUX_NA_SPEC), and stopped at what was left of them. An include within a part
+      -- for C++ alone is likely where the draft is of C++, as the headers visited so far, which
+      -- come to it ahead of those which they include, or its modules tell (so_Far_CPP): Qt's
+      -- qglobal.h includes qflags.h and the like within '#if defined(__cplusplus)'.
+      --
+      is
+      begin
+         return         the_Include.value_Condition /= ""
+                and then Header.is_Likely (the_Include, Values_of (to_String (the_Include.value_Condition), Includer, Given),
+                                           is_CPP => is_CPP or else so_Far_CPP);
       end is_Likely;
+
+
+      function is_Unread (the_Include : in Header.Include;   Includer : in String;
+                                                           Given    : in Header.Definition_Map) return Boolean
+      --
+      -- Whether no reader sees the Includer's include, as it is within a part after others of
+      -- its '#if' whose condition fails by the value of macros (Header.is_Unseen), as Values_of
+      -- has them: boost parser's tuple.hpp includes boost/hana.hpp in the '#else' of '#if
+      -- BOOST_PARSER_USE_STD_TUPLE', which its config.hpp defines as 1, and as the part is taken
+      -- for one which swig4ada sees, the draft followed it, which g++ does not. But only by a
+      -- macro which is Plainly defined, as for one which hides (is_Defined), as a part which is
+      -- taken for one that swig4ada sees for a '!' ahead of more may define it: asio's
+      -- detail/config.hpp defines BOOST_ASIO_HAS_IO_URING_AS_DEFAULT within '#if
+      -- !defined(BOOST_ASIO_HAS_EPOLL) && defined(BOOST_ASIO_HAS_IO_URING)', which gcc does not
+      -- see, and its impl/scheduler.ipp includes reactor.hpp in the '#else' of an '#if' of it.
+      --
+      is
+      begin
+         return         the_Include.prior_Condition /= ""
+                and then Header.is_Unseen (the_Include, Values_of (to_String (the_Include.prior_Condition), Includer, Given,  Plainly => True),
+                                           is_CPP => is_CPP or else so_Far_CPP);
+      end is_Unread;
 
 
       function is_Made (the_Include : in Header.Include;   Includer : in String) return Boolean
@@ -1092,6 +1125,7 @@ is
                     and then not (for some Macro in Macros.iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
                     and then not (for some Name of Header.hiding_Names (Each) => is_Defined (Name, Includer => Filename,     -- As one ordered has.
                                                                                                          Plainly  => True))
+                    and then not is_Unread (Each, Includer => Filename, Given => Macros)
                   then
                      declare
                         Found : constant String := found_Header (Each, Includer => Filename);

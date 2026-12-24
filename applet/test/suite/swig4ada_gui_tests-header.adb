@@ -1608,6 +1608,49 @@ is
 
 
 
+   procedure prior_Conditions_Test
+   --
+   -- The condition under which an include is within a part which is taken for one that
+   -- swig4ada sees after others of its '#if', and whether swig4ada is sure to take it for
+   -- false, by the values of the macros which are defined, as boost parser's tuple.hpp
+   -- includes boost/hana.hpp in the '#else' of '#if BOOST_PARSER_USE_STD_TUPLE', which its
+   -- config.hpp defines as 1.
+   --
+   is
+      the_Header : constant Item := to_Header (  "#if STD_TUPLE"        & LF & "#include <tuple>"       & LF
+                                               & "#else"                & LF & "#include ""hana.h"""    & LF
+                                               & "#endif"               & LF
+                                               & "#if LIMIT == 256"     & LF
+                                               & "#else"                & LF
+                                               & "#  ifdef A"           & LF
+                                               & "#  else"              & LF & "#include ""b.h"""       & LF     -- Within two such parts, both.
+                                               & "#  endif"             & LF
+                                               & "#endif"               & LF
+                                               & "#include ""c.h"""     & LF
+                                               & "#ifndef G"            & LF & "#include ""g.h"""       & LF     -- Not one which has no part ahead.
+                                               & "#endif");
+      Values : Definition_Map;
+   begin
+      check (to_String (the_Header.Includes (1).prior_Condition),   "");
+      check (to_String (the_Header.Includes (2).prior_Condition),   "!((STD_TUPLE))");
+      check (to_String (the_Header.Includes (3).prior_Condition),   "!((LIMIT == 256)) && !(defined (A))");
+      check (to_String (the_Header.Includes (4).prior_Condition),   "");
+      check (to_String (the_Header.Includes (5).prior_Condition),   "");
+
+      assert (not is_Unseen (the_Header.Includes (2), Values, is_CPP => True),   "hana.h should be seen where STD_TUPLE may be anything ... failed !");
+
+      Values.include ("STD_TUPLE", "STD_TUPLE 1");
+      assert (    is_Unseen (the_Header.Includes (2), Values, is_CPP => True),   "hana.h should not be seen where STD_TUPLE is 1 ... failed !");
+
+      Values.include ("STD_TUPLE", "STD_TUPLE 0");
+      assert (not is_Unseen (the_Header.Includes (2), Values, is_CPP => True),   "hana.h should be seen where STD_TUPLE is 0 ... failed !");
+
+      Values.include ("A", "A");
+      assert (    is_Unseen (the_Header.Includes (3), Values, is_CPP => True),   "b.h should not be seen where A is defined ... failed !");
+   end prior_Conditions_Test;
+
+
+
    procedure call_Tests_Test
    --
    -- Of each name which a condition calls with arguments, as boost asio's config.hpp calls the
@@ -1913,6 +1956,7 @@ is
       Framework.add_test_Routine (T, layout_Tests_Test     'Access, "layout Tests Test");
       Framework.add_test_Routine (T, call_Tests_Test       'Access, "call Tests Test");
       Framework.add_test_Routine (T, language_Includes_Test 'Access, "language Includes Test");
+      Framework.add_test_Routine (T, prior_Conditions_Test 'Access, "prior Conditions Test");
       Framework.add_test_Routine (T, odd_Names_Test        'Access, "odd Names Test");
       Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");
       Framework.add_test_Routine (T, attribute_Names_Test  'Access, "attribute Names Test");

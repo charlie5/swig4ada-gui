@@ -64,6 +64,12 @@ is
                                                                         -- '#elif' or '#else' negated ('!(LIMIT == 256) && (LIMIT == 512)'),
                                                                         -- between '&&', else "" (is_Likely).
 
+         prior_Condition : ada.Strings.unbounded.unbounded_String;     -- Where it is within a part which is taken for one that swig4ada sees,
+                                                                        -- after other parts of its '#if' (an '#elif' or '#else'), the condition
+                                                                        -- under which it is that part ('!((X))' of the '#else' of '#if X'), with
+                                                                        -- that of each such part which it is within, between '&&', else ""
+                                                                        -- (is_Unseen).
+
          Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is computed, as boost/config.hpp's '#include BOOST_PLATFORM_CONFIG', the macro
       end record;                                             -- which names the header, else "".
 
@@ -86,6 +92,15 @@ is
    -- includes limits/auto_rec_256.hpp within '#if BOOST_PP_LIMIT_MAG == 256', which its
    -- config/limits.hpp defines as 256. A name which the Values have not may be defined, so
    -- a condition which turns on one is not.
+
+   function is_Unseen (the_Include : in Include;   Values : in Definition_Map;
+                                                   is_CPP : in Boolean) return Boolean;
+   --
+   -- Whether swig4ada is sure to take the prior_Condition of the Include for false, where the
+   -- macros of the Values are defined so, whatever the others, so that no reader sees it: boost
+   -- parser's tuple.hpp includes boost/hana.hpp in the '#else' of '#if BOOST_PARSER_USE_STD_TUPLE',
+   -- which its config.hpp defines as 1, but where BOOST_PARSER_USE_HANA_TUPLE is defined, which
+   -- only its part for Doxygen does.
 
    function hiding_Names (the_Include : in Include) return Name_Set;
    --

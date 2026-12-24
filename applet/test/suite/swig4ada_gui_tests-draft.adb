@@ -576,6 +576,59 @@ is
 
 
 
+   procedure prior_Include_Test
+   --
+   -- An include within a part after others of its '#if', which is taken for one that swig4ada
+   -- sees, is not followed where a header ordered ahead makes their condition sure, as boost
+   -- parser's tuple.hpp includes boost/hana.hpp in the '#else' of '#if BOOST_PARSER_USE_STD_TUPLE',
+   -- which its config.hpp defines as 1, and g++ does not read hana there; but not by a macro
+   -- which is defined within a part that is taken for one which swig4ada sees for a '!' ahead
+   -- of more, as asio's detail/config.hpp defines BOOST_ASIO_HAS_IO_URING_AS_DEFAULT, on whose
+   -- '#else' its impl/scheduler.ipp includes reactor.hpp, which g++ reads.
+   --
+   is
+   begin
+      make ("pc/tuple.h",  "#include ""config.h"""                          & LF
+                         & "#if STD_TUPLE"                                  & LF & "int t (void);"           & LF
+                         & "#else"                                          & LF & "#include ""hana.h"""     & LF
+                         & "#endif");
+      make ("pc/config.h", "#if defined (USE_HANA)"                         & LF & "#define STD_TUPLE 0"     & LF
+                         & "#else"                                          & LF & "#define STD_TUPLE 1"     & LF
+                         & "#endif"                                         & LF
+                         & "int c (void);");
+      make ("pc/hana.h",   "int h (void);");
+      make ("pc/other.h",  "#if STD_TUPLE"                                  & LF & "int o (void);"           & LF     -- Not where nothing
+                         & "#else"                                          & LF & "#include ""hana.h"""     & LF     -- defines it.
+                         & "#endif");
+      make ("pc/sched.h",  "#include ""asio.h"""                            & LF
+                         & "#if defined (URING_DEFAULT)"                    & LF & "int u (void);"           & LF
+                         & "#else"                                          & LF & "#include ""reactor.h"""  & LF
+                         & "#endif"                                         & LF
+                         & "int s (void);");
+      make ("pc/asio.h",   "#if !defined (EPOLL) && defined (URING)"        & LF & "#define URING_DEFAULT 1" & LF
+                         & "#endif"                                         & LF
+                         & "int a (void);");
+      make ("pc/reactor.h", "int r (void);");
+
+      check (Lines (to_Draft ([full ("pc/tuple.h")])),
+             "%module tuple_c|%{|#include ""tuple.h""|%}|"
+           & "%import  ""config.h""     // a function and a constant|"
+           & "%include ""tuple.h""|");
+
+      check (Lines (to_Draft ([full ("pc/other.h")])),
+             "%module other_c|%{|#include ""other.h""|%}|"
+           & "%include ""other.h""|"
+           & "%include ""hana.h""|");     -- After it, as most of its declarations come first.
+
+      check (Lines (to_Draft ([full ("pc/sched.h")])),
+             "%module sched_c|%{|#include ""sched.h""|%}|"
+           & "%import  ""asio.h""        // a function|"
+           & "%import  ""reactor.h""     // a function|"
+           & "%include ""sched.h""|");
+   end prior_Include_Test;
+
+
+
    procedure bare_Include_Test
    --
    -- A part of an '#if', or of an '#elif' after parts which may not be seen, which swig4ada sees
@@ -3945,6 +3998,7 @@ is
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");
       Framework.add_test_Routine (T, in_Declaration_Test     'Access, "in Declaration Test");
       Framework.add_test_Routine (T, language_Include_Test   'Access, "language Include Test");
+      Framework.add_test_Routine (T, prior_Include_Test      'Access, "prior Include Test");
       Framework.add_test_Routine (T, Standard_Test           'Access, "Standard Test");
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, platform_Option_Test    'Access, "platform Option Test");

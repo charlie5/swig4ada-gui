@@ -1571,6 +1571,30 @@ is
       end value_Condition;
 
 
+      function prior_Condition return String
+      --
+      -- Of the parts which the line is within that are taken for ones which swig4ada sees, after
+      -- other parts of their '#if' (an '#elif' or '#else'), the conditions, each with those of
+      -- the parts ahead of it negated, between '&&', else "".
+      --
+      is
+         Result : unbounded_String;
+      begin
+         for Each in the_Conditions.first_Index .. the_Conditions.last_Index
+         loop
+            if         the_Conditions (Each) = Likely
+              and then the_Priors (Each)     /= ""
+            then
+               append (Result,   (if Result = "" then "" else " && ")
+                               & the_Priors (Each)
+                               & (if the_Tested (Each) = "" then "" else " && " & to_String (the_Tested (Each))));
+            end if;
+         end loop;
+
+         return to_String (Result);
+      end prior_Condition;
+
+
       function hidden_By (but_Of : in String := "") return String
       --
       -- The macros of the likely parts which the line is within, whose definition hides it, as
@@ -2898,6 +2922,7 @@ is
                                                              Scope           => to_unbounded_String (Scope_of (to_String (Spaces))),
                                                              needed_Macro    => to_unbounded_String (needed_Macro),
                                                              value_Condition => to_unbounded_String (value_Condition),
+                                                             prior_Condition => to_unbounded_String (prior_Condition),
                                                              hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " "),
                                                              Macro           => to_unbounded_String (if is_Computed then Rest else "")));
                            prior_Counts.append (declaration_Count);
@@ -3507,26 +3532,44 @@ is
    end needed_Names;
 
 
+   function Ahead_of (Values : in Definition_Map) return Known_Macros
+   --
+   -- The Values defined so, and any other which may be.
+   --
+   is
+      Result : Known_Macros;
+   begin
+      Result.Predefined := Values;
+
+      for Each in Values.iterate
+      loop
+         Result.Names.include (Definition_Maps.Key (Each));
+      end loop;
+
+      return Result;
+   end Ahead_of;
+
+
+
    function is_Likely (the_Include : in Include;   Values : in Definition_Map;
                                                    is_CPP : in Boolean) return Boolean
    is
       Condition : constant String := to_String (the_Include.value_Condition);
-      Ahead     : Known_Macros;
    begin
-      if Condition = ""
-      then
-         return False;
-      end if;
-
-      Ahead.Predefined := Values;
-
-      for Each in Values.iterate
-      loop
-         Ahead.Names.include (Definition_Maps.Key (Each));
-      end loop;
-
-      return doubtful_Parts ("#if " & Condition & LF & "x" & LF & "#endif" & LF, is_CPP, Ahead) (2).Part = 0;     -- Where the 'x' is sure to be seen.
+      return         Condition /= ""
+             and then doubtful_Parts ("#if " & Condition & LF & "x" & LF & "#endif" & LF, is_CPP, Ahead_of (Values)) (2).Part = 0;     -- Where the 'x' is sure to be seen.
    end is_Likely;
+
+
+
+   function is_Unseen (the_Include : in Include;   Values : in Definition_Map;
+                                                   is_CPP : in Boolean) return Boolean
+   is
+      Condition : constant String := to_String (the_Include.prior_Condition);
+   begin
+      return         Condition /= ""
+             and then doubtful_Parts ("#if " & Condition & LF & "#else" & LF & "x" & LF & "#endif" & LF, is_CPP, Ahead_of (Values)) (3).Part = 0;     -- Where the 'x' is sure to be seen.
+   end is_Unseen;
 
 
 
