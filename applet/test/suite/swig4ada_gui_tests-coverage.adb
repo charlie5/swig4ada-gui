@@ -65,6 +65,11 @@ is
                                    & "   held : aliased C.int"                                                              & LF     -- Imported by an aspect,
                                    & "     with Import, Convention => CPP, External_Name => ""_ZN2ns4heldE"";"              & LF
                                    & "   sent : aliased C.int with Export, Convention => C, External_Name => ""sent"";"     & LF     -- not exported.
+                                   & "   pragma Import (CPP, title, ""_Z5titleB5cxx11"");"                                  & LF     -- With an ABI tag, of a 'std::string',
+                                   & "   pragma Import (CPP, name, ""_ZN2ns4nameB5cxx11E"");"                               & LF     -- of a scope too,
+                                   & "   pragma Import (CPP, two, ""_ZN2ns3twoB1aB1bE"");"                                  & LF     -- of two tags,
+                                   & "   pragma Import (CPP, fn, ""_Z2fnB5cxx11v"");"                                       & LF     -- but not of a function,
+                                   & "   pragma Import (CPP, bad, ""_Z3badB9cxx"");"                                        & LF     -- nor one cut short.
                                    & "   type anonymous_enum_1 is (   GMP_ERROR_NONE,"                                      & LF     -- Of an enumeration with no name,
                                    & "   GMP_ERROR_ONE," & ada.Characters.latin_1.HT                                       & LF
                                    & "   the_end);"                                                                         & LF
@@ -131,6 +136,12 @@ is
       check ("ns::cvar",             Variables, True);      -- or by its name alone, as of 'extern "C"'.
       check ("ns::held",             Variables, True);      -- By an aspect.
       check ("sent",                 Variables, False);
+      check ("title",                Variables, True);      -- Less its ABI tag,
+      check ("ns::name",             Variables, True);
+      check ("name",                 Variables, False);
+      check ("ns::two",              Variables, True);
+      check ("fn",                   Variables, False);
+      check ("bad",                  Variables, False);
       check ("total",                Variables, True);      -- Of any spec.
       check ("nothing",              Variables, False);
       check ("unended",              Variables, False);

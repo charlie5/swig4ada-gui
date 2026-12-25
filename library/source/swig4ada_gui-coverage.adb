@@ -142,6 +142,106 @@ is
 
 
 
+   function untagged (Symbol : in String) return String
+   --
+   -- The Symbol of a variable less its ABI tags, as Symbol_of has it: '_ZN3geo5titleE' of
+   -- '_ZN3geo5titleB5cxx11E', and 'title' of '_Z5titleB5cxx11', as g++ tags a variable whose
+   -- type has a tag ('std::string', of '[abi:cxx11]'), though it is of no scope, and so mangles
+   -- its name, which it else does not. Any other symbol is as it is.
+   --
+   is
+      Result  : unbounded_String;      -- Its names, each after its length.
+      Name    : unbounded_String;      -- The last of them.
+      Parts   : Natural := 0;
+      has_Tag : Boolean := False;
+      Here    : Positive;
+      Nested  : Boolean;
+
+
+      function Number return Natural
+      --
+      -- That of the digits at Here, which it goes past; 0 where there are none.
+      --
+      is
+         Value : Natural := 0;
+      begin
+         while         Here <= Symbol'Last
+           and then Symbol (Here) in '0' .. '9'
+           and then Value < 10_000
+         loop
+            Value := Value * 10 + Character'Pos (Symbol (Here)) - Character'Pos ('0');
+            Here  := Here + 1;
+         end loop;
+
+         return Value;
+      end Number;
+
+   begin
+      if        Symbol'Length < 4
+        or else Symbol (Symbol'First .. Symbol'First + 1) /= "_Z"
+      then
+         return Symbol;
+      end if;
+
+      Here   := Symbol'First + 2;
+      Nested := Symbol (Here) = 'N';
+      Here   := (if Nested then Here + 1 else Here);
+
+      while         Here <= Symbol'Last
+        and then not (Nested and then Here = Symbol'Last and then Symbol (Here) = 'E')
+      loop
+         declare
+            is_Tag : constant Boolean := Symbol (Here) = 'B';
+            Length :          Natural;
+         begin
+            if        Symbol (Here) not in '1' .. '9'
+              and then not is_Tag
+            then
+               return Symbol;     -- As of a function's parameters, or a template's arguments.
+            end if;
+
+            Here   := (if is_Tag then Here + 1 else Here);
+            Length := Number;
+
+            if        Length = 0
+              or else Here + Length - 1 > Symbol'Last
+            then
+               return Symbol;
+            end if;
+
+            if is_Tag
+            then
+               has_Tag := True;
+            else
+               Name  := to_unbounded_String (Symbol (Here .. Here + Length - 1));
+               Parts := Parts + 1;
+               append (Result, Image (Length) & Name);
+            end if;
+
+            Here := Here + Length;
+         end;
+      end loop;
+
+      if        not has_Tag
+        or else Parts = 0
+      then
+         return Symbol;
+
+      elsif Nested
+      then
+         return (if Here > Symbol'Last then Symbol                          -- With no 'E'.
+                                       else "_ZN" & to_String (Result) & "E");
+
+      elsif Parts = 1
+      then
+         return to_String (Name);
+      else
+         return Symbol;
+      end if;
+   end untagged;
+
+
+
    procedure read_Spec (Spec : in String;   Result : in out Binding)
    --
    -- The symbol of each 'pragma Import' of the Spec, which may take more than a line, or of
@@ -188,6 +288,7 @@ is
                   if Opening /= 0
                   then
                      Result.Symbols.include (Spec (Opening + 1 .. Closing - 1));
+                     Result.Symbols.include (untagged (Spec (Opening + 1 .. Closing - 1)));     -- As g++ tags that of a 'std::string'.
                   end if;
                end;
 
