@@ -28,6 +28,7 @@ with
      gtk.Check_Button,
      gtk.Css_Provider,
      gtk.Dialog,
+     gtk.Editable,
      gtk.Entry_Completion,
      gtk.Enums,
      gtk.File_Chooser,
@@ -121,7 +122,11 @@ is
    compile_Button  : Gtk_Button;
    check_Button    : Gtk_Button;
    options_Entry   : Gtk_Entry;
+   thicken_Check   : gtk.Check_Button.Gtk_Check_Button;     -- Whether the options have '-thicken', which it puts in and takes out.
    libraries_Entry : Gtk_Entry;
+
+   thicken_Switch  : constant String  := "-thicken";
+   matching_Check  : Boolean          := False;     -- While the check box is made to match the options, so as not to change them back.
 
    the_Text        : Gtk_Text_Buffer;     -- The interface file, as edited.
    text_View       : Gtk_Text_View;
@@ -9630,6 +9635,44 @@ is
 
 
 
+   procedure on_Options_changed (Self : gtk.Editable.Gtk_Editable)
+   --
+   -- As they are typed, or set, as for another file: the check box of '-thicken' is made to
+   -- match them.
+   --
+   is
+      pragma Unreferenced (Self);
+   begin
+      matching_Check := True;
+      thicken_Check.Set_Active (Module.has_Switch (options_Entry.Get_Text, thicken_Switch));
+      matching_Check := False;
+
+   exception
+      when E : others =>
+         matching_Check := False;
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Options_changed;
+
+
+
+   procedure on_Thicken_toggled (Self : access gtk.Toggle_Button.Gtk_Toggle_Button_Record'Class)
+   --
+   -- Puts '-thicken' in the options, or takes it out.
+   --
+   is
+   begin
+      if not matching_Check
+      then
+         options_Entry.Set_Text (Module.with_Switch (options_Entry.Get_Text, thicken_Switch, On => Self.Get_Active));
+      end if;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Thicken_toggled;
+
+
+
    procedure on_next_Warning (Self : access Gtk_Button_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -11173,6 +11216,15 @@ is
          Gtk_New (options_Entry);
          options_Entry.Set_Placeholder_Text ("-c++ -I../include");
          options_Entry.Set_Tooltip_Text     ("Options for swig4ada, beside -ada. A relative path is taken from the folder of the interface file.");
+         gtk.Editable.On_Changed (+options_Entry, on_Options_changed'Access);
+
+         gtk.Check_Button.Gtk_New (thicken_Check, "Thicken");
+         thicken_Check.Set_Tooltip_Text (  "Generate with -thicken: each subprogram which takes or returns a string of C or of C++"
+                                         & " is given a form which takes and returns a string of Ada (String, Wide_String or"
+                                         & " Wide_Wide_String), and a package of the strings of its constants and members"
+                                         & " (Text), for which swig4ada writes package bodies. It puts -thicken in the options,"
+                                         & " or takes it out.");
+         thicken_Check.On_Toggled (on_Thicken_toggled'Access);
 
          Gtk_New (libraries_Entry);
          libraries_Entry.Set_Placeholder_Text ("-lxml2");
@@ -11183,6 +11235,7 @@ is
 
          entry_Bar.Pack_Start (options_Label,   Expand => False, Padding => 4);
          entry_Bar.Pack_Start (options_Entry,   Expand => True);
+         entry_Bar.Pack_Start (thicken_Check,   Expand => False, Padding => 4);
          entry_Bar.Pack_Start (libraries_Label, Expand => False, Padding => 4);
          entry_Bar.Pack_Start (libraries_Entry, Expand => True);
       end;

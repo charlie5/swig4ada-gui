@@ -165,6 +165,17 @@ is
    -- The Options with '-platform-macros' after them, where they have it not as a word, nor
    -- '-compiler-macros', which defines those of the platform too.
 
+   function has_Switch  (Options : in String;   Switch : in String) return Boolean;
+   --
+   -- Whether the Options have the Switch ('-thicken') as a word.
+
+   function with_Switch (Options : in String;   Switch : in String;
+                                                On     : in Boolean) return String;
+   --
+   -- The Options with the Switch after them, where On and they have it not as a word; else,
+   -- where not On, less each word of it, with the blanks after it, or ahead of it at their
+   -- end. The rest are as they were, with their quotes.
+
    function with_Definition (Options : in String;   Option : in String) return String;
    --
    -- The Options with the Option, which defines a macro ('-D_GNU_SOURCE=1'), after them, where

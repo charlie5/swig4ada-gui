@@ -1239,6 +1239,154 @@ is
 
 
 
+   function has_Switch (Options : in String;   Switch : in String) return Boolean
+   is
+      use GNAT.OS_Lib;
+
+      the_Words : Argument_List := Generator.to_Arguments (Options);
+      is_Given  : Boolean       := False;
+   begin
+      for Each of the_Words
+      loop
+         is_Given := is_Given or else Each.all = Switch;
+         free (Each);
+      end loop;
+
+      return is_Given;
+   end has_Switch;
+
+
+
+   function with_Switch (Options : in String;   Switch : in String;
+                                                On     : in Boolean) return String
+   is
+      use ada.Strings;
+   begin
+      if On
+      then
+         return (if    has_Switch (Options, Switch) then Options
+                 elsif trim (Options, Both) = ""    then Switch
+                 else                                    trim (Options, Right) & " " & Switch);
+      end if;
+
+      declare
+         type Word is
+            record
+               First     : Positive;     -- Of its text, with its quotes,
+               Last      : Natural;
+               is_Switch : Boolean;
+            end record;
+
+         no_Quote : constant Character := ' ';
+
+         Words    : array (1 .. Options'Length) of Word;
+         Count    : Natural                            := 0;
+         Removed  : array (Options'Range) of Boolean   := [others => False];
+         at_End   : Boolean                            := False;     -- The last word is removed.
+         Result   : unbounded_String;
+
+         Value    : unbounded_String;     -- That of the word read, as Generator.to_Arguments reads it.
+         Within   : Boolean   := False;
+         Quote    : Character := no_Quote;
+         Escaped  : Boolean   := False;
+         First    : Positive  := Options'First;
+
+
+         procedure begin_Word (Here : in Positive)
+         is
+         begin
+            if not Within
+            then
+               First  := Here;
+               Within := True;
+            end if;
+         end begin_Word;
+
+
+         procedure end_Word (Last : in Natural)
+         is
+         begin
+            if Within
+            then
+               Count         := Count + 1;
+               Words (Count) := (First, Last, is_Switch => to_String (Value) = Switch);
+               Value         := null_unbounded_String;
+               Within        := False;
+            end if;
+         end end_Word;
+
+      begin
+         for Here in Options'Range
+         loop
+            declare
+               Each : Character renames Options (Here);
+            begin
+               if Escaped
+               then
+                  append (Value, Each);
+                  Escaped := False;
+
+               elsif         Each   = '\'
+                    and then Quote /= '''
+               then
+                  Escaped := True;
+                  begin_Word (Here);
+
+               elsif Quote /= no_Quote
+               then
+                  if Each = Quote
+                  then   Quote := no_Quote;
+                  else   append (Value, Each);
+                  end if;
+
+               elsif        Each = '"'
+                    or else Each = '''
+               then
+                  Quote := Each;
+                  begin_Word (Here);
+
+               elsif Each = ' '
+               then
+                  end_Word (Here - 1);
+
+               else
+                  append (Value, Each);
+                  begin_Word (Here);
+               end if;
+            end;
+         end loop;
+
+         end_Word (Options'Last);
+
+         for Each in 1 .. Count
+         loop
+            if Words (Each).is_Switch
+            then
+               if Each < Count
+               then
+                  Removed (Words (Each).First .. Words (Each + 1).First - 1) := [others => True];     -- With the blanks after it,
+               else
+                  Removed ((if Each = 1 then Options'First else Words (Each - 1).Last + 1) .. Options'Last) := [others => True];     -- or ahead of it.
+                  at_End := True;
+               end if;
+            end if;
+         end loop;
+
+         for Each in Options'Range
+         loop
+            if not Removed (Each)
+            then
+               append (Result, Options (Each));
+            end if;
+         end loop;
+
+         return (if at_End then trim (to_String (Result), Right)
+                           else       to_String (Result));
+      end;
+   end with_Switch;
+
+
+
    function with_Definition (Options : in String;   Option : in String) return String
    is
       use

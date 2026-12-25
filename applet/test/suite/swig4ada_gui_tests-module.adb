@@ -886,6 +886,27 @@ is
       check (with_Platform ("-D-platform-macros ""-I/a -platform-macros"""),
                                                                  "-D-platform-macros ""-I/a -platform-macros"" -platform-macros");     -- as a word.
 
+      assert (    has_Switch ("-c++ -thicken",              "-thicken"),   "-thicken should be a word of the options ... failed !");
+      assert (    has_Switch ("-c++ ""-thicken""",          "-thicken"),   "-thicken should be a word in quotes ... failed !");
+      assert (not has_Switch ("-c++ ""-I/a -thicken""",     "-thicken"),   "-thicken within another word ... failed !");
+      assert (not has_Switch ("-c++ -thickened -D-thicken", "-thicken"),   "another word ... failed !");
+      assert (not has_Switch ("",                           "-thicken"),   "no options ... failed !");
+
+      check (with_Switch ("",                    "-thicken", On => True),    "-thicken");                    -- The switch after them,
+      check (with_Switch ("-c++ -I/x  ",         "-thicken", On => True),    "-c++ -I/x -thicken");
+      check (with_Switch ("-thicken -c++",       "-thicken", On => True),    "-thicken -c++");               -- where they have it not.
+      check (with_Switch ("-c++ -thicken",       "-thicken", On => False),   "-c++");                        -- Each word of it taken out,
+      check (with_Switch ("-thicken  -c++ -I/x", "-thicken", On => False),   "-c++ -I/x");                   -- with the blanks after it,
+      check (with_Switch ("-c++ -thicken -I/x",  "-thicken", On => False),   "-c++ -I/x");
+      check (with_Switch ("-c++  -thicken ",     "-thicken", On => False),   "-c++");                        -- or ahead of it at their end,
+      check (with_Switch ("-thicken",            "-thicken", On => False),   "");
+      check (with_Switch ("-thicken -thicken",   "-thicken", On => False),   "");
+      check (with_Switch ("-c++ -thicken -I/x -thicken", "-thicken", On => False),   "-c++ -I/x");
+      check (with_Switch ("-c++ ""-thicken"" -I'/a b'",  "-thicken", On => False),   "-c++ -I'/a b'");        -- in quotes too; the others as they were,
+      check (with_Switch ("-I""/a -thicken"" -c++",      "-thicken", On => False),   "-I""/a -thicken"" -c++");     -- with what is within quotes,
+      check (with_Switch ("-I/a\ -thicken -c++",         "-thicken", On => False),   "-I/a\ -thicken -c++");      -- or follows a backslash,
+      check (with_Switch ("-c++ -thickened",             "-thicken", On => False),   "-c++ -thickened");      -- and another word.
+
       check (with_Folder ("",                   "/opt/x"),     "-I/opt/x");                       -- '-I' of the folder after them,
       check (with_Folder ("-c++ -I/a  ",        "/opt/x"),     "-c++ -I/a -I/opt/x");
       check (with_Folder ("-I/opt/x -c++",      "/opt/x"),     "-I/opt/x -c++");                  -- where they give it not,
