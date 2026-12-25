@@ -26,7 +26,14 @@ is
    --
    -- Those which the visible part of the Spec declares, the text of one which swig4ada wrote,
    -- named within its package. Its private part has but what the visible part needs, as the
-   -- imports of overloads and their renamings.
+   -- imports of overloads and their renamings. Not those of a package within it, nor one which
+   -- takes or returns a string of Ada: with '-thicken', swig4ada gives each subprogram which
+   -- takes or returns a string of C or of C++ a form, of its name, which takes and returns a
+   -- string of Ada ('standard.String' and the like), and a spec a package 'Text', of the
+   -- strings of its constants and members as strings of Ada, and 'Forge', of the forms of its
+   -- constructors, which bind nothing more of the library, so that a run with the option would
+   -- else seem to gain subprograms, and one without it to lose them. A spec without the option
+   -- names no 'standard.'.
 
    function declared_At (Spec : in String;   Subprogram : in String) return Natural;
    --

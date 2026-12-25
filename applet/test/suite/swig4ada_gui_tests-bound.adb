@@ -72,6 +72,50 @@ is
                              & "end geo_c.Circle;";                                                                        -- No private part, nor line end.
 
 
+   -- As swig4ada writes a spec with '-thicken', which gives each subprogram which takes or
+   -- returns a string of C or of C++ a form which takes and returns a string of Ada.
+   --
+   Thick : constant String :=   "package thick_c.Pet is"                                                                 & LF
+                              & "   function  construct (name : in swig.std_Strings.std_string_Pointer;"                  & LF
+                              & "age : in interfaces.c.int) return thick_c.Pet.Item;"                                    & LF
+                              & "   procedure describe (Self : in thick_c.Pet.Item;"                                       & LF
+                              & "Result : in swig.std_Strings.std_string_Pointer);"                                      & LF
+                              & "   function  describe (Self : in thick_c.Pet.Item) return standard.String;"              & LF     -- Its form.
+                              & "   procedure shout (text : in swig.std_Strings.std_string_Pointer);"                     & LF
+                              & "   procedure shout (text : in out standard.ada.Strings.Unbounded.unbounded_String);"     & LF     -- That of a string which it changes.
+                              & "   procedure framed (text : in thick_c.wstring.Pointer;"                                 & LF
+                              & "Result : in thick_c.wstring.Pointer);"                                                  & LF
+                              & "   function  framed (text : in standard.Wide_String) return standard.Wide_String;"       & LF
+                              & "   function  width (text : in standard.Wide_Wide_String) return interfaces.c.int;"       & LF
+                              & "   procedure delete (Object : in thick_c.Pet.Pointer);"                                  & LF
+                              & ""                                                                                        & LF
+                              & "   -- The strings of the package, of C and of C++, each as a string of Ada: a constant for each" & LF
+                              & "   --"                                                                                   & LF
+                              & "   package Text is"                                                                      & LF
+                              & "      MOTTO : constant standard.String := ""strings; of Ada"";"                          & LF
+                              & "      function name (Self : in thick_c.Pet.Item) return standard.String;"                & LF
+                              & "      procedure set_name (Self : in out thick_c.Pet.Item;   to : in standard.String);"   & LF
+                              & "   end Text;"                                                                            & LF
+                              & ""                                                                                        & LF
+                              & "   package Forge is"                                                                     & LF
+                              & "   function  construct (name : in standard.String;"                                      & LF     -- Not indented within it.
+                              & "age : in interfaces.c.int) return thick_c.Pet.Item;"                                    & LF
+                              & "   end Forge;"                                                                           & LF
+                              & ""                                                                                        & LF
+                              & "   package Inner is"                                                                     & LF     -- Another, with a private part.
+                              & "      procedure hidden;"                                                                 & LF
+                              & "   private"                                                                              & LF
+                              & "      procedure secret;"                                                                 & LF
+                              & "   end Inner;"                                                                           & LF
+                              & ""                                                                                        & LF
+                              & "   procedure set_motto (Self : in out thick_c.Pet.Item;   to : in standard.String);"     & LF     -- A form outside 'Text'.
+                              & "   function  age (Self : in thick_c.Pet.Item) return interfaces.c.int;"                  & LF
+                              & "private"                                                                                 & LF
+                              & "   function  describe_v1 (Self : in thick_c.Pet.Item) return interfaces.c.int;"          & LF
+                              & "end thick_c.Pet;"                                                                        & LF;
+
+
+
    procedure declared_At_Test
    --
    -- The line of a subprogram in its spec, and the name of that.
@@ -114,6 +158,20 @@ is
    begin
       assert (Count = 9,                                                          "the count is" & Count'Image & " ... failed !");
       assert (compared (Subprograms_in ("procedure f;"), no_Set).Count = 0,     "a subprogram with no package ... failed !");
+
+      -- Not the forms which '-thicken' adds, nor what a package within the spec declares, as
+      -- they bind nothing more of the library.
+      --
+      assert (Image (Subprograms_in (Thick)) =   "1" & ada.Characters.latin_1.HT & "thick_c.Pet.age"         & LF
+                                               & "1" & ada.Characters.latin_1.HT & "thick_c.Pet.construct"   & LF
+                                               & "1" & ada.Characters.latin_1.HT & "thick_c.Pet.delete"      & LF
+                                               & "1" & ada.Characters.latin_1.HT & "thick_c.Pet.describe"    & LF
+                                               & "1" & ada.Characters.latin_1.HT & "thick_c.Pet.framed"      & LF
+                                               & "1" & ada.Characters.latin_1.HT & "thick_c.Pet.shout"       & LF,
+              "the subprograms with '-thicken' are '" & Image (Subprograms_in (Thick)) & "' ... failed !");
+
+      assert (declared_At (Thick, "thick_c.Pet.describe") = 4,   "the declaration of 'describe' ... failed !");
+      assert (declared_At (Thick, "thick_c.Pet.age")      = 35,  "the declaration of 'age' ... failed !");
    end Subprograms_Test;
 
 

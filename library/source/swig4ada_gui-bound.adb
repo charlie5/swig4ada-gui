@@ -67,12 +67,75 @@ is
 
 
 
+   function is_Form (Declaration : in String) return Boolean
+   --
+   -- Whether the Declaration of a subprogram is of a form which takes or returns a string of
+   -- Ada, which '-thicken' adds: 'standard.String', 'standard.Wide_String',
+   -- 'standard.Wide_Wide_String', or an unbounded string ('standard.ada.Strings.Unbounded').
+   --
+   is
+      use ada.Characters.handling;
+
+      Lower : constant String := to_Lower (Declaration);
+   begin
+      for Each of Filenames.Vector' (["standard.string", "standard.wide_string", "standard.wide_wide_string"])
+      loop
+         declare
+            First : Natural := Index (Lower, Each);
+         begin
+            while First /= 0
+            loop
+               declare
+                  After : constant Positive := First + Each'Length;
+               begin
+                  if        After > Lower'Last
+                    or else Lower (After) not in 'a' .. 'z' | '0' .. '9' | '_' | '.'     -- Not 'standard.String_s'.
+                  then
+                     return True;
+                  end if;
+
+                  First := Index (Lower, Each, From => After);
+               end;
+            end loop;
+         end;
+      end loop;
+
+      return Index (Lower, "standard.ada.strings.") /= 0;
+   end is_Form;
+
+
+
+   function Declaration_from (Spec : in String;   First : in Positive) return String
+   --
+   -- The text of the declaration which begins at First in the Spec, to its ';', which is the
+   -- first outside parentheses, as those of a subprogram's parameters are within them.
+   --
+   is
+      Depth : Natural := 0;
+   begin
+      for Each in First .. Spec'Last
+      loop
+         case Spec (Each)
+         is
+            when '('    =>   Depth := Depth + 1;
+            when ')'    =>   Depth := (if Depth = 0 then 0 else Depth - 1);
+            when ';'    =>   if Depth = 0 then   return Spec (First .. Each);   end if;
+            when others =>   null;
+         end case;
+      end loop;
+
+      return Spec (First .. Spec'Last);
+   end Declaration_from;
+
+
+
    generic
       with procedure take (Unit : in String;   Name : in String;   Line : in Positive);
    procedure for_each_Subprogram (Spec : in String);
    --
    -- Takes each subprogram which the visible part of the Spec declares, with the name of its
-   -- package (the Unit), and the number of the Line which begins its declaration.
+   -- package (the Unit), and the number of the Line which begins its declaration; but not
+   -- those of a package within it, nor the forms which '-thicken' adds (Subprograms_in).
 
    procedure for_each_Subprogram (Spec : in String)
    is
@@ -83,6 +146,7 @@ is
       Closing : constant String        := " is";
 
       Unit    : unbounded_String;     -- The name of the package, once its line has come.
+      Inner   : Filenames.Vector;     -- The names of the packages within it which the line is within, the innermost last.
       First   : Positive := Spec'First;
       Last    : Natural;
       Number  : Positive := 1;        -- That of the line from First.
@@ -104,6 +168,21 @@ is
                   Unit := to_unbounded_String (Line (Line'First + Opening'Length .. Line'Last - Closing'Length));
                end if;
 
+            elsif         Line'Length > Opening'Length + Closing'Length     -- A package within it, as 'Text' and 'Forge' of '-thicken'.
+                 and then begins_with (Line, Opening)
+                 and then Line (Line'Last - Closing'Length + 1 .. Line'Last) = Closing
+            then
+               Inner.append (Line (Line'First + Opening'Length .. Line'Last - Closing'Length));
+
+            elsif         not Inner.is_Empty
+                 and then Line = "end " & Inner.last_Element & ";"
+            then
+               Inner.delete_Last;
+
+            elsif not Inner.is_Empty
+            then
+               null;     -- Its private part too.
+
             elsif Line = "private"
             then
                exit;
@@ -112,7 +191,8 @@ is
                declare
                   Name : constant String := subprogram_Name (Line);
                begin
-                  if Name /= ""
+                  if         Name /= ""
+                    and then not is_Form (Declaration_from (Spec, First))
                   then
                      take (to_String (Unit), Name, Number);
                   end if;
