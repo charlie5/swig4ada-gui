@@ -1579,6 +1579,32 @@ is
 
 
 
+   procedure no_Forms_Test
+   --
+   -- The warnings of '-thicken' of a string which is given no form of Ada, each at the first
+   -- line of the interface file, want no fix: the subprogram is bound, but in its form of C.
+   --
+   is
+      Warnings : constant array (Positive range <>) of unbounded_String
+        := [to_unbounded_String ("foo.i:1: Warning 861: The function 'construct' of 'foo_c.Twice' is given no form which takes a 'String', "
+                               & "as an earlier function of its name has that form."),
+            to_unbounded_String ("foo.i:1: Warning 861: The function 'construct' of 'foo_c.Shape' is given no form which takes a 'String', "
+                               & "as its class is abstract."),
+            to_unbounded_String ("foo.i:1: Warning 861: The function 'coined' of 'foo_c.Binding' is given no form which returns a 'String', "
+                               & "as the procedure which frees its result is not bound."),
+            to_unbounded_String ("foo.i:1: Warning 861: The constant 'WIDE_SMILE' of 'foo_c' is given no string of Ada, as such a string "
+                               & "cannot hold one of its characters.")];
+   begin
+      make ("foo.h", "struct Twice { Twice (const char *); Twice (const std::string &); };");
+
+      for Each of Warnings
+      loop
+         check (Labels (Fixes (to_String (Each), Options => "-c++ -thicken")),   "");
+      end loop;
+   end no_Forms_Test;
+
+
+
    procedure Features_Test
    --
    -- A function which a header calls, which the C library declares only where a macro of its
@@ -2113,6 +2139,7 @@ is
       Framework.add_test_Routine (T, sure_Fix_Test        'Access, "sure Fix Test");
       Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
       Framework.add_test_Routine (T, left_Bodies_Test     'Access, "left Bodies Test");
+      Framework.add_test_Routine (T, no_Forms_Test        'Access, "no Forms Test");
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
       Framework.add_test_Routine (T, Adjusted_Test        'Access, "Adjusted Test");
