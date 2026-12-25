@@ -1724,6 +1724,17 @@ is
    -- alike. It is named with its parameters, as the header has them, so that the other
    -- constructors are bound: 'grpc_core::WorkSerializer::WorkSerializer (WorkSerializer&&)'.
    --
+   -- Of each warning 862 that the interface does not show a class ahead of an override which
+   -- returns it, where the function which it overrides returns a base of it, the header which
+   -- defines the class, as an '%import' of it ahead shows swig4ada the class with its bases, so
+   -- that it knows whether C++ adjusts the result, and so gives the override a place of its own
+   -- among the virtual functions of its class. Where swig4ada can not tell, it takes the
+   -- override to have none, so that a call of a virtual function which is declared after it
+   -- reaches another function, where the class has such a base after its first, or a virtual
+   -- one: 'Glint *lit ()' over 'Flare *lit ()', of 'struct Glint : Other, Flare'. The tree is
+   -- looked in from the folder of the header which the warning is at, for the class in the
+   -- scopes of the override's class, the innermost first, as C++ looks it up from there.
+   --
    is
       the_Wrapper : constant String := Compiler.wrapper_Name (Filename, to_String (Context.Options));
       Looked_up   : Name_Maps.Map;     -- Of each class, the header which defines it, as an '#include' names it, else "".
@@ -1888,15 +1899,16 @@ is
       end Header_of;
 
 
-      function defining_Header (Class : in String;   Start : in String) return String
+      function defining_Header (Classes : in Filenames.Vector;   Start : in String) return String
       --
-      -- That which defines the Class, nearest to the Start, else "".
+      -- That which defines one of the Classes, nearest to the Start, else "". They are of one
+      -- last name, in scopes which differ.
       --
       is
          use ada.Directories;
 
          Root  : constant String := Filenames.tree_Root (Start);
-         Name  : constant String := last_Name (Class);
+         Name  : constant String := last_Name (Classes.first_Element);
          Found : Filenames.Vector;
 
 
@@ -1980,7 +1992,7 @@ is
                      begin
                         if         Index (Text, Name) /= 0
                           and then has_Head (Text)
-                          and then (for some Each of Declaration.Names (Text) => Each.is_Defined and then Each.Name = Class)
+                          and then (for some Each of Declaration.Names (Text) => Each.is_Defined and then Classes.contains (to_String (Each.Name)))
                         then
                            Found.append (Full);
                         end if;
@@ -2308,6 +2320,53 @@ is
       end defaulted_Function;
 
 
+      procedure add_Unshown (Line : in String;   Class : in String)
+      --
+      -- Of a warning 862 that the interface does not show the Class ahead of an override which
+      -- returns it, the header which defines it, where it is not that of the warning.
+      --
+      is
+         the_Place  : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+         Start      : constant String                     := absolute (to_String (the_Place.Filename), to_String (Context.Folder));
+         Overrider  : constant String                     := Quoted (Line, "of class", After => " returns a");     -- With its scopes.
+         Scopes     : constant String                     := (if Overrider = "" then "" else Overrider & "::");
+         Candidates :          Filenames.Vector;
+      begin
+         if        the_Place.Line = 0
+           or else not is_Readable (Start)
+         then
+            return;
+         end if;
+
+         if begins_with (Class, "::")
+         then
+            Candidates.append (Class (Class'First + 2 .. Class'Last));
+         else
+            for Each in reverse Scopes'Range     -- The innermost scope first: 'geo::Lens::Glint', 'geo::Glint', 'Glint'.
+            loop
+               if         Each > Scopes'First
+                 and then Scopes (Each - 1 .. Each) = "::"
+               then
+                  Candidates.append (Scopes (Scopes'First .. Each) & Class);
+               end if;
+            end loop;
+
+            Candidates.append (Class);
+         end if;
+
+         declare
+            Header : constant String := defining_Header (Candidates, Start);
+         begin
+            if         Header /= ""
+              and then Header /= Start
+            then
+               Context.Adjusting.include (Line, (Class   => to_unbounded_String (Class),
+                                                 Include => to_unbounded_String (Header)));
+            end if;
+         end;
+      end add_Unshown;
+
+
       First   : Positive := Messages'First;
       Last    : Natural;
       is_Here : Boolean  := False;     -- Whether the error to come is of an instance which the wrapper requires, where it is
@@ -2329,8 +2388,9 @@ is
          Last := (if Last = 0 then Messages'Last else Last - 1);
 
          declare
-            Line  : String renames Messages (First .. Last);
-            Class : constant String := Compiler.incomplete_Type (Line);
+            Line    : String renames Messages (First .. Last);
+            Class   : constant String := Compiler.incomplete_Type (Line);
+            Unshown : constant String := Quoted (Line, "as the interface does not show class", After => " ahead of it");
 
             function in_Wrapper return Boolean
             is
@@ -2341,6 +2401,12 @@ is
             end in_Wrapper;
 
          begin
+            if         Unshown /= ""
+              and then Index (Line, " Warning 862: ") /= 0
+            then
+               add_Unshown (Line, Unshown);
+            end if;
+
             if Index (Line, ": error: ") = 0
             then
                if Index (Line, "required from here") /= 0
@@ -2365,7 +2431,7 @@ is
                      then
                         declare
                            Start  : constant String := Start_of (Class);
-                           Header : constant String := (if Start = "" then "" else defining_Header (Class, Start));
+                           Header : constant String := (if Start = "" then "" else defining_Header ([Class], Start));
                         begin
                            Looked_up.insert (Class, (if Header = "" then "" else include_Name (Header)));
                         end;
@@ -3292,6 +3358,31 @@ is
 
       return Result;
    end Line_before;
+
+
+
+   function header_Line (Filename : in String;   Text   : in String;
+                                                 Within : in Context) return Natural
+   --
+   -- That of the Text, of an interface file, which includes or imports the header of the full
+   -- Filename, else 0, as where another interface file includes it.
+   --
+   is
+      Lines : constant Filenames.Vector := Lines_of (Header.without_Comments (Text));
+   begin
+      for Each in 1 .. Lines.last_Index
+      loop
+         if         Kind_of (Lines (Each), Within) = a_Header
+           and then found_File (Module.Name_in (Lines (Each), "%include") & Module.Name_in (Lines (Each), "%import"),
+                                to_String (Within.Folder),
+                                Within.Folders) = Filename
+         then
+            return Each;
+         end if;
+      end loop;
+
+      return 0;
+   end header_Line;
 
 
 
@@ -4547,6 +4638,36 @@ is
          add_Missing (Within.Defaulted (Message), Why =>   " (its definition, which C++ makes, needs " & Compiler.incomplete_Type (Message)
                                                          & ", which no header of the library defines)");
          return Result;
+      end if;
+
+      if Within.Adjusting.contains (Message)     -- A class which the interface does not show ahead of an override which returns it.
+      then
+         declare
+            Class     : constant String                     := to_String (Within.Adjusting (Message).Class);
+            Defining  : constant String                     := to_String (Within.Adjusting (Message).Include);
+            the_Place : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Message);
+            Warned    : constant String                     := absolute (to_String (the_Place.Filename), to_String (Within.Folder));
+            Ahead_of  : constant Natural                    := header_Line (Warned, Text, Within);
+            Name      : constant String                     := Module.include_Name (Defining, to_String (Within.Folder),
+                                                                                              to_String (Within.Options));
+            Line      : constant String                     := "%import """ & Name & '"';
+         begin
+            -- Not where the interface file includes the header already, after, as swig4ada reads
+            -- a file once, so that an '%import' ahead would leave out what that binds.
+            --
+            if         Ahead_of /= 0
+              and then header_Line (Defining, Text, Within) = 0
+            then
+               add (Label =>   "Add " & Line & " ahead of " & ada.Directories.simple_Name (Warned) & ", which defines " & Class
+                             & ", so that swig4ada knows its bases, and the place of "
+                             & Quoted (Message, "The virtual function", After => " of class") & " among the virtual functions of "
+                             & Quoted (Message, "of class", After => " returns a"));
+
+               Result (Result.last_Index).Pieces.append (Piece' (Text => to_unbounded_String (Line & LF),
+                                                                 Line => Ahead_of));
+               return Result;
+            end if;
+         end;
       end if;
 
       if Within.found_Folders.contains (Message)     -- A header which the compiler does not find, which the library's tree has.

@@ -1713,6 +1713,72 @@ is
 
 
 
+   procedure Adjusted_Test
+   --
+   -- An override which returns a class derived from what the function which it overrides
+   -- returns, where swig4ada can not tell whether C++ adjusts the result, as the interface does
+   -- not show the class ahead of it (its warning 862), is had by an '%import' of the header
+   -- which defines the class, ahead of that of the override, so that swig4ada knows its bases.
+   --
+   is
+      Text : constant String :=   "%module foo_c"              & LF
+                                & LF
+                                & "%{"                         & LF
+                                & "#include ""ad/lamp.h"""     & LF
+                                & "%}"                         & LF
+                                & LF
+                                & "%include ""ad/flare.h"""    & LF
+                                & "%include ""ad/lamp.h"""     & LF;
+
+      function Warning (Class : in String;   Place : in String := "ad/lamp.h") return String
+      is (  Place & ":4: Warning 862: The virtual function 'lit' of class 'geo::Lens' returns a '" & Class & "', where the function "
+          & "which it overrides returns a 'geo::Flare': whether C++ must adjust that result, and so gives the function a place of "
+          & "its own among the virtual functions of its class, is not known, as the interface does not show class '" & Class
+          & "' ahead of it. It is taken to have none: if it has one, a call of a virtual function which is declared after it "
+          & "reaches another function.");
+
+      function Labels_of (Message : in String;   Options : in String := "-c++";
+                                                 Text    : in String := Adjusted_Test.Text) return String
+      is (Labels (Fixes (Message, Options => Options, Text => Text)));
+
+      function Label (Class : in String) return String
+      is (  "Add %import ""ad/glint.h"" ahead of lamp.h, which defines " & Class
+          & ", so that swig4ada knows its bases, and the place of lit among the virtual functions of geo::Lens|");
+
+      the_Fixes : Vector;
+   begin
+      make ("ad/flare.h",   "namespace geo { struct Other { virtual ~Other (); }; struct Flare { virtual ~Flare (); }; }");
+      make ("ad/glint.h",   "#include ""flare.h""" & LF & "namespace geo { struct Glint : Other, Flare { int shine; }; }");
+      make ("ad/old.h",     "#include ""flare.h""" & LF & "namespace old { struct Shine : geo::Other, geo::Flare { }; }");
+      make ("ad/other.h",   "#include ""lamp.h""");     -- Which the interface file does not include.
+      make ("ad/lamp.h",    "#include ""glint.h"""                                            & LF
+                          & "namespace geo {"                                                 & LF
+                          & "class Lamp { public: virtual Flare *lit (); };"                  & LF
+                          & "class Lens : public Lamp { public: Glint *lit () override; };"   & LF
+                          & "}");
+
+      the_Fixes := Fixes (Warning ("Glint"), Options => "-c++", Text => Text);
+      check (Labels (the_Fixes),   Label ("Glint"));
+      check (to_String (the_Fixes.first_Element.Pieces (1).Text),   "%import ""ad/glint.h""" & LF);
+      check (the_Fixes.first_Element.Pieces (1).Line'Image,          " 8");     -- Ahead of the header of the override.
+
+      check (Labels_of (Warning ("geo::Glint")),     Label ("geo::Glint"));       -- With its scopes, as after a declaration of it,
+      check (Labels_of (Warning ("::geo::Glint")),   Label ("::geo::Glint"));     -- or from the global one.
+
+      check (Labels_of (Warning ("Shine")),                         "");     -- Not where the scopes of the override's class have none of the name,
+      check (Labels_of (Warning ("Gone")),                          "");     -- nor where no header defines it,
+      check (Labels_of (Warning ("Glint", Place => "ad/other.h")),  "");     -- nor where the interface file does not include the header of the warning,
+      check (Labels_of (Warning ("Glint"), Text => Text & "%include ""ad/glint.h""" & LF),
+                                                                    "");     -- nor where it includes that of the class, as an '%import' ahead would leave out what that binds.
+
+      make ("foo.i", Text);
+      check (to_String (sure_Fix (Warning ("Glint"), Within => to_Context (full ("foo.i"), "-c++", Messages => Warning ("Glint")),
+                                                      Text   => Text).Label),
+             "");     -- The binding builds without it, so Fix all does not make it.
+   end Adjusted_Test;
+
+
+
    procedure Standards_Test
    --
    -- A name of the C or C++ library which a header uses without including its header, as gcc's
@@ -1990,6 +2056,7 @@ is
       Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
+      Framework.add_test_Routine (T, Adjusted_Test        'Access, "Adjusted Test");
       Framework.add_test_Routine (T, Standards_Test       'Access, "Standards Test");
       Framework.add_test_Routine (T, Renamed_Test         'Access, "Renamed Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
