@@ -52,7 +52,8 @@ is
                       | "Ada binding generated."
         or else begins_with ("Processing module: '")
         or else begins_with ("Binding function: '")
-        or else begins_with ("Creating package '");
+        or else begins_with ("Creating package '")
+        or else begins_with ("Creating package body '");     -- Of '-thicken'.
    end is_Progress;
 
 

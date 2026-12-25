@@ -105,15 +105,18 @@ is
 
 
 
-   function Packages_in (Messages : in String) return Filenames.Vector
+   spec_Prefix : constant String := "Creating package '";
+   body_Prefix : constant String := "Creating package body '";     -- Which the other is not the start of.
+
+
+   function Packages_in (Messages : in String;   Prefix : in String := spec_Prefix) return Filenames.Vector
    --
    -- The names of the files of the packages which the Messages tell of creating, less the
-   -- '.ads', as swig4ada names them: in lower case, with a '-' for each '.'.
+   -- '.ads', as swig4ada names them: in lower case, with a '-' for each '.'. With the Prefix
+   -- of a body, of those whose bodies they tell of creating.
    --
    is
       use ada.Strings.maps;
-
-      Prefix : constant String := "Creating package '";
 
       Result : Filenames.Vector;
       First  : Natural := Index (Messages, Prefix);
@@ -140,19 +143,22 @@ is
 
    function created_Spec (Message : in String) return String
    is
-      Prefix : constant String := "Creating package '";
+      function begins_with (Prefix : in String) return Boolean
+      is (         Message'Length >= Prefix'Length
+          and then Message (Message'First .. Message'First + Prefix'Length - 1) = Prefix);     -- Not where it only names a package.
+
+      is_Body : constant Boolean := begins_with (body_Prefix);
    begin
-      if        Message'Length < Prefix'Length
-        or else Message (Message'First .. Message'First + Prefix'Length - 1) /= Prefix     -- As where it only names a package.
+      if not (is_Body or else begins_with (spec_Prefix))
       then
          return "";
       end if;
 
       declare
-         Packages : constant Filenames.Vector := Packages_in (Message);
+         Packages : constant Filenames.Vector := Packages_in (Message, Prefix => (if is_Body then body_Prefix else spec_Prefix));
       begin
          return (if Packages.is_Empty or else Packages.first_Element = "" then ""
-                                                                          else Packages.first_Element & ".ads");
+                                                                          else Packages.first_Element & (if is_Body then ".adb" else ".ads"));
       end;
    end created_Spec;
 
@@ -206,6 +212,69 @@ is
       Sorting.sort (Result);
       return Result;
    end Specs_in;
+
+
+
+   function Bodies_in (Folder   : in String;
+                       Packages : in Filenames.Vector;
+                       Since    : in ada.Calendar.Time) return Filenames.Vector
+   --
+   -- The simple names of the bodies of the Packages ('geo_c-circle.adb' of 'geo_c-circle') in
+   -- the Folder, which have been written since the run began, sorted.
+   --
+   is
+      use type ada.Calendar.Time;
+
+      package Sorting is new Filenames.Vectors.generic_Sorting;
+
+      Result : Filenames.Vector;
+   begin
+      for Each of Packages
+      loop
+         declare
+            Name : constant String := Folder & "/" & Each & ".adb";
+         begin
+            if         Each /= ""
+              and then exists (Name)
+              and then kind   (Name) = ordinary_File
+              and then modification_Time (Name) >= Since - 1.0     -- Which is to the second.
+            then
+               Filenames.add (Each & ".adb", To => Result);
+            end if;
+         end;
+      end loop;
+
+      Sorting.sort (Result);
+      return Result;
+   end Bodies_in;
+
+
+
+   function left_Bodies_in (Folder : in String;   Specs  : in Filenames.Vector;
+                                                  Bodies : in Filenames.Vector) return Filenames.Vector
+   --
+   -- The simple names of the bodies of the Specs in the Folder which are not among the Bodies,
+   -- in the order of the Specs.
+   --
+   is
+      Result : Filenames.Vector;
+   begin
+      for Each of Specs
+      loop
+         declare
+            Name : constant String := Each (Each'First .. Each'Last - 4) & ".adb";     -- Less '.ads'.
+         begin
+            if         not Bodies.contains (Name)
+              and then exists (Folder & "/" & Name)
+              and then kind   (Folder & "/" & Name) = ordinary_File
+            then
+               Result.append (Name);
+            end if;
+         end;
+      end loop;
+
+      return Result;
+   end left_Bodies_in;
 
 
 
@@ -581,6 +650,10 @@ is
       Result.Specs        := Specs_in      (specs_Folder (Filename, Options),
                                             Packages_in  (Messages),
                                             Since);
+      Result.Bodies       := Bodies_in     (specs_Folder (Filename, Options),
+                                            Packages_in  (Messages, Prefix => body_Prefix),
+                                            Since);
+      Result.left_Bodies  := left_Bodies_in (specs_Folder (Filename, Options), Result.Specs, Result.Bodies);
       Result.Imports      := Imports_in    (specs_Folder (Filename, Options), Result.Specs);
       Result.uses_Strings := withs_Strings (specs_Folder (Filename, Options), Result.Specs);
       return Result;
@@ -772,6 +845,7 @@ is
 
       Sources.append (simple_Name (Wrapper));
       Sources.append (the_Plan.Specs);
+      Sources.append (the_Plan.Bodies);     -- As a spec of a form needs its body ('-thicken').
 
       if the_Plan.is_CPP
       then
@@ -1054,12 +1128,20 @@ is
                   append (Units, check_File (Each) & " ");
                end loop;
 
+               -- The bodies too, as no unit withs a body, so that one left from an earlier run
+               -- tells that its spec allows none, as the project of the binding would.
+               --
+               for Each of the_Plan.Bodies      loop   append (Units, to_Option (Each) & " ");   end loop;
+               for Each of the_Plan.left_Bodies loop   append (Units, to_Option (Each) & " ");   end loop;
+
                Line := to_unbounded_String (  "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" " & to_String (Units) & "2>&1) && exit 0;"
                                             & " case $out in *" & check_Unit & "_*.adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
                                             & " printf ""%s\n"" ""$out""; exit 1' " & to_Option (Project));
             end;
 
             add (the_Plan.Specs);     -- For the compiler of each, and as the arguments of the shell ('$@').
+            add (the_Plan.Bodies);
+            add (the_Plan.left_Bodies);
       end case;
 
       return to_String (Line);

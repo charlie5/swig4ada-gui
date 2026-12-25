@@ -106,6 +106,7 @@ is
       check ("Transforming the main module.",           True);
       check ("Creating source for the main module.",    True);
       check ("Creating package 'json_c.Value'",         True);
+      check ("Creating package body 'json_c.Value'",    True);     -- Of '-thicken'.
       check ("Ada binding generated.",                  True);
 
       check ("json.i:27: Error: Unable to find 'json/version.h'",                   False);

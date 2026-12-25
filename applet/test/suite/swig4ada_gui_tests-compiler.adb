@@ -70,6 +70,10 @@ is
       check (created_Spec ("Creating package 'geo_c'"),                    "geo_c.ads");
       check (created_Spec ("Creating package 'a.b_C.d'"),                  "a-b_c-d.ads");
       check (created_Spec ("Creating package ''"),                         "");
+      check (created_Spec ("Creating package body 'geo_c.Circle'"),        "geo_c-circle.adb");     -- Of '-thicken'.
+      check (created_Spec ("Creating package body 'geo_c'"),               "geo_c.adb");
+      check (created_Spec ("Creating package body ''"),                    "");
+      check (created_Spec ("Creating package body"),                       "");
       check (created_Spec ("Creating package 'geo_c"),                     "");     -- Cut short.
       check (created_Spec ("  Creating package 'geo_c.Circle'"),           "");
       check (created_Spec ("Binding function: 'Creating package'"),        "");
@@ -91,6 +95,7 @@ is
                                     & "Creating package 'shop_c.Binding'"   & LF
                                     & "Creating package 'shop_c.Pointers'"  & LF     -- Which has no file, as it is empty.
                                     & "Creating package 'shop_c.Till'"      & LF
+                                    & "Creating package body 'shop_c.Till'" & LF     -- Of '-thicken'.
                                     & "Ada binding generated."              & LF;
       Since    : constant Time   := Clock;
       Specs    : constant swig4ada_GUI.Filenames.Vector := ["shop_c.ads",
@@ -99,7 +104,10 @@ is
                                                             "shop_c-till-guards.ads",
                                                             "shop_cx.ads",           -- Not a child of 'shop_c'.
                                                             "other.ads",
-                                                            "shop_c-old.ads"];       -- Left from an earlier run.
+                                                            "shop_c-old.ads",        -- Left from an earlier run.
+                                                            "shop_c-till.adb",       -- Of the run.
+                                                            "shop_c-binding.adb",    -- Left from an earlier run, beside a spec of this one,
+                                                            "shop_c-old.adb"];       -- and beside one of the earlier.
       the_Plan :          Plan;
    begin
       save (Folder & "/shop.i",   "%module shop_c"         & LF
@@ -142,7 +150,9 @@ is
                                                 & "end shop_c.Till;"                                                & LF);
       save (Folder & "/out/other.ads",            "   pragma Import (C, other, ""Ada_other"");"                    & LF);
 
-      set_File_Last_Modify_Time_Stamp (Folder & "/out/shop_c-old.ads", GM_Time_Of (2001, 1, 1, 0, 0, 0));
+      set_File_Last_Modify_Time_Stamp (Folder & "/out/shop_c-old.ads",     GM_Time_Of (2001, 1, 1, 0, 0, 0));
+      set_File_Last_Modify_Time_Stamp (Folder & "/out/shop_c-old.adb",     GM_Time_Of (2001, 1, 1, 0, 0, 0));
+      set_File_Last_Modify_Time_Stamp (Folder & "/out/shop_c-binding.adb", GM_Time_Of (2001, 1, 1, 0, 0, 0));
 
       the_Plan := to_Plan (Filename  => Folder & "/shop.i",
                            Options   => "-c++ -I../geo -DX=1 -std=c++17 -outdir out",
@@ -183,6 +193,8 @@ is
 
       assert (the_Plan.Specs = ["shop_c-binding.ads", "shop_c-till-guards.ads", "shop_c-till.ads", "shop_c.ads"],
               "the specs ... failed !");
+      assert (the_Plan.Bodies      = ["shop_c-till.adb"],      "the bodies ... failed !");
+      assert (the_Plan.left_Bodies = ["shop_c-binding.adb"],   "the bodies left from an earlier run ... failed !");
 
       assert (the_Plan.Folders = [Folder & "/out", scratch_Folder & "/geo/geo_out", Folder, Folder & "/nameless_out", Support],
               "the folders of the specs ... failed !");
@@ -281,6 +293,8 @@ is
       the_Plan.Switches     := ["-I/a/inc", "-DX=1", "-I/a/my lib"];
       the_Plan.Libraries    := ["-L/a/lib", "-lshop"];
       the_Plan.Specs        := ["shop_c-binding.ads", "shop_c.ads"];
+      the_Plan.Bodies       := ["shop_c-binding.adb"];
+      the_Plan.left_Bodies  := ["shop_c.adb"];     -- Which its spec does not allow.
       the_Plan.Folders      := ["/a/my lib/out", "/b/geo_out", "/s"];
       the_Plan.Name         := to_unbounded_String ("Shop_C");
       the_Plan.Support      := to_unbounded_String ("/s");
@@ -308,7 +322,8 @@ is
              & "                         ""/a/my lib"");"                                                             & LF
              & "   for Source_Files use (""shop_wrap.cxx"","                                                          & LF
              & "                         ""shop_c-binding.ads"","                                                     & LF
-             & "                         ""shop_c.ads"");"                                                            & LF
+             & "                         ""shop_c.ads"","                                                             & LF
+             & "                         ""shop_c-binding.adb"");"                                                    & LF
              &                                                                                                          LF
              & "   for Library_Name use ""shop_c"";"                                                                  & LF
              & "   for Library_Kind use swig4ada_Support.Kind;"                                                       & LF
@@ -342,6 +357,8 @@ is
       the_Plan.Switches     := ["-I/a"];
       the_Plan.Libraries    := [];
       the_Plan.Specs        := ["foo_c.ads"];
+      the_Plan.Bodies       := [];
+      the_Plan.left_Bodies  := [];
       the_Plan.Folders      := ["/a/out", "/s"];
       the_Plan.Name         := to_unbounded_String ("foo_c");
       the_Plan.Projects     := [];
@@ -518,6 +535,20 @@ is
              & " case $out in *swig4ada_gui_check_*.adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
              & " printf ""%s\n"" ""$out""; exit 1' /t/check.gpr foo_c.ads foo_c-binding.ads");
       check (Command (the_Plan, compile_Imports, Project => "/t/check.gpr"), "");     -- The specs import nothing.
+
+      -- The bodies beside the check units, as no unit withs a body, and with the specs where
+      -- each is compiled by itself.
+      --
+      the_Plan.Bodies      := ["foo_c-binding.adb"];
+      the_Plan.left_Bodies := ["foo_c.adb"];
+
+      check (Command (the_Plan, compile_Specs,   Project => "/t/check.gpr"),
+               "sh -c 'out=$(env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" swig4ada_gui_check_1.adb foo_c-binding.adb foo_c.adb 2>&1) && exit 0;"
+             & " case $out in *swig4ada_gui_check_*.adb:*) exec env LC_ALL=C gprbuild -q -c -u -k -j0 -P ""$0"" ""$@"";; esac;"
+             & " printf ""%s\n"" ""$out""; exit 1' /t/check.gpr foo_c.ads foo_c-binding.ads foo_c-binding.adb foo_c.adb");
+
+      the_Plan.Bodies.clear;
+      the_Plan.left_Bodies.clear;
 
       the_Plan.Imports := ["Ada_f", "_ZN3foo1xE"];
 
@@ -1273,9 +1304,10 @@ is
       is
          the_Plan      : constant Plan := to_Plan (Filename  => Folder & "/foo.i",
                                                    Options   => "-I" & Folder & "/include",
-                                                   Messages  => "Creating package 'foo_c'"         & LF
-                                                              & "Creating package 'foo_c.Binding'" & LF
-                                                              & "Creating package 'foo_c.User'"    & LF,
+                                                   Messages  => "Creating package 'foo_c'"              & LF
+                                                              & "Creating package 'foo_c.Binding'"      & LF
+                                                              & "Creating package body 'foo_c.Binding'" & LF     -- Of '-thicken', where it is there.
+                                                              & "Creating package 'foo_c.User'"         & LF,
                                                    Since     => Since,
                                                    Support   => Support,
                                                    Libraries => Libraries);
@@ -1379,13 +1411,20 @@ is
       assert (not Failed,    "the binding should compile, with '" & to_String (Errors) & "' ... failed !");
       assert (Errors = "",   "there should be no errors, not '" & to_String (Errors) & "' ... failed !");
 
+      -- With a body which the run wrote ('-thicken'), of a form which takes a string of Ada.
+      --
       save (Folder & "/include/foo.h",  "double cos (double x);" & LF);
       save (Folder & "/foo_wrap.c",     "#include ""foo.h""" & LF & "double Ada_cos (double x) { return cos (x); }" & LF);
       save (Folder & "/foo_c-binding.ads",  "package foo_c.Binding is"                                         & LF
                                           & "   function cos (x : Long_Float) return Long_Float;"              & LF
                                           & "   pragma Import (C, cos, ""Ada_cos"");"                          & LF
+                                          & "   function cos_of (x : standard.String) return Long_Float;"      & LF     -- Which needs its body.
                                           & "   procedure unbound_virtual_1;"                                  & LF     -- Which no library has, and
                                           & "   pragma Import (CPP, unbound_virtual_1, ""unbound"");"          & LF     -- which holds a place.
+                                          & "end foo_c.Binding;"                                               & LF);
+      save (Folder & "/foo_c-binding.adb",  "package body foo_c.Binding is"                                    & LF
+                                          & "   function cos_of (x : standard.String) return Long_Float"       & LF
+                                          & "   is (cos (Long_Float'Value (x)));"                              & LF
                                           & "end foo_c.Binding;"                                               & LF);
 
       compile (Errors, Failed, Libraries => "m");     -- A bare name.
@@ -1399,9 +1438,10 @@ is
       declare
          the_Plan      : constant Plan   := to_Plan (Filename  => Folder & "/foo.i",
                                                      Options   => "-I" & Folder & "/include",
-                                                     Messages  => "Creating package 'foo_c'"         & LF
-                                                                & "Creating package 'foo_c.Binding'" & LF
-                                                                & "Creating package 'foo_c.User'"    & LF,
+                                                     Messages  => "Creating package 'foo_c'"              & LF
+                                                                & "Creating package 'foo_c.Binding'"      & LF
+                                                                & "Creating package body 'foo_c.Binding'" & LF
+                                                                & "Creating package 'foo_c.User'"         & LF,
                                                      Since     => Since,
                                                      Support   => Support,
                                                      Libraries => "m");
@@ -1421,6 +1461,7 @@ is
                                          & "procedure Program is"                                         & LF
                                          & "begin"                                                        & LF
                                          & "   ada.Text_IO.put_Line (Long_Float'Image (foo_c.Binding.cos (0.0)));" & LF
+                                         & "   ada.Text_IO.put_Line (Long_Float'Image (foo_c.Binding.cos_of (""0.0"")));" & LF
                                          & "end Program;"                                                 & LF);
 
          for Kind of swig4ada_GUI.Filenames.Vector' (["static", "relocatable"])
@@ -1435,9 +1476,24 @@ is
             the_Generator.run (Program & "/program", in_Folder => Program);
             finish (the_Generator, Output);
 
-            assert (Output = " 1.00000000000000E+00" & LF,   "the program should tell cos (0.0), not '" & to_String (Output) & "' ... failed !");
+            assert (Output = " 1.00000000000000E+00" & LF & " 1.00000000000000E+00" & LF,
+                    "the program should tell cos (0.0) twice, not '" & to_String (Output) & "' ... failed !");
          end loop;
       end;
+
+      -- A body which an earlier run left beside a spec which allows none, as GNAT finds a body
+      -- by its name, so that the project of the binding would not build.
+      --
+      save (Folder & "/foo_c-user.adb",   "package body foo_c.User is"       & LF & "end foo_c.User;" & LF);
+
+      compile (Errors, Failed, Libraries => "m");
+
+      assert (Failed,   "the body which is left should be told of ... failed !");
+      assert (Index (Errors, "foo_c-user.adb:1:01: error: spec of this package does not allow a body") > 0,
+              "the body which is left should be told of in '" & to_String (Errors) & "' ... failed !");
+      assert (Index (Errors, "foo_c-binding.adb") = 0,   "the body which the run wrote should compile, not as in '" & to_String (Errors) & "' ... failed !");
+
+      ada.Directories.delete_File (Folder & "/foo_c-user.adb");
 
       -- A function which the header declares only where a compiler does not see it, as gc's
       -- GC_noop1, where '__GNUC__' is not defined.

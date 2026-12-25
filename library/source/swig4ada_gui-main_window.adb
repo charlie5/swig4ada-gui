@@ -5779,10 +5779,13 @@ is
       Count      : constant Natural   := Compiler.error_Count   (Errors);
       Missing    : constant Natural   := Compiler.missing_Count (Errors);
       spec_Count : constant Natural   := Natural (the_Plan.Specs.Length);
+      body_Count : constant Natural   := Natural (the_Plan.Bodies.Length);
       is_Linked  : constant Boolean   := not the_Plan.Libraries.is_Empty;
       First      : constant glib.Gint := the_Messages.Get_Line_Count - 1;     -- The line which the errors begin on.
 
-      Specs      : constant String    := "its wrapper" & (if spec_Count = 0 then "" else " and its" & spec_Count'Image & " specs");
+      Specs      : constant String    := "its wrapper" & (if spec_Count = 0 then "" else (if body_Count = 0 then " and its" else ", its")
+                                                                                         & spec_Count'Image & " specs")
+                                                       & (if body_Count = 0 then "" else " and its" & body_Count'Image & " bodies");
       Errors_are : constant String    := Count'Image & " error" & (if Count = 1 then "" else "s") & ", in the files which swig4ada wrote";
       Missing_is : constant String    := Missing'Image & (if Missing = 1 then " function or variable which it binds is" else " functions or variables which it binds are")
                                          & " not in the libraries given";
@@ -5980,8 +5983,9 @@ is
 
       declare
          spec_Count : constant Natural := Natural (the_Plan.Specs.Length);
+         body_Count : constant Natural := Natural (the_Plan.Bodies.Length);
          is_Linked  : constant Boolean := not the_Plan.Libraries.is_Empty;
-         Specs      : constant String  := spec_Count'Image & " specs";
+         Specs      : constant String  := spec_Count'Image & " specs" & (if body_Count = 0 then "" else " and" & body_Count'Image & " bodies");
       begin
          add_Message (  (if    is_Linked and spec_Count > 0 then "Compiling and linking the wrapper, and compiling" & Specs
                          elsif is_Linked                    then "Compiling and linking the wrapper"

@@ -24,6 +24,10 @@ package swig4ada_GUI.Compiler
 -- for the project of a program to 'with', with those of swig4ada's support packages, which it
 -- withs.
 --
+-- swig4ada writes the body of a package where it gives a subprogram a form which takes and
+-- returns a string of Ada ('-thicken'), and removes no file, so that the body of an earlier
+-- run may be left beside a spec which allows none, which GNAT finds by its name.
+--
 is
    type Plan is
       record
@@ -33,7 +37,9 @@ is
          Libraries    : Filenames.Vector;                           -- Those which it is linked with, as the linker is given them, or none.
          Imports      : Filenames.Vector;                           -- The symbols which the specs import, but swig4ada's 'unbound'.
 
-         Specs        : Filenames.Vector;                           -- The simple names of the specs which the run wrote.
+         Specs        : Filenames.Vector;                           -- The simple names of the specs which the run wrote,
+         Bodies       : Filenames.Vector;                           -- and of the bodies ('-thicken'),
+         left_Bodies  : Filenames.Vector;                           -- and of those beside the specs which it did not write, as an earlier run may have.
          Folders      : Filenames.Vector;                           -- Where they, the specs of the imported modules and the support packages are, in that order.
          Name         : ada.Strings.unbounded.unbounded_String;     -- That of the module, as its '%module' gives it, or empty where it has none.
          Support      : ada.Strings.unbounded.unbounded_String;     -- The folder of the support packages.
@@ -57,7 +63,9 @@ is
    --
    -- The specs are those of the packages which the Messages tell of creating, and of their
    -- children, which have been written since the run began, as others may be left in the
-   -- folder from an earlier one.
+   -- folder from an earlier one. The bodies are those which they tell of creating ('Creating
+   -- package body 'geo_c.Circle''), so written. A body of the name of a spec which they do not
+   -- tell of is left from an earlier run, as with '-thicken' where the run was without it.
    --
    -- The modules are those which the interface file imports by their interface files
    -- ('%import "foo.i"'). Their specs, and so their projects, are found by the options
@@ -84,7 +92,8 @@ is
    function created_Spec (Message : in String) return String;
    --
    -- The simple name of the spec of the package which the Message tells of creating, as
-   -- swig4ada names it ('Creating package 'geo_c.Circle'' is of 'geo_c-circle.ads'), else "".
+   -- swig4ada names it ('Creating package 'geo_c.Circle'' is of 'geo_c-circle.ads'), or of the
+   -- body ('Creating package body 'geo_c.Circle'' of 'geo_c-circle.adb'), else "".
 
    function written_Specs (Filename : in String;   Options  : in String;
                                                    Messages : in String;
@@ -192,7 +201,9 @@ is
    -- The specs are compiled by the check units, but where the compiler tells of an error in one
    -- of those, as where a spec withs a unit which is not found, which it tells at the check
    -- unit's 'with' of the spec, or a name of the Specs is not that of a unit: each spec is then
-   -- compiled by itself, as that tells the error at the line of the spec.
+   -- compiled by itself, as that tells the error at the line of the spec. The Bodies, and the
+   -- left_Bodies, are compiled beside them, as no unit withs a body, and a body left from an
+   -- earlier run then tells that its spec allows none, as the project of the binding would.
 
 
    function Errors_in      (Output : in String;   Folder : in String) return String;
