@@ -1445,6 +1445,44 @@ is
 
 
 
+   function left_Body (Message : in String) return String
+   is
+      Error : constant String  := ": error: spec of this package does not allow a body";
+      First : constant Natural := Index (Message, Error, Going => ada.Strings.Backward);
+   begin
+      if        First = 0
+        or else First + Error'Length - 1 /= Message'Last
+      then
+         return "";
+      end if;
+
+      declare
+         Last : Natural := First - 1;     -- Of the file, its line and its column.
+      begin
+         for Unused in 1 .. 2     -- Its column and its line.
+         loop
+            declare
+               Colon : constant Natural := Index (Message (Message'First .. Last), ":", Going => ada.Strings.Backward);
+            begin
+               if        Colon = 0
+                 or else Colon = Last
+                 or else (for some Each of Message (Colon + 1 .. Last) => Each not in '0' .. '9')
+               then
+                  return "";
+               end if;
+
+               Last := Colon - 1;
+            end;
+         end loop;
+
+         return (if         Last - Message'First + 1 > 4
+                   and then Message (Last - 3 .. Last) = ".adb" then Message (Message'First .. Last)
+                                                               else "");
+      end;
+   end left_Body;
+
+
+
    function is_of_Wrapper (Line : in String;   Before : in Natural) return Boolean
    --
    -- Whether the file of the Line, ahead of its line and column, which end Before, is of C or

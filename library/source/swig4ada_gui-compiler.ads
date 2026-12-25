@@ -282,6 +282,13 @@ is
    -- ('farmhash.h' of "fingerprint.h:31:10: fatal error: farmhash.h: No such file or
    -- directory"), else "".
 
+   function left_Body      (Message : in String) return String;
+   --
+   -- The file of the body which GNAT tells, in the Message, that its spec allows none, as it
+   -- names it ('out/geo_c-circle.adb' of "out/geo_c-circle.adb:4:01: error: spec of this
+   -- package does not allow a body"), else "": one which an earlier run of swig4ada wrote
+   -- with '-thicken', beside a spec which a run without it wrote.
+
    function missing_Count  (Errors : in String) return Natural;
    --
    -- Of the symbols which the Errors tell are missing, each once.

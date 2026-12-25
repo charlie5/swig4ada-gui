@@ -597,6 +597,16 @@ is
 
       assert (error_Count (Errors) = 4,   "the errors are counted as" & error_Count (Errors)'Image & " ... failed !");
       assert (error_Count ("")     = 0,   "no errors should be counted ... failed !");
+
+      -- A body which an earlier run left beside a spec which allows none ('-thicken').
+      --
+      check (left_Body ("out/geo_c-circle.adb:4:01: error: spec of this package does not allow a body"),          "out/geo_c-circle.adb");
+      check (left_Body ("/a/b c/geo_c.adb:5:01: error: spec of this package does not allow a body"),              "/a/b c/geo_c.adb");
+      check (left_Body ("geo_c.adb:4:01: error: either remove the body or add pragma Elaborate_Body in the spec"), "");     -- Its second line.
+      check (left_Body ("geo_c.ads:4:01: error: spec of this package does not allow a body"),                     "");     -- Not of a body.
+      check (left_Body ("geo_c.adb:x:01: error: spec of this package does not allow a body"),                     "");
+      check (left_Body (": error: spec of this package does not allow a body"),                                   "");
+      check (left_Body ("geo_c.adb:4:01: error: spec of this package does not allow a body, as"),                 "");
    end Errors_Test;
 
 

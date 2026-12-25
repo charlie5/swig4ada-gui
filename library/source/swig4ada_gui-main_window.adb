@@ -2151,10 +2151,19 @@ is
          libraries_Entry.Set_Text (Fix.with_Linked (libraries_Entry.Get_Text, the_Fix));
       end if;
 
+      for Each of the_Fix.Removed     -- Bodies which an earlier run of swig4ada left, which undo can not put back.
+      loop
+         if ada.Directories.exists (Each)
+         then
+            ada.Directories.delete_File (Each);
+         end if;
+      end loop;
+
       if the_Fix.Pieces.is_Empty
       then
          declare
-            Given : Filenames.Vector;     -- The options which it gives.
+            Given   : Filenames.Vector;     -- The options which it gives.
+            Removed : Filenames.Vector;     -- The simple names of the files which it removes.
 
 
             function Told (Words : in Filenames.Vector) return String
@@ -2178,17 +2187,31 @@ is
             if the_Fix.Folder   /= "" then   Given.append ("-I" & to_String (the_Fix.Folder));        end if;
             Given.append_Vector (the_Fix.Defined);
 
-            if Given.is_Empty
-            then
-               show_Status ("The libraries now have " & Told (the_Fix.Linked) & ". Compile again to see what it does.");
+            for Each of the_Fix.Removed
+            loop
+               Removed.append (ada.Directories.simple_Name (Each));
+            end loop;
 
-            elsif the_Fix.Linked.is_Empty
-            then
-               show_Status ("The options now have " & Told (Given) & ". Generate again to see what it does.");
-            else
-               show_Status (  "The options now have " & Told (Given) & ", and the libraries " & Told (the_Fix.Linked)
-                            & ". Compile again to see what it does.");
-            end if;
+            declare
+               Removal : constant String := (if Removed.is_Empty then ""
+                                             else "Removed " & Told (Removed) & ", which an earlier run of swig4ada wrote. ");
+            begin
+               if Given.is_Empty and the_Fix.Linked.is_Empty
+               then
+                  show_Status (Removal & "Compile again to see what it does.");
+
+               elsif Given.is_Empty
+               then
+                  show_Status (Removal & "The libraries now have " & Told (the_Fix.Linked) & ". Compile again to see what it does.");
+
+               elsif the_Fix.Linked.is_Empty
+               then
+                  show_Status (Removal & "The options now have " & Told (Given) & ". Generate again to see what it does.");
+               else
+                  show_Status (  Removal & "The options now have " & Told (Given) & ", and the libraries " & Told (the_Fix.Linked)
+                               & ". Compile again to see what it does.");
+               end if;
+            end;
          end;
 
          return;
@@ -5750,7 +5773,7 @@ is
 
    fixing        : Boolean := False;     -- While 'Fix all' goes on, from one run to the next,
    fixing_Rounds : Natural := 0;         -- how many rounds of fixes it has made,
-   edited_Rounds : Natural := 0;         -- how many of them changed the text, as one may change but the options or the libraries, which undo does not take back,
+   edited_Rounds : Natural := 0;         -- how many of them changed the text, as one may change but the options, the libraries or the files, which undo does not take back,
    fixing_Log    : unbounded_String;     -- and what each was, as each run clears the messages.
 
    max_Rounds    : constant := 10;
@@ -7945,7 +7968,7 @@ is
                                    elsif at_Most then "the most which it makes, and the binding does not build yet"
                                    else               "after which nothing more which the run tells of is sure to fix");
       Undone : constant String := (if    edited_Rounds = fixing_Rounds then (if fixing_Rounds = 1 then "one undo" else "each one undo")
-                                   elsif edited_Rounds = 0             then "of the options or the libraries alone, which undo does not take back"
+                                   elsif edited_Rounds = 0             then "of the options, the libraries or the files alone, which undo does not take back"
                                    else                                     ada.Strings.fixed.trim (edited_Rounds'Image, ada.Strings.Left)
                                                                           & " of which changed the text, each one undo");
    begin
@@ -7982,7 +8005,8 @@ is
                                      or else (         Sure.Folder /= ""
                                               and then Module.with_Folder (Options, to_String (Sure.Folder)) /= Options)
                                      or else (for some Each of Sure.Defined => Module.with_Definition (Options, Each) /= Options)
-                                     or else Fix.with_Linked (libraries_Entry.Get_Text, Sure) /= libraries_Entry.Get_Text;
+                                     or else Fix.with_Linked (libraries_Entry.Get_Text, Sure) /= libraries_Entry.Get_Text
+                                     or else (for some Each of Sure.Removed => ada.Directories.exists (Each));
    begin
       if Sure.Pieces.is_Empty and then not Changed
       then
@@ -8830,7 +8854,7 @@ is
 
    exception
       when E : others =>
-         show_Error ("Unable to add to the interface file." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+         show_Error ("Unable to make the fix." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
    end on_Fix;
 
 

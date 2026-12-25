@@ -39,7 +39,8 @@ is
          Platform : Boolean := False;                           -- and whether to give it '-platform-macros', which defines gcc's macros of the platform,
          Folder   : ada.Strings.unbounded.unbounded_String;     -- and a folder to give it and the compiler by '-I', after the others, else none,
          Defined  : Filenames.Vector;                           -- and the options which define macros ('-D_GNU_SOURCE=1') to give them after the others,
-         Linked   : Filenames.Vector;                           -- and the libraries to link with too ('-lupb'), after the others.
+         Linked   : Filenames.Vector;                           -- and the libraries to link with too ('-lupb'), after the others,
+         Removed  : Filenames.Vector;                           -- and the files to remove, by their full names: bodies which an earlier run left beside specs which allow none.
       end record;
 
    package Vectors is new ada.Containers.Vectors (Positive, Item);
@@ -85,7 +86,9 @@ is
    -- function of the C library which a header calls undeclared, the macros of its features
    -- which the headers define too late; and of a class which the wrapper uses whole, which the
    -- headers but declare, an '#include' of the header of the library which defines it, else an
-   -- '%ignore' of the function of a header which C++ is to define by it ('= default'). But where
+   -- '%ignore' of the function of a header which C++ is to define by it ('= default'); and of a
+   -- body which an earlier run of swig4ada wrote ('-thicken'), whose spec allows none, to remove
+   -- it, and every other such. But where
    -- a library of the linker's folders defines what the libraries lack, to link with it, alone,
    -- as it may define more of what they lack.
    -- Its Label tells each, on a line of its own, with no line end after the last.
@@ -154,6 +157,7 @@ private
          Standards     : Definition_Maps.Map;    -- Of each message that a header uses a name of the C or C++ library without including its header, the name and that header.
          Renaming      : Name_Maps.Map;          -- Of each message of the wrapper's call of a function which a macro of the headers makes a call of another, that macro,
          Reached       : Name_Maps.Map;          -- and the other.
+         left_Bodies   : Filenames.Vector;       -- The full names of the bodies which GNAT tells that their specs allow none, which swig4ada wrote, each once.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
          the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,
