@@ -2070,6 +2070,20 @@ is
       check (Labels (Fixes (unknown ("FILE"), Text => Head & "%include <file.i>" & LF & "%include ""foo.h""")), "");
       check (Labels (Fixes (unbound ("f"),   Text => Head & "%ignore f;"     & LF & "%include ""foo.h""")),   "");
       check (Labels (Fixes (unbound ("f"),   Text => Head & "// %ignore f;"  & LF & "%include ""foo.h""")),   "Add %ignore f;|");
+
+      -- A function which Ada can not override, as it takes or returns a type which the interface
+      -- file alone declares, as a fix declares one, is bound, and Ada calls it: to show swig4ada
+      -- the definition of the type is what would let Ada override it (swig4ada e7064965).
+      --
+      make ("foo.h",   "#include ""handle.h"""                                     & LF
+                     & "class Watcher { public: virtual Handle seen (Handle h); };" & LF);
+      make ("handle.h", "class Handle;");
+
+      check (Labels (Fixes (  "foo.h:2: Warning 861: Unable to let Ada override the function 'seen' of class 'Watcher', as it "
+                            & "returns or takes a type which the interface file alone declares.",
+                            Options => "-c++",
+                            Text    => Head & "%feature (""director"") Watcher;" & LF & "class Handle;" & LF & "%include ""foo.h""")),
+             "");
    end others_Test;
 
 
