@@ -907,6 +907,18 @@ is
       check (with_Switch ("-I/a\ -thicken -c++",         "-thicken", On => False),   "-I/a\ -thicken -c++");      -- or follows a backslash,
       check (with_Switch ("-c++ -thickened",             "-thicken", On => False),   "-c++ -thickened");      -- and another word.
 
+      assert (Comments_of ("-c++ -I/x")                     = no_Comments,        "no comments ... failed !");
+      assert (Comments_of ("-c++ -doxygen")                 = doxygen_Comments,   "Doxygen's comments ... failed !");
+      assert (Comments_of ("-comments -c++")                = all_Comments,       "all comments ... failed !");
+      assert (Comments_of ("-doxygen -comments")            = all_Comments,       "all comments, as -comments writes Doxygen's too ... failed !");
+      assert (Comments_of ("-D-comments ""-I/a -doxygen""") = no_Comments,        "no comments, but within other words ... failed !");
+
+      check (with_Comments ("-c++",                    doxygen_Comments),   "-c++ -doxygen");           -- The switch of the choice after them,
+      check (with_Comments ("-c++ -doxygen -I/x",      all_Comments),       "-c++ -I/x -comments");     -- less the other,
+      check (with_Comments ("-comments -c++",          doxygen_Comments),   "-c++ -doxygen");
+      check (with_Comments ("-c++ -comments",          all_Comments),       "-c++ -comments");          -- where they have it not;
+      check (with_Comments ("-c++ -doxygen -comments", no_Comments),        "-c++");                    -- else neither.
+
       check (with_Folder ("",                   "/opt/x"),     "-I/opt/x");                       -- '-I' of the folder after them,
       check (with_Folder ("-c++ -I/a  ",        "/opt/x"),     "-c++ -I/a -I/opt/x");
       check (with_Folder ("-I/opt/x -c++",      "/opt/x"),     "-I/opt/x -c++");                  -- where they give it not,

@@ -26,6 +26,8 @@ with
      gtk.Button,
      gtk.Cell_Renderer_Text,
      gtk.Check_Button,
+     gtk.Combo_Box,
+     gtk.Combo_Box_Text,
      gtk.Css_Provider,
      gtk.Dialog,
      gtk.Editable,
@@ -123,10 +125,13 @@ is
    check_Button    : Gtk_Button;
    options_Entry   : Gtk_Entry;
    thicken_Check   : gtk.Check_Button.Gtk_Check_Button;     -- Whether the options have '-thicken', which it puts in and takes out.
+   comments_Choice : gtk.Combo_Box_Text.Gtk_Combo_Box_Text;    -- Which comments of the headers they ask for ('-doxygen', '-comments'),
+                                                               -- an item for each of Module.Comments, in its order.
    libraries_Entry : Gtk_Entry;
 
    thicken_Switch  : constant String  := "-thicken";
-   matching_Check  : Boolean          := False;     -- While the check box is made to match the options, so as not to change them back.
+   matching_Check  : Boolean          := False;    -- While the check box and the choice of comments are made to match the options,
+                                                   -- so as not to change them back.
 
    the_Text        : Gtk_Text_Buffer;     -- The interface file, as edited.
    text_View       : Gtk_Text_View;
@@ -9637,14 +9642,15 @@ is
 
    procedure on_Options_changed (Self : gtk.Editable.Gtk_Editable)
    --
-   -- As they are typed, or set, as for another file: the check box of '-thicken' is made to
-   -- match them.
+   -- As they are typed, or set, as for another file: the check box of '-thicken' and the choice
+   -- of comments are made to match them.
    --
    is
       pragma Unreferenced (Self);
    begin
       matching_Check := True;
-      thicken_Check.Set_Active (Module.has_Switch (options_Entry.Get_Text, thicken_Switch));
+      thicken_Check  .Set_Active (Module.has_Switch (options_Entry.Get_Text, thicken_Switch));
+      comments_Choice.Set_Active (Module.Comments'Pos (Module.Comments_of (options_Entry.Get_Text)));
       matching_Check := False;
 
    exception
@@ -9670,6 +9676,26 @@ is
       when E : others =>
          show_Error (ada.Exceptions.exception_Message (E));
    end on_Thicken_toggled;
+
+
+
+   procedure on_Comments_changed (Self : access gtk.Combo_Box.Gtk_Combo_Box_Record'Class)
+   --
+   -- Puts the switch of the comments chosen in the options ('-doxygen', '-comments'), and takes
+   -- the other out, or both, of none.
+   --
+   is
+   begin
+      if         not matching_Check
+        and then Self.Get_Active in 0 .. Module.Comments'Pos (Module.Comments'Last)
+      then
+         options_Entry.Set_Text (Module.with_Comments (options_Entry.Get_Text, Module.Comments'Val (Self.Get_Active)));
+      end if;
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Comments_changed;
 
 
 
@@ -11226,6 +11252,17 @@ is
                                          & " or takes it out.");
          thicken_Check.On_Toggled (on_Thicken_toggled'Access);
 
+         gtk.Combo_Box_Text.Gtk_New (comments_Choice);
+         comments_Choice.Append_Text ("No comments");          -- Of each of Module.Comments, in its order.
+         comments_Choice.Append_Text ("Doxygen comments");
+         comments_Choice.Append_Text ("All comments");
+         comments_Choice.Set_Active  (Module.Comments'Pos (Module.no_Comments));
+         comments_Choice.Set_Tooltip_Text (  "Which comments of the headers swig4ada writes ahead of the declarations of the specs:"
+                                           & " none; those which Doxygen reads (/** */, ///), with -doxygen; or plain ones"
+                                           & " (/* */, //) too, by where they stand, with -comments. It puts the option in the"
+                                           & " options, or takes it out.");
+         comments_Choice.On_Changed (on_Comments_changed'Access);
+
          Gtk_New (libraries_Entry);
          libraries_Entry.Set_Placeholder_Text ("-lxml2");
          libraries_Entry.Set_Tooltip_Text     (  "The libraries which Compile links the wrapper with, to check that they have all that it binds:"
@@ -11236,6 +11273,7 @@ is
          entry_Bar.Pack_Start (options_Label,   Expand => False, Padding => 4);
          entry_Bar.Pack_Start (options_Entry,   Expand => True);
          entry_Bar.Pack_Start (thicken_Check,   Expand => False, Padding => 4);
+         entry_Bar.Pack_Start (comments_Choice, Expand => False, Padding => 4);
          entry_Bar.Pack_Start (libraries_Label, Expand => False, Padding => 4);
          entry_Bar.Pack_Start (libraries_Entry, Expand => True);
       end;

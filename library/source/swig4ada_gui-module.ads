@@ -176,6 +176,22 @@ is
    -- where not On, less each word of it, with the blanks after it, or ahead of it at their
    -- end. The rest are as they were, with their quotes.
 
+   type Comments is (no_Comments, doxygen_Comments, all_Comments);
+   --
+   -- Which comments of the headers swig4ada writes ahead of the declarations of the specs:
+   -- none, those which Doxygen reads ('-doxygen'), or plain ones too ('-comments').
+
+   function Comments_of   (Options : in String)                          return Comments;
+   --
+   -- Of the Options: all_Comments where they have '-comments' as a word, though they have
+   -- '-doxygen' too, as it writes whatever that does; else doxygen_Comments where they have
+   -- '-doxygen'; else no_Comments.
+
+   function with_Comments (Options : in String;   Kind : in Comments) return String;
+   --
+   -- The Options with the switch of the Kind after them, where they have it not, and less each
+   -- word of the other (with_Switch).
+
    function with_Definition (Options : in String;   Option : in String) return String;
    --
    -- The Options with the Option, which defines a macro ('-D_GNU_SOURCE=1'), after them, where

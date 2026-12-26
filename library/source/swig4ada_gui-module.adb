@@ -1387,6 +1387,19 @@ is
 
 
 
+   function Comments_of (Options : in String) return Comments
+   is (if    has_Switch (Options, "-comments") then all_Comments
+       elsif has_Switch (Options, "-doxygen")  then doxygen_Comments
+       else                                         no_Comments);
+
+
+
+   function with_Comments (Options : in String;   Kind : in Comments) return String
+   is (with_Switch (with_Switch (Options, "-doxygen",  On => Kind = doxygen_Comments),
+                                          "-comments", On => Kind = all_Comments));
+
+
+
    function with_Definition (Options : in String;   Option : in String) return String
    is
       use
