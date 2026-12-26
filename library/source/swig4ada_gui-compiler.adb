@@ -1439,6 +1439,54 @@ is
 
 
 
+   function handle_Type (Line : in String) return String
+   is
+      Marker : constant String  := "swig4ada: ";
+      Found  : constant Natural := Index (Line, Marker);
+      Start  :          Positive;
+      Ending :          Natural;
+      Last   :          Natural;
+   begin
+      if        Found = 0
+        or else Index (Line, "static assertion failed")                    = 0     -- gcc's, and clang's "... failed due to requirement '...': swig4ada: ".
+        or else Index (Line, "show the tool the definition of the type.") = 0
+      then
+         return "";
+      end if;
+
+      Start := Found + Marker'Length;
+
+      if         Start        <= Line'Last
+        and then Line (Start)  = '\'     -- As gcc writes it in a wrapper of C.
+      then
+         Start := Start + 1;
+      end if;
+
+      if        Start         > Line'Last
+        or else Line (Start) /= '''
+      then
+         return "";
+      end if;
+
+      Ending := Index (Line, "'", From => Start + 1);
+
+      if Ending = 0
+      then
+         return "";
+      end if;
+
+      Last := Ending - 1;
+
+      if Line (Last) = '\'
+      then
+         Last := Last - 1;
+      end if;
+
+      return plain_Class (Line (Start + 1 .. Last));
+   end handle_Type;
+
+
+
    Defined_Marker : constant String := "' is defined in header '<";
 
 

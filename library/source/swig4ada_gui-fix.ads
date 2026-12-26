@@ -88,9 +88,11 @@ is
    -- headers but declare, an '#include' of the header of the library which defines it, else an
    -- '%ignore' of the function of a header which C++ is to define by it ('= default'); and of a
    -- body which an earlier run of swig4ada wrote ('-thicken'), whose spec allows none, to remove
-   -- it, and every other such. But where
-   -- a library of the linker's folders defines what the libraries lack, to link with it, alone,
-   -- as it may define more of what they lack.
+   -- it, and every other such; and of a type which swig4ada took for a handle, as the interface
+   -- file alone declared it, which the wrapper's check finds is none, the declarations of the
+   -- headers which show swig4ada what it is, with those of every other such. But where a library
+   -- of the linker's folders defines what the libraries lack, to link with it, alone, as it may
+   -- define more of what they lack.
    -- Its Label tells each, on a line of its own, with no line end after the last.
 
 
@@ -137,9 +139,11 @@ private
          short_Names   : Index_Maps.Map;         -- and by its name without some or all of its namespaces.
          unsure_Types  : Header.Name_Set;        -- Those of which the headers have typedefs which differ.
          module_Types  : Header.Name_Set;        -- Those which an imported module has.
+         own_Types     : Header.Name_Set;        -- Those which the headers that the interface file names declare themselves.
          Macros        : Header.Name_Set;        -- Of the same headers.
 
          unknown_Types : Filenames.Vector;       -- The names which the messages are about.
+         handle_Types  : Filenames.Vector;       -- Those which the wrapper's checks find are no handles, though swig4ada took them for such, each once.
          missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, or what uses it, each once,
          hidden_Names  : Filenames.Vector;       -- and what the compiler does not see declared, as it tells, or which a macro of the headers that uses such is,
          Expanding     : Name_Maps.Map;          -- of the place of each message that a name is not declared, which the wrapper's line does not have, the name there, or where it is at a header's line, the macro which the wrapper expands.

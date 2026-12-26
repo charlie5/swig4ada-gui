@@ -1684,6 +1684,67 @@ is
    end Features_Test;
 
 
+   procedure Handles_Test
+   --
+   -- A type which swig4ada took for a handle, as the interface file alone declared it, which the
+   -- wrapper's check finds is none, as Berkeley DB's db.h has 'typedef u_int32_t db_pgno_t;', of
+   -- glibc's <sys/types.h>, which swig4ada does not read, is declared ahead of the headers as the
+   -- headers which they include declare it, but for what they declare themselves, where that
+   -- shows swig4ada all of it.
+   --
+   is
+      function Check (Name : in String) return String     -- As gcc words it in a wrapper of C.
+      is (  full ("foo_wrap.c") & ":634:55: error: static assertion failed: ""swig4ada: \'" & Name & "\' is read as an address in "
+          & "\'foo_c.page.size\', and is no handle of that size: show the tool the definition of the type.""");
+
+      Heading  : constant String := "// Types which the headers use before they declare them, or without doing so." & LF & LF;
+      U32      : constant String := "typedef unsigned int __u32;"   & LF & "typedef __u32 u32;" & LF;
+      U16      : constant String := "typedef unsigned short __u16;" & LF & "typedef __u16 u16;" & LF;
+
+      Messages : constant String := Check ("page_t") & LF & Check ("u32") & LF & Check ("u16") & LF & Check ("Hidden");
+      All_of   : constant String := "Add the declarations of 3 of the 4 types which swig4ada took for handles, and the wrapper's checks find are none|";
+
+      function Label (Name : in String;   Last : in String := "typedef __u32 u32;") return String
+      is ("Add " & Last & " and the type which it uses, so that swig4ada knows what " & Name & " is, which it took for a handle|");
+
+      the_Fix : Item;
+   begin
+      make ("lib/types.h",   U32 & U16
+                           & "#ifdef BIG"                          & LF     -- One of which the headers have typedefs which differ.
+                           & "typedef unsigned long u64;"          & LF
+                           & "#else"                               & LF
+                           & "typedef unsigned long long u64;"     & LF
+                           & "#endif"                              & LF);
+      make ("foo.h",   "#include ""lib/types.h"""                                                        & LF
+                     & "typedef u32 page_t;"                                                             & LF
+                     & "struct Hidden;"                                                                  & LF
+                     & "struct page { page_t size; u32 flags; u16 count; u64 total; struct Hidden h; };" & LF);
+
+      check (Labels (Fixes (Check ("page_t"), Besides => Messages)),       Label ("page_t") & All_of);     -- Not its own typedef, which swig4ada reads.
+      check (Labels (Fixes (Check ("u32"))),                               Label ("u32"));
+      check (Labels (Fixes (Check ("Hidden"), Besides => Messages)),       All_of);     -- Nothing of its own, as a structure which swig4ada knows by name alone,
+      check (Labels (Fixes (Check ("Hidden"))),                            "");
+      check (Labels (Fixes (Check ("u64"))),                               "");         -- nor of what may be wrong.
+      check (Labels (Fixes (Check ("u32"), Besides => Check ("page_t"))),  Label ("u32"));     -- Nor all, where it adds no more.
+
+      the_Fix := Fixes (Check ("page_t")).first_Element;
+      check (to_String (the_Fix.Pieces (1).Text),   Heading & U32 & LF);     -- A paragraph of their own.
+      check (Labels (Fixes (Check ("u32"), Text => applied (the_Fix, Plain))),   "");     -- Nothing, once the interface file has them.
+
+      check (Labels (Fixes (  "foo_wrap.cxx:666:95: error: static assertion failed: swig4ada: 'u16' is read as an address in "
+                            & "'foo_c.page.count', and is no handle of that size: show the tool the definition of the type.",
+                            Options => "-c++")),
+             Label ("u16", Last => "typedef __u16 u16;"));     -- As g++ words it.
+
+      make ("foo.i", Plain);
+      the_Fix := sure_Fix (Messages, Within => to_Context (full ("foo.i"), "", Messages => Messages),
+                                     Text   => Plain);
+      check (to_String (the_Fix.Label) & '|',       All_of);     -- Fix all makes them all, as one.
+      check (to_String (the_Fix.Pieces (1).Text),   Heading & U32 & U16 & LF);
+   end Handles_Test;
+
+
+
    procedure Definitions_Test
    --
    -- A class which the wrapper uses whole, which the headers but declare, as MLIR's Value.h
@@ -2201,6 +2262,7 @@ is
       Framework.add_test_Routine (T, no_Forms_Test        'Access, "no Forms Test");
       Framework.add_test_Routine (T, unsized_Enum_Test    'Access, "unsized Enum Test");
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
+      Framework.add_test_Routine (T, Handles_Test         'Access, "Handles Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
       Framework.add_test_Routine (T, Adjusted_Test        'Access, "Adjusted Test");
       Framework.add_test_Routine (T, Standards_Test       'Access, "Standards Test");

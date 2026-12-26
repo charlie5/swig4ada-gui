@@ -767,6 +767,33 @@ is
 
 
 
+   procedure Handle_Test
+   --
+   -- Of a type which swig4ada took for a handle, which a check of the wrapper finds is none, as
+   -- gcc and clang word it, since swig4ada 245f89a3.
+   --
+   is
+      Ending : constant String := "is no handle of that size: show the tool the definition of the type.";
+   begin
+      check (handle_Type (  "foo_wrap.cxx:666:95: error: static assertion failed: swig4ada: 'u_int32_t' is read as an address in "
+                          & "'db_c.a_a_db.pgsize', and " & Ending),
+             "u_int32_t");
+      check (handle_Type (  "foo_wrap.c:634:55: error: static assertion failed: ""swig4ada: \'u_int32_t\' is read as an address in "
+                          & "\'db_c.a_a_db.pgsize\', and " & Ending & '"'),
+             "u_int32_t");     -- As gcc writes it in a wrapper of C.
+      check (handle_Type (  "foo_wrap.cxx:9:1: error: static assertion failed due to requirement 'swig_ada_asked_1': swig4ada: "
+                          & "'GLfloat' is passed as an address by the pointer to a function 'gl_c.PFNGLCLEARPROC', and " & Ending),
+             "GLfloat");     -- As clang words it, of a pointer to a function.
+      check (handle_Type (  "foo_wrap.cxx:9:1: error: static assertion failed: swig4ada: 'struct geo::Hidden' is read as an "
+                          & "address in 'geo_c.Holder.h', and " & Ending),
+             "geo::Hidden");     -- Less its key.
+      check (handle_Type ("foo_wrap.cxx:9:1: error: static assertion failed: the size of Point"),                         "");     -- Not another assertion,
+      check (handle_Type ("foo_wrap.cxx:9:1: note: swig4ada: 'u_int32_t' is read as an address in 'p.q', and " & Ending), "");     -- nor what is not one.
+      check (handle_Type (""),                                                                                            "");
+   end Handle_Test;
+
+
+
    procedure Platform_Test
    --
    -- Those which gcc defines of the platform, not those of the compiler, the language or its
@@ -1592,6 +1619,7 @@ is
       Framework.add_test_Routine (T, Missing_Test 'Access, "Missing Test");
       Framework.add_test_Routine (T, Undeclared_Test'Access, "Undeclared Test");
       Framework.add_test_Routine (T, Incomplete_Test'Access, "Incomplete Test");
+      Framework.add_test_Routine (T, Handle_Test    'Access, "Handle Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, swig_Platform_Test'Access, "swig Platform Test");
       Framework.add_test_Routine (T, Unknown_Test   'Access, "Unknown Test");

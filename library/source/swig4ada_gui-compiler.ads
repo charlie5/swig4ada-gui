@@ -272,6 +272,15 @@ is
    -- it: 'mlir::StringAttr' of "Attributes.h:17:7: note: forward declaration of 'class
    -- mlir::StringAttr'". Else "".
 
+   function handle_Type     (Line : in String) return String;
+   --
+   -- The type which the Line, of the compiler of the wrapper, tells that a check of swig4ada
+   -- finds is no handle of the size of an address, though the binding passes or reads it as one,
+   -- as the interface file alone declares it, as the check names it: 'u_int32_t' of "static
+   -- assertion failed: swig4ada: 'u_int32_t' is read as an address in 'db_c.a_a_db.pgsize', and
+   -- is no handle of that size: show the tool the definition of the type." (swig4ada 245f89a3),
+   -- where gcc writes each apostrophe with a backslash in a wrapper of C. Else "".
+
    function standard_Header (Line : in String) return String;
    --
    -- The header of the C or C++ library, with its '<>', which the Line, a note of gcc, tells

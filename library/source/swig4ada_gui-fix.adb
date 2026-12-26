@@ -682,6 +682,11 @@ is
                add (Linked, To => Context.missing_Names);
             end if;
 
+            if Compiler.handle_Type (Line) /= ""     -- The compiler tells of a check again for each use of the type.
+            then
+               add (Compiler.handle_Type (Line), To => Context.handle_Types);
+            end if;
+
             if         Symbol   /= ""     -- A function of the headers which uses it can not be linked either, though the wrapper does not refer to it.
               and then the_User /= ""
               and then Index (Line, ":(.text") /= 0     -- Not one of data, as of imports.o, which is in no function, though it may follow those which are.
@@ -845,6 +850,11 @@ is
             for Each of Declaration.Types (Text)
             loop
                add_Type (Each);
+
+               if own_Headers.contains (Filename)
+               then
+                  Context.own_Types.include (to_String (Each.Name));
+               end if;
 
                if the_Module.Imported.contains (Filename)
                then
@@ -3647,6 +3657,67 @@ is
 
 
 
+   procedure declare_Handle (Name     : in     String;   Within : in Context;
+                                                          Text   : in String;
+                             Declared : in out Header.Name_Set;
+                             Added    : in out unbounded_String;
+                             Whole    : in out Boolean)
+   --
+   -- Adds the declarations of what the type of the Name is made of, which swig4ada took for a
+   -- handle, as the interface file alone declared it, after those of the types which each uses,
+   -- as declare_Type does, but those which the headers of the interface file declare themselves,
+   -- which swig4ada reads, so that it sees what the type is: of Berkeley DB's db.h, whose
+   -- 'typedef u_int32_t db_slice_t;' it read as of a name which nothing declares, as it does not
+   -- read glibc's <sys/types.h>, the 'typedef unsigned int __uint32_t;' of bits/types.h and the
+   -- 'typedef __uint32_t u_int32_t;' of sys/types.h. Whole is set False where swig4ada would
+   -- still know a type by its name alone: one which the headers do not declare in a way which
+   -- can be put ahead of them (Type_of), or one which is not a typedef of what has no tag, as a
+   -- structure, which Declaration gives without its members.
+   --
+   is
+      Found : constant Natural := Type_of (Name, Within);
+   begin
+      if Found = 0
+      then
+         Whole := False;
+         return;
+      end if;
+
+      declare
+         full_Name : constant String := to_String (Within.Types (Found).Name);
+         Line      : constant String := to_String (Within.Types (Found).Text);
+      begin
+         if Declared.contains (full_Name)     -- The Name may be without its namespaces, and a typedef names itself.
+         then
+            return;
+         end if;
+
+         Declared.include (full_Name);
+
+         if        not (begins_with (Line, "typedef ") or else begins_with (Line, "using "))
+           or else Index (Line, "struct ") /= 0
+           or else Index (Line, "union ")  /= 0
+           or else Index (Line, "class ")  /= 0
+         then
+            Whole := False;
+            return;
+         end if;
+
+         for Each of Names_in (Line)
+         loop
+            declare_Handle (Each, Within, Text, Declared, Added, Whole);
+         end loop;
+
+         if         not Within.own_Types.contains (full_Name)
+           and then not is_There (Line, Text)
+         then
+            append (Added, Line & LF);
+         end if;
+      end;
+   end declare_Handle;
+
+
+
    package Place_Maps is new ada.Containers.indefinite_ordered_Maps (Natural, String);     -- Lines to add, by the line which they go after.
    subtype Place_Map  is     Place_Maps.Map;
 
@@ -4124,6 +4195,84 @@ is
                  Types => to_String (the_Types));
          end if;
       end add_all_Types;
+
+
+      the_Handle : unbounded_String;     -- What the fix of the Message's own type adds.
+
+
+      procedure add_Handle (Name : in String)
+      --
+      -- The declarations which show swig4ada what the type of the Name is, which it took for a
+      -- handle, and the wrapper's check finds is none, where they show all of it.
+      --
+      is
+         Declared : Header.Name_Set;
+         Added    : unbounded_String;
+         Whole    : Boolean := True;
+      begin
+         declare_Handle (Name, Within, Text, Declared, Added, Whole);
+
+         if         Whole
+           and then Added /= ""
+         then
+            the_Handle := Added;
+
+            declare
+               Lines : constant Filenames.Vector := Lines_of (to_String (Added));
+               Count : constant Natural          := Natural (Lines.Length) - 1;
+            begin
+               add (Label =>   "Add " & Lines.last_Element
+                             & (if    Count = 0 then ""
+                                elsif Count = 1 then " and the type which it uses"
+                                else                 " and the" & Count'Image & " types which it uses")
+                             & ", so that swig4ada knows what " & Name & " is, which it took for a handle",
+                    Types => to_String (Added));
+            end;
+         end if;
+      end add_Handle;
+
+
+      procedure add_all_Handles
+      --
+      -- As one fix, those of each type which the wrapper's checks find is no handle, where that
+      -- adds more than the fix of the Message's own.
+      --
+      is
+         the_Types : unbounded_String;
+         Declared  : Header.Name_Set;
+         Count     : Natural := 0;
+
+         Total     : constant Natural := Natural (Within.handle_Types.Length);
+      begin
+         for Each of Within.handle_Types
+         loop
+            declare
+               Seen  : Header.Name_Set := Declared;
+               Mine  : unbounded_String;
+               Whole : Boolean         := True;
+            begin
+               declare_Handle (Each, Within, Text, Seen, Mine, Whole);
+
+               if Whole     -- As that of another may have shown it already.
+               then
+                  append (the_Types, Mine);
+                  Declared := Seen;
+                  Count    := Count + 1;
+               end if;
+            end;
+         end loop;
+
+         if         Count     > 1
+           and then the_Types /= ""
+           and then the_Types /= the_Handle     -- As where each of them is made of the same.
+         then
+            add (Label =>   "Add the declarations of "
+                          & (if Count = Total then "all" & Total'Image
+                                              else trim (Count'Image, ada.Strings.Left) & " of the" & Total'Image)
+                          & " types which swig4ada took for handles, and the wrapper's checks find are none",
+                 Types => to_String (the_Types));
+         end if;
+      end add_all_Handles;
 
 
       procedure add_Ignore (Name : in String)
@@ -4735,6 +4884,13 @@ is
          return Result;
       end if;
 
+      if Compiler.handle_Type (Message) /= ""     -- A type which swig4ada took for a handle, which the wrapper's check finds is none.
+      then
+         add_Handle (Compiler.handle_Type (Message));
+         add_all_Handles;
+         return Result;
+      end if;
+
       if Within.Defaulted.contains (Message)     -- A function which C++ is to define by a class which no header defines.
       then
          add_Missing (Within.Defaulted (Message), Why =>   " (its definition, which C++ makes, needs " & Compiler.incomplete_Type (Message)
@@ -5027,7 +5183,8 @@ is
             Left_out    : constant Boolean :=        (Compiler.missing_Symbol (the_Message) /= "" and then Within.Exporters.is_Empty)
                                              or else Compiler.undeclared_Name  (the_Message) /= ""
                                              or else Compiler.undeclared_Scope (the_Message) /= ""      -- Of a class within it (Context.Scoped).
-                                             or else Compiler.left_Body        (the_Message) /= "";     -- A body which an earlier run left.
+                                             or else Compiler.left_Body        (the_Message) /= ""      -- A body which an earlier run left,
+                                             or else Compiler.handle_Type      (the_Message) /= "";     -- or a type which swig4ada took for a handle.
             Lost        : constant Boolean :=         Within.found_Folders.contains (the_Message)
                                              or else Within.feature_Users.contains (the_Message)
                                              or else Within.Definitions  .contains (the_Message)
