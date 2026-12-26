@@ -281,6 +281,12 @@ is
    -- is no handle of that size: show the tool the definition of the type." (swig4ada 245f89a3),
    -- where gcc writes each apostrophe with a backslash in a wrapper of C. Else "".
 
+   function handle_Use      (Line : in String) return String;
+   --
+   -- The variable or member of a class, as the binding names it, which the Line, of such a check
+   -- as handle_Type reads, tells is read as an address: 'db_c.a_a_db.pgsize' of the above. Else
+   -- "", as of a pointer to a function which passes the type as an address.
+
    function standard_Header (Line : in String) return String;
    --
    -- The header of the C or C++ library, with its '<>', which the Line, a note of gcc, tells

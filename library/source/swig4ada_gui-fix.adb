@@ -660,6 +660,73 @@ is
          return "";
       end name_Within;
 
+
+      function held_Member (Message : in String;   the_Use : in String) return String
+      --
+      -- The member of a class, as an '%ignore' names it, which the Use, as a check of a handle of
+      -- the Message names it, is: 'grpc_core::BasicMemoryQuota::AllocatorBucket::Shard::shard_mu'
+      -- of 'httpcli_c.Shard.shard_mu', by the function of the wrapper which gives its address,
+      -- "extern void * ada_member_httpcli_c_Shard_shard_mu
+      -- (grpc_core::BasicMemoryQuota::AllocatorBucket::Shard * object)", whose body has
+      -- '&object->shard_mu'. Else "", as of a variable, or of a member which the record of its
+      -- class lays out, which has no such function.
+      --
+      -- SWIG knows a member of a structure which only a typedef names, which has no tag, by the
+      -- member's name alone, as it names the structure after its members ('typedef union { ... }
+      -- zend_random_bytes_insecure_state;'), and that of one which has a tag by the tag. In C the
+      -- wrapper names the structure of a typedef by the typedef, tag or none ('named_t * object'
+      -- of 'typedef struct _named { ... } named_t;', where 'union tagged' is 'union tagged *
+      -- object'), so there it is the name alone ('align').
+      --
+      is
+         Line   : constant String  := Line_of (Message);     -- To read the wrapper which it is of.
+         pragma Unreferenced (Line);
+
+         Getter : constant String  := "ada_member_" & Translate (the_Use, ada.Strings.maps.to_Mapping (".", "_")) & " (";
+         Found  : constant Natural := Index (Text, Getter);
+         Ending : Natural;
+         Member : Natural;
+         Last   : Natural;
+      begin
+         if Found = 0
+         then
+            return "";
+         end if;
+
+         Ending := Index (Text, " * object)", From => Found);
+         Member := (if Ending = 0 then 0 else Index (Text, "object->", From => Ending + 1));
+
+         if        Ending = 0
+           or else Member = 0
+           or else Index (Slice (Text, Found, Ending), [1 => LF]) /= 0     -- The parameter is on the line of the function's name,
+           or else Member - Ending > 40                                      -- and the member in its first statement.
+         then
+            return "";
+         end if;
+
+         Member := Member + 8;
+         Last   := Member - 1;
+
+         while     Last < Length (Text)
+           and then Element (Text, Last + 1) in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'
+         loop
+            Last := Last + 1;
+         end loop;
+
+         declare
+            Class : constant String := trim (Slice (Text, Found + Getter'Length, Ending - 1), Blanks, Blanks);
+            Plain : constant String := (if    begins_with (Class, "struct ") then Class (Class'First + 7 .. Class'Last)
+                                        elsif begins_with (Class, "union ")  then Class (Class'First + 6 .. Class'Last)
+                                        elsif begins_with (Class, "class ")  then Class (Class'First + 6 .. Class'Last)
+                                        else  Class);
+            Name  : constant String := (if Last < Member then "" else Slice (Text, Member, Last));
+         begin
+            return (if    Name = ""                                                        then ""
+                    elsif Plain = Class and then ends_with (to_String (the_Wrapper), ".c") then Name
+                    else                                                                        Plain & "::" & Name);
+         end;
+      end held_Member;
+
    begin
       while First <= Messages'Last
       loop
@@ -716,6 +783,21 @@ is
             if Handle_of (Line) /= ""     -- The compiler tells of a check again for each use of the type, as of its warning.
             then
                add (Handle_of (Line), To => Context.handle_Types);
+
+               if         Compiler.handle_Use (Line) /= ""
+                 and then not Context.held_Members.contains (Compiler.handle_Use (Line))
+               then
+                  declare
+                     the_Use : constant String := Compiler.handle_Use (Line);
+                     Member  : constant String := held_Member (Line, the_Use);
+                  begin
+                     if Member /= ""
+                     then
+                        Context.held_Members.insert (the_Use, Member);
+                        Context.held_Types  .insert (the_Use, Compiler.handle_Type (Line));
+                     end if;
+                  end;
+               end if;
             end if;
 
             if         Symbol   /= ""     -- A function of the headers which uses it can not be linked either, though the wrapper does not refer to it.
@@ -4307,6 +4389,120 @@ is
       end add_all_Handles;
 
 
+      function is_Shown (Name : in String) return Boolean
+      --
+      -- Whether declarations of the headers can show swig4ada what the type of the Name is, which
+      -- it took for a handle.
+      --
+      is
+         Declared : Header.Name_Set;
+         Added    : unbounded_String;
+         Whole    : Boolean := True;
+      begin
+         declare_Handle (Name, Within, Text, Declared, Added, Whole);
+         return Whole;
+      end is_Shown;
+
+
+      the_Member : unbounded_String;     -- The '%ignore' of the Message's own member.
+
+
+      function held_Line (the_Use : in String) return String
+      --
+      -- The '%ignore' of the member which the Use names, by its class, else by its name alone,
+      -- where the interface file has the first already, as SWIG knows a member of a structure
+      -- which only a typedef names, which has no tag, by its name alone (held_Member), and the
+      -- wrapper of C++ names such a structure by the typedef.
+      --
+      is
+         Member : constant String  := Within.held_Members (the_Use);
+         Scope  : constant Natural := Index (Member, "::", Going => ada.Strings.Backward);
+         Whole  : constant String  := "%ignore " & Member & ';';
+      begin
+         return (if   Scope = 0 or else not is_There (Whole, Text) then Whole
+                 else "%ignore " & Member (Scope + 2 .. Member'Last) & ';');
+      end held_Line;
+
+
+      procedure add_Member (the_Use : in String)
+      --
+      -- An '%ignore' of the member which the Use names, as the binding names it, where the
+      -- wrapper's check finds that its type is no handle, though swig4ada took it for one, and no
+      -- declaration can show it what the type is, as it is a class, or a typedef of one: grpc's
+      -- 'Shard::shard_mu', of the 'absl::Mutex' of a header which it does not read, and php's
+      -- 'align' of 'zend_random_bytes_insecure_state', of C11's 'max_align_t'. Ada reaches such a
+      -- member by the address which a function of the wrapper gives, as a pointer to an address,
+      -- so swig4ada checks it, and stops the wrapper, though its class is one which C++ alone
+      -- makes an object of, as its layout is not known.
+      --
+      is
+      begin
+         if Within.held_Members.contains (the_Use)
+         then
+            declare
+               Line : constant String := held_Line (the_Use);
+            begin
+               if not is_There (Line, Text)
+               then
+                  the_Member := to_unbounded_String (Line);
+                  add (Label   =>   "Add " & Line & " (swig4ada took its " & Within.held_Types (the_Use)
+                                  & " for a handle, and only the header which defines that could show it what it is"
+                                  & (if   Index (Line, "::") /= 0 then ")"
+                                     else "; SWIG knows a member of a structure which only a typedef names by its name alone, so every such name is left out)"),
+                       Ignores => Line & LF);
+               end if;
+            end;
+         end if;
+      end add_Member;
+
+
+      procedure add_all_Members
+      --
+      -- As one fix, the '%ignore' of each such member, where that adds more than the Message's own.
+      --
+      is
+         Ignores : unbounded_String;
+         Count   : Natural := 0;
+         Shown   : Header.Name_Set;     -- The types which declarations can show, of those looked at,
+         Hidden  : Header.Name_Set;     -- and those which they can not.
+      begin
+         for Each in Within.held_Members.Iterate
+         loop
+            declare
+               Kind : constant String := Within.held_Types (Name_Maps.Key (Each));
+               Line : constant String := held_Line (Name_Maps.Key (Each));
+            begin
+               if not (Shown.contains (Kind) or else Hidden.contains (Kind))
+               then
+                  if is_Shown (Kind)
+                  then
+                     Shown.insert (Kind);
+                  else
+                     Hidden.insert (Kind);
+                  end if;
+               end if;
+
+               if         Hidden.contains (Kind)
+                 and then not is_There (Line, Text)
+                 and then Index (Ignores, Line & LF) = 0
+               then
+                  append (Ignores, Line & LF);
+                  Count := Count + 1;
+               end if;
+            end;
+         end loop;
+
+         if         Count > 1
+           or else (Count = 1 and then the_Member = "")
+         then
+            add (Label   =>   "Leave out "
+                            & (if Count = 1 then "the member" else "all" & Count'Image & " members")
+                            & " of types which swig4ada took for handles, and which only their headers could show it",
+                 Ignores => to_String (Ignores));
+         end if;
+      end add_all_Members;
+
+
       procedure add_Ignore (Name : in String)
       is
          -- For a function of a class it is the message alone which is turned off, so that the
@@ -4919,12 +5115,20 @@ is
       if Handle_of (Message) /= ""     -- A type which swig4ada took for a handle, which the wrapper's check finds is none, or which it warns of.
       then
          declare
-            Name   : constant String := Handle_of (Message);
-            Filter : constant String := "%warnfilter (865) " & Name & ';';
+            Name    : constant String  := Handle_of (Message);
+            Filter  : constant String  := "%warnfilter (865) " & Name & ';';
+            Checked : constant Boolean := Compiler.handle_Type (Message) /= "";
+            Shown   : constant Boolean := is_Shown (Name);
          begin
             add_Handle (Name);
 
-            if         undefined_Type (Message) /= ""     -- As it warns of a type which is a handle too.
+            if         Checked
+              and then not Shown     -- Where nothing else mends it, its member is left out.
+            then
+               add_Member (Compiler.handle_Use (Message));
+            end if;
+
+            if         not Checked     -- As it warns of a type which is a handle too.
               and then not is_There (Filter, Text)
             then
                add (Label   => "Add " & Filter & " ahead of the headers, where " & Name & " is a handle of the size of an address, as swig4ada takes it to be",
@@ -4932,6 +5136,12 @@ is
             end if;
 
             add_all_Handles;
+
+            if         Checked
+              and then not Shown     -- As Fix all takes the last fix of each message, that of the declarations of the types which they show.
+            then
+               add_all_Members;
+            end if;
          end;
 
          return Result;

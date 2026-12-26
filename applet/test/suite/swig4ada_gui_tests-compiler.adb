@@ -790,6 +790,17 @@ is
       check (handle_Type ("foo_wrap.cxx:9:1: error: static assertion failed: the size of Point"),                         "");     -- Not another assertion,
       check (handle_Type ("foo_wrap.cxx:9:1: note: swig4ada: 'u_int32_t' is read as an address in 'p.q', and " & Ending), "");     -- nor what is not one.
       check (handle_Type (""),                                                                                            "");
+
+      check (handle_Use (  "foo_wrap.cxx:666:95: error: static assertion failed: swig4ada: 'u_int32_t' is read as an address in "
+                         & "'db_c.a_a_db.pgsize', and " & Ending),
+             "db_c.a_a_db.pgsize");     -- What is read as an address,
+      check (handle_Use (  "foo_wrap.c:634:55: error: static assertion failed: ""swig4ada: \'u_int32_t\' is read as an address in "
+                         & "\'db_c.a_a_db.pgsize\', and " & Ending & '"'),
+             "db_c.a_a_db.pgsize");
+      check (handle_Use (  "foo_wrap.cxx:9:1: error: static assertion failed due to requirement 'swig_ada_asked_1': swig4ada: "
+                         & "'GLfloat' is passed as an address by the pointer to a function 'gl_c.PFNGLCLEARPROC', and " & Ending),
+             "");     -- not a pointer to a function which passes it,
+      check (handle_Use ("foo_wrap.cxx:9:1: note: swig4ada: 'u_int32_t' is read as an address in 'p.q', and " & Ending),  "");     -- nor what is not a check.
    end Handle_Test;
 
 

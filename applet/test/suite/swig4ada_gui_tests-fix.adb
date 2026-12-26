@@ -1763,6 +1763,80 @@ is
                                               Text   => Plain).Label),
                 "");
       end;
+
+      -- Of a member of such a type which no declaration can show, as a structure which swig4ada
+      -- knows by name alone, the member is left out, by its name in the function of the wrapper
+      -- which gives its address, as swig4ada makes it, as its class is laid out by C alone.
+      --
+      declare
+         function Held (Name : in String;   Member : in String) return String
+         is (  full ("foo_wrap.c") & ":634:55: error: static assertion failed: ""swig4ada: \'" & Name & "\' is read as an address in "
+             & "\'foo_c.page." & Member & "\', and is no handle of that size: show the tool the definition of the type.""");
+
+         function Getter (Member : in String) return String
+         is (  "extern void * ada_member_foo_c_page_" & Member & " (struct page * object)" & LF
+             & "{"                                                                            & LF
+             & "  return (void *) &object->" & Member & ";"                                   & LF
+             & "}"                                                                            & LF);
+
+         Both : constant String := Held ("Hidden", "h") & LF & Held ("Hidden", "g");
+         Own  : constant String := "Add %ignore page::h; (swig4ada took its Hidden for a handle, and only the header which defines that could show it what it is)|";
+         All2 : constant String := "Leave out all 2 members of types which swig4ada took for handles, and which only their headers could show it|";
+      begin
+         make ("foo_wrap.c",   "#include ""foo.h""" & LF & Getter ("h") & Getter ("g")
+                             & "extern void * ada_member_foo_c_page_other (struct page * object);" & LF);
+
+         check (Labels (Fixes (Held ("Hidden", "h"))),                                    Own);
+         check (Labels (Fixes (Held ("Hidden", "h"), Besides => Both)),                   Own & All2);
+         check (Labels (Fixes (Held ("Hidden", "h"), Text => Plain & "%ignore page::h;" & LF)),
+                  "Add %ignore h; (swig4ada took its Hidden for a handle, and only the header which defines that could show it what it is; "
+                & "SWIG knows a member of a structure which only a typedef names by its name alone, so every such name is left out)|");     -- Where that did not leave it out,
+         check (Labels (Fixes (Held ("Hidden", "h"), Text => Plain & "%ignore page::h;" & LF & "%ignore h;" & LF)),   "");     -- and not again,
+         check (Labels (Fixes (Held ("Hidden", "x"))),                                    "");     -- nor without such a function, as of a variable,
+         check (Labels (Fixes (Held ("Hidden", "other"))),                                "");     -- or of one with no body,
+         check (Labels (Fixes (Held ("u32", "h"))),                                       Label ("u32"));     -- nor of a type which declarations show.
+         check (to_String (Fixes (Held ("Hidden", "h")).first_Element.Pieces (1).Text),   "%ignore page::h;" & LF & LF);
+
+         make ("foo.i", Plain);
+         the_Fix := sure_Fix (Both, Within => to_Context (full ("foo.i"), "", Messages => Both),
+                                    Text   => Plain);
+         check (to_String (the_Fix.Label) & '|',       All2);     -- Fix all leaves them out, as nothing else mends them.
+         check (to_String (the_Fix.Pieces (1).Text),   "%ignore page::g;" & LF & "%ignore page::h;" & LF & LF);
+
+         -- SWIG knows a member of a structure which only a typedef names, which has no tag, by its
+         -- name alone, as php's zend_random_bytes_insecure_state, of 'typedef union { ... }', and
+         -- in C the wrapper names a structure by its typedef, though it has a tag, which SWIG knows
+         -- it by. In C++ the wrapper names it by its tag, but by its typedef where it has none,
+         -- so the name alone is offered once the interface file has the first.
+         --
+         make ("foo_wrap.c",   "extern void * ada_member_foo_c_state_t_align (state_t * object)" & LF
+                             & "{"                                                                & LF
+                             & "  return (void *) &object->align;"                                & LF
+                             & "}"                                                                & LF);
+         check (Labels (Fixes (  full ("foo_wrap.c") & ":603:55: error: static assertion failed: ""swig4ada: \'max_align_t\' is read as "
+                               & "an address in \'foo_c.state_t.align\', and is no handle of that size: show the tool the definition of the type.""")),
+                  "Add %ignore align; (swig4ada took its max_align_t for a handle, and only the header which defines that could show it what it is; "
+                & "SWIG knows a member of a structure which only a typedef names by its name alone, so every such name is left out)|");
+
+         make ("foo_wrap.cxx",   "extern void * ada_member_foo_c_Anon_mu (geo::Anon * object)" & LF
+                               & "{"                                                          & LF
+                               & "  return (void *) &object->mu;"                             & LF
+                               & "}"                                                          & LF);
+         declare
+            Anon  : constant String :=   "foo_wrap.cxx:452:95: error: static assertion failed: swig4ada: 'absl::Mutex' is read as an address in "
+                                       & "'foo_c.Anon.mu', and is no handle of that size: show the tool the definition of the type.";
+            Why   : constant String := "(swig4ada took its absl::Mutex for a handle, and only the header which defines that could show it what it is";
+         begin
+            check (Labels (Fixes (Anon, Options => "-c++")),   "Add %ignore geo::Anon::mu; " & Why & ")|");
+            check (Labels (Fixes (Anon, Options => "-c++",
+                                        Text    => Plain & "%ignore geo::Anon::mu;" & LF)),
+                     "Add %ignore mu; " & Why
+                   & "; SWIG knows a member of a structure which only a typedef names by its name alone, so every such name is left out)|");
+            check (Labels (Fixes (Anon, Options => "-c++",
+                                        Text    => Plain & "%ignore geo::Anon::mu;" & LF & "%ignore mu;" & LF)),
+                   "");     -- Nothing more.
+         end;
+      end;
    end Handles_Test;
 
 

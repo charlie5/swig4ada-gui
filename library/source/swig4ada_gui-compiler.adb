@@ -1487,6 +1487,49 @@ is
 
 
 
+   function handle_Use (Line : in String) return String
+   is
+      Marker : constant String  := " is read as an address in ";
+      Found  : constant Natural := (if handle_Type (Line) = "" then 0 else Index (Line, Marker));
+      Start  :          Positive;
+      Ending :          Natural;
+   begin
+      if Found = 0
+      then
+         return "";     -- As of a pointer to a function, which is passed as an address.
+      end if;
+
+      Start := Found + Marker'Length;
+
+      if         Start        <= Line'Last
+        and then Line (Start)  = '\'     -- As gcc writes it in a wrapper of C.
+      then
+         Start := Start + 1;
+      end if;
+
+      if        Start         > Line'Last
+        or else Line (Start) /= '''
+      then
+         return "";
+      end if;
+
+      Ending := Index (Line, "'", From => Start + 1);
+
+      if Ending = 0
+      then
+         return "";
+      end if;
+
+      if Line (Ending - 1) = '\'
+      then
+         Ending := Ending - 1;
+      end if;
+
+      return Line (Start + 1 .. Ending - 1);
+   end handle_Use;
+
+
+
    Defined_Marker : constant String := "' is defined in header '<";
 
 
