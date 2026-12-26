@@ -102,6 +102,12 @@ is
    -- The full names of the specs which swig4ada wrote of the interface file, given the
    -- Options, when run at the time Since, and whose Messages these are: those of a plan.
 
+   function written_Bodies (Filename : in String;   Options  : in String;
+                                                    Messages : in String;
+                                                    Since    : in ada.Calendar.Time) return Filenames.Vector;
+   --
+   -- Those of the bodies, alike ('-thicken').
+
 
    function project_Text (the_Plan : in Plan) return String;
    --

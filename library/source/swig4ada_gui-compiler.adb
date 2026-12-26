@@ -295,6 +295,23 @@ is
 
 
 
+   function written_Bodies (Filename : in String;   Options  : in String;
+                                                    Messages : in String;
+                                                    Since    : in ada.Calendar.Time) return Filenames.Vector
+   is
+      Folder : constant String := specs_Folder (Filename, Options);
+      Result :          Filenames.Vector;
+   begin
+      for Each of Bodies_in (Folder, Packages_in (Messages, Prefix => body_Prefix), Since)
+      loop
+         Result.append (compose (Folder, Each));
+      end loop;
+
+      return Result;
+   end written_Bodies;
+
+
+
    function Imports_in (Folder : in String;   Specs : in Filenames.Vector) return Filenames.Vector
    --
    -- The symbols which the Specs import, each once, in the order found. swig4ada writes each

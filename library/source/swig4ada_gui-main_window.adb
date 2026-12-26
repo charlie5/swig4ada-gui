@@ -14,6 +14,7 @@ with
      swig4ada_GUI.Message,
      swig4ada_GUI.Module,
      swig4ada_GUI.pkg_Config,
+     swig4ada_GUI.Pretty,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.saved_Runs,
      swig4ada_GUI.Search,
@@ -240,6 +241,10 @@ is
    run_Bound       : Bound_Maps.Map;      -- The subprograms of the specs of the latest such run on each interface file,
    bound_Note      : unbounded_String;    -- and how the latest run changed them, empty when it failed or its specs are not found.
    unbound_Note    : unbounded_String;    -- What the binding of the latest run lacks of its headers (Coverage.Note), empty when it is not known.
+
+   generated_Note  : unbounded_String;    -- What to tell of the latest run of swig4ada, once what it wrote is laid out.
+   print_Output    : unbounded_String;    -- What the pretty printers put out,
+   print_Compiles  : Boolean := False;    -- and whether the binding is to be compiled once they end.
 
    compile_After   : Boolean := False;    -- The binding is to be compiled once it is generated,
    the_Plan        : Compiler.Plan;       -- by this plan.
@@ -5980,16 +5985,155 @@ is
 
 
 
+   procedure begin_Steps
+   --
+   -- Of compiling the binding, by the plan which start_Compiling made.
+   --
+   is
+      Ticker : glib.Main.G_Source_Id;
+      pragma Unreferenced (Ticker);
+
+      spec_Count : constant Natural := Natural (the_Plan.Specs.Length);
+      body_Count : constant Natural := Natural (the_Plan.Bodies.Length);
+      is_Linked  : constant Boolean := not the_Plan.Libraries.is_Empty;
+      Specs      : constant String  := spec_Count'Image & " specs" & (if body_Count = 0 then "" else " and" & body_Count'Image & " bodies");
+   begin
+      add_Message (  (if    is_Linked and spec_Count > 0 then "Compiling and linking the wrapper, and compiling" & Specs
+                      elsif is_Linked                    then "Compiling and linking the wrapper"
+                      elsif spec_Count > 0               then "Compiling the wrapper and" & Specs
+                      else                                    "Compiling the wrapper")
+                   & "." & ada.Characters.latin_1.LF,
+                   Progress => True);
+
+      show_Status ("Compiling the binding of '" & short_Name & "' ...");
+
+      if started (From => Compiler.Step'First)     -- As the wrapper is always compiled.
+      then
+         Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
+                                          Func     => on_compile_Tick'Access);
+      end if;
+   end begin_Steps;
+
+
+
+   procedure end_Generating
+   --
+   -- Tells of the run of swig4ada which has ended, as generated_Note has it, and goes on with
+   -- 'Fix all'.
+   --
+   is
+   begin
+      show_Status (to_String (generated_Note));
+      set_Running (False);
+
+      if fixing     -- As where an '#error' stopped swig4ada.
+      then
+         fix_Soon;
+      end if;
+   end end_Generating;
+
+
+
+   function on_print_Tick return Boolean
+   --
+   -- Gathers what the pretty printers put out, and once they end, tells of a failure and goes on
+   -- with compiling the binding, or tells of the run. The ticks go on while True is returned.
+   --
+   is
+      Output : unbounded_String;
+   begin
+      the_Generator.gather (Output);
+      append (print_Output, Output);
+
+      if the_Generator.is_Running
+      then
+         return True;
+      end if;
+
+      if the_Generator.exit_Status /= 0     -- As on a file which a printer can not read, which is left as it was.
+      then
+         add_Message (  "The pretty printers left some files as they were, and ended with exit status" & the_Generator.exit_Status'Image & ":"
+                      & ada.Characters.latin_1.LF
+                      & Pretty.Report (to_String (print_Output)));
+      end if;
+
+      if print_Compiles
+      then   begin_Steps;
+      else   end_Generating;
+      end if;
+
+      return False;
+
+   exception
+      when E : others =>
+         rid_check_Folder;
+         set_Running (False);
+         fixing := False;
+         show_Error ("Unable to go on after laying out the binding." & ada.Characters.latin_1.LF & ada.Exceptions.exception_Message (E));
+         return False;
+   end on_print_Tick;
+
+
+
+   function started_Printing (then_Compile : in Boolean) return Boolean
+   --
+   -- Starts laying out the specs and bodies which swig4ada has just written, and its wrapper, by
+   -- the pretty printers which the system has, and tells whether it did, as there may be none.
+   -- Once they end, the binding is compiled where then_Compile, else the run is told of.
+   --
+   is
+      Filename : constant String           := to_String (run_Filename);
+      Options  : constant String           := to_String (run_Options);
+      Messages : constant String           := whole_Text (the_Messages);
+      Units    :          Filenames.Vector := Compiler.written_Specs (Filename, Options, Messages, Since => run_Start);
+      Wrapper  : constant String           := Compiler.wrapper_Name (Filename, Options);
+      Shown    : constant String           := (if ada.Directories.exists (Wrapper) then Wrapper else "");
+
+      ada_Program : constant String := Pretty.ada_Printer;
+      c_Program   : constant String := Pretty.c_Printer (Compiler.is_CPP (Options));
+
+      Ticker : glib.Main.G_Source_Id;
+      pragma Unreferenced (Ticker);
+   begin
+      Units.append (Compiler.written_Bodies (Filename, Options, Messages, Since => run_Start));
+
+      declare
+         the_Command : constant String := Pretty.Command (Units, Shown, ada_Program, c_Program);
+      begin
+         if the_Command = ""
+         then
+            return False;
+         end if;
+
+         add_Message (  "Laying out " & Pretty.Printers (Units, Shown, ada_Program, c_Program) & "."
+                      & ada.Characters.latin_1.LF,
+                      Progress => True);
+         show_Status ("Laying out the binding of '" & short_Name & "' ...");
+
+         print_Output   := null_unbounded_String;
+         print_Compiles := then_Compile;
+         the_Generator.run (the_Command, in_Folder => to_String (run_Folder));
+      end;
+
+      Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
+                                       Func     => on_print_Tick'Access);
+      return True;
+
+   exception
+      when E : others =>     -- As the printers but lay out what the binding is, it goes on without them.
+         add_Message ("The binding could not be laid out: " & ada.Exceptions.exception_Message (E) & ada.Characters.latin_1.LF);
+         return False;
+   end started_Printing;
+
+
+
    procedure start_Compiling
    --
-   -- Of the binding which swig4ada has just written.
+   -- Of the binding which swig4ada has just written, once its pretty printers have laid it out.
    --
    is
       Folder  : constant String := Compiler.check_Folder;
       Project : constant String := Folder & "/check.gpr";
-
-      Ticker : glib.Main.G_Source_Id;
-      pragma Unreferenced (Ticker);
    begin
       the_Plan := Compiler.to_Plan (Filename  => to_String (run_Filename),
                                     Options   => to_String (run_Options),
@@ -6014,27 +6158,11 @@ is
       compile_Failed := False;
       wrapper_Failed := False;
 
-      declare
-         spec_Count : constant Natural := Natural (the_Plan.Specs.Length);
-         body_Count : constant Natural := Natural (the_Plan.Bodies.Length);
-         is_Linked  : constant Boolean := not the_Plan.Libraries.is_Empty;
-         Specs      : constant String  := spec_Count'Image & " specs" & (if body_Count = 0 then "" else " and" & body_Count'Image & " bodies");
-      begin
-         add_Message (  (if    is_Linked and spec_Count > 0 then "Compiling and linking the wrapper, and compiling" & Specs
-                         elsif is_Linked                    then "Compiling and linking the wrapper"
-                         elsif spec_Count > 0               then "Compiling the wrapper and" & Specs
-                         else                                    "Compiling the wrapper")
-                      & "." & ada.Characters.latin_1.LF,
-                      Progress => True);
-      end;
-
-      show_Status ("Compiling the binding of '" & short_Name & "' ...");
-
-      if started (From => Compiler.Step'First)     -- As the wrapper is always compiled.
+      if not started_Printing (then_Compile => True)     -- Which begins the steps once it ends, so that they check what is laid out.
       then
-         Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
-                                          Func     => on_compile_Tick'Access);
+         begin_Steps;
       end if;
+
    exception
       when E : others =>
          rid_check_Folder;
@@ -6495,24 +6623,24 @@ is
       compile_After := False;
 
       if the_Generator.exit_Status = 0
-      then   show_Status (  "The binding has been generated, with " & to_String (run_Note) & "." & bound_Status
-                          & (if    Missing = 1 then " 1 name of its directives is declared in no header."
-                             elsif Missing > 1 then Missing'Image & " names of its directives are declared in no header."
-                             else                   "")
-                          & (if         ada.Strings.fixed.Index (whole_Text (the_Messages), ": Warning ") = 0
-                               and then Missing = 0
-                             then   ""
-                             else   " Right click a warning for what may be done about it. F8 goes to the next."));
-      else   show_Status ("swig4ada failed, with exit status" & the_Generator.exit_Status'Image & ".");
+      then   generated_Note := to_unbounded_String (  "The binding has been generated, with " & to_String (run_Note) & "." & bound_Status
+                                                    & (if    Missing = 1 then " 1 name of its directives is declared in no header."
+                                                       elsif Missing > 1 then Missing'Image & " names of its directives are declared in no header."
+                                                       else                   "")
+                                                    & (if         ada.Strings.fixed.Index (whole_Text (the_Messages), ": Warning ") = 0
+                                                         and then Missing = 0
+                                                       then   ""
+                                                       else   " Right click a warning for what may be done about it. F8 goes to the next."));
+      else   generated_Note := to_unbounded_String ("swig4ada failed, with exit status" & the_Generator.exit_Status'Image & ".");
       end if;
 
-      set_Running (False);
-
-      if fixing     -- As where an '#error' stopped swig4ada.
+      if         the_Generator.exit_Status = 0
+        and then started_Printing (then_Compile => False)     -- Which tells of the run once it ends.
       then
-         fix_Soon;
+         return False;
       end if;
 
+      end_Generating;
       return False;
    end on_Tick;
 
