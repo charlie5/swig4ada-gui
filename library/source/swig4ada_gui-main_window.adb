@@ -5822,9 +5822,10 @@ is
       is_Linked  : constant Boolean   := not the_Plan.Libraries.is_Empty;
       First      : constant glib.Gint := the_Messages.Get_Line_Count - 1;     -- The line which the errors begin on.
 
-      Specs      : constant String    := "its wrapper" & (if spec_Count = 0 then "" else (if body_Count = 0 then " and its" else ", its")
-                                                                                         & spec_Count'Image & " specs")
-                                                       & (if body_Count = 0 then "" else " and its" & body_Count'Image & " bodies");
+      its_Specs  : constant String    := (if spec_Count = 1 then "its spec" else "its" & spec_Count'Image & " specs");
+      its_Bodies : constant String    := (if body_Count = 1 then "its body" else "its" & body_Count'Image & " bodies");
+      Specs      : constant String    := "its wrapper" & (if spec_Count = 0 then "" else (if body_Count = 0 then " and " else ", ") & its_Specs)
+                                                       & (if body_Count = 0 then "" else " and " & its_Bodies);
       Errors_are : constant String    := Count'Image & " error" & (if Count = 1 then "" else "s") & ", in the files which swig4ada wrote";
       Missing_is : constant String    := Missing'Image & (if Missing = 1 then " function or variable which it binds is" else " functions or variables which it binds are")
                                          & " not in the libraries given";
@@ -5997,11 +5998,14 @@ is
       spec_Count : constant Natural := Natural (the_Plan.Specs.Length);
       body_Count : constant Natural := Natural (the_Plan.Bodies.Length);
       is_Linked  : constant Boolean := not the_Plan.Libraries.is_Empty;
-      Specs      : constant String  := spec_Count'Image & " specs" & (if body_Count = 0 then "" else " and" & body_Count'Image & " bodies");
+      Specs_are  : constant String  := (if spec_Count = 1 then " 1 spec" else spec_Count'Image & " specs");
+      Bodies_are : constant String  := (if body_Count = 1 then " 1 body" else body_Count'Image & " bodies");
    begin
-      add_Message (  (if    is_Linked and spec_Count > 0 then "Compiling and linking the wrapper, and compiling" & Specs
+      add_Message (  (if    is_Linked and spec_Count > 0 then "Compiling and linking the wrapper, and compiling" & Specs_are
+                                                              & (if body_Count = 0 then "" else " and" & Bodies_are)
                       elsif is_Linked                    then "Compiling and linking the wrapper"
-                      elsif spec_Count > 0               then "Compiling the wrapper and" & Specs
+                      elsif spec_Count > 0               then (if body_Count = 0 then "Compiling the wrapper and" & Specs_are
+                                                                                 else "Compiling the wrapper," & Specs_are & " and" & Bodies_are)
                       else                                    "Compiling the wrapper")
                    & "." & ada.Characters.latin_1.LF,
                    Progress => True);
