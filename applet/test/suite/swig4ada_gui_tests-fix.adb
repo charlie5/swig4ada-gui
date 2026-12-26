@@ -255,6 +255,7 @@ is
       check (Labels (the_Fixes), "Add typedef Bar *BarPtr;|Add %ignore f;|");
       check (applied (the_Fixes (1), Plain),   Head
                                              & "// Types which the headers use before they declare them, or without doing so." & LF
+                                             & LF
                                              & "typedef struct _Bar Bar;" & LF     -- As 'BarPtr' needs it.
                                              & "typedef Bar *BarPtr;"     & LF
                                              & LF
@@ -302,6 +303,7 @@ is
                                              & "%include <sys_types.i>" & LF
                                              & LF
                                              & "// Types which the headers use before they declare them, or without doing so." & LF
+                                             & LF
                                              & "struct One;"            & LF
                                              & "struct Two;"            & LF
                                              & LF
@@ -432,6 +434,7 @@ is
                                             & "%include <std_wstring.i>"    & LF
                                             & LF
                                             & "// The instances of templates which the headers use."              & LF
+                                            & LF
                                             & "%template (int_Vector) std::vector<int>;"                          & LF
                                             & LF
                                             & "%include ""foo.h"""          & LF
@@ -529,7 +532,7 @@ is
          is (applied (Fixes (unknown ("std::vector<(int)>"), Options => "-c++", Text => Text) (1), Text));
 
       begin
-         assert (applied (Own) = Own & LF & "// The instances of templates which the headers use." & LF & Other,
+         assert (applied (Own) = Own & LF & "// The instances of templates which the headers use." & LF & LF & Other,
                  "An instance goes after the declarations ... failed !");
          assert (applied (Own & LF & Table & LF & "int f ();" & LF) = Own & LF & Table & Other & LF & "int f ();" & LF,
                  "An instance goes with the others ... failed !");
@@ -627,6 +630,7 @@ is
              & "%include <std_string.i>" & LF
              & LF
              & "// Types which the headers use before they declare them, or without doing so." & LF
+             & LF
              & "namespace foo { typedef std::string String; }     // So long as its allocator is that of std::string." & LF
              & LF
              & "%include ""foo.h"""      & LF);
@@ -661,6 +665,7 @@ is
              & "%import ""base.i"""      & LF
              & LF
              & "// Types which the headers use before they declare them, or without doing so." & LF
+             & LF
              & "typedef Base *BasePtr;"  & LF
              & LF
              & "%include ""foo.h"""      & LF);

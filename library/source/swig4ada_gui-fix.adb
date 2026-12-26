@@ -3959,6 +3959,10 @@ is
                                           Linked    : in Filenames.Vector := [];
                                           Removed   : in Filenames.Vector := [])
       --
+      -- A heading of the Types or of the Instances has a blank line below it, as with '-comments'
+      -- swig4ada would else give it to the first of them, as the comment of its declaration in
+      -- the specs; those of the Macros and the Undefined head no declaration.
+      --
       -- Each is of whole lines, but the Standard, the Platform, the Folder and the Defined, which
       -- are options, the Linked, which are libraries, and the Removed, which are files. The Code goes in the first block of code, as an '#include' does, and the
       -- Undefined, '#undef SWIG', ahead of the headers, as the Macros do. The Code goes there
@@ -4007,7 +4011,7 @@ is
             loop
                if Place_Maps.Key (Each) = 0
                then
-                  add (Place_Maps.Element (Each), an_Instance, Comment => "// The instances of templates which the headers use." & LF);
+                  add (Place_Maps.Element (Each), an_Instance, Comment => "// The instances of templates which the headers use." & LF & LF);
                else
                   add (placed_after (Place_Maps.Key (Each), Place_Maps.Element (Each), are_Bases, Text, Within));
                end if;
@@ -4019,7 +4023,7 @@ is
          add (Bases,     are_Bases => True);      -- These come first.
 
          add (Ignores, an_Ignore);     -- Of those which go before the same line, the last to be added comes first.
-         add (Types,   a_Type,         Comment => "// Types which the headers use before they declare them, or without doing so." & LF);
+         add (Types,   a_Type,         Comment => "// Types which the headers use before they declare them, or without doing so." & LF & LF);
          add (Macros,  a_Macro,        Comment =>   "// swig4ada defines no macro of a compiler, so the headers would stop it at an #error without" & LF
                                                   & "// these of the platform, as gcc defines them."                                                & LF);
          add (Undefined, a_Macro,      Comment =>   "// swig4ada defines SWIG, which the compiler of the wrapper does not, and the headers stop" & LF
