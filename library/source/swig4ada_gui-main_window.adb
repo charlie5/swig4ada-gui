@@ -182,7 +182,9 @@ is
    source_Label    : Gtk_Label;                     -- its name,
    source_View     : Gtk_Text_View;                 -- and its text.
    the_Source      : Gtk_Text_Buffer;               -- A header, or another file which a message is about, as read. It shares the tags of the text.
-   source_Filename : unbounded_String;              -- Its absolute name.
+   source_Filename : unbounded_String;              -- Its absolute name,
+   source_Time     : ada.Calendar.Time;             -- and when it was last written, as it was read,
+   source_Size     : ada.Directories.File_Size := 0;     -- and its size.
    source_Offset   : Integer := -1;                 -- Where in it the menu is asked for, or -1 when that is at its cursor.
    source_Uses     : Declaration.Use_Vector;        -- What it declares, for the names which directives are put in for,
    uses_Read       : Boolean := False;              -- once that has been read.
@@ -1713,6 +1715,14 @@ is
 
 
 
+   procedure check_Source;
+   --
+   -- Shows the file of the source again where it has changed on disk since it was read, as a
+   -- run rewrites the specs and the wrapper; but not while swig4ada, a pretty printer or a
+   -- compiler runs, as a file may be half written. Ahead of its body, which needs show_Source.
+
+
+
    function on_disk_Tick return Boolean
    --
    -- Each second, as there is no Gtk binding of a file monitor here, but not while a dialog
@@ -1725,6 +1735,7 @@ is
       if gtk.Main.Grab_Get_Current = null
       then
          check_Disk (Asking => the_Window.Is_Active);
+         check_Source;
       end if;
 
       return True;
@@ -3074,6 +3085,9 @@ is
       Scroll  : glib.Main.G_Source_Id;
       pragma Unreferenced (Scroll);
    begin
+      source_Time := ada.Directories.Modification_Time (Filename);     -- Ahead of reading it, so that a change while it is read is seen.
+      source_Size := ada.Directories.Size              (Filename);
+
       the_Source.Set_Text (to_UTF_8 (text_File.load (Filename)));
       fit_Numbers (source_View);
 
@@ -3121,6 +3135,43 @@ is
       when E : others =>
          show_Status ("Unable to show '" & Filename & "': " & ada.Exceptions.exception_Message (E));
    end show_Source;
+
+
+
+   procedure check_Source
+   is
+      use type ada.Calendar.Time,
+               ada.Directories.File_Size;
+
+      Filename : constant String := to_String (source_Filename);
+   begin
+      if        not source_Box.Get_Visible
+        or else the_Generator.is_Running
+        or else Filename = ""
+        or else not ada.Directories.exists (Filename)
+      then
+         return;
+      end if;
+
+      if        ada.Directories.Modification_Time (Filename) /= source_Time
+        or else ada.Directories.Size              (Filename) /= source_Size
+      then
+         declare
+            Marked : constant Natural := source_Line;
+            Cursor : gtk.Text_Iter.Gtk_Text_Iter;
+         begin
+            the_Source.Get_Iter_At_Mark (Cursor, the_Source.Get_Insert);
+
+            show_Source (Filename, Line => Natural (gtk.Text_Iter.Get_Line (Cursor)) + 1);     -- At the line of its cursor,
+            mark_source_Line (Marked);                                                            -- with the line marked which was, or none.
+         end;
+      end if;
+
+   exception
+      when ada.IO_Exceptions.Name_Error
+         | ada.IO_Exceptions.Use_Error =>     -- As where it goes meanwhile.
+         null;
+   end check_Source;
 
 
 
