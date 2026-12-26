@@ -2208,8 +2208,9 @@ is
       function include_Name (Header : in String) return String
       --
       -- The Header, as the compiler of the wrapper finds it by '#include': from a folder of the
-      -- options, or of the compiler's own, by the shortest name which the compiler finds it by,
-      -- in <>, else by its full name, in "".
+      -- options, that of the interface file, which Compile gives it after them, or one of the
+      -- compiler's own, by the shortest name which the compiler finds it by, in <>, else by its
+      -- full name, in "", as an interface file which names it so is bound to the place.
       --
       is
          Folders : Filenames.Vector := Context.Folders;
@@ -2231,6 +2232,8 @@ is
          end first_Having;
 
       begin
+         Folders.append (to_String (Context.Folder));
+
          for Each of Compiler.search_Folders (is_CPP => True)
          loop
             Folders.append (Each);

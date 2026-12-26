@@ -1743,7 +1743,15 @@ is
 
       check (Labels_of (Attr),   Label ("<geo/attrs.h>", "geo::Attr") & "|");     -- By the header which includes a file which is not one, from that which the interface file binds.
       check (Labels_of (Error ("invalid use of incomplete type 'class geo::Tmpl<int>'")),   Label ("<z/tmpl.hpp>", "geo::Tmpl") & "|");
-      check (Labels_of (Shape, Options => "-c++"),   Label ("""" & full ("dt/include/geo/shape.h") & """", "geo::Shape") & "|");     -- By its full name, where no folder finds it.
+      check (Labels_of (Shape, Options => "-c++"),   Label ("<dt/include/geo/shape.h>", "geo::Shape") & "|");     -- From the folder of the interface file, which Compile gives,
+      declare
+         Other : constant String := full ("other/foo_wrap.cxx") & ":10:3: error: return type 'class geo::Shape' is incomplete";
+      begin
+         make  ("other/foo.i", Text);
+         check (Labels (Fixes_for (Other, Within => to_Context (full ("other/foo.i"), "-c++", Messages => Other & LF & Note),
+                                          Text   => Text)),
+                Label ("""" & full ("dt/include/geo/shape.h") & """", "geo::Shape") & "|");     -- else by its full name, where no folder finds it.
+      end;
 
       check (Labels_of (Error ("return type 'class geo::Copied' is incomplete")),   Label ("<geo/defs.h>", "geo::Copied") & "|");     -- Not its copy.
       check (Labels_of (Error ("return type 'class geo::Far' is incomplete")),    "");     -- Not where two are as near,
