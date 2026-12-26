@@ -447,4 +447,23 @@ is
    end only_Chosen_is;
 
 
+
+   function pretty_Printing return Boolean
+   is
+      use ada.Strings.fixed;
+   begin
+      return        not exists (Filename ("printing"))
+             or else trim (trim (text_File.load (Filename ("printing")), Separators, Separators), ada.Strings.Both) /= "off";
+   end pretty_Printing;
+
+
+
+   procedure pretty_Printing_is (Now : in Boolean)
+   is
+   begin
+      create_Path    (Folder);
+      text_File.save (Filename ("printing"), (if Now then "" else "off" & LF));
+   end pretty_Printing_is;
+
+
 end swig4ada_GUI.saved_Options;

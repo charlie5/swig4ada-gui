@@ -298,6 +298,36 @@ is
 
 
 
+   procedure pretty_Printing_Test
+   is
+      printing_File : constant String := scratch_Folder & "/swig4ada_gui/printing";
+
+      procedure check_Printing (Saved : in String;   Expected : in Boolean)
+      is
+      begin
+         swig4ada_GUI.text_File.save (printing_File, Saved);
+         assert (pretty_Printing = Expected,   "'" & Saved & "' is" & pretty_Printing'Image & " ... failed !");
+      end check_Printing;
+
+   begin
+      assert (pretty_Printing,       "what swig4ada writes should be laid out at first ... failed !");
+
+      pretty_Printing_is (False);
+      assert (not pretty_Printing,   "the choice should be remembered ... failed !");
+
+      only_Chosen_is (True);
+      assert (not pretty_Printing,   "it should be kept apart from the drafts ... failed !");
+
+      pretty_Printing_is (True);
+      assert (pretty_Printing,       "the choice should be remembered again ... failed !");
+
+      check_Printing (" off " & CR & LF,  False);     -- With blanks and a line end of DOS.
+      check_Printing ("of",               True);      -- Damaged.
+      check_Printing ("",                 True);
+   end pretty_Printing_Test;
+
+
+
    procedure recent_Test
    is
       use type swig4ada_GUI.Filenames.Vector;
@@ -431,6 +461,7 @@ is
       Framework.add_test_Routine (T, Libraries_Test   'Access, "Libraries Test");
       Framework.add_test_Routine (T, zoom_Test        'Access, "zoom Test");
       Framework.add_test_Routine (T, only_Chosen_Test 'Access, "only Chosen Test");
+      Framework.add_test_Routine (T, pretty_Printing_Test'Access, "pretty Printing Test");
       Framework.add_test_Routine (T, recent_Test      'Access, "recent Test");
       Framework.add_test_Routine (T, place_Test       'Access, "place Test");
       Framework.add_test_Routine (T, layout_Test      'Access, "layout Test");

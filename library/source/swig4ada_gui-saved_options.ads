@@ -75,6 +75,15 @@ is
    procedure only_Chosen_is (Now : in Boolean);
 
 
+   function  pretty_Printing    return Boolean;
+   --
+   -- Whether what swig4ada writes is to be laid out by the pretty printers of the system
+   -- (Pretty), as the user last chose; True where it is not remembered or is damaged, as they
+   -- are wanted where they are found. It is kept in 'swig4ada_gui/printing', as the line 'off'.
+
+   procedure pretty_Printing_is (Now : in Boolean);
+
+
    type Fraction is delta 0.0001 digits 5 range 0.0 .. 1.0;
 
    type Layout is

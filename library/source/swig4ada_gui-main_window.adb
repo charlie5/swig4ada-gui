@@ -128,6 +128,7 @@ is
    thicken_Check   : gtk.Check_Button.Gtk_Check_Button;     -- Whether the options have '-thicken', which it puts in and takes out.
    comments_Choice : gtk.Combo_Box_Text.Gtk_Combo_Box_Text;    -- Which comments of the headers they ask for ('-doxygen', '-comments'),
                                                                -- an item for each of Module.Comments, in its order.
+   print_Check     : gtk.Check_Button.Gtk_Check_Button;     -- Whether what swig4ada writes is laid out by the pretty printers.
    libraries_Entry : Gtk_Entry;
 
    thicken_Switch  : constant String  := "-thicken";
@@ -6078,41 +6079,49 @@ is
    function started_Printing (then_Compile : in Boolean) return Boolean
    --
    -- Starts laying out the specs and bodies which swig4ada has just written, and its wrapper, by
-   -- the pretty printers which the system has, and tells whether it did, as there may be none.
-   -- Once they end, the binding is compiled where then_Compile, else the run is told of.
+   -- the pretty printers which the system has, and tells whether it did, as the user may not
+   -- want them, and there may be none. Once they end, the binding is compiled where
+   -- then_Compile, else the run is told of.
    --
    is
-      Filename : constant String           := to_String (run_Filename);
-      Options  : constant String           := to_String (run_Options);
-      Messages : constant String           := whole_Text (the_Messages);
-      Units    :          Filenames.Vector := Compiler.written_Specs (Filename, Options, Messages, Since => run_Start);
-      Wrapper  : constant String           := Compiler.wrapper_Name (Filename, Options);
-      Shown    : constant String           := (if ada.Directories.exists (Wrapper) then Wrapper else "");
-
-      ada_Program : constant String := Pretty.ada_Printer;
-      c_Program   : constant String := Pretty.c_Printer (Compiler.is_CPP (Options));
-
       Ticker : glib.Main.G_Source_Id;
       pragma Unreferenced (Ticker);
    begin
-      Units.append (Compiler.written_Bodies (Filename, Options, Messages, Since => run_Start));
+      if not print_Check.Get_Active
+      then
+         return False;
+      end if;
 
       declare
-         the_Command : constant String := Pretty.Command (Units, Shown, ada_Program, c_Program);
+         Filename : constant String           := to_String (run_Filename);
+         Options  : constant String           := to_String (run_Options);
+         Messages : constant String           := whole_Text (the_Messages);
+         Units    :          Filenames.Vector := Compiler.written_Specs (Filename, Options, Messages, Since => run_Start);
+         Wrapper  : constant String           := Compiler.wrapper_Name (Filename, Options);
+         Shown    : constant String           := (if ada.Directories.exists (Wrapper) then Wrapper else "");
+
+         ada_Program : constant String := Pretty.ada_Printer;
+         c_Program   : constant String := Pretty.c_Printer (Compiler.is_CPP (Options));
       begin
-         if the_Command = ""
-         then
-            return False;
-         end if;
+         Units.append (Compiler.written_Bodies (Filename, Options, Messages, Since => run_Start));
 
-         add_Message (  "Laying out " & Pretty.Printers (Units, Shown, ada_Program, c_Program) & "."
-                      & ada.Characters.latin_1.LF,
-                      Progress => True);
-         show_Status ("Laying out the binding of '" & short_Name & "' ...");
+         declare
+            the_Command : constant String := Pretty.Command (Units, Shown, ada_Program, c_Program);
+         begin
+            if the_Command = ""
+            then
+               return False;
+            end if;
 
-         print_Output   := null_unbounded_String;
-         print_Compiles := then_Compile;
-         the_Generator.run (the_Command, in_Folder => to_String (run_Folder));
+            add_Message (  "Laying out " & Pretty.Printers (Units, Shown, ada_Program, c_Program) & "."
+                         & ada.Characters.latin_1.LF,
+                         Progress => True);
+            show_Status ("Laying out the binding of '" & short_Name & "' ...");
+
+            print_Output   := null_unbounded_String;
+            print_Compiles := then_Compile;
+            the_Generator.run (the_Command, in_Folder => to_String (run_Folder));
+         end;
       end;
 
       Ticker := glib.Main.Timeout_Add (Interval => 50,     -- Milliseconds.
@@ -9827,6 +9836,48 @@ is
 
 
 
+   procedure on_Printing_toggled (Self : access gtk.Toggle_Button.Gtk_Toggle_Button_Record'Class)
+   is
+   begin
+      saved_Options.pretty_Printing_is (Self.Get_Active);     -- For the next run, and the next time.
+
+   exception
+      when E : others =>
+         show_Error (ada.Exceptions.exception_Message (E));
+   end on_Printing_toggled;
+
+
+
+   function Printing_Tip return String
+   --
+   -- That of the check box of the pretty printers, which tells which the system has.
+   --
+   is
+      ada_Program : constant String := Pretty.ada_Printer;
+      c_Program   : constant String := Pretty.c_Printer (is_CPP => False);
+      cpp_Program : constant String := Pretty.c_Printer (is_CPP => True);
+
+      of_Ada      : constant String := (if ada_Program = "" then "" else "the specs and bodies by " & ada_Program);
+      of_C        : constant String := (if    c_Program   = ""          then ""
+                                        elsif cpp_Program = c_Program   then "the wrapper by "      & c_Program
+                                        elsif cpp_Program = ""          then "the wrapper of C by " & c_Program
+                                        else                                 "the wrapper of C by " & c_Program & " and of C++ by " & cpp_Program);
+      Printers    : constant String := (if    of_Ada = "" then of_C
+                                        elsif of_C   = "" then of_Ada
+                                        else                   of_Ada & ", and " & of_C);
+   begin
+      if Printers = ""
+      then
+         return   "No pretty printer is found on the PATH: gnatpp or gnatformat, of Ada, and clang-format, astyle or GNU's indent,"
+                & " of C and of C++.";
+      end if;
+
+      return   "Lay out what swig4ada writes, after each run which succeeds, and before Compile checks it: " & Printers & "."
+             & " Of a large binding, it may take some seconds a run.";
+   end Printing_Tip;
+
+
+
    procedure on_next_Warning (Self : access Gtk_Button_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -11391,6 +11442,12 @@ is
                                            & " options, or takes it out.");
          comments_Choice.On_Changed (on_Comments_changed'Access);
 
+         gtk.Check_Button.Gtk_New (print_Check, "Pretty print");
+         print_Check.Set_Tooltip_Text (Printing_Tip);
+         print_Check.Set_Active       (saved_Options.pretty_Printing);     -- Ahead of the handler, which remembers it.
+         print_Check.Set_Sensitive    (Pretty.ada_Printer /= "" or else Pretty.c_Printer (is_CPP => False) /= "");
+         print_Check.On_Toggled       (on_Printing_toggled'Access);
+
          Gtk_New (libraries_Entry);
          libraries_Entry.Set_Placeholder_Text ("-lxml2");
          libraries_Entry.Set_Tooltip_Text     (  "The libraries which Compile links the wrapper with, to check that they have all that it binds:"
@@ -11402,6 +11459,7 @@ is
          entry_Bar.Pack_Start (options_Entry,   Expand => True);
          entry_Bar.Pack_Start (thicken_Check,   Expand => False, Padding => 4);
          entry_Bar.Pack_Start (comments_Choice, Expand => False, Padding => 4);
+         entry_Bar.Pack_Start (print_Check,     Expand => False, Padding => 4);
          entry_Bar.Pack_Start (libraries_Label, Expand => False, Padding => 4);
          entry_Bar.Pack_Start (libraries_Entry, Expand => True);
       end;
