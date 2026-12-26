@@ -1605,6 +1605,27 @@ is
 
 
 
+   procedure unsized_Enum_Test
+   --
+   -- swig4ada leaves out a function which takes or returns an enumeration that a header declares
+   -- and nothing defines, as it has no size: the type is known, so it is not to be declared, and
+   -- what is offered is to leave the function out, as the warning tells.
+   --
+   is
+      function unsized (Name : in String) return String
+      is ("foo.h:3: Warning 861: Unable to bind the function '" & Name & "', as its type 'level' is an enumeration which is "
+        & "declared and not defined in the interface, so its size is not known.");
+   begin
+      make ("foo.h",   "struct ctx;"                                  & LF
+                     & "enum level;"                                  & LF
+                     & "int set_level (struct ctx *c, enum level l);" & LF
+                     & "enum level get_level (struct ctx *c);"        & LF);
+
+      check (Labels (Fixes (unsized ("set_level"), Besides => unsized ("get_level"))),   "Add %ignore set_level;|");
+   end unsized_Enum_Test;
+
+
+
    procedure Features_Test
    --
    -- A function which a header calls, which the C library declares only where a macro of its
@@ -2140,6 +2161,7 @@ is
       Framework.add_test_Routine (T, Folders_Test         'Access, "Folders Test");
       Framework.add_test_Routine (T, left_Bodies_Test     'Access, "left Bodies Test");
       Framework.add_test_Routine (T, no_Forms_Test        'Access, "no Forms Test");
+      Framework.add_test_Routine (T, unsized_Enum_Test    'Access, "unsized Enum Test");
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
       Framework.add_test_Routine (T, Adjusted_Test        'Access, "Adjusted Test");
