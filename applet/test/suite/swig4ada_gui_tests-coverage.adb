@@ -162,6 +162,49 @@ is
 
 
 
+   procedure Comment_Test
+   --
+   -- With '-comments' or '-doxygen', swig4ada writes the comments of a header in the specs,
+   -- ahead of a declaration, and within an enumeration, after its '(' and between its literals,
+   -- where one may have a ',', a ')' or the words of a declaration.
+   --
+   is
+      use swig4ada_GUI.Declaration;
+
+      Spec : constant String :=   "package m is"                                                          & LF
+                                & "   --  Which way (up, or down)."                                       & LF
+                                & "   --"                                                                 & LF
+                                & "   type anonymous_enum_1 is (--  the least, as (it) was"               & LF
+                                & "   LOW,"                                                               & LF
+                                & "   --  the most); pragma Import (C, ghost, ""ghost"");"                & LF
+                                & "   HIGH);"                                                             & LF
+                                & "   --  GHOST : constant := 1;"                                         & LF
+                                & "   --"                                                                 & LF
+                                & "   Z_OK : constant := 0;"                                              & LF
+                                & "   SEP : constant String := ""--"";   pragma Import (C, after, ""after"");" & LF
+                                & "end m;"                                                                & LF;
+
+      the_Binding : constant Binding := to_Binding ("", [Spec]);
+
+
+      procedure check (Name : in String;   Kind     : in swig4ada_GUI.Declaration.Kind;
+                                           Expected : in Boolean)
+      is
+      begin
+         assert (is_Bound (the_Binding, Name, Kind) = Expected,   Name & " is" & (if Expected then " not" else "") & " bound ... failed !");
+      end check;
+
+   begin
+      check ("LOW",   Constants, True);      -- The literals of an enumeration, with comments around them,
+      check ("HIGH",  Constants, True);
+      check ("Z_OK",  Constants, True);
+      check ("GHOST", Constants, False);     -- but not the words of a comment,
+      check ("ghost", Variables, False);
+      check ("after", Variables, True);      -- of which a '--' within a string begins none.
+   end Comment_Test;
+
+
+
    function Image (Unbounds : in Unbound_Vectors.Vector) return String
    is
       Result : unbounded_String;
@@ -425,6 +468,7 @@ is
       T.set_Name ("Coverage Tests");
 
       Framework.add_test_Routine (T, Binding_Test'Access, "Binding Test");
+      Framework.add_test_Routine (T, Comment_Test'Access, "Comment Test");
       Framework.add_test_Routine (T, Unbound_Test'Access, "Unbound Test");
       Framework.add_test_Routine (T, CPP_Test    'Access, "C++ Test");
       Framework.add_test_Routine (T, Renamed_Test'Access, "Renamed Test");

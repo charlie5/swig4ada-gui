@@ -242,6 +242,63 @@ is
 
 
 
+   function less_Comments (Spec : in String) return String
+   --
+   -- The Spec with each comment blanked, to the end of its line, but not a '--' within a string
+   -- or a character: with '-comments' or '-doxygen', swig4ada writes the comments of a header
+   -- ahead of a declaration, and within an enumeration, after its '(' and between its literals,
+   -- where one may have a ',' or a ')' ('type xmlBufferAllocationScheme is (--  double each time
+   -- one need to grow'), or the words of a declaration.
+   --
+   is
+   begin
+      return Result : String := Spec
+      do
+         declare
+            in_String : Boolean := False;
+            Each      : Natural := Result'First;
+         begin
+            while Each <= Result'Last
+            loop
+               case Result (Each)
+               is
+                  when LF  =>   in_String := False;
+                  when '"' =>   in_String := not in_String;
+
+                  when ''' =>
+                     if         not in_String
+                       and then Each + 2 <= Result'Last
+                       and then Result (Each + 2) = '''     -- A character, as '"'.
+                     then
+                        Each := Each + 2;
+                     end if;
+
+                  when '-' =>
+                     if         not in_String
+                       and then Each < Result'Last
+                       and then Result (Each + 1) = '-'
+                     then
+                        while Each <= Result'Last and then Result (Each) /= LF
+                        loop
+                           Result (Each) := ' ';
+                           Each          := Each + 1;
+                        end loop;
+
+                        Each := Each - 1;     -- Its line end, if any, comes next.
+                     end if;
+
+                  when others =>
+                     null;
+               end case;
+
+               Each := Each + 1;
+            end loop;
+         end;
+      end return;
+   end less_Comments;
+
+
+
    procedure read_Spec (Spec : in String;   Result : in out Binding)
    --
    -- The symbol of each 'pragma Import' of the Spec, which may take more than a line, or of
@@ -249,7 +306,7 @@ is
    -- names of the constants which it declares, a line each, as 'FANN_ERRSTR_MAX : constant
    -- := 128;', and the literals of each enumeration, as of one with no name, whose literals
    -- are constants to the header: 'type anonymous_enum_1 is (   GMP_ERROR_NONE,', and those of
-   -- the lines after it, up to its ')'.
+   -- the lines after it, up to its ')'. Its comments are blanked already (less_Comments).
    --
    is
       Lower  : constant String := ada.Characters.handling.to_Lower (Spec);
@@ -357,7 +414,7 @@ is
 
       for Each of Specs
       loop
-         read_Spec (Each, Result);
+         read_Spec (less_Comments (Each), Result);
       end loop;
 
       return Result;
