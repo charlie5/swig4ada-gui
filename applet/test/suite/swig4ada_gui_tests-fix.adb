@@ -1622,6 +1622,17 @@ is
                      & "enum level get_level (struct ctx *c);"        & LF);
 
       check (Labels (Fixes (unsized ("set_level"), Besides => unsized ("get_level"))),   "Add %ignore set_level;|");
+
+      -- An enumeration which only its typedef declares (since swig4ada abb17daa), which the
+      -- warning names by the typedef.
+      --
+      make ("foo.h",   "typedef enum level level_t;"           & LF
+                     & "int put (level_t l);"                  & LF
+                     & "level_t take (void);"                  & LF);
+
+      check (Labels (Fixes (  "foo.h:2: Warning 861: Unable to bind the function 'put', as its type 'level_t' is an enumeration "
+                            & "which is declared and not defined in the interface, so its size is not known.")),
+             "Add %ignore put;|");
    end unsized_Enum_Test;
 
 
