@@ -1687,7 +1687,7 @@ is
    procedure Handles_Test
    --
    -- A type which swig4ada took for a handle, as the interface file alone declared it, which the
-   -- wrapper's check finds is none, as Berkeley DB's db.h has 'typedef u_int32_t db_pgno_t;', of
+   -- wrapper's check finds is none, or which swig4ada warns of, as Berkeley DB's db.h has 'typedef u_int32_t db_pgno_t;', of
    -- glibc's <sys/types.h>, which swig4ada does not read, is declared ahead of the headers as the
    -- headers which they include declare it, but for what they declare themselves, where that
    -- shows swig4ada all of it.
@@ -1702,7 +1702,7 @@ is
       U16      : constant String := "typedef unsigned short __u16;" & LF & "typedef __u16 u16;" & LF;
 
       Messages : constant String := Check ("page_t") & LF & Check ("u32") & LF & Check ("u16") & LF & Check ("Hidden");
-      All_of   : constant String := "Add the declarations of 3 of the 4 types which swig4ada took for handles, and the wrapper's checks find are none|";
+      All_of   : constant String := "Add the declarations of 3 of the 4 types which swig4ada took for handles, as nothing showed it what they are|";
 
       function Label (Name : in String;   Last : in String := "typedef __u32 u32;") return String
       is ("Add " & Last & " and the type which it uses, so that swig4ada knows what " & Name & " is, which it took for a handle|");
@@ -1741,6 +1741,28 @@ is
                                      Text   => Plain);
       check (to_String (the_Fix.Label) & '|',       All_of);     -- Fix all makes them all, as one.
       check (to_String (the_Fix.Pieces (1).Text),   Heading & U32 & U16 & LF);
+
+      -- Of swig4ada's warning 865, as it warns of each such type when the binding is generated,
+      -- though it may be a handle, so that it is turned off too, but Fix all does not take it.
+      --
+      declare
+         Warning : constant String :=   "foo.h:2: Warning 865: The type 'u32' is defined by nothing which the tool is shown. It is read as an "
+                                      & "address in 'foo_c.page.flags' where no function of the wrapper asks the compiler what it is: that is "
+                                      & "right for a handle of the size of an address alone, and the wrapper does not compile where the type is "
+                                      & "anything else. Show the tool the definition of the type.";
+         Filter  : constant String := "Add %warnfilter (865) u32; ahead of the headers, where u32 is a handle of the size of an address, as swig4ada takes it to be|";
+      begin
+         check (Labels (Fixes (Warning)),                                   Label ("u32") & Filter);
+         check (Labels (Fixes (Warning, Besides => Check ("u16"))),         Label ("u32") & Filter
+                                                                          & "Add the declarations of all 2 types which swig4ada took for handles, as nothing showed it what they are|");
+         check (Labels (Fixes (Warning, Text => Plain & "%warnfilter (865) u32;" & LF)),     Label ("u32"));
+         check (to_String (Fixes (Warning).last_Element.Pieces (1).Text),   "%warnfilter (865) u32;" & LF & LF);
+
+         make ("foo.i", Plain);
+         check (to_String (sure_Fix (Warning, Within => to_Context (full ("foo.i"), "", Messages => Warning),
+                                              Text   => Plain).Label),
+                "");
+      end;
    end Handles_Test;
 
 

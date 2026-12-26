@@ -238,6 +238,37 @@ is
 
 
 
+   function undefined_Type (Message : in String) return String
+   --
+   -- The type which the Message, swig4ada's warning 865 (since 1a4cd6f9), tells that nothing
+   -- which it is shown defines, so that it takes it for a handle, as the interface file alone
+   -- declares it: 'u_int32_t' of "db.h:131: Warning 865: The type 'u_int32_t' is defined by
+   -- nothing which the tool is shown. It is read as an address in 'db_c.a_a_db.pgsize', ...".
+   -- Else "".
+   --
+   is
+      Marker : constant String  := ": Warning 865: The type '";
+      Found  : constant Natural := Index (Message, Marker);
+      Ending : constant Natural := (if Found = 0 then 0 else Index (Message, "'", From => Found + Marker'Length));
+   begin
+      return (if Ending = 0 then "" else Message (Found + Marker'Length .. Ending - 1));
+   end undefined_Type;
+
+
+
+   function Handle_of (Message : in String) return String
+   --
+   -- The type which swig4ada took for a handle that the Message is of, as a check of the
+   -- wrapper finds it is none, or as swig4ada warns of it, else "".
+   --
+   is
+      Checked : constant String := Compiler.handle_Type (Message);
+   begin
+      return (if Checked /= "" then Checked else undefined_Type (Message));
+   end Handle_of;
+
+
+
    -----------
    --- Context
    --
@@ -682,9 +713,9 @@ is
                add (Linked, To => Context.missing_Names);
             end if;
 
-            if Compiler.handle_Type (Line) /= ""     -- The compiler tells of a check again for each use of the type.
+            if Handle_of (Line) /= ""     -- The compiler tells of a check again for each use of the type, as of its warning.
             then
-               add (Compiler.handle_Type (Line), To => Context.handle_Types);
+               add (Handle_of (Line), To => Context.handle_Types);
             end if;
 
             if         Symbol   /= ""     -- A function of the headers which uses it can not be linked either, though the wrapper does not refer to it.
@@ -4234,8 +4265,9 @@ is
 
       procedure add_all_Handles
       --
-      -- As one fix, those of each type which the wrapper's checks find is no handle, where that
-      -- adds more than the fix of the Message's own.
+      -- As one fix, those of each type which the wrapper's checks find is no handle, or which
+      -- swig4ada warns that it took for one, where that adds more than the fix of the Message's
+      -- own.
       --
       is
          the_Types : unbounded_String;
@@ -4269,7 +4301,7 @@ is
             add (Label =>   "Add the declarations of "
                           & (if Count = Total then "all" & Total'Image
                                               else trim (Count'Image, ada.Strings.Left) & " of the" & Total'Image)
-                          & " types which swig4ada took for handles, and the wrapper's checks find are none",
+                          & " types which swig4ada took for handles, as nothing showed it what they are",
                  Types => to_String (the_Types));
          end if;
       end add_all_Handles;
@@ -4884,10 +4916,24 @@ is
          return Result;
       end if;
 
-      if Compiler.handle_Type (Message) /= ""     -- A type which swig4ada took for a handle, which the wrapper's check finds is none.
+      if Handle_of (Message) /= ""     -- A type which swig4ada took for a handle, which the wrapper's check finds is none, or which it warns of.
       then
-         add_Handle (Compiler.handle_Type (Message));
-         add_all_Handles;
+         declare
+            Name   : constant String := Handle_of (Message);
+            Filter : constant String := "%warnfilter (865) " & Name & ';';
+         begin
+            add_Handle (Name);
+
+            if         undefined_Type (Message) /= ""     -- As it warns of a type which is a handle too.
+              and then not is_There (Filter, Text)
+            then
+               add (Label   => "Add " & Filter & " ahead of the headers, where " & Name & " is a handle of the size of an address, as swig4ada takes it to be",
+                    Ignores => Filter & LF);
+            end if;
+
+            add_all_Handles;
+         end;
+
          return Result;
       end if;
 

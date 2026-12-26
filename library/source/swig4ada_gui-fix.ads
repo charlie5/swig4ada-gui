@@ -143,7 +143,7 @@ private
          Macros        : Header.Name_Set;        -- Of the same headers.
 
          unknown_Types : Filenames.Vector;       -- The names which the messages are about.
-         handle_Types  : Filenames.Vector;       -- Those which the wrapper's checks find are no handles, though swig4ada took them for such, each once.
+         handle_Types  : Filenames.Vector;       -- Those which the wrapper's checks find are no handles, though swig4ada took them for such, or which it warns that it did, each once.
          missing_Names : Filenames.Vector;       -- Those by which an '%ignore' leaves out what the libraries lack, as the linker tells, or what uses it, each once,
          hidden_Names  : Filenames.Vector;       -- and what the compiler does not see declared, as it tells, or which a macro of the headers that uses such is,
          Expanding     : Name_Maps.Map;          -- of the place of each message that a name is not declared, which the wrapper's line does not have, the name there, or where it is at a header's line, the macro which the wrapper expands.
