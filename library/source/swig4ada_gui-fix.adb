@@ -1784,9 +1784,22 @@ is
    -- looked in from the folder of the header which the warning is at, for the class in the
    -- scopes of the override's class, the innermost first, as C++ looks it up from there.
    --
+   -- The tree is looked in once for each class and each folder which a search starts at, and
+   -- each file is read once for each class: swig4ada tells 113 times that a draft of xla's
+   -- stream_executor/platform_manager.h does not show '::google::protobuf::internal::ClassData'
+   -- ahead of the 'GetClassData' of a message of protobuf's, from 13 '.pb.h' headers in 7
+   -- folders, and each search read the whole of TensorFlow's tree again, as protobuf's headers
+   -- are in another folder.
+   --
    is
+      package Truth_Maps is new ada.Containers.indefinite_ordered_Maps (String, Boolean);
+
       the_Wrapper : constant String := Compiler.wrapper_Name (Filename, to_String (Context.Options));
       Looked_up   : Name_Maps.Map;     -- Of each class, the header which defines it, as an '#include' names it, else "".
+      Searched    : Name_Maps.Map;     -- Of each search of the tree, by its classes and the folder which it starts at, the
+                                       -- header found, else "".
+      Defines     : Truth_Maps.Map;    -- Of each file read in a search, by its classes and the file's name, whether it defines
+                                       -- one of them.
       most_Size   : constant := 2 ** 21;     -- Of a file which is read, as a larger one may take seconds.
       most_Depth  : constant := 12;          -- Of the folders, as a link to a folder above would else be followed for ever.
 
@@ -1961,6 +1974,21 @@ is
          Found : Filenames.Vector;
 
 
+         function Key_of (Classes : in Filenames.Vector) return String     -- The Classes, each on a line of its own.
+         is
+            Result : unbounded_String;
+         begin
+            for Each of Classes
+            loop
+               append (Result, Each & LF);
+            end loop;
+
+            return to_String (Result);
+         end Key_of;
+
+         Key : constant String := Key_of (Classes);
+
+
          function has_Head (Text : in String) return Boolean
          --
          -- Whether the Name is in the Text as that of a class which is defined there, as by
@@ -2006,6 +2034,16 @@ is
          end has_Head;
 
 
+         function defines_One (File : in String) return Boolean     -- Whether the File defines one of the Classes.
+         is
+            Text : constant String := text_File.load (File);
+         begin
+            return         Index (Text, Name) /= 0
+                   and then has_Head (Text)
+                   and then (for some Each of Declaration.Names (Text) => Each.is_Defined and then Classes.contains (to_String (Each.Name)));
+         end defines_One;
+
+
          procedure look_in (Folder : in String;   Skip : in String;   Depth : in Positive := 1)
          --
          -- Each file of the Folder and of those within it, but of the Skip, which was looked in.
@@ -2036,16 +2074,15 @@ is
                   elsif         is_Source (Simple)
                        and then Size (the_Entry) <= most_Size
                   then
-                     declare
-                        Text : constant String := text_File.load (Full);
-                     begin
-                        if         Index (Text, Name) /= 0
-                          and then has_Head (Text)
-                          and then (for some Each of Declaration.Names (Text) => Each.is_Defined and then Classes.contains (to_String (Each.Name)))
-                        then
-                           Found.append (Full);
-                        end if;
-                     end;
+                     if not Defines.contains (Key & Full)
+                     then
+                        Defines.insert (Key & Full, defines_One (Full));
+                     end if;
+
+                     if Defines (Key & Full)
+                     then
+                        Found.append (Full);
+                     end if;
                   end if;
                end;
             end loop;
@@ -2074,6 +2111,11 @@ is
          if Root = "" or else not (Here = Root or else is_Within (Here, Folder => Root))
          then
             return "";
+         end if;
+
+         if Searched.contains (Key & Here)
+         then
+            return Searched (Key & Here);
          end if;
 
          Folder := to_unbounded_String (Here);
@@ -2157,7 +2199,8 @@ is
                end;
             end loop;
 
-            return (if is_Tied then "" else to_String (Best));
+            Searched.insert (Key & Here, (if is_Tied then "" else to_String (Best)));
+            return Searched (Key & Here);
          end;
       end defining_Header;
 
