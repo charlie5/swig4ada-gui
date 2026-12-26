@@ -544,17 +544,53 @@ is
 
    function withs_Strings (Folder : in String;   Specs : in Filenames.Vector) return Boolean
    --
-   -- Whether any of the Specs, in the Folder, withs 'swig.std_Strings'.
+   -- Whether any of the Specs, in the Folder, withs 'swig.std_Strings': by a line which begins
+   -- with its 'with', as swig4ada writes it, not by the words of a comment, as '-comments' and
+   -- '-doxygen' write those of the headers, which may say anything.
    --
    is
       use ada.Characters.handling;
+
+
+      function withs (Line : in String;   Clause : in String) return Boolean
+      is
+         Last : constant Natural := Line'First + Clause'Length - 1;
+      begin
+         return     Line'Length > Clause'Length
+           and then Line (Line'First .. Last) = Clause
+           and then Line (Last + 1) in ';' | ' ' | ',';
+      end withs;
+
    begin
       for Each of Specs
       loop
-         if Index (to_Lower (text_File.load (Folder & "/" & Each)), "with swig.std_strings") /= 0
-         then
-            return True;
-         end if;
+         declare
+            Text  : constant String := text_File.load (Folder & "/" & Each);
+            First :          Positive := Text'First;
+            Last  :          Natural;
+         begin
+            while First <= Text'Last
+            loop
+               Last := Index (Text, [1 => LF], From => First);
+
+               if Last = 0
+               then
+                  Last := Text'Last + 1;
+               end if;
+
+               declare
+                  Line : constant String := to_Lower (trim (Text (First .. Last - 1), ada.Strings.Left));
+               begin
+                  if        withs (Line, "with swig.std_strings")
+                    or else withs (Line, "private with swig.std_strings")
+                  then
+                     return True;
+                  end if;
+               end;
+
+               First := Last + 1;
+            end loop;
+         end;
       end loop;
 
       return False;

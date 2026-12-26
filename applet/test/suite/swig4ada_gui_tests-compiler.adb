@@ -211,6 +211,25 @@ is
       assert (written_Specs (Folder & "/shop.i", "-c++ -outdir out", Messages, Since)
               = [Folder & "/out/shop_c-binding.ads", Folder & "/out/shop_c-till-guards.ads", Folder & "/out/shop_c-till.ads", Folder & "/out/shop_c.ads"],
               "the specs written ... failed !");
+
+      -- The comment of a header, of '-comments', may say anything.
+      --
+      save (Folder & "/out/shop_c-till.ads",   "package shop_c.Till is"                    & LF
+                                             & "   --  Rings up, as 'with swig.std_Strings;'" & LF
+                                             & "   --  with swig.std_Strings;"              & LF
+                                             & "   --"                                      & LF
+                                             & "   procedure ring;"                         & LF
+                                             & "end shop_c.Till;"                           & LF);
+      the_Plan := to_Plan (Folder & "/shop.i", "-c++ -outdir out", Messages, Since, Support, "");
+      assert (not the_Plan.uses_Strings,   "a comment which names 'swig.std_Strings' is no 'with' of it ... failed !");
+
+      save (Folder & "/out/shop_c-till.ads",   "private with swig.std_Strings;" & LF & "package shop_c.Till is end shop_c.Till;" & LF);
+      the_Plan := to_Plan (Folder & "/shop.i", "-c++ -outdir out", Messages, Since, Support, "");
+      assert (the_Plan.uses_Strings,   "a 'private with' of it ... failed !");
+
+      save (Folder & "/out/shop_c-till.ads",   "   with Swig.STD_Strings ;" & LF & "package shop_c.Till is end shop_c.Till;" & LF);
+      the_Plan := to_Plan (Folder & "/shop.i", "-c++ -outdir out", Messages, Since, Support, "");
+      assert (the_Plan.uses_Strings,   "a 'with' of it, laid out otherwise, as by a pretty printer ... failed !");
    end Plan_Test;
 
 
