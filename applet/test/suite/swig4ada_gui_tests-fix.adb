@@ -234,6 +234,10 @@ is
 
       check (Labels (Fixes (unknown ("FILE"))),                             "Add %include <file.i>|");
       check (Labels (Fixes (place, Besides => unknown ("off_t", Hint))),     "Add %include <sys_types.i>|Add %ignore place;|");
+
+      -- Any file which the warning names, as that of socklen_t, since swig4ada d9a1af85.
+      --
+      check (Labels (Fixes (unknown ("socklen_t", " '%include <sys_socket.i>' declares it."))),   "Add %include <sys_socket.i>|");
    end library_Files_Test;
 
 

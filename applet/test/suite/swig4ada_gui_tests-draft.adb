@@ -3516,6 +3516,14 @@ is
 
       check (Lines (to_Draft ([full ("least.h")])),   "%module least_c|%{|#include ""least.h""|%}|%include <stdint.i>|%include ""least.h""|");
       check (Lines (to_Draft ([full ("fixed.h")])),   "%module fixed_c|%{|#include ""fixed.h""|%}|%include ""fixed.h""|");
+
+      -- A type of <sys/socket.h> which sys_socket.i declares, as by the body of a macro, as
+      -- c-ares's ares_build.h names it.
+      --
+      make ("sock.h",    "#include <sys/socket.h>" & LF & "#define SOCK_LEN socklen_t" & LF & "typedef SOCK_LEN sock_len;" & LF
+                       & "int peer (int s, ssize_t n, sock_len *l);");
+
+      check (Lines (to_Draft ([full ("sock.h")])),   "%module sock_c|%{|#include ""sock.h""|%}|%include <sys_types.i>|%include <sys_socket.i>|%include ""sock.h""|");
    end library_Files_Test;
 
 

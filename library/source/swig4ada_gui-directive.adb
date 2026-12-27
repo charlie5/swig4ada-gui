@@ -137,6 +137,7 @@ is
               File ("std_sstream.i",     "Binds the string streams, which are used by pointer.",                     4),
 
               File ("sys_types.i",       "Declares off_t, ssize_t, pid_t, time_t and the other types of POSIX.",     5),
+              File ("sys_socket.i",      "Declares socklen_t and sa_family_t, of the sockets of POSIX.",             5),
               File ("stdint.i",          "Declares intmax_t, int_fast32_t, int_least16_t and the like.",             5),
               File ("limits.i",          "Declares CHAR_BIT, and the least and the greatest of each integer type.",  5),
               File ("file.i",            "Declares FILE, of the C library, which is used by pointer.",               5),

@@ -2168,6 +2168,13 @@ is
          system_Types : constant Header.Name_Set := ["blkcnt_t", "clock_t", "clockid_t", "dev_t",   "gid_t",  "ino_t",
                                                      "mode_t",   "off_t",   "pid_t",     "ssize_t", "time_t", "uid_t"];
 
+         -- Those of <sys/socket.h> which sys_socket.i declares, of swig4ada d9a1af85, without which
+         -- swig4ada leaves out each typedef which is the first to name one, and what uses it:
+         -- c-ares's ares_build.h has 'typedef CARES_TYPEOF_ARES_SOCKLEN_T ares_socklen_t;', of
+         -- 'socklen_t', which the pointers to functions of ares.h take.
+         --
+         socket_Types : constant Header.Name_Set := ["sa_family_t", "socklen_t"];
+
          -- Those of <stdint.h> which swig4ada does not know of itself, as it knows those of a
          -- fixed width ('int32_t'), which stdint.i declares: boost's cstdint.hpp has
          -- 'boost::uint_least32_t' by 'using ::uint_least32_t;' where its platform/linux.hpp
@@ -2215,6 +2222,7 @@ is
          add ("file",           when_Needed => are_Used (["FILE"]));
          add ("limits",         when_Needed => are_Used (file_Limits));
          add ("sys_types",      when_Needed => are_Used (system_Types));
+         add ("sys_socket",     when_Needed => are_Used (socket_Types));
          add ("stdint",         when_Needed => are_Used (integer_Types));
 
          add ("std_except",     when_Needed => standard_Names.overlap (Exceptions));
