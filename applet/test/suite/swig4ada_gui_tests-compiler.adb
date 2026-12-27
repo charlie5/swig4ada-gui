@@ -701,6 +701,25 @@ is
       check (undeclared_Scope ("/usr/include/foo.h:5:30: error: 'geo' has not been declared"),                                   "");     -- nor of a header,
       check (undeclared_Scope ("foo_wrap.cxx:5:30: error: 'geo' was not declared in this scope"),                                "");     -- nor another error.
 
+      check (unknown_Name ("/x/b.h:54:17: error: 'db_container' does not name a type"),                                         "db_container");     -- Of a header, as it has it,
+      check (unknown_Name ("/x/b.h:5:3: error: 'buffer_iterator' does not name a type; did you mean 'is_buffer_iterator'?"),    "buffer_iterator");
+      check (unknown_Name ("/x/r.hpp:42:7: error: 'socket_base' has not been declared; did you mean 'socket_type'? [-Wtemplate-body]"),
+                                                                                                                                 "socket_base");
+      check (unknown_Name ("/x/f.hpp:19:5: error: 'reference_wrapper' was not declared in this scope"),                        "reference_wrapper");
+      check (unknown_Name ("/x/t.hpp:9:5: error: '::k' has not been declared"),                                                 "k");
+      check (unknown_Name ("/x/g.hpp:64:33: error: 'remove_cv' in namespace 'boost' does not name a template type [-Wtemplate-body]"),
+                                                                                                                                 "boost::remove_cv");     -- or in the scope which g++ tells,
+      check (unknown_Name ("/x/i.hpp:66:29: error: 'buffer_sequence_begin' is not a member of 'boost::asio'"),                "boost::asio::buffer_sequence_begin");
+      check (unknown_Name ("/x/t.hpp:9:5: error: 'is_integral_v' is not a member of 'std'; did you mean 'is_integral'?"),      "");     -- but not one of the library,
+      check (unknown_Name ("/x/t.hpp:9:5: error: 'iota' in namespace 'std' does not name a type"),                              "");
+      check (unknown_Name ("/x/t.hpp:9:5: error: 'g' is not a member of 'std::vector<int>'"),                                   "");
+      check (unknown_Name ("/x/t.hpp:9:5: error: 'type' in 'struct geo::S<int>' does not name a type"),                         "");     -- nor a member of a class,
+      check (unknown_Name ("/x/t.hpp:9:5: error: 'operator<' was not declared in this scope"),                                   "");     -- nor what is no name,
+      check (unknown_Name ("foo_wrap.cxx:2:5: error: 'T' does not name a type"),                                                "");     -- nor of the wrapper,
+      check (unknown_Name ("/x/t.hpp:9:5: warning: 'T' does not name a type"),                                                  "");     -- nor what is not an error,
+      check (unknown_Name ("/x/t.hpp:9:5: error: 'T' is not a class template"),                                                  "");     -- or of another kind.
+      check (unknown_Name (""),                                                                                                 "");
+
       check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'string_view' is not a member of 'std'"),                               "");     -- nor one of the library,
       check (undeclared_Name ("foo_wrap.cxx:3:33: error: 'g' is not a member of 'std::vector<int>'"),                           "");
       check (undeclared_Name ("/usr/include/foo.h:12:28: error: implicit declaration of function 'f'"),                          "");     -- nor of a header,

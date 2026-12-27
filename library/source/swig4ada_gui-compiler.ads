@@ -256,6 +256,17 @@ is
    -- header which opens it, or "" when it tells of none, or of one in a header, or in namespace
    -- 'std'. Not '::k', which undeclared_Name takes.
 
+   function unknown_Name    (Line : in String) return String;
+   --
+   -- The name which the Line, of g++ at a line of a header, not the wrapper, tells is not
+   -- declared there, as the header uses it without including the header which declares it:
+   -- 'db_container' of "'db_container' does not name a type", 'socket_base' of "'socket_base'
+   -- has not been declared" and 'reference_wrapper' of "'reference_wrapper' was not declared
+   -- in this scope", as the header has it; and with the scope which the Line tells, where it
+   -- tells one, 'boost::remove_cv' of "'remove_cv' in namespace 'boost' does not name a
+   -- template type", 'boost::asio::socket_base' of "'socket_base' is not a member of
+   -- 'boost::asio'". Else "", as of one in namespace 'std', whose header standard_Header tells.
+
    function incomplete_Type (Line : in String) return String;
    --
    -- The class which the Line, of g++, tells that the wrapper uses whole, though it is

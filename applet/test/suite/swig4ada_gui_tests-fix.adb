@@ -2034,6 +2034,79 @@ is
 
 
 
+   procedure Declarers_Test
+   --
+   -- A name which a header of C++ uses without including the header of its library which
+   -- defines it, as g++ tells at the header, as boost asio's detail/reactive_socket_recvfrom_op.hpp
+   -- uses the socket_base of socket_base.hpp, is had by including that header in the code,
+   -- ahead of the headers.
+   --
+   is
+      Text : constant String :=   "%module foo_c"                  & LF
+                                & LF
+                                & "%{"                             & LF
+                                & "#include <net/detail/op.h>"     & LF
+                                & "%}"                             & LF
+                                & LF
+                                & "%include <net/detail/op.h>"     & LF;
+
+      Options : constant String := "-c++ -I" & full ("dd/include");
+
+      function Error (Line : in Positive;   Message : in String;   File : in String := "dd/include/net/detail/op.h") return String
+      is (full (File) & ":" & ada.Strings.fixed.trim (Line'Image, ada.Strings.Left) & ":3: error: " & Message);
+
+      function Labels_of (Message : in String;   Options : in String := Declarers_Test.Options;
+                                                 Text    : in String := Declarers_Test.Text) return String
+      is (Labels (Fixes (Message, Options => Options, Text => Text)));
+
+      function Label (Include : in String;   Name : in String) return String
+      is ("Add #include " & Include & " to the code, ahead of the headers, which use " & Name & " without including its header|");
+
+      Socket  : constant String := Error (5, "'socket_base' has not been declared");
+      the_Fix : Item;
+   begin
+      make ("dd/include/net/detail/op.h",   "namespace net {"             & LF     -- 1
+                                          & "namespace detail {"          & LF
+                                          & "class op"                    & LF
+                                          & "{"                           & LF
+                                          & "  socket_base::flags f;"     & LF     -- 5
+                                          & "  string_view s;"            & LF
+                                          & "  gone g;"                   & LF
+                                          & "};"                          & LF
+                                          & "#ifdef NEVER"                & LF
+                                          & "class here { };"             & LF     -- 10
+                                          & "#endif"                      & LF
+                                          & "}"                           & LF
+                                          & "}");
+      make ("dd/include/net/socket_base.h",   "namespace net {" & LF & "class socket_base" & LF & "{" & LF & "public: typedef int flags;" & LF & "};" & LF & "}");
+      make ("dd/include/net/fwd.h",           "namespace net { class socket_base; class gone; }");     -- Only declared, which does not count.
+      make ("dd/include/net/string.h",        "namespace net { using string_view = const char *; }");     -- An alias,
+      make ("dd/include/net/reserved.h",      "namespace net { using __string_view = const char *; namespace _Impl { typedef int string_view; } }");
+      make ("dd/include/net/old/string.h",    "namespace old { using string_view = const char *; }");     -- not one of another scope.
+      make ("dd/include/net/traits.h",        "#define NET_NAMESPACE_BEGIN namespace net {" & LF & "NET_NAMESPACE_BEGIN" & LF & "typedef int traits_t;" & LF & "}");
+      make ("dd/include/base/remove.h",       "namespace base { template <class T> struct remove_cv { typedef T type; }; }");
+
+      check (Labels_of (Socket),   Label ("<net/socket_base.h>", "socket_base"));     -- In the scopes of the declaration of the line, the innermost first.
+      check (to_String (Fixes (Socket, Options => Options, Text => Text).first_Element.Pieces (1).Text),   "#include <net/socket_base.h>" & LF);
+      check (Fixes (Socket, Options => Options, Text => Text).first_Element.Pieces (1).Line'Image,          " 4");     -- Ahead of the first '#include' of the code.
+
+      check (Labels_of (Error (6, "'string_view' does not name a type")),   Label ("<net/string.h>", "string_view"));
+      check (Labels_of (Error (6, "'remove_cv' in namespace 'base' does not name a template type")),   Label ("<base/remove.h>", "base::remove_cv"));     -- In the scope which g++ tells,
+      check (Labels_of (Error (6, "'traits_t' in namespace 'net' does not name a type")),             Label ("<net/traits.h>", "net::traits_t"));     -- which a macro may open.
+      check (Labels_of (Error (7, "'gone' does not name a type")),                                     "");     -- Not where none defines it,
+      check (Labels_of (Error (10, "'here' does not name a type")),                                    "");     -- nor where the header itself does,
+      check (Labels_of (Error (6, "'__string_view' does not name a type")),                            "");     -- nor of a name reserved to the compiler,
+      check (Labels_of (Error (6, "'string_view' is not a member of 'net::_Impl'")),                   "");
+      check (Labels_of (Error (6, "'string_view' does not name a type", File => "foo_wrap.cxx")),   "");     -- nor of the wrapper,
+      check (Labels_of (Socket, Text => "%module foo_c" & LF & "%{" & LF & "#include <net/socket_base.h>" & LF & "%}" & LF & Text),
+                                                                                                        "");     -- nor where the code includes it.
+      make ("foo.i", Text);
+      the_Fix := sure_Fix (Socket, Within => to_Context (full ("foo.i"), Options, Messages => Socket), Text => Text);
+      check (to_String (the_Fix.Label) & "|",   Label ("<net/socket_base.h>", "socket_base"));     -- Fix all makes it.
+   end Declarers_Test;
+
+
+
    procedure Adjusted_Test
    --
    -- An override which returns a class derived from what the function which it overrides
@@ -2395,6 +2468,7 @@ is
       Framework.add_test_Routine (T, Features_Test        'Access, "Features Test");
       Framework.add_test_Routine (T, Handles_Test         'Access, "Handles Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
+      Framework.add_test_Routine (T, Declarers_Test       'Access, "Declarers Test");
       Framework.add_test_Routine (T, Adjusted_Test        'Access, "Adjusted Test");
       Framework.add_test_Routine (T, Standards_Test       'Access, "Standards Test");
       Framework.add_test_Routine (T, Renamed_Test         'Access, "Renamed Test");

@@ -1896,6 +1896,22 @@ is
    -- alike. It is named with its parameters, as the header has them, so that the other
    -- constructors are bound: 'grpc_core::WorkSerializer::WorkSerializer (WorkSerializer&&)'.
    --
+   -- Of each error of g++ that a header uses a name which is not declared there
+   -- (Compiler.unknown_Name), the header of the library's tree which defines it as a type (a
+   -- class, an enumeration, a typedef or an alias), as the header has it only by another which
+   -- its users include ahead of it: boost asio's detail/reactive_socket_recvfrom_op.hpp uses
+   -- the socket_base of socket_base.hpp, and boost compute's functional/get.hpp the remove_cv
+   -- of boost's type_traits/remove_cv.hpp, without including them, so that the wrapper of a
+   -- draft which follows either does not compile. The name is looked for in the scope which
+   -- g++ tells, else in the scopes of the declaration of the header which the line is within,
+   -- and in none, as C++ looks it up from there; a type after a macro which may open a
+   -- namespace (Declaration's is_Hidden) counts where it ends the name, as thrust's
+   -- iterator_traits, within THRUST_NAMESPACE_BEGIN, is thrust::iterator_traits. The tree is
+   -- looked in from the folder of that header, as for a class which the wrapper uses whole, for
+   -- at most 8 names a run, as g++ may tell of hundreds in a header which is not to be read
+   -- alone, and each search may read the whole of a large tree: Fix all makes a round more for
+   -- those which follow.
+   --
    -- Of each warning 862 that the interface does not show a class ahead of an override which
    -- returns it, where the function which it overrides returns a base of it, the header which
    -- defines the class, as an '%import' of it ahead shows swig4ada the class with its bases, so
@@ -1923,8 +1939,12 @@ is
                                        -- header found, else "".
       Defines     : Truth_Maps.Map;    -- Of each file read in a search, by its classes and the file's name, whether it defines
                                        -- one of them.
+      Declarers   : Name_Maps.Map;     -- Of each search for a name which g++ tells a header uses without its declaration, by the folder of
+                                       -- the header and the names looked for, the header found, as an '#include' names it, else "".
+      Header_Uses : Use_Maps.Map;      -- The declarations of each header which g++ tells uses such a name.
       most_Size   : constant := 2 ** 21;     -- Of a file which is read, as a larger one may take seconds.
       most_Depth  : constant := 12;          -- Of the folders, as a link to a folder above would else be followed for ever.
+      most_Names  : constant := 8;           -- Of the searches for such names, a run.
 
       package Sorting is new Filenames.Vectors.generic_Sorting;
 
@@ -2084,15 +2104,27 @@ is
       end Header_of;
 
 
-      function defining_Header (Classes : in Filenames.Vector;   Start : in String) return String
+      function defining_Header (Classes  : in Filenames.Vector;   Start : in String;
+                                any_Type : in Boolean := False) return String
       --
       -- That which defines one of the Classes, nearest to the Start, else "". They are of one
-      -- last name, in scopes which differ.
+      -- last name, in scopes which differ. Where any_Type, they may be any type which is
+      -- defined, as an enumeration, a typedef or an alias, and one after a macro which may open
+      -- a namespace counts where it ends one of them, and the search goes no higher than the
+      -- folder named 'include' which the Start is below (Filenames.likely_Root), where that is
+      -- within the tree, as the library's own root: TensorFlow's copy of CUDA's
+      -- cooperative_groups/details/info.h uses its '__forceinline__', and each search read the
+      -- whole of TensorFlow's tree for it, 2.6 s.
       --
       is
          use ada.Directories;
 
-         Root  : constant String := Filenames.tree_Root (Start);
+         Tree  : constant String := Filenames.tree_Root (Start);
+         Own   : constant String := Filenames.likely_Root (Start);
+         Root  : constant String := (if         any_Type
+                                       and then Tree /= ""
+                                       and then is_Within (Own, Folder => Tree) then Own
+                                                                                else Tree);
          Name  : constant String := last_Name (Classes.first_Element);
          Found : Filenames.Vector;
 
@@ -2109,14 +2141,15 @@ is
             return to_String (Result);
          end Key_of;
 
-         Key : constant String := Key_of (Classes);
+         Key : constant String := (if any_Type then "*" & LF else "") & Key_of (Classes);
 
 
          function has_Head (Text : in String) return Boolean
          --
          -- Whether the Name is in the Text as that of a class which is defined there, as by
-         -- 'class Name {', 'class Name : public Base' or 'class Name final', before Declaration
-         -- reads it, as that takes far longer.
+         -- 'class Name {', 'class Name : public Base' or 'class Name final', or where any_Type,
+         -- of a typedef or an alias ('Name;', 'using Name ='), before Declaration reads it, as
+         -- that takes far longer.
          --
          is
             function is_Word (Each : in Character) return Boolean
@@ -2143,6 +2176,9 @@ is
                           or else (         After + 5 <= Text'Last
                                    and then Text (After .. After + 4) = "final"
                                    and then not is_Word (Text (After + 5)))
+                          or else (         any_Type
+                                   and then (        Text (After) = ';'
+                                             or else (Text (After) = '=' and then (After = Text'Last or else Text (After + 1) /= '='))))
                         then
                            return True;
                         end if;
@@ -2160,10 +2196,23 @@ is
          function defines_One (File : in String) return Boolean     -- Whether the File defines one of the Classes.
          is
             Text : constant String := text_File.load (File);
+
+
+            function fits (Each : in Declaration.Type_Name) return Boolean
+            is
+               Defined : constant String := to_String (Each.Name);
+            begin
+               return         Each.is_Defined
+                      and then (        Classes.contains (Defined)
+                                or else (         any_Type
+                                         and then Each.is_Hidden
+                                         and then (for some Class of Classes => ends_with (Class, "::" & Defined))));
+            end fits;
+
          begin
             return         Index (Text, Name) /= 0
                    and then has_Head (Text)
-                   and then (for some Each of Declaration.Names (Text) => Each.is_Defined and then Classes.contains (to_String (Each.Name)));
+                   and then (for some Each of Declaration.Names (Text) => fits (Each));
          end defines_One;
 
 
@@ -2585,6 +2634,136 @@ is
       end add_Unshown;
 
 
+      function Scope_at (Header : in String;   Line : in Positive) return String
+      --
+      -- The scopes of the declaration of the Header which the Line is within, as
+      -- 'boost::asio::detail::', else "".
+      --
+      is
+      begin
+         if not Header_Uses.contains (Header)
+         then
+            Header_Uses.insert (Header, Declaration.Uses (text_File.load (Header)));
+         end if;
+
+         declare
+            the_Uses : constant Declaration.Use_Vector := Header_Uses (Header);
+            Begun    : constant Natural                := Declaration.begun_At (Line, the_Uses);
+         begin
+            for Each of the_Uses
+            loop
+               if Each.Line = Begun
+               then
+                  return to_String (Each.Scope);
+               end if;
+            end loop;
+
+            return "";
+         end;
+      end Scope_at;
+
+
+      procedure add_Declarer (Line : in String;   Name : in String)
+      --
+      -- Of an error of g++ that a header uses the Name, which is not declared there, the header
+      -- which defines it, where it is not that of the error.
+      --
+      is
+         the_Place  : constant swig4ada_GUI.Message.Place := swig4ada_GUI.Message.Place_of (Line);
+         Start      : constant String := (if the_Place.Line = 0 then ""
+                                          else absolute (to_String (the_Place.Filename), to_String (Context.Folder)));
+         Candidates :          Filenames.Vector;
+         Key        :          unbounded_String;
+
+
+         function is_Reserved return Boolean
+         --
+         -- Whether a part of the Name is reserved to the compiler and its library, as it begins
+         -- with '__', or with '_' and a capital: CUDA's '__forceinline__', which g++ tells does
+         -- not name a type, and its 'cooperative_groups::__v1::details::multi_grid::sync', which
+         -- no header of a library defines.
+         --
+         is
+            Part : Positive := Name'First;     -- Where the part begins.
+         begin
+            for Each in Name'Range
+            loop
+               if Name (Each) = ':'
+               then
+                  Part := Each + 1;
+
+               elsif     Each = Part
+                 and then Name (Each) = '_'
+                 and then Each < Name'Last
+                 and then Name (Each + 1) in '_' | 'A' .. 'Z'
+               then
+                  return True;
+               end if;
+            end loop;
+
+            return False;
+         end is_Reserved;
+
+      begin
+         if        Start = ""
+           or else Start = the_Wrapper
+           or else not is_Readable (Start)
+           or else ada.Directories.Size (Start) not in 0 .. most_Size
+           or else is_Reserved
+         then
+            return;
+         end if;
+
+         if Index (Name, "::") /= 0     -- In the scope which g++ tells.
+         then
+            Candidates.append (Name);
+         else
+            declare
+               Scopes : constant String := Scope_at (Start, the_Place.Line);
+            begin
+               for Each in reverse Scopes'Range     -- The innermost scope first: 'boost::asio::detail::socket_base', 'boost::asio::socket_base'.
+               loop
+                  if         Each > Scopes'First
+                    and then Scopes (Each - 1 .. Each) = "::"
+                  then
+                     Candidates.append (Scopes (Scopes'First .. Each) & Name);
+                  end if;
+               end loop;
+
+               Candidates.append (Name);
+            end;
+         end if;
+
+         Key := to_unbounded_String (ada.Directories.containing_Directory (Start));
+
+         for Each of Candidates
+         loop
+            append (Key, LF & Each);
+         end loop;
+
+         if not Declarers.contains (to_String (Key))
+         then
+            if Natural (Declarers.Length) >= most_Names
+            then
+               return;
+            end if;
+
+            declare
+               Header : constant String := defining_Header (Candidates, Start, any_Type => True);
+            begin
+               Declarers.insert (to_String (Key), (if Header = "" or else Header = Start then ""
+                                                   else include_Name (Header)));
+            end;
+         end if;
+
+         if Declarers (to_String (Key)) /= ""
+         then
+            Context.Declarers.include (Line, (Class   => to_unbounded_String (Name),
+                                              Include => to_unbounded_String (Declarers (to_String (Key)))));
+         end if;
+      end add_Declarer;
+
+
       First   : Positive := Messages'First;
       Last    : Natural;
       is_Here : Boolean  := False;     -- Whether the error to come is of an instance which the wrapper requires, where it is
@@ -2623,6 +2802,11 @@ is
               and then Index (Line, " Warning 862: ") /= 0
             then
                add_Unshown (Line, Unshown);
+            end if;
+
+            if Compiler.unknown_Name (Line) /= ""
+            then
+               add_Declarer (Line, Compiler.unknown_Name (Line));
             end if;
 
             if Index (Line, ": error: ") = 0
@@ -5112,6 +5296,24 @@ is
          return Result;
       end if;
 
+      if Within.Declarers.contains (Message)     -- A name which a header of C++ uses without including the header of its library which defines it.
+      then
+         declare
+            Name    : constant String := to_String (Within.Declarers (Message).Class);
+            Include : constant String := to_String (Within.Declarers (Message).Include);
+         begin
+            if not Module.code_Place (Text).Hashed.contains (Include (Include'First + 1 .. Include'Last - 1))
+            then
+               add (Label =>   "Add #include " & Include & " to the code, ahead of the headers, which use " & Name
+                             & " without including its header",
+                    Code  => "#include " & Include & LF,
+                    Ahead => True);
+            end if;
+         end;
+
+         return Result;
+      end if;
+
       if Handle_of (Message) /= ""     -- A type which swig4ada took for a handle, which the wrapper's check finds is none, or which it warns of.
       then
          declare
@@ -5446,6 +5648,7 @@ is
                                              or else Within.Definitions  .contains (the_Message)
                                              or else Within.Defaulted    .contains (the_Message)
                                              or else Within.Standards    .contains (the_Message)
+                                             or else Within.Declarers    .contains (the_Message)
                                              or else Within.Renaming     .contains (the_Message);
          begin
             if Stopped or else Left_out or else Lost

@@ -1792,6 +1792,72 @@ is
 
 
 
+   function unknown_Name (Line : in String) return String
+   is
+      Marker : constant String  := ": error: '";
+      Error  : constant Natural := Index (Line, Marker);
+      First  : constant Natural := (if Error = 0 then 0 else Error + Marker'Length);     -- Of the name,
+      Quote  : constant Natural := (if Error = 0 then 0 else Index (Line, "'", From => First));     -- and the quote which ends it.
+
+
+      function has (Words : in String) return Boolean     -- Whether the Words follow the quote of the name.
+      is (Index (Line, Words, From => Quote + 1) = Quote + 1);
+
+
+      function Scope_after (Words : in String) return String
+      --
+      -- That which is quoted after the Words, which follow the quote of the name, and end in
+      -- the opening quote.
+      --
+      is
+         Close : constant Natural := Index (Line, "'", From => Quote + Words'Length + 1);
+      begin
+         return (if Close = 0 then "" else Line (Quote + Words'Length + 1 .. Close - 1));
+      end Scope_after;
+
+
+      function Plain (Name : in String) return String     -- The Name, less a '::' ahead, where it is of an identifier and scopes.
+      is
+         Start : constant Positive := (if Index (Name, "::") = Name'First then Name'First + 2 else Name'First);
+      begin
+         if        Start > Name'Last
+           or else (for some Each of Name (Start .. Name'Last) => Each not in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | ':')
+         then
+            return "";
+         end if;
+
+         return Name (Start .. Name'Last);
+      end Plain;
+
+   begin
+      if        Quote = 0
+        or else is_of_Wrapper (Line, Before => Error - 1)
+      then
+         return "";
+      end if;
+
+      declare
+         Name   : constant String := Plain (Line (First .. Quote - 1));
+         Result : constant String := (if    Name = ""                                 then ""
+                                      elsif     has (" does not name a type")
+                                        or else has (" has not been declared")
+                                        or else has (" was not declared in this scope") then Name
+                                      elsif     has (" in namespace '")
+                                        and then Index (Line, "' does not name a", From => Quote + 1) /= 0
+                                                                                      then Plain (Scope_after (" in namespace '")) & "::" & Name
+                                      elsif has (" is not a member of '")             then Plain (Scope_after (" is not a member of '")) & "::" & Name
+                                      else                                                 "");
+      begin
+         return (if        Result = ""
+                   or else Index (Result, "::") = Result'First     -- Of a scope which is not plain.
+                   or else Index (Result, "std::") = Result'First
+                 then ""
+                 else Result);
+      end;
+   end unknown_Name;
+
+
+
    function missing_Count (Errors : in String) return Natural
    is
       Symbols : Filenames.Vector;
