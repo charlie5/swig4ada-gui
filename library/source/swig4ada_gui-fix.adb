@@ -5459,6 +5459,17 @@ is
                                                    else Fixes.last_Element);    -- That of all which are left out, where there is more than its own.
                   end if;
                end;
+
+            elsif undefined_Type (the_Message) /= ""     -- swig4ada's warning 865, of which the declarations of the headers, which show all of the type, can not be wrong,
+            then
+               for Each of reverse Fixes_for (the_Message, Within, Text)
+               loop
+                  if (for all Piece of Each.Pieces => Index (to_String (Piece.Text), "%warnfilter") = 0)     -- but to turn it off may be, as the type may be no handle.
+                  then
+                     take (Each);     -- That of all such types, where there are more than its own.
+                     exit;
+                  end if;
+               end loop;
             end if;
          end;
 

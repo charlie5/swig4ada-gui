@@ -89,8 +89,9 @@ is
    -- '%ignore' of the function of a header which C++ is to define by it ('= default'); and of a
    -- body which an earlier run of swig4ada wrote ('-thicken'), whose spec allows none, to remove
    -- it, and every other such; and of a type which swig4ada took for a handle, as the interface
-   -- file alone declared it, which the wrapper's check finds is none, the declarations of the
-   -- headers which show swig4ada what it is, with those of every other such. But where a library
+   -- file alone declared it, which the wrapper's check finds is none, or which swig4ada warns of
+   -- (its warning 865), the declarations of the headers which show swig4ada what it is, with
+   -- those of every other such, but not to turn the warning off. But where a library
    -- of the linker's folders defines what the libraries lack, to link with it, alone, as it may
    -- define more of what they lack.
    -- Its Label tells each, on a line of its own, with no line end after the last.

@@ -1743,7 +1743,8 @@ is
       check (to_String (the_Fix.Pieces (1).Text),   Heading & U32 & U16 & LF);
 
       -- Of swig4ada's warning 865, as it warns of each such type when the binding is generated,
-      -- though it may be a handle, so that it is turned off too, but Fix all does not take it.
+      -- though it may be a handle, so that it is turned off too, but Fix all takes only its
+      -- declarations, which are the headers' own, as the type may be no handle.
       --
       declare
          Warning : constant String :=   "foo.h:2: Warning 865: The type 'u32' is defined by nothing which the tool is shown. It is read as an "
@@ -1759,9 +1760,39 @@ is
          check (to_String (Fixes (Warning).last_Element.Pieces (1).Text),   "%warnfilter (865) u32;" & LF & LF);
 
          make ("foo.i", Plain);
-         check (to_String (sure_Fix (Warning, Within => to_Context (full ("foo.i"), "", Messages => Warning),
-                                              Text   => Plain).Label),
-                "");
+         the_Fix := sure_Fix (Warning, Within => to_Context (full ("foo.i"), "", Messages => Warning),
+                                       Text   => Plain);
+         check (to_String (the_Fix.Label) & '|',       Label ("u32"));
+         check (to_String (the_Fix.Pieces (1).Text),   Heading & U32 & LF);
+
+         declare
+            Tight : constant String :=   "%module foo_c" & LF & "%{" & LF & "#include ""foo.h""" & LF & "%}" & LF     -- No blank line ahead of the headers, so that the filter begins a paragraph.
+                                       & "%include ""foo.h""" & LF;
+         begin
+            make ("foo.i", Tight);
+            check (to_String (sure_Fix (Warning, Within => to_Context (full ("foo.i"), "", Messages => Warning),
+                                                 Text   => Tight).Label) & '|',
+                   Label ("u32"));
+            make ("foo.i", Plain);
+         end;
+
+         -- Since swig4ada 71bb9c3a, a type which members alone hold, each reached by the address
+         -- which a function of the wrapper gives, is told of in other words, and is not checked.
+         --
+         declare
+            function Reached (Name : in String) return String
+            is (  "foo.h:4: Warning 865: The type '" & Name & "' is defined by nothing which the tool is shown. It is reached by "
+                & "its address in 'foo_c.page.h', and in 1 place more, where a function of the wrapper returns that address, which "
+                & "is right whatever the type is: what a program reads or sets there is an address, which is right for a handle of "
+                & "the size of an address alone, and nothing checks that the type is one. Show the tool the definition of the type.");
+         begin
+            check (Labels (Fixes (Reached ("u16"))),      Label ("u16", Last => "typedef __u16 u16;")
+                                                        & "Add %warnfilter (865) u16; ahead of the headers, where u16 is a handle of the size of an address, as swig4ada takes it to be|");
+            check (Labels (Fixes (Reached ("Hidden"))),   "Add %warnfilter (865) Hidden; ahead of the headers, where Hidden is a handle of the size of an address, as swig4ada takes it to be|");
+            check (to_String (sure_Fix (Reached ("Hidden"), Within => to_Context (full ("foo.i"), "", Messages => Reached ("Hidden")),
+                                                            Text   => Plain).Label),
+                   "");     -- Nothing sure, where the headers can not show it.
+         end;
       end;
 
       -- Of a member of such a type which no declaration can show, as a structure which swig4ada

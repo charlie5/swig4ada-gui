@@ -5841,7 +5841,8 @@ is
    fixing        : Boolean := False;     -- While 'Fix all' goes on, from one run to the next,
    fixing_Rounds : Natural := 0;         -- how many rounds of fixes it has made,
    edited_Rounds : Natural := 0;         -- how many of them changed the text, as one may change but the options, the libraries or the files, which undo does not take back,
-   fixing_Log    : unbounded_String;     -- and what each was, as each run clears the messages.
+   fixing_Log    : unbounded_String;     -- and what each was, as each run clears the messages,
+   fixing_Built  : Boolean := False;     -- and whether the binding built at the latest of them.
 
    max_Rounds    : constant := 10;
 
@@ -5953,10 +5954,8 @@ is
 
       if fixing
       then
-         if compile_Failed
-         then   fix_Soon;
-         else   end_Fixing (Built => True);
-         end if;
+         fixing_Built := not compile_Failed;
+         fix_Soon;     -- Where it builds too, as a warning of swig4ada (865) may have a fix which is sure.
       end if;
    end finish_Compiling;
 
@@ -8157,8 +8156,12 @@ is
    --- Fixing all
    --
    -- 'Fix all' makes the fixes of the latest run which can not be wrong (Fix.sure_Fix), as one
-   -- edit, so one undo, and compiles again, round after round, until the binding builds, or nothing
-   -- more is sure to fix, or it has made 'max_Rounds'.
+   -- edit, so one undo, and compiles again, round after round, until nothing more is sure to fix,
+   -- or it has made 'max_Rounds'. Where the binding builds, the only such is of a type which
+   -- swig4ada warns that nothing shows it (its warning 865), as it took it for a handle, whose
+   -- declarations the headers have whole: since swig4ada 71bb9c3a, no check of the wrapper stops
+   -- at such a type of a member, which the declarations let swig4ada lay out, as X11's Xft.h, whose
+   -- 'XftCharSpec' is opaque without fontconfig's 'FcChar32'.
    --
 
    procedure end_Fixing (Built : in Boolean;   at_Most : in Boolean := False)
@@ -8221,7 +8224,7 @@ is
                fixing := False;
             end if;
          else
-            end_Fixing (Built => False);
+            end_Fixing (Built => fixing_Built);
          end if;
 
          return;
@@ -8229,7 +8232,7 @@ is
 
       if fixing_Rounds = max_Rounds
       then
-         end_Fixing (Built => False, at_Most => True);
+         end_Fixing (Built => fixing_Built, at_Most => True);
          return;
       end if;
 
@@ -8330,6 +8333,7 @@ is
       fixing_Rounds := 0;
       edited_Rounds := 0;
       fixing_Log    := null_unbounded_String;
+      fixing_Built  := False;
 
       if        the_Filename  = ""
         or else the_Filename /= run_Filename
