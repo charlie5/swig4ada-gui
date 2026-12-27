@@ -217,7 +217,10 @@ is
       is
          pragma Unreferenced (Line);
       begin
-         add (Unit & "." & Name, To => Result);
+         if not begins_with (Name, "unbound_virtual_")     -- A place holder, which binds nothing.
+         then
+            add (Unit & "." & Name, To => Result);
+         end if;
       end take;
 
       procedure take_all is new for_each_Subprogram (take);

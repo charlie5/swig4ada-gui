@@ -172,6 +172,23 @@ is
 
       assert (declared_At (Thick, "thick_c.Pet.describe") = 4,   "the declaration of 'describe' ... failed !");
       assert (declared_At (Thick, "thick_c.Pet.age")      = 35,  "the declaration of 'age' ... failed !");
+
+      -- Nor the place holders of virtual functions which swig4ada does not bind, as they bind
+      -- nothing: a pure one's is abstract, and a class which declares the function overrides it.
+      --
+      declare
+         Held : constant String :=   "package pv_c.Loaded is"                                                             & LF
+                                   & "   overriding"                                                                       & LF
+                                   & "   procedure unbound_virtual_1 (Self : in out pv_c.Loaded.Item);"                    & LF
+                                   & "   procedure unbound_virtual_2 (Self : in out pv_c.Loaded.Item) is abstract;"        & LF
+                                   & "   function  load (Self : access pv_c.Loaded.Item'Class) return interfaces.c.int;"   & LF
+                                   & "private"                                                                             & LF
+                                   & "   pragma Import (CPP, unbound_virtual_1, ""unbound"");"                             & LF
+                                   & "end pv_c.Loaded;"                                                                    & LF;
+      begin
+         assert (Image (Subprograms_in (Held)) = "1" & ada.Characters.latin_1.HT & "pv_c.Loaded.load" & LF,
+                 "the subprograms with place holders are '" & Image (Subprograms_in (Held)) & "' ... failed !");
+      end;
    end Subprograms_Test;
 
 

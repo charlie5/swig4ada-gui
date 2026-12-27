@@ -33,7 +33,10 @@ is
    -- strings of its constants and members as strings of Ada, and 'Forge', of the forms of its
    -- constructors, which bind nothing more of the library, so that a run with the option would
    -- else seem to gain subprograms, and one without it to lose them. A spec without the option
-   -- names no 'standard.'.
+   -- names no 'standard.'. Nor a place holder ('unbound_virtual_1'), by which swig4ada holds
+   -- the place of a virtual function which it does not bind, as it binds nothing, and since
+   -- swig4ada f0cc6edc each class which declares a pure such function overrides it, so that a
+   -- run would seem to gain one for each, and a fix which binds the function to lose them.
 
    function declared_At (Spec : in String;   Subprogram : in String) return Natural;
    --
