@@ -976,6 +976,8 @@ is
       Copy   : constant String := "foo_wrap.cxx:(.text._ZNSt6vectorI4ItemE9push_backERKS0_[_ZNSt6vectorI4ItemE9push_backERKS0_]+0x2a): undefined reference to `Item::Item(Item const&)'";
       Value  : constant String := "foo_wrap.cxx:(.text._ZN16SwigValueWrapperI4ItemEaSERKS0_[_ZN16SwigValueWrapperI4ItemEaSERKS0_]+0x1c): undefined reference to `Item::Item(Item const&)'";
       Held   : constant String := "foo_wrap.cxx:(.text._ZN19SwigAdaValueWrapperI4ItemEaSERKS0_[_ZN19SwigAdaValueWrapperI4ItemEaSERKS0_]+0x2e): undefined reference to `Item::Item(Item const&)'";
+      Kept   : constant String := "foo_wrap.cxx:(.text._ZN13SwigAdaHolderI4ItemEaSERKS0_[_ZN13SwigAdaHolderI4ItemEaSERKS0_]+0x2e): undefined reference to `Item::Item(Item const&)'";
+      Moved  : constant String := "foo_wrap.cxx:(.text._Z24swig_ada_copied_or_movedI4ItemEvPT_S2_[_Z24swig_ada_copied_or_movedI4ItemEvPT_S2_]+0x13): undefined reference to `Item::Item(Item const&)'";
 
       Messages : constant String :=   In_Upb                                                                         & LF
                                     & Empty                                                                          & LF
@@ -993,6 +995,10 @@ is
                                     & Value                                                                          & LF
                                     & "/usr/bin/ld: wrapper.o: in function `SwigAdaValueWrapper<Item>::operator=(Item const&)':" & LF     -- Of the wrapper's own too.
                                     & Held                                                                           & LF
+                                    & "/usr/bin/ld: wrapper.o: in function `SwigAdaHolder<Item>::operator=(Item const&)':" & LF     -- Any class of the library's,
+                                    & Kept                                                                           & LF
+                                    & "/usr/bin/ld: wrapper.o: in function `void swig_ada_copied_or_moved<Item>(Item*, Item*)':" & LF     -- and any function.
+                                    & Moved                                                                          & LF
                                     & "collect2: error: ld returned 1 exit status"                                   & LF;
 
       All_of : constant String := "Leave out all 7 functions and variables which the libraries lack, or whose code uses what they lack|";
@@ -1034,6 +1040,8 @@ is
       check (Labels (Fixes_of (Copy)),     "Add %ignore Item::Item;|" & All_of);
       check (Labels (Fixes_of (Value)),    "Add %ignore Item::Item;|" & All_of);
       check (Labels (Fixes_of (Held)),     "Add %ignore Item::Item;|" & All_of);
+      check (Labels (Fixes_of (Kept)),     "Add %ignore Item::Item;|" & All_of);
+      check (Labels (Fixes_of (Moved)),    "Add %ignore Item::Item;|" & All_of);
 
       -- Where what the libraries lack is ignored already, the function which uses it is still
       -- offered, and Fix all takes it.

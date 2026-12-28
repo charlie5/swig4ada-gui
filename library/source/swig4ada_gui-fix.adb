@@ -282,7 +282,8 @@ is
    -- That by which an '%ignore' leaves out the function which the linker tells refers to what
    -- the libraries lack, as it names it (Compiler.referring_Function): an inline function of a
    -- header, whose code the wrapper has, as upb's 'upb_gmalloc'; else "", as of the wrapper's
-   -- own ('Ada_f', 'SwigValueWrapper<T>::operator=', and since swig4ada 1e2b3eed the
+   -- own ('Ada_f', 'SwigValueWrapper<T>::operator=', and what swig4ada's library puts in it,
+   -- which it names 'swig_ada_<name>' or 'SwigAda<Name>', as since 1e2b3eed the
    -- 'SwigAdaValueWrapper<T>::drop' of a class whose own 'operator new' or 'operator delete' the
    -- wrapper may not use), of namespace std, or of a destructor, which is bound with its class.
    --
@@ -293,7 +294,7 @@ is
         or else begins_with (Name, "SWIG_")
         or else begins_with (Name, "swig_")
         or else begins_with (Name, "SwigValueWrapper<")
-        or else begins_with (Name, "SwigAdaValueWrapper<")
+        or else begins_with (Name, "SwigAda")
         or else begins_with (Name, "std::")
         or else begins_with (Name, "__gnu_cxx::")
         or else Index (Name, "~") /= 0
