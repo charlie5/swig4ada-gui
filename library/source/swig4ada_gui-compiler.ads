@@ -501,5 +501,14 @@ is
    --
    -- As above, without the Standard.
 
+   function syntax_Errors (Headers : in     Filenames.Vector;
+                           Options : in     String;
+                           Stops   :    out Header.Name_Set) return Natural;
+   --
+   -- How many errors g++ tells of, as it compiles in C++ the Headers, each by its absolute name,
+   -- in turn, with the '-I' folders, the '-D' macros and the standard of the Options, but that of
+   -- GNU, as the wrapper is compiled. The Stops are its fatal errors, as of unknown_Names. None
+   -- where it can not be run.
+
 
 end swig4ada_GUI.Compiler;

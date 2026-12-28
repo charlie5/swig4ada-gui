@@ -1324,6 +1324,7 @@ is
       Defined_In : Name_Set_Maps.Map;     -- The macros which each header defines (Header.defined_Names), as the draft reads them more than once.
       Used_Of    : Name_Set_Maps.Map;     -- Of each of the Added, the names of its which the others use (find_Missing),
       Used_Under : Name_Set_Maps.Map;     -- and of each which the code includes, with those of the Added which it includes (order).
+      Hosts      : Name_Set_Maps.Map;     -- Of each of the Added which includes chosen headers that include nothing, those headers, by their names (find_Includers).
 
       Outside         : Filenames.Vector;      -- The includes of other libraries' headers, by their names, whose names the chosen use without including them, which are included ahead of the Added (find_Missing),
       Outside_Used    : Name_Set_Maps.Map;     -- the names of each which the others use,
@@ -4627,6 +4628,197 @@ is
 
 
 
+      procedure find_Includers
+      --
+      -- A header of C++ may include nothing, as it uses what the header which includes it
+      -- includes or declares ahead of it, which its users include in its place: each of HDF5's
+      -- C++ headers (H5IntType.h) uses the H5CPP_DLL of H5api_adpt.h and the classes of the others
+      -- (AtomType, PredType), which H5Cpp.h includes ahead of it, so that g++ stops at it, and
+      -- swig4ada at its 'class H5CPP_DLL IntType'. Where g++ tells of errors
+      -- (Compiler.syntax_Errors) in a chosen header of C++ which includes nothing, and which no
+      -- other chosen includes, the headers of the folders which find_Missing looks in which include
+      -- it, outside any doubtful part and any declaration, are tried, the nearest first, and that
+      -- after which g++ tells of the fewest errors, fewer than of the header alone, and stops at no
+      -- fatal error which it did not, is Added, so that the draft follows it, as one which its
+      -- users include, and orders the header where it includes it. g++ is given the header again
+      -- after it, as it may not read it there. Only of a header which includes nothing, as
+      -- find_Missing does not look over a draft of C++, for which g++ takes some 0.6 s.
+      --
+      is
+         package Folder_Maps is new ada.Containers.indefinite_ordered_Maps (String, Filenames.Vector, "=" => Filenames.Vectors."=");
+
+         most_Tries : constant := 4;     -- Of the includers of a header, as g++ reads what each includes.
+
+         Folders : Filenames.Vector;     -- Those to look in, the nearest first, once they are needed,
+         Listed  : Folder_Maps.Map;      -- and the headers in each.
+         Lone    : Filenames.Vector;     -- The chosen which include nothing, and which no other chosen includes.
+         Found   : Boolean := False;
+
+
+         function Listing (Folder : in String) return Filenames.Vector
+         --
+         -- The headers of the Folder, by their names.
+         --
+         is
+            use ada.Directories;
+
+            the_Search : Search_Type;
+            the_Entry  : Directory_Entry_Type;
+         begin
+            if not Listed.contains (Folder)
+            then
+               declare
+                  Result : Filenames.Vector;
+               begin
+                  start_Search (the_Search, Folder, "", [Ordinary_File => True, others => False]);
+
+                  while more_Entries (the_Search)
+                  loop
+                     get_next_Entry (the_Search, the_Entry);
+
+                     if Extension (simple_Name (the_Entry)) in "h" | "hh" | "hpp" | "hxx" | "h++" | "H"
+                     then
+                        Result.append (Folder & "/" & simple_Name (the_Entry));
+                     end if;
+                  end loop;
+
+                  end_Search (the_Search);
+                  Sorting.sort (Result);
+                  Listed.insert (Folder, Result);
+
+               exception
+                  when ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                     Listed.insert (Folder, Filenames.Vectors.empty_Vector);
+               end;
+            end if;
+
+            return Listed (Folder);
+         end Listing;
+
+
+         function includes (Includer : in String;   Filename : in String) return Boolean
+         --
+         -- Whether the Includer includes the header, outside any doubtful part and any declaration.
+         -- It is read only where its text has the header's name.
+         --
+         is
+         begin
+            if ada.Strings.fixed.Index (text_File.load (Includer), ada.Directories.simple_Name (Filename)) = 0
+            then
+               return False;
+            end if;
+
+            load (Includer);
+
+            return (for some Each of the_Headers (Includer).Includes => not Each.is_Doubtful
+                                                                        and then not Each.in_Declaration
+                                                                        and then found_Header (Each, Includer) = Filename);
+         end includes;
+
+      begin
+         if not is_CPP
+         then
+            return;
+         end if;
+
+         for Each of Outer
+         loop
+            if Chosen.contains (Each)
+            then
+               load (Each);
+
+               if the_Headers (Each).Includes.is_Empty
+               then
+                  Lone.append (Each);
+               end if;
+            end if;
+         end loop;
+
+         for Each of Lone
+         loop
+            declare
+               Stops       :          Header.Name_Set;
+               Errors      : constant Natural := Compiler.syntax_Errors ([Each], Options, Stops);
+               Best        :          unbounded_String;
+               best_Errors :          Natural := Errors;
+               Tries       :          Natural := 0;
+            begin
+               if Errors > 0
+               then
+                  if Folders.is_Empty
+                  then
+                     Folders := library_Folders;
+
+                     for Other of Chosen     -- One of a system's folder itself, as HDF5's H5IntType.h of /usr/include.
+                     loop
+                        declare
+                           Folder : constant String := ada.Directories.containing_Directory (Other);
+                        begin
+                           if         Filenames.system_Folders.contains (Folder)
+                             and then not Folders.contains (Folder)
+                           then
+                              Folders.append (Folder);
+                           end if;
+                        end;
+                     end loop;
+                  end if;
+
+                  Searching:
+                  for Folder of Folders
+                  loop
+                     for Includer of Listing (Folder)
+                     loop
+                        exit Searching when Tries = most_Tries;
+
+                        if         Includer /= Each
+                          and then includes (Includer, Each)
+                        then
+                           Tries := Tries + 1;
+
+                           declare
+                              new_Stops : Header.Name_Set;
+                              Count     : constant Natural := Compiler.syntax_Errors ([Includer, Each], Options, new_Stops);
+                           begin
+                              if         Count < best_Errors
+                                and then new_Stops.is_Subset (of_Set => Stops)
+                              then
+                                 Best        := to_unbounded_String (Includer);
+                                 best_Errors := Count;
+                              end if;
+                           end;
+                        end if;
+                     end loop;
+                  end loop Searching;
+
+                  if Best /= ""
+                  then
+                     declare
+                        Host  : constant String := to_String (Best);
+                        Names :          Header.Name_Set := (if Hosts.contains (Host) then Hosts (Host) else Header.Name_Sets.empty_Set);
+                     begin
+                        if not Added.contains (Host)
+                        then
+                           Added.append (Host);
+                           Used_Of.include (Host, Header.Name_Sets.empty_Set);
+                        end if;
+
+                        Names.include (included_Name (Each));
+                        Hosts.include (Host, Names);
+                        Found := True;
+                     end;
+                  end if;
+               end if;
+            end;
+         end loop;
+
+         if Found
+         then
+            order;
+         end if;
+      end find_Includers;
+
+
+
       procedure find_own_Errors
       --
       -- swig4ada defines SWIG of itself, and the compiler of the wrapper does not, so a header
@@ -6889,6 +7081,7 @@ is
       order;
       find_own_Errors;     -- Ahead of the rest, which read the headers with the macros which may be defined ahead of them.
       find_Missing;
+      find_Includers;
       find_Umbrellas;
       find_Hidden;
 
@@ -6994,7 +7187,14 @@ is
 
          for Each of Outer
          loop
-            if Used_Under.contains (Each)
+            if Hosts.contains (Each)
+            then
+               add_Line (  "#include " & included_Name (Each) & (Width - included_Name (Each)'Length + 5) * ' '
+                         & "// " & Listed (Hosts (Each))
+                         & (if Natural (Hosts (Each).Length) = 1 then " uses what it includes ahead of it" else " use what it includes ahead of them")
+                         & ", without including it.");
+
+            elsif Used_Under.contains (Each)
             then
                add_Line (  "#include " & included_Name (Each) & (Width - included_Name (Each)'Length + 5) * ' '
                          & "// The others use its " & Listed (Used_Under (Each)) & " without including it.");

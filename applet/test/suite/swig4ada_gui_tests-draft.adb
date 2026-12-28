@@ -2546,6 +2546,34 @@ is
       Text := to_Draft ([full ("mt/include/mt/ext/use.hpp")]).Text;
       assert (Index (Text, "without including") = 0,   "a draft of C++ should not be looked over ... failed !");
 
+      -- But a header of C++ which includes nothing, and which g++ stops at alone, is read where
+      -- a header which includes it does, after what that includes ahead of it, as HDF5's
+      -- H5IntType.h is where H5Cpp.h includes it, after H5api_adpt.h's H5CPP_DLL.
+      --
+      make ("hc/include/hc/api.hpp",   "#pragma once" & LF & "#define HC_API");
+      make ("hc/include/hc/base.hpp",  "#pragma once" & LF & "namespace hc { class HC_API Base { public: int b; }; }");
+      make ("hc/include/hc/leaf.hpp",  "#pragma once" & LF & "namespace hc { class HC_API Leaf : public Base { public: int f (); }; }");
+      make ("hc/include/hc/plain.hpp", "#pragma once" & LF & "namespace hc { int plain (); }");
+      make ("hc/include/hc/last.hpp",  "#pragma once" & LF & "namespace hc { class HC_API Last : public Leaf { }; }");
+      make ("hc/include/hc/all.hpp",   "#pragma once"                    & LF
+                                     & "#include ""api.hpp"""            & LF
+                                     & "#include ""base.hpp"""           & LF
+                                     & "#include ""plain.hpp"""          & LF
+                                     & "#include ""leaf.hpp"""           & LF
+                                     & "#include ""last.hpp""");
+      make ("hc/include/hc/some.hpp",  "#pragma once" & LF & "#ifdef HC_SOME" & LF & "#include ""leaf.hpp""" & LF & "#endif");     -- Only on some condition.
+
+      Text := to_Draft ([full ("hc/include/hc/leaf.hpp")]).Text;
+
+      assert (has ("#include ""hc/all.hpp""     // ""hc/leaf.hpp"" uses what it includes ahead of it, without including it."),
+              "the header which includes it should be included, with why ... failed !");
+      assert (at_Line ("%include ""hc/base.hpp""") < at_Line ("%include ""hc/leaf.hpp"""),   "it should be read where that includes it ... failed !");
+      assert (at_Line ("%include ""hc/leaf.hpp""") < at_Line ("%include ""hc/last.hpp"""),   "and before what that includes after it ... failed !");
+      assert (Index (Text, "some.hpp") = 0,                                                    "not one which includes it on some condition ... failed !");
+
+      Text := to_Draft ([full ("hc/include/hc/plain.hpp")]).Text;
+      assert (Index (Text, "all.hpp") = 0,   "nor where g++ reads the header alone ... failed !");
+
       make ("mt/include/base.h",        "typedef int BASE_T;");                           -- At the root, which is not of the system,
       make ("mt/include/mt/size.h",     "#define PAD_N 4");                               -- or a value.
       make ("mt/include/mt/ext/b.h",    "struct B { BASE_T b; char pad [PAD_N]; };");

@@ -3009,10 +3009,15 @@ is
 
 
 
-   function unknown_Names (Headers  : in     Filenames.Vector;
-                           Options  : in     String;
-                           Stops    :    out Header.Name_Set;
-                           Standard :    out Header.Definition_Map) return Header.Name_Set
+   function syntax_Output (Headers : in Filenames.Vector;
+                           Options : in String;
+                           in_CPP  : in Boolean) return String
+   --
+   -- What gcc tells, or g++ where in C++, as it compiles the Headers, each by its absolute name,
+   -- in turn, with the '-I' folders and the '-D' macros of the Options, and in C++ their
+   -- standard, but that of GNU, as the wrapper is compiled (wrapper_Switches). "" where it can not
+   -- be run.
+   --
    is
       use GNAT.OS_Lib;
 
@@ -3021,15 +3026,16 @@ is
       Program  :         GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("env");     -- As gcc is given 'LC_ALL=C', so that its quotes are plain.
       Status   : aliased Integer := 1;
       Output   :         unbounded_String;
-      Result   :         Header.Name_Set;
    begin
-      Stops   .clear;
-      Standard.clear;
       Switches.append ("LC_ALL=C");
-      Switches.append ("gcc");
+      Switches.append (if in_CPP then "g++" else "gcc");
       Switches.append ("-fsyntax-only");
       Switches.append ("-fdiagnostics-column-unit=byte");     -- Rather than a tab to the next stop.
-      Switches.append ("-Werror=implicit-int");               -- As gcc before 14 but warns of it.
+
+      if not in_CPP
+      then
+         Switches.append ("-Werror=implicit-int");     -- As gcc before 14 but warns of it.
+      end if;
 
       for Each of Words_of (Options)
       loop
@@ -3037,11 +3043,17 @@ is
            and then Each (Each'First .. Each'First + 1) in "-I" | "-D"
          then
             Switches.append (Each);
+
+         elsif      in_CPP
+           and then Each'Length > 8
+           and then Each (Each'First .. Each'First + 7) = "-std=c++"
+         then
+            Switches.append ("-std=gnu" & Each (Each'First + 6 .. Each'Last));
          end if;
       end loop;
 
       Switches.append ("-x");
-      Switches.append ("c");
+      Switches.append (if in_CPP then "c++" else "c");
       Switches.append ("-");
 
       for Each of Headers
@@ -3077,9 +3089,62 @@ is
       end;
 
       free (Program);
+      return to_String (Output);
+   end syntax_Output;
+
+
+
+   function syntax_Errors (Headers : in     Filenames.Vector;
+                           Options : in     String;
+                           Stops   :    out Header.Name_Set) return Natural
+   is
+      Marker : constant String := ": error: ";
+      Fatal  : constant String := ": fatal error: ";
+      Lines  : constant String := syntax_Output (Headers, Options, in_CPP => True);
+      First  :          Positive := Lines'First;
+      Last   :          Natural;
+      Result :          Natural := 0;
+   begin
+      Stops.clear;
+
+      while First <= Lines'Last
+      loop
+         Last := Index (Lines, [1 => LF], From => First);
+         Last := (if Last = 0 then Lines'Last else Last - 1);
+
+         declare
+            Stop : constant Natural := Index (Lines (First .. Last), Fatal);
+         begin
+            if Stop /= 0
+            then
+               Stops.include (Lines (Stop + Fatal'Length .. Last));
+
+            elsif Index (Lines (First .. Last), Marker) /= 0
+            then
+               Result := Result + 1;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      return Result;
+   end syntax_Errors;
+
+
+
+   function unknown_Names (Headers  : in     Filenames.Vector;
+                           Options  : in     String;
+                           Stops    :    out Header.Name_Set;
+                           Standard :    out Header.Definition_Map) return Header.Name_Set
+   is
+      Result : Header.Name_Set;
+   begin
+      Stops   .clear;
+      Standard.clear;
 
       declare
-         Lines : constant String := to_String (Output);
+         Lines : constant String := syntax_Output (Headers, Options, in_CPP => False);
          First : Positive        := Lines'First;
          Last  : Natural;
 
