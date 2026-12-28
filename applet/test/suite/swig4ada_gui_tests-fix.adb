@@ -975,6 +975,7 @@ is
       Till   : constant String := "foo_wrap.cxx:(.text._ZN4TillD2Ev[_ZN4TillD5Ev]+0x13): undefined reference to `vtable for Till'";
       Copy   : constant String := "foo_wrap.cxx:(.text._ZNSt6vectorI4ItemE9push_backERKS0_[_ZNSt6vectorI4ItemE9push_backERKS0_]+0x2a): undefined reference to `Item::Item(Item const&)'";
       Value  : constant String := "foo_wrap.cxx:(.text._ZN16SwigValueWrapperI4ItemEaSERKS0_[_ZN16SwigValueWrapperI4ItemEaSERKS0_]+0x1c): undefined reference to `Item::Item(Item const&)'";
+      Held   : constant String := "foo_wrap.cxx:(.text._ZN19SwigAdaValueWrapperI4ItemEaSERKS0_[_ZN19SwigAdaValueWrapperI4ItemEaSERKS0_]+0x2e): undefined reference to `Item::Item(Item const&)'";
 
       Messages : constant String :=   In_Upb                                                                         & LF
                                     & Empty                                                                          & LF
@@ -990,6 +991,8 @@ is
                                     & Copy                                                                           & LF
                                     & "/usr/bin/ld: wrapper.o: in function `SwigValueWrapper<Item>::operator=(Item const&)':" & LF     -- Of the wrapper's own.
                                     & Value                                                                          & LF
+                                    & "/usr/bin/ld: wrapper.o: in function `SwigAdaValueWrapper<Item>::operator=(Item const&)':" & LF     -- Of the wrapper's own too.
+                                    & Held                                                                           & LF
                                     & "collect2: error: ld returned 1 exit status"                                   & LF;
 
       All_of : constant String := "Leave out all 7 functions and variables which the libraries lack, or whose code uses what they lack|";
@@ -1030,6 +1033,7 @@ is
       check (Labels (Fixes_of (Till)),     All_of);
       check (Labels (Fixes_of (Copy)),     "Add %ignore Item::Item;|" & All_of);
       check (Labels (Fixes_of (Value)),    "Add %ignore Item::Item;|" & All_of);
+      check (Labels (Fixes_of (Held)),     "Add %ignore Item::Item;|" & All_of);
 
       -- Where what the libraries lack is ignored already, the function which uses it is still
       -- offered, and Fix all takes it.
