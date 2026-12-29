@@ -193,6 +193,8 @@ is
 
       assert (the_Plan.Specs = ["shop_c-binding.ads", "shop_c-till-guards.ads", "shop_c-till.ads", "shop_c.ads"],
               "the specs ... failed !");
+      assert (Natural (the_Plan.Checks.Length) = 1 and then the_Plan.Checks (1) = the_Plan.Specs,
+              "the specs are checked by one unit ... failed !");
       assert (the_Plan.Bodies      = ["shop_c-till.adb"],      "the bodies ... failed !");
       assert (the_Plan.left_Bodies = ["shop_c-binding.adb"],   "the bodies left from an earlier run ... failed !");
 
@@ -255,7 +257,8 @@ is
              & "   end Compiler;"                                                                            & LF
              & "end Check;"                                                                                  & LF);
 
-      the_Plan.Specs := ["foo_c.ads", "foo_c-binding.ads", "foo_c-binding-inner.ads"];
+      the_Plan.Specs  := ["foo_c.ads", "foo_c-binding.ads", "foo_c-binding-inner.ads"];
+      the_Plan.Checks := check_Units_of ("/a/out", the_Plan.Specs);     -- Which are not there, so taken to with nothing.
 
       assert (check_Count (the_Plan) = 1,   "the specs should be checked by one unit ... failed !");
       assert (check_File (1) = "swig4ada_gui_check_1.adb",   "the name of the file of the check unit ... failed !");
@@ -270,7 +273,8 @@ is
              & "   null;"                              & LF
              & "end swig4ada_gui_check_1;"             & LF);
 
-      -- Each unit withs as many as check_Size of the specs, in their order.
+      -- Where no spec's closure is larger than check_Size, each unit's is as large, so of
+      -- specs which with nothing as many as check_Size, in their order.
       --
       the_Plan.Specs.clear;
 
@@ -278,6 +282,8 @@ is
       loop
          the_Plan.Specs.append (String' ("foo_c-p" & trim (Each'Image, ada.Strings.Left) & ".ads"));
       end loop;
+
+      the_Plan.Checks := check_Units_of ("/a/out", the_Plan.Specs);
 
       assert (check_Count (the_Plan) = 3,   "the specs should be checked by three units ... failed !");
       assert (Index (check_Text (the_Plan, 2), "with foo_c.p" & trim (Natural'Image (check_Size),     ada.Strings.Left) & ";") = 0,
@@ -293,6 +299,69 @@ is
              & "   null;"                              & LF
              & "end swig4ada_gui_check_3;"             & LF);
    end project_Test;
+
+
+
+   procedure check_Units_Test
+   is
+      Folder : constant String := scratch_Folder & "/check_units";
+      Specs  : constant swig4ada_GUI.Filenames.Vector := ["foo_c.ads",
+                                                          "foo_c-a.ads",
+                                                          "foo_c-b.ads",
+                                                          "foo_c-binding.ads",
+                                                          "foo_c-c.ads",
+                                                          "foo_c-c-inner.ads",
+                                                          "foo_c-d.ads",
+                                                          "foo_c-e.ads"];
+      Units  : check_Units;
+   begin
+      save (Folder & "/foo_c.ads",          "package foo_c is end foo_c;" & LF);
+      save (Folder & "/foo_c-a.ads",        "with Interfaces.C;" & LF & "package foo_c.A is end foo_c.A;" & LF);
+      save (Folder & "/foo_c-b.ads",        "package foo_c.B is end foo_c.B;" & LF);
+      save (Folder & "/foo_c-binding.ads",  "-- with foo_c.E;"                                         & LF     -- A comment.
+                                          & "with foo_c.A;   use foo_c.A;"                             & LF
+                                          & "private"                                                  & LF     -- Laid out otherwise.
+                                          & "  with Foo_C.B ;"                                         & LF
+                                          & "package foo_c.Binding is"                                 & LF
+                                          & "   procedure f"                                           & LF
+                                          & "     with Import, Convention => C, External_Name => ""f"";" & LF     -- An aspect.
+                                          & "end foo_c.Binding;"                                       & LF);
+      save (Folder & "/foo_c-c.ads",        "with foo_c.D, swig;" & LF & "package foo_c.C is end foo_c.C;" & LF);
+      save (Folder & "/foo_c-c-inner.ads",  "package foo_c.C.Inner is end foo_c.C.Inner;" & LF);     -- A child of C.
+      save (Folder & "/foo_c-d.ads",        "package foo_c.D is end foo_c.D;" & LF);
+      save (Folder & "/foo_c-e.ads",        "limited with foo_c.C;" & LF & "package foo_c.E is end foo_c.E;" & LF);     -- Which analyses nothing.
+
+      -- The closures: Binding's {Binding, A, B, foo_c} and C.Inner's {C.Inner, C, D, foo_c} of
+      -- 4, the largest; C's {C, D, foo_c} of 3; A's, B's, D's and E's of 2 ({E, foo_c}, as its
+      -- limited with is passed over), and foo_c's of 1. Binding begins a unit, and C.Inner, which
+      -- would make it of 7, another, which C and D join, as they add nothing to it, and A and B
+      -- the first; E adds one to either, so it joins the first, and foo_c, which adds nothing to
+      -- either, the smaller.
+      --
+      Units := check_Units_of (Folder, Specs, Least => 5);
+      assert (Natural (Units.Length) = 2,   "two units ... failed !");
+      assert (Units (1) = ["foo_c-a.ads", "foo_c-b.ads", "foo_c-binding.ads", "foo_c-e.ads"],
+              "the first unit is of Binding's closure, and E ... failed !");
+      assert (Units (2) = ["foo_c.ads", "foo_c-c.ads", "foo_c-c-inner.ads", "foo_c-d.ads"],
+              "the second of C.Inner's ... failed !");
+
+      -- Where the Least is less than the largest closure, a unit may grow to that: E then joins
+      -- neither, and foo_c joins it.
+      --
+      Units := check_Units_of (Folder, Specs, Least => 3);
+      assert (Natural (Units.Length) = 3,   "three units ... failed !");
+      assert (Units (1) = ["foo_c-a.ads", "foo_c-b.ads", "foo_c-binding.ads"],   "the first of three ... failed !");
+      assert (Units (2) = ["foo_c-c.ads", "foo_c-c-inner.ads", "foo_c-d.ads"],   "the second of three ... failed !");
+      assert (Units (3) = ["foo_c.ads", "foo_c-e.ads"],                          "the third of three ... failed !");
+
+      -- Where the Least is larger than any closure, so that they fit in one.
+      --
+      Units := check_Units_of (Folder, Specs);
+      assert (Natural (Units.Length) = 1,   "one unit, as the closures fit check_Size ... failed !");
+      assert (Units (1) = Specs,   "of all the specs, in their order ... failed !");
+
+      assert (check_Units_of (Folder, swig4ada_GUI.Filenames.Vectors.empty_Vector).is_Empty,   "no specs, no units ... failed !");
+   end check_Units_Test;
 
 
 
@@ -543,6 +612,7 @@ is
 
       the_Plan.is_CPP    := True;
       the_Plan.Specs     := ["foo_c.ads", "foo_c-binding.ads"];
+      the_Plan.Checks    := check_Units_of ("/a/my lib", the_Plan.Specs);
       the_Plan.Libraries := ["-L/a/my lib", "-lfoo"];
 
       check (Command (the_Plan, compile_Wrapper, Project => "/t/check.gpr"),
@@ -1642,6 +1712,7 @@ is
       Framework.add_test_Routine (T, Names_Test   'Access, "Names Test");
       Framework.add_test_Routine (T, Plan_Test    'Access, "Plan Test");
       Framework.add_test_Routine (T, project_Test 'Access, "project Test");
+      Framework.add_test_Routine (T, check_Units_Test'Access, "check Units Test");
       Framework.add_test_Routine (T, binding_Project_Test'Access, "binding Project Test");
       Framework.add_test_Routine (T, support_Project_Test'Access, "support Project Test");
       Framework.add_test_Routine (T, Commands_Test'Access, "Commands Test");

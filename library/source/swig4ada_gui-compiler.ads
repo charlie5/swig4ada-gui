@@ -3,6 +3,7 @@ with
      swig4ada_GUI.Header,
 
      ada.Calendar,
+     ada.Containers.Vectors,
      ada.Strings.unbounded;
 
 
@@ -29,6 +30,10 @@ package swig4ada_GUI.Compiler
 -- run may be left beside a spec which allows none, which GNAT finds by its name.
 --
 is
+   package unit_Vectors is new ada.Containers.Vectors (Positive, Filenames.Vector, Filenames.Vectors."=");
+   subtype check_Units  is     unit_Vectors.Vector;     -- The simple names of the specs which each check unit withs.
+
+
    type Plan is
       record
          Wrapper      : ada.Strings.unbounded.unbounded_String;     -- The full name of the wrapper file.
@@ -45,6 +50,7 @@ is
          Support      : ada.Strings.unbounded.unbounded_String;     -- The folder of the support packages.
          Projects     : Filenames.Vector;                           -- Those which build the modules which it imports, as binding_Project names them.
          uses_Strings : Boolean := False;                           -- Whether a spec withs 'swig.std_Strings'.
+         Checks       : check_Units;                                -- The Specs of each check unit, as check_Units_of gives them.
       end record;
 
 
@@ -121,11 +127,34 @@ is
 
    check_Size : constant := 750;
    --
-   -- The most specs which a check unit withs.
+   -- The closure of withs, in specs, to which a check unit may grow, where no spec's own is
+   -- larger.
+
+   function check_Units_of (Folder : in String;
+                            Specs  : in Filenames.Vector;
+                            Least  : in Positive := check_Size) return check_Units;
+   --
+   -- The Specs, of the Folder, in check units, each spec in one. GNAT analyses each spec which a
+   -- unit withs, and each which those with, and so on (its closure: of 'with' and 'private
+   -- with', and the parents of each, but not 'limited with', which analyses nothing), so a spec
+   -- in the closure of a unit is checked there, whether the unit withs it or not. So each spec,
+   -- the largest closure first, joins the unit whose closure it adds the fewest specs to, of
+   -- those whose closure that leaves no larger than the largest closure of a spec, or than the
+   -- Least where that is larger; else it begins a unit of its own. A spec which can not be read
+   -- is taken to with nothing.
+   --
+   -- The time of a unit is set by its closure, not by the specs which it withs, and the largest
+   -- closure is that of the package of the functions of no class ('Binding'), which withs all
+   -- that they use: 1,702 of the 5,334 specs of a draft of xla's device_executable_persistor.h,
+   -- which alone take 100 s. In slices of the Specs in their order, 750 a unit, that was in the
+   -- first, among the classes whose names it is beside, whose closure was 2,256 specs, and took
+   -- 131 s, where the 7 others took 14 s to 81 s: each spec was analysed 2.3 times, by as many
+   -- units, as their closures overlap, 12,523 specs in all. Packed so, its 5 units take 101 s,
+   -- and 224 s of CPU rather than 486, as their closures come to 7,150 specs.
 
    function check_Count (the_Plan : in Plan) return Natural;
    --
-   -- How many check units there are: one for each check_Size of the Specs.
+   -- How many check units there are, of its Checks.
 
    function check_File (Unit : in Positive) return String;
    --
@@ -133,8 +162,8 @@ is
 
    function check_Text (the_Plan : in Plan;   Unit : in Positive) return String;
    --
-   -- That of the check unit, a procedure which withs the package of each of its slice of the
-   -- Specs, in their order, so that one run of the compiler checks them all, each once. To
+   -- That of the check unit, a procedure which withs the package of each of its Checks, in
+   -- the order of the Specs, so that one run of the compiler checks them all, each once. To
    -- check each spec by itself checks again each spec which it withs, which took 190 s of CPU
    -- for the 1,312 of a draft of xla, where one unit takes 8 s. But GNAT keeps each entity which
    -- it analyses on the chain of those of its name, and the specs declare 'Item', 'Pointer' and

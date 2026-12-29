@@ -9,6 +9,8 @@ with
 
      ada.Characters.handling,
      ada.Characters.latin_1,
+     ada.Containers.generic_Array_Sort,
+     ada.Containers.indefinite_hashed_Maps,
      ada.Containers.indefinite_hashed_Sets,
      ada.Containers.indefinite_ordered_Maps,
      ada.Directories,
@@ -16,7 +18,8 @@ with
      ada.IO_Exceptions,
      ada.Strings.fixed,
      ada.Strings.Hash,
-     ada.Strings.maps.constants;
+     ada.Strings.maps.constants,
+     ada.unchecked_Deallocation;
 
 
 package body swig4ada_GUI.Compiler
@@ -709,6 +712,7 @@ is
       Result.left_Bodies  := left_Bodies_in (specs_Folder (Filename, Options), Result.Specs, Result.Bodies);
       Result.Imports      := Imports_in    (specs_Folder (Filename, Options), Result.Specs);
       Result.uses_Strings := withs_Strings (specs_Folder (Filename, Options), Result.Specs);
+      Result.Checks       := check_Units_of (specs_Folder (Filename, Options), Result.Specs);
       return Result;
    end to_Plan;
 
@@ -754,10 +758,400 @@ is
 
 
 
+   function check_Units_of (Folder : in String;
+                            Specs  : in Filenames.Vector;
+                            Least  : in Positive := check_Size) return check_Units
+   is
+      use ada.Characters.handling;
+
+      package Indices       is new ada.Containers.indefinite_hashed_Maps (String, Positive, ada.Strings.Hash, "=");
+      package index_Vectors is new ada.Containers.Vectors (Positive, Positive);
+
+      type Flags         is array (Positive range <>) of Boolean;
+      type Flags_Pointer is access Flags;
+
+      procedure free is new ada.unchecked_Deallocation (Flags, Flags_Pointer);
+
+      Count  : constant Natural := Natural (Specs.Length);
+      Blanks : constant ada.Strings.maps.Character_Set := ada.Strings.maps.to_Set (" " & ada.Characters.latin_1.HT
+                                                                                       & ada.Characters.latin_1.CR
+                                                                                       & LF);
+
+      type Places is array (1 .. Count) of Natural;
+
+      the_Specs   : Indices.Map;              -- Each, by the name of its package, in lower case.
+
+      Needs       : index_Vectors.Vector;     -- Those which each spec withs, or is a child of, each's in turn,
+      first_Need,                             -- from the first
+      last_Need   : Places;                   -- to the last.
+
+      Closure     : index_Vectors.Vector;     -- The closure of each spec, each's in turn,
+      first_Item,                             -- from the first
+      last_Item   : Places;                   -- to the last.
+
+
+      function package_Name (Spec : in String) return String
+      is
+      begin
+         return to_Lower (Translate (Spec (Spec'First .. Spec'Last - 4),     -- Less '.ads'.
+                                     ada.Strings.maps.to_Mapping ("-", ".")));
+      end package_Name;
+
+
+      function begins (Text : in String;   Prefix : in String) return Boolean
+      is
+      begin
+         return     Text'Length >= Prefix'Length
+           and then Text (Text'First .. Text'First + Prefix'Length - 1) = Prefix;
+      end begins;
+
+
+      procedure add_Need (Spec : in Positive;   Unit : in String)
+      --
+      -- The Unit, which the Spec needs analysed, and each of its parents, of those of the Specs.
+      --
+      is
+      begin
+         for Each in Unit'Range
+         loop
+            if        Each = Unit'Last
+              or else Unit (Each + 1) = '.'
+            then
+               declare
+                  Found : constant Indices.Cursor := the_Specs.find (Unit (Unit'First .. Each));
+               begin
+                  if         Indices.has_Element (Found)
+                    and then Indices.Element (Found) /= Spec
+                  then
+                     Needs.append (Indices.Element (Found));
+                  end if;
+               end;
+            end if;
+         end loop;
+      end add_Need;
+
+
+      procedure read_Needs (Spec : in Positive)
+      --
+      -- Those of the Spec: its parents, and those which its context clauses name, read as text
+      -- up to the line which begins the package, less comments, as a pretty printer may lay them
+      -- out otherwise than swig4ada.
+      --
+      is
+         Name : constant String  := Specs (Spec);
+         Unit : constant String  := package_Name (Name);
+         Dot  : constant Natural := Index (Unit, ".", going => ada.Strings.Backward);
+      begin
+         first_Need (Spec) := Natural (Needs.Length) + 1;
+
+         if Dot /= 0
+         then
+            add_Need (Spec, Unit (Unit'First .. Dot - 1));
+         end if;
+
+         declare
+            Text    : constant String := text_File.load (Folder & "/" & Name);
+            Context : unbounded_String;     -- The context clauses, as one line.
+            First   : Positive := Text'First;
+            Last    : Natural;
+         begin
+            while First <= Text'Last
+            loop
+               Last := Index (Text, [1 => LF], From => First);
+
+               if Last = 0
+               then
+                  Last := Text'Last + 1;
+               end if;
+
+               declare
+                  Comment : constant Natural := Index (Text (First .. Last - 1), "--");
+                  Line    : constant String  := to_Lower (trim (Text (First .. (if Comment = 0 then Last - 1 else Comment - 1)),
+                                                                Blanks, Blanks));
+               begin
+                  exit when begins (Line, "package ")
+                    or else begins (Line, "private package ")
+                    or else begins (Line, "generic");
+
+                  append (Context, Line & " ");
+               end;
+
+               First := Last + 1;
+            end loop;
+
+            declare
+               Clauses : constant String := to_String (Context);
+            begin
+               First := Clauses'First;
+
+               while First <= Clauses'Last
+               loop
+                  Last := Index (Clauses, ";", From => First);
+                  exit when Last = 0;
+
+                  declare
+                     Clause : constant String := trim (Clauses (First .. Last - 1), Blanks, Blanks);
+                     Names  :          Natural := 0;     -- Where the names of the units begin, of a 'with' or 'private with'.
+                  begin
+                     if begins (Clause, "with ")
+                     then
+                        Names := Clause'First + 5;
+
+                     elsif begins (Clause, "private with ")
+                     then
+                        Names := Clause'First + 13;
+                     end if;
+
+                     while Names /= 0
+                     loop
+                        declare
+                           Comma : constant Natural := Index (Clause, ",", From => Names);
+                           Last  : constant Natural := (if Comma = 0 then Clause'Last else Comma - 1);
+                        begin
+                           add_Need (Spec, trim (Clause (Names .. Last), Blanks, Blanks));
+                           Names := (if Comma = 0 or else Comma = Clause'Last then 0 else Comma + 1);
+                        end;
+                     end loop;
+                  end;
+
+                  First := Last + 1;
+               end loop;
+            end;
+         end;
+
+         last_Need (Spec) := Natural (Needs.Length);
+
+      exception
+         when ada.IO_Exceptions.name_Error
+            | ada.IO_Exceptions.use_Error =>
+            last_Need (Spec) := Natural (Needs.Length);     -- Taken to with nothing.
+      end read_Needs;
+
+
+      type Visit is (Unvisited, Open, Closed);
+
+      State : array (1 .. Count) of Visit := [others => Unvisited];
+      Next  : Places;                         -- The place, among the needs of an open spec, of the next to visit.
+      Stamp : Places := [others => 0];        -- The latest spec whose closure has each.
+
+
+      procedure close (Spec : in Positive)
+      --
+      -- Gathers its closure: itself and the closures of its needs, each spec once.
+      --
+      is
+      begin
+         first_Item (Spec) := Natural (Closure.Length) + 1;
+         Closure.append (Spec);
+         Stamp (Spec) := Spec;
+
+         for Each in first_Need (Spec) .. last_Need (Spec)
+         loop
+            declare
+               Need : constant Positive := Needs.Element (Each);
+            begin
+               if State (Need) = Closed     -- An open one is of a cycle, which the withs of Ada can not make.
+               then
+                  for Other in first_Item (Need) .. last_Item (Need)
+                  loop
+                     declare
+                        Item : constant Positive := Closure.Element (Other);
+                     begin
+                        if Stamp (Item) /= Spec
+                        then
+                           Stamp (Item) := Spec;
+                           Closure.append (Item);
+                        end if;
+                     end;
+                  end loop;
+               end if;
+            end;
+         end loop;
+
+         last_Item (Spec) := Natural (Closure.Length);
+         State     (Spec) := Closed;
+      end close;
+
+
+      function Size (Spec : in Positive) return Natural
+      is
+      begin
+         return last_Item (Spec) - first_Item (Spec) + 1;
+      end Size;
+
+
+      function comes_First (Left, Right : in Positive) return Boolean
+      --
+      -- Whether the closure of the Left is larger, or as large, and it comes first of the Specs.
+      --
+      is
+      begin
+         return        Size (Left) > Size (Right)
+           or else (    Size (Left) = Size (Right)
+                    and then Left   < Right);
+      end comes_First;
+
+
+      type Order is array (Positive range <>) of Positive;
+
+      procedure sort is new ada.Containers.generic_Array_Sort (Positive, Positive, Order, comes_First);
+
+      the_Order : Order (1 .. Count);
+      Stack     : index_Vectors.Vector;     -- The open specs.
+      Largest   : Natural := 0;
+      Members   : array (1 .. Count) of Flags_Pointer := [others => null];     -- Of each unit, the specs of its closure,
+      Sizes     : Places := [others => 0];                                      -- and how many they are.
+      Units     : Natural := 0;
+      Unit_of   : Places;
+      Result    : check_Units;
+   begin
+      for Each in 1 .. Count
+      loop
+         the_Specs.include (package_Name (Specs (Each)), Each);
+      end loop;
+
+      for Each in 1 .. Count
+      loop
+         read_Needs (Each);
+      end loop;
+
+      -- Each spec is closed after its needs, by a search of them in depth, in a stack of its
+      -- own, as the chains of withs may be deep.
+      --
+      for Root in 1 .. Count
+      loop
+         if State (Root) = Unvisited
+         then
+            State (Root) := Open;
+            Next  (Root) := first_Need (Root);
+            Stack.append (Root);
+
+            while not Stack.is_Empty
+            loop
+               declare
+                  Top : constant Positive := Stack.last_Element;
+               begin
+                  if Next (Top) <= last_Need (Top)
+                  then
+                     declare
+                        Need : constant Positive := Needs.Element (Next (Top));
+                     begin
+                        Next (Top) := Next (Top) + 1;
+
+                        if State (Need) = Unvisited
+                        then
+                           State (Need) := Open;
+                           Next  (Need) := first_Need (Need);
+                           Stack.append (Need);
+                        end if;
+                     end;
+                  else
+                     close (Top);
+                     Stack.delete_Last;
+                  end if;
+               end;
+            end loop;
+         end if;
+      end loop;
+
+      for Each in 1 .. Count
+      loop
+         the_Order (Each) := Each;
+         Largest          := Natural'Max (Largest, Size (Each));
+      end loop;
+
+      sort (the_Order);
+
+      declare
+         Cap : constant Natural := Natural'Max (Largest, Least);
+      begin
+         for Spec of the_Order
+         loop
+            declare
+               Best      : Natural := 0;
+               best_Grow : Natural := 0;
+            begin
+               for Unit in 1 .. Units
+               loop
+                  declare
+                     In_Unit : Flags renames Members (Unit).all;
+                     Grow    : Natural := 0;     -- How many specs of its closure the unit lacks.
+                  begin
+                     for Each in first_Item (Spec) .. last_Item (Spec)
+                     loop
+                        if not In_Unit (Closure.Element (Each))
+                        then
+                           Grow := Grow + 1;
+                        end if;
+                     end loop;
+
+                     if         Sizes (Unit) + Grow <= Cap
+                       and then (        Best = 0
+                                 or else Grow < best_Grow
+                                 or else (Grow = best_Grow and then Sizes (Unit) < Sizes (Best)))
+                     then
+                        Best      := Unit;
+                        best_Grow := Grow;
+                     end if;
+                  end;
+               end loop;
+
+               if Best = 0
+               then
+                  Units           := Units + 1;
+                  Members (Units) := new Flags' (1 .. Count => False);
+                  Best            := Units;
+               end if;
+
+               declare
+                  In_Unit : Flags renames Members (Best).all;
+               begin
+                  for Each in first_Item (Spec) .. last_Item (Spec)
+                  loop
+                     declare
+                        Item : constant Positive := Closure.Element (Each);
+                     begin
+                        if not In_Unit (Item)
+                        then
+                           In_Unit (Item) := True;
+                           Sizes (Best)   := Sizes (Best) + 1;
+                        end if;
+                     end;
+                  end loop;
+               end;
+
+               Unit_of (Spec) := Best;
+            end;
+         end loop;
+      end;
+
+      for Unit in 1 .. Units
+      loop
+         declare
+            Names : Filenames.Vector;
+         begin
+            for Each in 1 .. Count
+            loop
+               if Unit_of (Each) = Unit
+               then
+                  Names.append (Specs (Each));
+               end if;
+            end loop;
+
+            Result.append (Names);
+            free (Members (Unit));
+         end;
+      end loop;
+
+      return Result;
+   end check_Units_of;
+
+
+
    function check_Count (the_Plan : in Plan) return Natural
    is
    begin
-      return (Natural (the_Plan.Specs.Length) + check_Size - 1) / check_Size;
+      return Natural (the_Plan.Checks.Length);
    end check_Count;
 
 
@@ -773,14 +1167,11 @@ is
    function check_Text (the_Plan : in Plan;   Unit : in Positive) return String
    is
       Name   : constant String  := check_File (Unit) (1 .. check_File (Unit)'Length - 4);     -- Less '.adb'.
-      First  : constant Positive := (Unit - 1) * check_Size + 1;
-      Last   : constant Natural  := Natural'Min (Unit * check_Size, Natural (the_Plan.Specs.Length));
       Result : unbounded_String;
    begin
-      for Each in First .. Last
+      for Spec of the_Plan.Checks (Unit)
       loop
          declare
-            Spec         : constant String := the_Plan.Specs (Each);
             package_Name : constant String := Translate (Spec (Spec'First .. Spec'Last - 4),     -- Less '.ads'.
                                                          ada.Strings.maps.to_Mapping ("-", "."));
          begin
