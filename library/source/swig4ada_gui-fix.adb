@@ -3765,17 +3765,51 @@ is
    Nowhere : constant Integer := -1;
 
 
-   function Line_before (the_Instance : in Template.Item;   Before : in String;
-                                                            Text   : in String;
-                                                            Within : in Context) return Integer
+   type Inclusion is
+      record
+         Line : Positive;
+         File : unbounded_String;     -- As swig4ada finds it, else empty.
+      end record;
+
+   package Inclusion_Vectors is new ada.Containers.Vectors (Positive, Inclusion);
+
+
+   function Inclusions_of (Lines : in Filenames.Vector;   Within : in Context) return Inclusion_Vectors.Vector
+   --
+   -- Those of the headers, of the Lines of the interface file less its comments, in their order,
+   -- found once for all the instances which a fix places, as each looks them through: to find
+   -- them again for each took 5 s of a menu of a draft of xla's value_range.h.
+   --
+   is
+      Result : Inclusion_Vectors.Vector;
+   begin
+      for Each in 1 .. Lines.last_Index
+      loop
+         if Kind_of (Lines (Each), Within) = a_Header
+         then
+            declare
+               Name : constant String := Module.Name_in (Lines (Each), "%include")
+                                       & Module.Name_in (Lines (Each), "%import");
+            begin
+               Result.append (Inclusion' (Line => Each,
+                                          File => to_unbounded_String (found_File (Name, to_String (Within.Folder), Within.Folders))));
+            end;
+         end if;
+      end loop;
+
+      return Result;
+   end Inclusions_of;
+
+
+   function Line_before (the_Instance : in Template.Item;   Before     : in String;
+                                                            Inclusions : in Inclusion_Vectors.Vector) return Integer
    --
    -- The line which includes the last of the headers that the instance needs, or 0 when it needs
    -- none. It is Nowhere when that is not ahead of the header which must come Before, as where
    -- one header has both a template and a class which is derived from an instance of it.
    --
    is
-      Lines       : constant Filenames.Vector := Lines_of (Header.without_Comments (Text));
-      last_Header :          Natural          := 0;
+      last_Header : Natural := 0;
 
 
       function Line_of (Filename : in String) return Natural
@@ -3784,21 +3818,13 @@ is
       --
       is
       begin
-         for Each in 1 .. Lines.last_Index
+         for Each of Inclusions
          loop
-            if Kind_of (Lines (Each), Within) = a_Header
-            then
-               declare
-                  Name : constant String := Module.Name_in (Lines (Each), "%include")
-                                          & Module.Name_in (Lines (Each), "%import");
-               begin
-                  last_Header := Each;
+            last_Header := Each.Line;
 
-                  if found_File (Name, to_String (Within.Folder), Within.Folders) = Filename
-                  then
-                     return Each;
-                  end if;
-               end;
+            if Each.File = Filename
+            then
+               return Each.Line;
             end if;
          end loop;
 
@@ -4837,6 +4863,9 @@ is
       -- label tells how many they are when they are of_All, and what is added when not.
       --
       is
+         the_Lines      : constant Filenames.Vector          := Lines_of (Header.without_Comments (Text));
+         the_Inclusions : constant Inclusion_Vectors.Vector := Inclusions_of (the_Lines, Within);
+
          the_Keys   : Header.Name_Set;      -- Those which have a name.
          the_Names  : Header.Name_Set;      -- In lower case.
          the_Files  : unbounded_String;
@@ -4872,7 +4901,7 @@ is
          is
             use type Filenames.Vector;
 
-            all_Lines : constant Filenames.Vector := Lines_of (Header.without_Comments (Text)) & Within.module_Names;
+            all_Lines : constant Filenames.Vector := the_Lines & Within.module_Names;
          begin
             for Each of all_Lines
             loop
@@ -4923,7 +4952,7 @@ is
          is
             Line : constant String := "%include <" & Name & ">";
          begin
-            if         not is_There (Line, Text)
+            if         not the_Lines.contains (Line)
               and then Index (the_Files, Line & LF) = 0
             then
                append (the_Files, Line & LF);
@@ -4935,7 +4964,7 @@ is
                                                            To     : in out Place_Map)
          is
             Key   : constant String  := to_String (the_Instance.Key);
-            Place : constant Natural := Line_before (the_Instance, Before, Text, Within);
+            Place : constant Natural := Line_before (the_Instance, Before, the_Inclusions);
          begin
             if the_Keys.contains (Key)
             then
@@ -4972,7 +5001,7 @@ is
                Before       : constant String  := to_String (Each.Before);
                prior_Length : constant Natural := Length (the_Files) + Natural (the_Keys.Length);
             begin
-               if (for all the_Instance of Each.Instances => Line_before (the_Instance, Before, Text, Within) /= Nowhere)
+               if (for all the_Instance of Each.Instances => Line_before (the_Instance, Before, the_Inclusions) /= Nowhere)
                then
                   for the_Instance of Each.Instances
                   loop
