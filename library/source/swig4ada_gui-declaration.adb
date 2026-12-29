@@ -602,6 +602,9 @@ is
    --- Subject
    --
 
+   function Use_of (Self : in Source;   the_Statement : in Statement) return Type_Use;     -- See 'Uses', below.
+
+
    function Subject (Text : in String;   Name : in String;
                                          Line : in Positive;
                                          is_CPP : in Boolean) return String
@@ -609,6 +612,38 @@ is
       Self     : constant Source           := to_Source (Text);
       Result   :          unbounded_String;
       Distance :          Natural          := Natural'Last;
+
+
+      function Start return Positive
+      --
+      -- Where the declaration which the Line is of begins, where it declares the Name, else the
+      -- Line. Only the declarations which begin there are read for their names.
+      --
+      is
+         Begun : Natural := 0;
+      begin
+         for Each of Self.the_Statements
+         loop
+            if Self.the_Tokens (Each.First).Line in Begun + 1 .. Line
+            then
+               Begun := Self.the_Tokens (Each.First).Line;
+            end if;
+         end loop;
+
+         for Each of Self.the_Statements
+         loop
+            if         Self.the_Tokens (Each.First).Line = Begun
+              and then Use_of (Self, Each).Names.contains (Name)
+            then
+               return Begun;
+            end if;
+         end loop;
+
+         return Line;
+      end Start;
+
+
+      From : constant Positive := Start;
 
 
       procedure consider (the_Statement : in Statement;   Each : in Positive)
@@ -622,8 +657,8 @@ is
          first_Line  : constant Positive := Self.the_Tokens (Each).Line;
          last_Line   : constant Positive := Self.the_Tokens (Last).Line;
 
-         Away        : constant Natural  := (if    Line < first_Line then first_Line - Line
-                                             elsif Line > last_Line  then Line - last_Line
+         Away        : constant Natural  := (if    From < first_Line then first_Line - From
+                                             elsif From > last_Line  then From - last_Line
                                              else                         0);
       begin
          if Away < Distance

@@ -36,7 +36,11 @@ is
    -- What an '%ignore' must name to apply to the function or variable of the Name which is
    -- declared nearest to the Line, and to no other: 'f' in C, and 'foo::Bar::f (int x) const'
    -- in C++. It is "" when there is no such declaration, unless the Name is seen elsewhere in
-   -- a C header, as among the arguments of a macro which declares it.
+   -- a C header, as among the arguments of a macro which declares it. The Line is taken from
+   -- where the declaration which it is of begins (as begun_At), as SWIG tells of a declaration
+   -- at the line which it ends at, as the '}' of an inline definition, to which another of the
+   -- Name may be nearer; but only where that declaration declares the Name, as the body of a
+   -- class template is read as one declaration, whose start may be nearer to another.
 
 
    ---------

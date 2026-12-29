@@ -183,6 +183,19 @@ is
       check (in_CPP ("f",     12),   "N::f (Foo &foo)");
       check (in_CPP ("f",     14),   "::f (N::Foo *foo)");
       check (in_CPP ("g",      7),   "");                     -- It is but called there.
+
+      declare
+         Inline : constant String :=   "class Foo {"                     & LF
+                                     & "   int g () {"                   & LF
+                                     & "      return 1;"                 & LF
+                                     & "   }"                            & LF
+                                     & "   int g (int i);"               & LF
+                                     & "};"                              & LF;
+      begin
+         check (Subject (Inline, "g", 4, is_CPP => True),   "Foo::g ()");         -- That which ends at the line, as SWIG tells of it,
+         check (Subject (Inline, "g", 5, is_CPP => True),   "Foo::g (int i)");    -- not the nearer.
+         check (Subject (Inline, "f", 4, is_CPP => True),   "");
+      end;
    end Overloads_Test;
 
 
