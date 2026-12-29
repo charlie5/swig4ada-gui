@@ -2028,6 +2028,59 @@ is
 
 
 
+   procedure Ahead_Test
+   --
+   -- An include within a part on the value of a macro which the draft defines ahead of the
+   -- headers as gcc defines it, as one which clears an '#error', is followed where the macro
+   -- makes it likely, as swig4ada reads the part: thrust's async/copy.h includes
+   -- detail/type_deduction.h, of its THRUST_RETURNS, within '#if _CCCL_STD_VER >= 2014', of
+   -- libcudacxx's, which cpp14_required.h is an '#error' without.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text : unbounded_String;
+
+      function has (Line : in String) return Boolean
+      is (Index (Text, LF & Line) /= 0);
+
+   begin
+      make ("ah_pc/s4g_aho.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_aho" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                                & "Cflags: -I${prefix}/ah_oth");
+      make ("ah_oth/s4g_aho.h",   "#define AHO_STD 2020");     -- Another library.
+      make ("ah/req.h",           "#include <s4g_aho.h>"         & LF
+                                & "#if AHO_STD < 2014"           & LF     -- An '#error' which it clears,
+                                & "#error ""C++14 is needed."""  & LF
+                                & "#endif");
+      make ("ah/deduce.h",        "#define DEDUCED(x) x");
+      make ("ah/later.h",         "int later (void);");
+      make ("ah/top.h",           "#include ""req.h"""           & LF
+                                & "#if AHO_STD >= 2014"          & LF     -- whose value makes an include likely,
+                                & "#include ""deduce.h"""        & LF
+                                & "#endif"                       & LF
+                                & "#if AHO_STD >= 2030"          & LF     -- but not this one.
+                                & "#include ""later.h"""         & LF
+                                & "#endif"                       & LF
+                                & "int DEDUCED (top) (void);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("ah_pc"));
+      Text := to_Draft ([full ("ah/top.h")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (has ("%define AHO_STD 2020 %enddef"),                              "the macro should be defined ahead ... failed !");
+      assert (has ("%import  ""deduce.h""") or else has ("%include ""deduce.h"""),   "the include which it makes likely should be followed ... failed !");
+      assert (not has ("// %include ""deduce.h"""),                              "and not left as doubtful ... failed !");
+      assert (Index (Text, """deduce.h""") < Index (Text, "%include ""top.h"""),   "but ordered ahead of its includer ... failed !");
+      assert (has ("// %include ""later.h"""),                                  "but not one which it does not ... failed !");
+   end Ahead_Test;
+
+
+
    procedure Members_Test
    --
    -- A macro of another library which the conditions of the parts within the braces of a
@@ -4062,6 +4115,7 @@ is
       Framework.add_test_Routine (T, Namespace_Test          'Access, "Namespace Test");
       Framework.add_test_Routine (T, Features_Test           'Access, "Features Test");
       Framework.add_test_Routine (T, Clearing_Test           'Access, "Clearing Test");
+      Framework.add_test_Routine (T, Ahead_Test              'Access, "Ahead Test");
       Framework.add_test_Routine (T, Members_Test            'Access, "Members Test");
       Framework.add_test_Routine (T, Calls_Test              'Access, "Calls Test");
       Framework.add_test_Routine (T, missing_Types_Test      'Access, "missing Types Test");

@@ -313,10 +313,21 @@ is
 
 
 
-   function to_Draft (Headers     : in Filenames.Vector;
-                      Modules     : in Module.Vector := [];
-                      Named       : in String        := "";
-                      only_Chosen : in Boolean       := False) return Item
+   function drafted (Headers     : in     Filenames.Vector;
+                     Modules     : in     Module.Vector;
+                     Named       : in     String;
+                     only_Chosen : in     Boolean;
+                     gcc_Ahead   : in     Header.Definition_Map;
+                     Defined     :    out Header.Definition_Map;
+                     Wanted      :    out Header.Definition_Map) return Item
+   --
+   -- The draft of to_Draft (below). The gcc_Ahead are macros which it defines ahead of the headers
+   -- as gcc defines them, which a draft before this one found, and they count as such where the
+   -- condition of an include is weighed (Values_of, and the names of an '#ifdef' or '#ifndef').
+   -- The Defined are those which this one so defines, without parameters, and the Wanted are,
+   -- of those, the ones which would have made an include likely that it passed over as
+   -- doubtful, with those which their bodies name.
+   --
    is
       package Header_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.item, "=" => Header."=");
       package Given_Maps  is new ada.Containers.indefinite_ordered_Maps (String, Header.Definition_Map, "=" => Header.Definition_Maps."=");
@@ -707,6 +718,41 @@ is
       Revisited : Filenames.Vector;     -- and those which it has begun on again, with the macros which an include gives them.
 
 
+      -- An include which 'visit' passed over as doubtful: of the Includer, its Found header, and the
+      -- macros which the Includer was Given.
+      --
+      type Passing is
+         record
+            Includer : unbounded_String;
+            Found    : unbounded_String;
+            Include  : Header.Include;
+            Given    : Header.Definition_Map;
+         end record;
+
+      package Passing_Vectors is new ada.Containers.Vectors (Positive, Passing);
+
+      Passed_over    : Passing_Vectors.Vector;
+      Defined_So_Far : Header.Definition_Map;     -- The macros which the draft defines ahead of the headers as gcc defines them (note_Defined).
+
+
+      procedure note_Defined (Name : in String;   Definition : in String)
+      --
+      -- Keeps a macro which the draft defines ahead of the headers as gcc defines it, by its
+      -- Definition, its name and body, as a value which the condition of an include may test
+      -- (Wanted); not one of parameters, whose value no condition takes.
+      --
+      is
+      begin
+         if         Definition'Length > Name'Length
+           and then Definition (Definition'First + Name'Length) = '('
+         then
+            return;
+         end if;
+
+         Defined_So_Far.include (Name, Definition);
+      end note_Defined;
+
+
       function is_Defined (Macro : in String;   Includer : in String;
                                                 Plainly  : in Boolean := False) return Boolean
       --
@@ -748,12 +794,13 @@ is
                                                    Plainly  : in Boolean := False) return Header.Definition_Map
       --
       -- The macros which the Condition of the Includer's include names, as those Given to the
-      -- Includer are defined, or as a header which has been ordered defines them surely
-      -- (is_Defined), the latest (Header.Item.sure_Values), with the macros which their bodies
-      -- name; but only where the latest is Plainly so (Header.is_Plain), where asked.
+      -- Includer are defined, or those which the draft defines ahead of the headers (gcc_Ahead),
+      -- or as a header which has been ordered defines them surely (is_Defined), the latest
+      -- (Header.Item.sure_Values), with the macros which their bodies name; but only where the
+      -- latest is Plainly so (Header.is_Plain), where asked.
       --
       is
-         Values : Header.Definition_Map := Given;
+         Values : Header.Definition_Map := gcc_Ahead;     -- As the draft defines them ahead of the headers, under those Given.
 
 
          procedure add (Name : in String;   Depth : in Natural)
@@ -791,6 +838,11 @@ is
          end add;
 
       begin
+         for Each in Given.iterate
+         loop
+            Values.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+         end loop;
+
          for Each of Header.Names_of (Condition)
          loop
             add (Each, Depth => 0);
@@ -866,7 +918,7 @@ is
          declare
             Needed : constant Header.Name_Set := Header.needed_Names (the_Include);
          begin
-            return         (for some Name of Needed => is_Defined (Name, Includer => Includer))
+            return         (for some Name of Needed => is_Defined (Name, Includer => Includer) or else gcc_Ahead.contains (Name))
                    or else is_Likely (the_Include, Includer, Given => Header.Definition_Maps.empty_Map);
          end;
       end is_Made;
@@ -1122,7 +1174,8 @@ is
                begin
                   if         (Each.is_Late or else not are_Late)     -- As one which is not is visited ahead of the header (is_Late).
                     and then not Each.in_Declaration                 -- As it is a part of that, not a header of its own.
-                    and then not (for some Macro in Macros.iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
+                    and then not (for some Macro in Macros   .iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
+                    and then not (for some Macro in gcc_Ahead.iterate => Header.hides (Header.Definition_Maps.Key (Macro), Each))
                     and then not (for some Name of Header.hiding_Names (Each) => is_Defined (Name, Includer => Filename,     -- As one ordered has.
                                                                                                          Plainly  => True))
                     and then not is_Unread (Each, Includer => Filename, Given => Macros)
@@ -1137,12 +1190,14 @@ is
                         elsif         Each.is_Doubtful
                              and then not Chosen.contains (Found)
                              and then not (for some Name of Header.needed_Names (Each) =>        Macros.contains (Name)
+                                                                                  or else gcc_Ahead.contains (Name)
                                                                                   or else is_Defined (Name, Includer => Filename))
                              and then not is_Likely (Each, Includer => Filename, Given => Macros)
                         then
                            if Each.is_Late = are_Late
                            then
                               add (Found, To => Doubtful);
+                              Passed_over.append (Passing' (to_unbounded_String (Filename), to_unbounded_String (Found), Each, Macros));
                            end if;
 
                         elsif is_Undoing (Found)     -- After the doubtful, as a header which is not followed need not be read.
@@ -2804,6 +2859,7 @@ is
                for Each of Chosen
                loop
                   add_Line (Module.define_Line (Layout (Each)));
+                  note_Defined (Each, Layout (Each));
                end loop;
 
                add_Line;
@@ -2894,6 +2950,7 @@ is
                if not ahead_of_Headers.Names.contains (Each)     -- As by the layout, which leaves out one that a header defines, but not what its body names.
                then
                   add_Line (Module.define_Line (Platform (Each)));
+                  note_Defined (Each, Platform (Each));
                end if;
             end loop;
 
@@ -5275,6 +5332,7 @@ is
                for Each of Chosen
                loop
                   add_Line (Module.define_Line (System (Each)));
+                  note_Defined (Each, System (Each));
                end loop;
 
                add_Line;
@@ -6568,6 +6626,7 @@ is
                           or else ahead_of_Headers.Names.contains (Each))
                   then
                      add_Line (Module.define_Line (Values (Each), Among => Values));
+                     note_Defined (Each, Values (Each));
                   end if;
                end loop;
 
@@ -6859,6 +6918,7 @@ is
                        or else ahead_of_Headers.Names.contains (Each))
                then
                   add_Line (Module.define_Line (Values (Each), Among => Values));
+                  note_Defined (Each, Values (Each));
                end if;
             end loop;
 
@@ -7028,6 +7088,7 @@ is
             for Each of Named
             loop
                add_Line (Module.define_Line (Elsewhere (Each), Among => Elsewhere));
+               note_Defined (Each, Elsewhere (Each));
             end loop;
 
             add_Line;
@@ -7637,10 +7698,105 @@ is
          end loop;
       end if;
 
+      Defined := Defined_So_Far;
+      Wanted.clear;
+
+      for Each of Passed_over
+      loop
+         exit when Defined_So_Far.is_Empty;     -- As most drafts define none.
+
+         if not Ordered.contains (to_String (Each.Found))     -- As where another include of it was followed.
+         then
+            declare
+               Needed   : constant Header.Name_Set := Header.needed_Names (Each.Include);
+               Named    :          Header.Name_Set := Needed;     -- Those which decide the include,
+               Deciding :          Header.Name_Set;               -- and of them, those which the draft so defines.
+            begin
+               Named.union (Header.Names_of (to_String (Each.Include.value_Condition)));
+
+               for Name of Named
+               loop
+                  if Defined_So_Far.contains (Name)
+                  then
+                     Deciding.include (Name);
+                  end if;
+               end loop;
+
+               if not Deciding.is_Empty     -- Else they can not change it, and is_Likely need not be asked.
+               then
+                  declare
+                     Extra : Header.Definition_Map := Defined_So_Far;
+                  begin
+                     for Given in Each.Given.iterate
+                     loop
+                        Extra.include (Header.Definition_Maps.Key (Given), Header.Definition_Maps.Element (Given));
+                     end loop;
+
+                     if        (for some Name of Needed => Defined_So_Far.contains (Name))
+                       or else is_Likely (Each.Include, Includer => to_String (Each.Includer), Given => Extra)
+                     then
+                        for Name of Header.with_Bodies (Deciding, Defined_So_Far)
+                        loop
+                           if Defined_So_Far.contains (Name)
+                           then
+                              Wanted.include (Name, Defined_So_Far (Name));
+                           end if;
+                        end loop;
+                     end if;
+                  end;
+               end if;
+            end;
+         end if;
+      end loop;
+
       return (Name      => to_unbounded_String (library_Name),
               Text      => Text,
               Options   => to_unbounded_String (Options),
               Libraries => the_Libraries);
+   end drafted;
+
+
+
+   function to_Draft (Headers     : in Filenames.Vector;
+                      Modules     : in Module.Vector := [];
+                      Named       : in String        := "";
+                      only_Chosen : in Boolean       := False) return Item
+   is
+      Defined : Header.Definition_Map;
+      Wanted  : Header.Definition_Map;
+      First   : constant Item := drafted (Headers, Modules, Named, only_Chosen, gcc_Ahead => Header.Definition_Maps.empty_Map,
+                                                                                Defined   => Defined,
+                                                                                Wanted    => Wanted);
+   begin
+      -- The draft orders the headers ahead of the macros which it defines ahead of them as gcc
+      -- defines them, as these are found by the headers ordered, so an include within a part on
+      -- one of them is weighed without it, and passed over as doubtful, where swig4ada, which is
+      -- given it, reads the part: thrust's async/copy.h includes detail/type_deduction.h, of its
+      -- THRUST_RETURNS, within '#if _CCCL_STD_VER >= 2014', of libcudacxx's, which the draft
+      -- defines as 2020, as cpp14_required.h is an '#error' without it, and swig4ada stopped at
+      -- THRUST_RETURNS. So where they would make such an include likely, the headers are drafted
+      -- again with them ahead, and that draft is taken where it defines them alike.
+      --
+      if Wanted.is_Empty
+      then
+         return First;
+      end if;
+
+      declare
+         Defined_Again : Header.Definition_Map;
+         Wanted_Again  : Header.Definition_Map;
+         Second        : constant Item := drafted (Headers, Modules, Named, only_Chosen, gcc_Ahead => Wanted,
+                                                                                        Defined   => Defined_Again,
+                                                                                        Wanted    => Wanted_Again);
+      begin
+         if (for all Each in Wanted.iterate =>          Defined_Again.contains (Header.Definition_Maps.Key (Each))
+                                               and then Defined_Again (Header.Definition_Maps.Key (Each)) = Header.Definition_Maps.Element (Each))
+         then
+            return Second;
+         end if;
+
+         return First;
+      end;
    end to_Draft;
 
 
