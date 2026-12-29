@@ -2329,6 +2329,125 @@ is
 
 
 
+   procedure same_Profiles_Test
+   --
+   -- A function which swig4ada leaves out, as Ada can not tell it from another of its name, is
+   -- offered a '%rename' which binds it by a name of its own, which names it as the header
+   -- declares it, with its default arguments, as from where its declaration begins; and, where
+   -- there are more, all of them, as one. Not a constructor, nor in C.
+   --
+   is
+      Ending : constant String := ", as Ada cannot tell it from another of its name.";
+
+      the_ToProto : constant String := "foo.h:6: Warning 861: Unable to bind the function 'ToProto' of class 'Shape'"   & Ending;
+      the_Info    : constant String := "foo.h:6: Warning 861: Unable to bind the function 'ToProto' of class 'Info'"    & Ending;     -- Which forwards Shape's by its 'operator->'.
+      the_made    : constant String := "foo.h:10: Warning 861: Unable to bind the function 'made' of class 'Shape'"     & Ending;     -- At the '}' of its definition.
+      made_too    : constant String := "foo.h:11: Warning 861: Unable to bind the function 'made' of class 'Shape'"     & Ending;
+      the_put     : constant String := "foo.h:13: Warning 861: Unable to bind the virtual function 'put' of class 'Shape'"
+                                       & Ending & " 'unbound_virtual_1' holds its place.";
+      the_Copy    : constant String := "foo.h:15: Warning 861: Unable to bind the function 'construct' of class 'Shape'" & Ending;
+      the_fill    : constant String := "foo.h:19: Warning 861: Unable to bind the function 'fill'"                       & Ending;
+
+      All_of      : constant String := the_ToProto & LF & the_made & LF & the_put & LF & the_Copy & LF & the_fill;
+
+      Own_of      : constant String := " (which binds it by a name of its own)";
+
+
+      function Labels_of (Message : in String;   Besides : in String := "";
+                                                 Text    : in String := Plain;
+                                                 Options : in String := "-c++") return String
+      is (Labels (Fixes (Message, Options => Options, Besides => Besides, Text => Text)));
+
+   begin
+      make ("foo.h",   "namespace geo {"                                     & LF     --  1
+                     & "struct Proto { Proto (const Proto& p); ~Proto (); };" & LF     --  2
+                     & "class Shape {"                                       & LF     --  3
+                     & "public:"                                             & LF     --  4
+                     & "   void ToProto (Proto& p) const;"                  & LF     --  5
+                     & "   Proto ToProto () const;"                          & LF     --  6
+                     & "   void made (Proto* p, int n = 1) const;"          & LF     --  7
+                     & "   Proto made (int n = 1) const {"                  & LF     --  8
+                     & "      return Proto (n);"                             & LF     --  9
+                     & "   }"                                                & LF     -- 10
+                     & "   void made (const char* s);"                       & LF     -- 11
+                     & "   virtual void put (Proto* p);"                    & LF     -- 12
+                     & "   virtual Proto put ();"                            & LF     -- 13
+                     & "   Shape (Shape&& s);"                               & LF     -- 14
+                     & "   Shape (const Shape& s);"                          & LF     -- 15
+                     & "};"                                                  & LF     -- 16
+                     & "}"                                                   & LF     -- 17
+                     & "void fill (geo::Proto& p);"                          & LF     -- 18
+                     & "geo::Proto fill (int a = 1);"                        & LF);   -- 19
+
+      check (Labels_of (the_ToProto),   "Add %rename (ToProto_2) geo::Shape::ToProto () const;" & Own_of & "|"
+                                      & "Add %warnfilter (861) geo::Shape::ToProto () const;|");
+
+      check (Labels_of (the_made),   "Add %rename (made_2) geo::Shape::made (int n = 1) const;" & Own_of & "|"     -- Not that of line 11, which is nearer.
+                                   & "Add %warnfilter (861) geo::Shape::made (int n = 1) const;|");
+
+      check (Labels_of (the_put),   "Add %rename (put_2) geo::Shape::put ();" & Own_of & "|"
+                                  & "Add %warnfilter (861) geo::Shape::put ();|");
+
+      check (Labels_of (the_fill),   "Add %rename (fill_2) ::fill (int a = 1);" & Own_of & "|"
+                                   & "Add %ignore ::fill (int a = 1);|");
+
+      check (Labels_of (the_Copy),   "");     -- A constructor, which a rename leaves 'construct'.
+
+      -- All of them, as one.
+      --
+      check (Labels_of (the_ToProto, Besides => All_of),   "Add %rename (ToProto_2) geo::Shape::ToProto () const;" & Own_of & "|"
+                                                         & "Rename all 4 functions which Ada can not tell from another of their name|"
+                                                         & "Add %warnfilter (861) geo::Shape::ToProto () const;|");
+      check (Labels_of (the_Copy, Besides => All_of),   "Rename all 4 functions which Ada can not tell from another of their name|");
+
+      check (applied (Fixes (the_ToProto, Options => "-c++", Besides => All_of) (2), Plain),
+               Head
+             & "%rename (ToProto_2) geo::Shape::ToProto () const;" & LF
+             & "%rename (made_2) geo::Shape::made (int n = 1) const;" & LF
+             & "%rename (put_2) geo::Shape::put ();" & LF
+             & "%rename (fill_2) ::fill (int a = 1);" & LF
+             & LF
+             & "%include ""foo.h""" & LF);
+
+      -- One name each, in its scope, the least which the interface file and the others leave.
+      --
+      check (Labels_of (the_made, Text => Head & "%rename (made_2) geo::Shape::made (const char* s);" & LF & "%include ""foo.h""" & LF),
+               "Add %rename (made_3) geo::Shape::made (int n = 1) const;" & Own_of & "|"
+             & "Add %warnfilter (861) geo::Shape::made (int n = 1) const;|");
+
+      check (applied (Fixes (the_made, Options => "-c++", Besides => made_too) (2), Plain),
+               Head
+             & "%rename (made_2) geo::Shape::made (int n = 1) const;" & LF
+             & "%rename (made_3) geo::Shape::made (const char* s);" & LF
+             & LF
+             & "%include ""foo.h""" & LF);
+
+      -- A class which forwards the function of another, at its line, has the same.
+      --
+      check (Labels_of (the_Info, Besides => the_ToProto),   "Add %rename (ToProto_2) geo::Shape::ToProto () const;" & Own_of & "|"
+                                                           & "Add %warnfilter (861) geo::Shape::ToProto () const;|");
+
+      -- Nothing of what the interface file renames already, but by another directive.
+      --
+      check (Labels_of (the_ToProto, Text => Head & "%rename (ToProto_made) geo::Shape::ToProto () const;" & LF & "%include ""foo.h""" & LF),
+             "Add %warnfilter (861) geo::Shape::ToProto () const;|");
+
+      check (Labels_of (the_ToProto, Text => Head & "%feature (""kept"") geo::Shape::ToProto () const;" & LF & "%include ""foo.h""" & LF),
+               "Add %rename (ToProto_2) geo::Shape::ToProto () const;" & Own_of & "|"
+             & "Add %warnfilter (861) geo::Shape::ToProto () const;|");
+
+      -- C has but one function of a name.
+      --
+      make ("foo.h",   "struct Proto { int n; };"  & LF
+                     & "int fill (int a);"         & LF
+                     & "int fill (struct Proto p);" & LF);
+
+      check (Labels_of ("foo.h:3: Warning 861: Unable to bind the function 'fill'" & Ending, Options => ""),
+             "Add %ignore fill;|");
+   end same_Profiles_Test;
+
+
+
    procedure others_Test
    --
    -- Messages of which nothing is to be done, or nothing more.
@@ -2484,6 +2603,7 @@ is
       Framework.add_test_Routine (T, Adjusted_Test        'Access, "Adjusted Test");
       Framework.add_test_Routine (T, Standards_Test       'Access, "Standards Test");
       Framework.add_test_Routine (T, Renamed_Test         'Access, "Renamed Test");
+      Framework.add_test_Routine (T, same_Profiles_Test   'Access, "same Profiles Test");
       Framework.add_test_Routine (T, others_Test          'Access, "others Test");
       Framework.add_test_Routine (T, Places_Test          'Access, "Places Test");
       Framework.add_test_Routine (T, own_Declarations_Test'Access, "own Declarations Test");

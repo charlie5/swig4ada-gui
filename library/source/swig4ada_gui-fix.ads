@@ -166,6 +166,7 @@ private
          Renaming      : Name_Maps.Map;          -- Of each message of the wrapper's call of a function which a macro of the headers makes a call of another, that macro,
          Reached       : Name_Maps.Map;          -- and the other.
          left_Bodies   : Filenames.Vector;       -- The full names of the bodies which GNAT tells that their specs allow none, which swig4ada wrote, each once.
+         same_Profiles : Filenames.Vector;       -- The warnings 861 that Ada can not tell a function from another of its name, each once.
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
          the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,
