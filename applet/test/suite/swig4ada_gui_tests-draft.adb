@@ -2519,6 +2519,15 @@ is
       assert (has ("#include ""mt/mac.h""     // The others use its MT_TYPE without including it."),
               "a macro which gcc reads as a function without a type should count ... failed !");
 
+      make ("mt/include/mt/mangle.h",   "#define MT_GLOBAL(name, NAME) name ## _");                          -- As cblas_mangling.h's F77_GLOBAL, which
+      make ("mt/include/mt/ext/f77.h",  "#define MT_ROT MT_GLOBAL (srot, SROT)" & LF                          -- cblas_f77.h uses without including it.
+                                      & "void MT_ROT (const int *n, float *x);");
+
+      Text := to_Draft ([full ("mt/include/mt/ext/f77.h")]).Text;
+
+      assert (has ("#include ""mt/mangle.h""     // The others use its MT_GLOBAL without including it."),
+              "a macro which gcc reads as a function which returns one should count ... failed !");
+
       make ("mt/include/mt/u32.h",      "typedef unsigned int U32;");
       make ("mt/include/mt/ext/wire.h", "#include ""mt/u32.h""" & LF & "#define U32 unsigned" & LF & "struct W { U32 w; };" & LF & "#undef U32");
       make ("mt/include/mt/ext/w2.h",   "#include ""wire.h""");                                                -- More include it.

@@ -3752,6 +3752,13 @@ is
                   -- gcc reads as a function.
                   --
                   add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "type defaults to 'int' in declaration of '", After => "");
+
+                  -- One with its arguments where the name of a function is, as cblas_f77.h's
+                  -- 'void F77_GLOBAL (sdot, SDOT) (...)', of the cblas_mangling.h which it does
+                  -- not include, which gcc reads as a function of those parameters which returns
+                  -- a function, as C has none.
+                  --
+                  add_Quoted (Lines (Error + Marker'Length .. Last), Ahead => "'", After => " declared as function returning a function");
                   add_Ahead  (Lines (First .. Error - 1),           Lines (Error + Marker'Length .. Last));
                   add_Head   (Lines (First .. Error - 1),           Lines (Error + Marker'Length .. Last));
 

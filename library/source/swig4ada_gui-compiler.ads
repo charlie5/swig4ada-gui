@@ -518,7 +518,9 @@ is
    -- of what gcc expects a ';' before (Xfuncproto.h's _XFUNCPROTOBEGIN, which Xaw3d's XawInit.h
    -- uses, or fann.h's FANN_EXTERNAL, ahead of 'void'), and one with its arguments, which it
    -- reads as a function without a type ("type defaults to 'int' in declaration of
-   -- 'DEFINE_TYPE'", of z3_macros.h, which z3_api.h uses). The Stops are its fatal errors
+   -- 'DEFINE_TYPE'", of z3_macros.h, which z3_api.h uses), or, where the name of a function is,
+   -- as a function which returns one ("'F77_GLOBAL' declared as function returning a function",
+   -- of cblas_mangling.h, which cblas_f77.h uses). The Stops are its fatal errors
    -- ("php.h: No such file or directory"), after which it tells of nothing. Of each name which
    -- gcc tells that a header of the C library declares ("'uint64_t' is defined in header
    -- '<stdint.h>'"), of those and of the 'NULL' of the body of a function too, the Standard has
