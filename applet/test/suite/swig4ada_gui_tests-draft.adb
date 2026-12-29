@@ -282,7 +282,10 @@ is
    --
    -- A computed include, as boost/config.hpp's '#include BOOST_PLATFORM_CONFIG', is followed
    -- where each definition of its macro which swig4ada may see names the same header, as of
-   -- select_platform_config.hpp's '#elif defined (__linux__)', but not where two may.
+   -- select_platform_config.hpp's '#elif defined (__linux__)', but not where two may. Within
+   -- brackets, the macros which the headers define are expanded alike, as thrust's
+   -- '<__THRUST_DEVICE_SYSTEM_ROOT/execution_policy.h>', whose device_system.h defines its
+   -- default within an '#ifndef' of itself.
    --
    is
    begin
@@ -298,11 +301,30 @@ is
                               & "#else"                               & LF & "#  define LIB_TWO ""lib/other.h"""      & LF & "#endif");
       make ("ci/lib/two.h",     "#include ""lib/either.h"""           & LF & "#include LIB_TWO"    & LF & "int g (void);");
 
+      make ("ci/lib/sys.h",     "#ifndef LIB_SYS"                     & LF & "#  define LIB_SYS 1"                    & LF & "#endif"   & LF
+                              & "#if LIB_SYS == 1"                    & LF & "#  define LIB_SYS_NS cuda"              & LF
+                              & "#elif LIB_SYS == 2"                  & LF & "#  define LIB_SYS_NS omp"               & LF & "#endif"   & LF
+                              & "#define LIB_SYS_ROOT lib/sys/LIB_SYS_NS");
+      make ("ci/lib/pol.h",     "#include ""lib/sys.h"""              & LF & "#define LIB_POL_HEADER <LIB_SYS_ROOT/policy.h>" & LF
+                              & "#include LIB_POL_HEADER"             & LF & "#undef LIB_POL_HEADER"                  & LF & "int pol (void);");
+      make ("ci/lib/sys/cuda/policy.h", "struct cuda_policy { int x; };");
+      make ("ci/lib/sys/omp/policy.h",  "struct omp_policy { int x; };");
+
+      make ("ci/lib/alt.h",     "#ifdef LIB_OMP"                      & LF & "#  define LIB_ALT_NS omp"               & LF
+                              & "#else"                               & LF & "#  define LIB_ALT_NS cuda"              & LF & "#endif"   & LF
+                              & "#define LIB_ALT_HEADER <lib/sys/LIB_ALT_NS/policy.h>"                                & LF
+                              & "#include LIB_ALT_HEADER"             & LF & "int alt (void);");
+
       check (Lines (to_Draft ([full ("ci/lib/config.h")])),
              "%module config_c|%{|#include ""lib/config.h""|%}|%import  ""lib/select.h""     // a constant"
              & "|%import  ""lib/plain.h""      // a function and a constant|%include ""lib/config.h""|");
       check (Lines (to_Draft ([full ("ci/lib/two.h")])),
              "%module two_c|%{|#include ""lib/two.h""|%}|%import  ""lib/either.h""     // a constant|%include ""lib/two.h""|");
+      check (Lines (to_Draft ([full ("ci/lib/pol.h")])),
+             "%module pol_c|%{|#include ""lib/pol.h""|%}|%import  ""lib/sys.h""     // a constant"
+             & "|%include ""lib/sys/cuda/policy.h""|%include ""lib/pol.h""|");
+      check (Lines (to_Draft ([full ("ci/lib/alt.h")])),
+             "%module alt_c|%{|#include ""alt.h""|%}|%include ""alt.h""|");
    end computed_Includes_Test;
 
 
@@ -1805,7 +1827,8 @@ is
    -- A macro of another library which opens a namespace, or closes it, is defined ahead of the
    -- headers as gcc defines it, with the macros which name the namespace, as swig4ada reads no
    -- header of another library: libcudacxx's _LIBCUDACXX_BEGIN_NAMESPACE_STD, 'namespace cuda {
-   -- namespace std { inline namespace _LIBCUDACXX_ABI_NAMESPACE {'.
+   -- namespace std { inline namespace _LIBCUDACXX_ABI_NAMESPACE {'; and those which their bodies
+   -- paste together, as of thrust's 'inline namespace _CCCL_PP_SPLICE_WITH (...) {'.
    --
    is
       had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
@@ -1825,12 +1848,21 @@ is
                                 & "#define NSP_ABI NSP_CAT (v, 2)"                              & LF
                                 & "#define NSP_BEGIN namespace nsp { inline namespace NSP_ABI {" & LF
                                 & "#define NSP_END } }"                                         & LF
-                                & "#define NSP_ALIAS namespace fs = nsp;");
+                                & "#define NSP_ALIAS namespace fs = nsp;"                       & LF
+                                & "#define NSP_PICK(N) NSP_PICK_##N"                            & LF     -- A name pasted together, as
+                                & "#define NSP_PICK_1(a) a"                                     & LF     -- libcudacxx's _CCCL_PP_SPLICE_WITH
+                                & "#define NSP_PICK_2(a, b) a##_##b"                            & LF     -- of thrust's and cub's namespaces.
+                                & "#define NSP_INNER NSP_PICK (2) (in, 2)"                      & LF
+                                & "#define NSP_BEGIN2 namespace nsp2 { inline namespace NSP_INNER {" & LF
+                                & "#define NSP_END2 } }");
       make ("ns/use.h",           "#include <s4g_nsp.h>"                                        & LF
                                 & "NSP_EXPORT int f (void);"                                    & LF
                                 & "NSP_BEGIN"                                                   & LF
                                 & "class C { public: int g (); };"                              & LF
                                 & "NSP_END"                                                     & LF
+                                & "NSP_BEGIN2"                                                  & LF
+                                & "class D { public: int h (); };"                              & LF
+                                & "NSP_END2"                                                    & LF
                                 & "NSP_ALIAS");
 
       ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("ns_pc"));
@@ -1851,6 +1883,10 @@ is
       assert (has ("NSP_CAT(a,b) "),              "and those which its body names ... failed !");
       assert (has ("NSP_CAT1(a,b) "),             "and so on ... failed !");
       assert (not has ("NSP_ALIAS"),              "a namespace's alias should not be ... failed !");
+      assert (has ("NSP_INNER "),                 "the macro of another's name should be defined ... failed !");
+      assert (has ("NSP_PICK(N) "),               "and that which its body names ... failed !");
+      assert (has ("NSP_PICK_1(a) "),             "and each which that pastes together ... failed !");
+      assert (has ("NSP_PICK_2(a,b) "),           "and each which that pastes together ... failed !");
       assert (Index (Text, "NSP_BEGIN namespace") < Index (Text, "%include ""use.h"""),
               "they should be ahead of the headers ... failed !");
    end Namespace_Test;

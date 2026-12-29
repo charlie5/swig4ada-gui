@@ -977,6 +977,18 @@ is
          -- may be defined ahead: boost's select_compiler_config.hpp defines BOOST_COMPILER_CONFIG
          -- in a part for each compiler, and swig4ada sees that of '#elif defined (__GNUC__)'.
          --
+         -- Within brackets, a macro which the headers visited define is expanded, as a compiler
+         -- expands the pieces of a computed include, though not those of a string: thrust's
+         -- execution_policy.h defines '__THRUST_DEVICE_SYSTEM_EXECUTION_POLICY_HEADER' as
+         -- '<__THRUST_DEVICE_SYSTEM_ROOT/execution_policy.h>', which its device_system.h defines
+         -- as 'thrust/system/__THRUST_DEVICE_SYSTEM_NAMESPACE', and that as 'cuda' in the part
+         -- which swig4ada sees, so the draft did not follow it, and the 'par_t' which
+         -- thrust::device is of was unknown to swig4ada. Each such is expanded where each
+         -- definition of it which swig4ada may see gives the same, else the name is "". A header
+         -- which defines one is read so without its own macros among those which may be defined
+         -- ahead of it, as else its '#ifndef' of a default, as device_system.h's of
+         -- THRUST_DEVICE_SYSTEM, would leave each of its parts doubtful.
+         --
          is
             use ada.Strings.fixed;
 
@@ -985,9 +997,11 @@ is
             Values : Header.Name_Set;     -- Each value which a definition may give it.
 
 
-            procedure add_Values (Text : in String)
+            procedure add_Values (Name : in     String;
+                                  Text : in     String;
+                                  Into : in out Header.Name_Set)
             --
-            -- Those of the definitions of the Macro which the Text, a header as swig4ada sees it, has.
+            -- Those of the definitions of the Name which the Text, a header as swig4ada sees it, has.
             --
             is
                Blanks : constant ada.Strings.maps.Character_set := ada.Strings.maps.to_Set (' ' & HT);
@@ -1012,11 +1026,11 @@ is
                                                            then trim (Directive (Directive'First + 6 .. Directive'Last), Blanks, Blanks)
                                                            else "");
                         begin
-                           if         Rest'Length > Macro'Length
-                             and then Head (Rest, Macro'Length) = Macro
-                             and then Rest (Rest'First + Macro'Length) in ' ' | HT
+                           if         Rest'Length > Name'Length
+                             and then Head (Rest, Name'Length) = Name
+                             and then Rest (Rest'First + Name'Length) in ' ' | HT
                            then
-                              Values.include (trim (Rest (Rest'First + Macro'Length .. Rest'Last), Blanks, Blanks));
+                              Into.include (trim (Rest (Rest'First + Name'Length .. Rest'Last), Blanks, Blanks));
                            end if;
                         end;
                      end if;
@@ -1025,6 +1039,127 @@ is
                   First := Last + 2;
                end loop;
             end add_Values;
+
+
+            function Values_of (Name : in String;   Own_Ahead : in Boolean) return Header.Name_Set
+            --
+            -- Those of the definitions of the Name which the headers visited may give it, as
+            -- swig4ada sees them, each with the Known, but its own macros where not Own_Ahead.
+            --
+            is
+               Result : Header.Name_Set;
+            begin
+               for Each of Visited
+               loop
+                  if the_Headers (Each).Macros.contains (Name)
+                  then
+                     if Own_Ahead
+                     then
+                        add_Values (Name, Header.as_Seen (text_File.load (Each), CPP, Known), Into => Result);
+
+                     else
+                        declare
+                           Ahead : Header.Known_Macros := Known;
+                        begin
+                           Ahead.Names.difference (the_Headers (Each).Macros);
+
+                           for Other of Visited     -- As another may define them ahead of it.
+                           loop
+                              if Other /= Each
+                              then
+                                 Ahead.Names.union (the_Headers (Other).Macros.intersection (the_Headers (Each).Macros));
+                              end if;
+                           end loop;
+
+                           for Defined in Known.Predefined.iterate
+                           loop
+                              Ahead.Names.include (Header.Definition_Maps.Key (Defined));
+                           end loop;
+
+                           add_Values (Name, Header.as_Seen (text_File.load (Each), CPP, Ahead), Into => Result);
+                        end;
+                     end if;
+                  end if;
+               end loop;
+
+               return Result;
+            end Values_of;
+
+
+            function expanded (Text : in String;   Depth : in Natural) return String
+            --
+            -- The Text, the inside of the brackets of a computed include, with each macro which
+            -- the headers visited define expanded (Values_of), else "" where one has no value or
+            -- more than one, or is too deep.
+            --
+            is
+               function is_Start (Each : in Character) return Boolean
+               is (Each in 'a' .. 'z' | 'A' .. 'Z' | '_');
+
+               function is_Part (Each : in Character) return Boolean
+               is (is_Start (Each) or else Each in '0' .. '9');
+
+               Result : unbounded_String;
+               First  : Positive := Text'First;
+               Last   : Natural;
+            begin
+               if Depth > 9
+               then
+                  return "";
+               end if;
+
+               while First <= Text'Last
+               loop
+                  if         is_Start (Text (First))
+                    and then (First = Text'First or else not is_Part (Text (First - 1)))
+                  then
+                     Last := First;
+
+                     while Last < Text'Last and then is_Part (Text (Last + 1))
+                     loop
+                        Last := Last + 1;
+                     end loop;
+
+                     declare
+                        Name : constant String := Text (First .. Last);
+                     begin
+                        if (for some Each of Visited => the_Headers (Each).Macros.contains (Name))
+                        then
+                           declare
+                              Values : constant Header.Name_Set := Values_of (Name, Own_Ahead => False);
+                           begin
+                              if Natural (Values.Length) /= 1
+                              then
+                                 return "";
+                              end if;
+
+                              declare
+                                 Value : constant String := expanded (Values.first_Element, Depth + 1);
+                              begin
+                                 if Value = ""
+                                 then
+                                    return "";
+                                 end if;
+
+                                 append (Result, Value);
+                              end;
+                           end;
+
+                        else
+                           append (Result, Name);
+                        end if;
+                     end;
+
+                     First := Last + 1;
+
+                  else
+                     append (Result, Text (First));
+                     First := First + 1;
+                  end if;
+               end loop;
+
+               return to_String (Result);
+            end expanded;
 
          begin
             Known.Predefined := Compiler.swig_compiler_Macros (CPP);
@@ -1046,18 +1181,17 @@ is
 
             Known.is_Whole := Modules.is_Empty;     -- As a module may define any.
 
-            for Each of Visited
-            loop
-               if the_Headers (Each).Macros.contains (Macro)
-               then
-                  add_Values (Header.as_Seen (text_File.load (Each), CPP, Known));
-               end if;
-            end loop;
+            Values := Values_of (Macro, Own_Ahead => True);
 
             if Natural (Values.Length) = 1
             then
                declare
-                  Value : constant String := Values.first_Element;
+                  Given : constant String := Values.first_Element;
+                  Value : constant String := (if         Given'Length > 2
+                                                and then Given (Given'First) = '<'
+                                                and then Given (Given'Last)  = '>'
+                                              then '<' & expanded (Given (Given'First + 1 .. Given'Last - 1), Depth => 0) & '>'
+                                              else Given);
                begin
                   if         Value'Length > 2
                     and then (   (Value (Value'First) = '"' and then Value (Value'Last) = '"')
@@ -5882,7 +6016,7 @@ is
 
             declare
                Spelled : Header.Name_Set;     -- The macros which those kept name, as the name of a namespace,
-               Named   : Header.Name_Set;     -- and those which their bodies name.
+               Named   : Header.Name_Set;     -- and those which their bodies name or paste together.
             begin
                for Each of Defined
                loop
@@ -5897,7 +6031,7 @@ is
                   end loop;
                end loop;
 
-               for Each of Header.with_Bodies (Spelled, Elsewhere)
+               for Each of Header.with_Pasted (Spelled, Elsewhere)     -- As libcudacxx's '_CCCL_PP_SPLICE_WITH_IMPL ## N', of thrust's and cub's.
                loop
                   if not (is_Known (Each) or else Defined.contains (Each))
                   then
@@ -5907,7 +6041,7 @@ is
 
                if not Named.is_Empty
                then
-                  add_Line ("// So are these, which they name, as the name of a namespace, with those which their bodies name.");
+                  add_Line ("// So are these, which they name, as the name of a namespace, with those which their bodies name or paste together.");
 
                   for Each of Named
                   loop
