@@ -892,6 +892,11 @@ is
             then
                is_CPP := True;
 
+            elsif         after ("-I") /= ""
+                 and then after ("-I") (after ("-I")'First) = '/'     -- As one which is relative is of the folder of the interface file, which is not known here.
+            then
+               Result.Folders.include (after ("-I"));
+
             elsif after ("-std=c++") /= ""
             then
                the_Standard       := to_unbounded_String (after ("-std="));
@@ -938,6 +943,11 @@ is
                end;
             end loop;
          end;
+      end if;
+
+      if of_Compiler and then is_CPP
+      then
+         Result.Library := Compiler.library_Macros'Access;     -- As swig4ada defines the macros of the C++ library at an '#include' of one of its headers.
       end if;
 
       return Result;

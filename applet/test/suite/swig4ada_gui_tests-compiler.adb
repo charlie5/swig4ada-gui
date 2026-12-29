@@ -1016,6 +1016,60 @@ is
 
 
 
+   procedure swig_Library_Test
+   --
+   -- Those which swig4ada, given '-compiler-macros', defines at an '#include' of a header of the
+   -- compiler's C++ library (since a8b67151), as its preprocessor tells them, of the standard,
+   -- but none where a folder of '-I' has the header. A script stands in for swig4ada, for which
+   -- only <chrono> is of the library, under C++20 alone, and defines __cpp_lib_chrono.
+   --
+   is
+      use swig4ada_GUI.Header;
+
+      Probes     : constant String := scratch_Folder & "/swig_library";
+      prior_Path : constant String := ada.environment_Variables.Value ("PATH");
+      Names      :          Name_Set;
+      Own        :          Name_Set;
+   begin
+      ada.Directories.create_Path (Probes & "/bin");
+      ada.Directories.create_Path (Probes & "/own");
+      save (Probes & "/own/chrono", "");
+      save (Probes & "/bin/swig4ada", "#!/bin/sh"                                                                   & LF
+                                    & "for Each; do Probe=$Each; done"                                              & LF
+                                    & "case "" $* "" in *"" -c++ -compiler-macros -std=c++20 -E ""*) ;; *) exit 1;; esac" & LF
+                                    & "sed -e 's/^@@ ""chrono"" @ swig4ada_GUI_library$/@@ ""chrono"" @ 1/' -e 's/@ __cpp_lib_chrono$/@ 201907L/' ""$Probe""" & LF);
+      GNAT.OS_Lib.set_Executable (Probes & "/bin/swig4ada");
+      ada.environment_Variables.set ("PATH", Probes & "/bin:/usr/bin:/bin");
+
+      Names.insert ("chrono");
+      Names.insert ("foo.h");
+      Own  .insert (Probes & "/own");
+
+      declare
+         Macros : constant Library_Map := library_Macros (Names, CPP_Version => 202002, Folders => Name_Sets.empty_Set);
+      begin
+         assert (Natural (Macros.Length) = 1 and then Macros.contains ("chrono"),          "only <chrono> should be of the library ... failed !");
+         assert (Natural (Macros ("chrono").Length) = 1,                                   "with the one macro which swig4ada defines there ... failed !");
+         assert (Macros ("chrono") ("__cpp_lib_chrono") = "__cpp_lib_chrono 201907L",      "of its value ... failed !");
+         assert (not ada.Directories.exists (check_Folder & "-library"),                   "the probe should be removed ... failed !");
+      end;
+
+      declare
+         Macros : constant Library_Map := library_Macros (Names, CPP_Version => 202002, Folders => Own);
+      begin
+         assert (Macros.contains ("chrono") and then Macros ("chrono").is_Empty,          "none where a folder of -I has it ... failed !");
+      end;
+
+      assert (library_Macros (Names, CPP_Version => 201703, Folders => Name_Sets.empty_Set).is_Empty,   "nor where swig4ada fails ... failed !");
+
+      ada.environment_Variables.set ("PATH", Probes & "/none");
+      assert (library_Macros (Names, CPP_Version => 202302, Folders => Name_Sets.empty_Set).is_Empty,   "nor where there is no swig4ada ... failed !");
+
+      ada.environment_Variables.set ("PATH", prior_Path);
+   end swig_Library_Test;
+
+
+
    procedure Unknown_Test
    --
    -- The names which gcc tells that it does not know in headers, and of those which a header
@@ -1732,6 +1786,7 @@ is
       Framework.add_test_Routine (T, Handle_Test    'Access, "Handle Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, swig_Platform_Test'Access, "swig Platform Test");
+      Framework.add_test_Routine (T, swig_Library_Test'Access, "swig Library Test");
       Framework.add_test_Routine (T, Unknown_Test   'Access, "Unknown Test");
       Framework.add_test_Routine (T, Limits_Test    'Access, "Limits Test");
       Framework.add_test_Routine (T, search_Folders_Test'Access, "search Folders Test");

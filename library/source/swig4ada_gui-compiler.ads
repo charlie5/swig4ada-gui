@@ -402,7 +402,26 @@ is
    -- '__VERSION__', and in C++ '__GNUG__', '_GNU_SOURCE', '__cpp_rtti' and the like), as
    -- swig4ada then sees what a header has for gcc alone. Some differ by the standard, as gcc's
    -- do: '__cpp_if_constexpr' is defined from C++17, which boost's config/compiler/gcc.hpp
-   -- tests. There are none where it knows it not, as an older swig4ada, which stops at it.
+   -- tests. In C++, those of the C++ library which swig4ada defines ahead of the interface
+   -- file (since a8b67151), as the wrapper includes <new>, <utility> and the like ahead of its
+   -- code ('__cpp_lib_launder'), which g++ defines with <version> included, are asked too.
+   -- There are none where it knows it not, as an older swig4ada, which stops at it.
+
+   function library_Macros (Names       : in Header.Name_Set;
+                            CPP_Version : in Positive;
+                            Folders     : in Header.Name_Set) return Header.Library_Map;
+   --
+   -- Those of the Names which are headers of the compiler's C++ library, each to the macros which
+   -- swig4ada, given '-compiler-macros', defines at an '#include' of it (since a8b67151), under
+   -- the standard of the CPP_Version (201703 of C++17), which are those that g++ has once it
+   -- has read the header alone ('__cpp_lib_chrono 201907L' of <chrono>, under C++20), as
+   -- Header.Library_Function gives them; but none where one of the Folders, of '-I', has a file
+   -- of its name, which swig4ada then finds in its place. swig4ada is asked by its preprocessor
+   -- ('-E'), of the names of the macros which g++ defines with <version> included, under the
+   -- standard, of each name not yet asked, at once, once for each standard, and again where its
+   -- program changes; none are of the library where it knows it not, as an older swig4ada. Only
+   -- a name of a file of the folders of the library in which g++ looks is asked, as swig4ada's
+   -- table is of those files.
 
    function compiler_Options (is_CPP : in Boolean) return String;
    --

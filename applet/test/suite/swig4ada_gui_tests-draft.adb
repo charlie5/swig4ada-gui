@@ -1226,6 +1226,125 @@ is
 
 
 
+   procedure Library_Test
+   --
+   -- Where swig4ada, given '-compiler-macros', defines the macros of the compiler's C++ library
+   -- at an '#include' of one of its headers, as since a8b67151, a header which tests them is read
+   -- so: an include which swig4ada then does not see is not followed, and one which it is sure
+   -- to see is, and the values which they decide hold for the headers after it, as boost
+   -- parser's config.hpp, whose BOOST_PARSER_USE_CONCEPTS is 1 where <iterator> defines
+   -- __cpp_lib_concepts. Scripts stand in for swig4ada, of which one tells that <iterator> is of
+   -- the library, and defines __cpp_lib_concepts, and the other knows no header of it.
+   --
+   is
+      use ada.Strings.fixed;
+
+
+      function Draft_of (Folder : in String;   Library : in Boolean;   from_Start : in Boolean := False) return String
+      --
+      -- With from_Start, the stand-in defines __cpp_lib_concepts from the start too, as swig4ada
+      -- does of the headers which every wrapper includes (<type_traits>), which the reading
+      -- without the library must not have.
+      --
+      is
+         Start : constant String := (if from_Start then ";s/@ __cpp_lib_concepts$/@ 202002L/" else "");
+      begin
+         make (Folder & "/swig4ada", "#!/bin/sh"                                                                     & LF
+                                   & "for Each; do Probe=$Each; done"                                                & LF
+                                   & "case "" $* "" in *"" -compiler-macros ""*) Own='s/@ __GNUC__$/@ 1/" & Start & "';; *) Own='s/^$//';; esac" & LF
+                                   & "sed -e 's/@ __linux__$/@ 1/' -e ""$Own"""
+                                   & (if Library then " -e 's/^@@ ""iterator"" @ swig4ada_GUI_library$/@@ ""iterator"" @ 1/'"
+                                                    & " -e 's/^@@ ""iterator"" ""__cpp_lib_concepts"" @ __cpp_lib_concepts$/@@ ""iterator"" ""__cpp_lib_concepts"" @ 202002L/'"
+                                                 else "")
+                                   & " ""$Probe""");
+         GNAT.OS_Lib.set_Executable (full (Folder & "/swig4ada"));
+         ada.Environment_Variables.set ("PATH", full (Folder) & ":" & to_String (prior_Path));
+
+         return Text : constant String := to_String (to_Draft ([full ("cl/text.hpp")]).Text)
+         do
+            ada.Environment_Variables.set ("PATH", to_String (prior_Path));
+         end return;
+      end Draft_of;
+
+
+      function has (Text : in String;   Name : in String) return Boolean
+      --
+      -- Whether a line of the Text which is not a comment names the header.
+      --
+      is
+         First : Positive := Text'First;
+         Last  : Natural;
+      begin
+         while First <= Text'Last
+         loop
+            Last := Index (Text (First .. Text'Last), [1 => LF]);
+            Last := (if Last = 0 then Text'Last else Last - 1);
+
+            if         Index (Text (First .. Last), Name) /= 0
+              and then Index (Text (First .. Last), "//")  /= First
+            then
+               return True;
+            end if;
+
+            First := Last + 2;
+         end loop;
+
+         return False;
+      end has;
+
+   begin
+      make ("cl/config.hpp",   "#ifndef CL_CONFIG_HPP"                                       & LF
+                             & "#define CL_CONFIG_HPP"                                       & LF
+                             & "#include <iterator>"                                         & LF
+                             & "#if defined (__cpp_lib_concepts) && !defined (CL_NO_CONCEPTS)" & LF
+                             & "#define CL_USE_CONCEPTS 1"                                   & LF
+                             & "#else"                                                       & LF
+                             & "#define CL_USE_CONCEPTS 0"                                   & LF
+                             & "#endif"                                                      & LF
+                             & "#if defined (__cpp_lib_concepts) && CL_USE_CONCEPTS"         & LF
+                             & "#include ""modern.hpp"""                                     & LF
+                             & "#else"                                                       & LF
+                             & "#include ""fallback.hpp"""                                   & LF
+                             & "#endif"                                                      & LF
+                             & "#endif");
+      make ("cl/text.hpp",     "#include ""config.hpp"""                                     & LF
+                             & "#if CL_USE_CONCEPTS"                                         & LF
+                             & "#include ""ranges.hpp"""                                     & LF
+                             & "#else"                                                       & LF
+                             & "#include ""subrange.hpp"""                                   & LF
+                             & "#endif"                                                      & LF
+                             & "class text {};");
+      make ("cl/modern.hpp",   "class modern {};");
+      make ("cl/fallback.hpp", "#include ""text.hpp""" & LF & "class fallback {};");
+      make ("cl/ranges.hpp",   "class ranges {};");
+      make ("cl/subrange.hpp", "class subrange {};");
+
+      declare
+         Text : constant String := Draft_of ("cl_lib_bin", Library => True);
+      begin
+         assert (has (Text, "modern.hpp") and then not has (Text, "fallback.hpp"),   "config.hpp's include should be that which <iterator> makes seen ... failed !" & LF & Text);
+         assert (has (Text, "ranges.hpp") and then not has (Text, "subrange.hpp"),   "and text.hpp's that which config.hpp's macro so makes ... failed !" & LF & Text);
+         assert (Index (Text, "%define CL_USE_CONCEPTS") = 0,                         "whose value should not be defined around a header ... failed !" & LF & Text);
+         assert (Index (Text, "config.hpp", From => Index (Text, "SWIG does not follow"))
+                   < Index (Text, "text.hpp",   From => Index (Text, "SWIG does not follow")),   "and config.hpp should come ahead of text.hpp ... failed !" & LF & Text);
+      end;
+
+      declare
+         Text : constant String := Draft_of ("cl_start_bin", Library => True, from_Start => True);
+      begin
+         assert (has (Text, "modern.hpp") and then not has (Text, "fallback.hpp"),   "a macro of the library defined from the start should not hide what <iterator> decides ... failed !" & LF & Text);
+         assert (has (Text, "ranges.hpp") and then not has (Text, "subrange.hpp"),   "nor what config.hpp so decides ... failed !" & LF & Text);
+      end;
+
+      declare
+         Text : constant String := Draft_of ("cl_none_bin", Library => False);
+      begin
+         assert (not has (Text, "modern.hpp") and then has (Text, "fallback.hpp"),   "without the library, the other should be followed ... failed !" & LF & Text);
+      end;
+   end Library_Test;
+
+
+
    procedure compiler_Option_Test
    --
    -- Where swig4ada knows '-compiler-macros', which defines gcc's macros of the compiler and of
@@ -4141,6 +4260,7 @@ is
       Framework.add_test_Routine (T, Platform_Test           'Access, "Platform Test");
       Framework.add_test_Routine (T, platform_Option_Test    'Access, "platform Option Test");
       Framework.add_test_Routine (T, compiler_Option_Test    'Access, "compiler Option Test");
+      Framework.add_test_Routine (T, Library_Test            'Access, "Library Test");
       Framework.add_test_Routine (T, Limits_Test             'Access, "Limits Test");
       Framework.add_test_Routine (T, Declaring_Test          'Access, "Declaring Test");
       Framework.add_test_Routine (T, Called_Test             'Access, "Called Test");

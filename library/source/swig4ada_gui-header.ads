@@ -70,6 +70,8 @@ is
                                                                         -- that of each such part which it is within, between '&&', else ""
                                                                         -- (is_Unseen).
 
+         Line : Natural := 0;     -- The number of its line in the header.
+
          Macro : ada.Strings.unbounded.unbounded_String;     -- Where it is computed, as boost/config.hpp's '#include BOOST_PLATFORM_CONFIG', the macro
       end record;                                             -- which names the header, else "".
 
@@ -230,6 +232,20 @@ is
    --- As seen
    --
 
+   -- Of the name of a header of the compiler's C++ library, as an '#include' gives it ('chrono'),
+   -- to the macros which swig4ada defines where it comes to an '#include' of it, each to its
+   -- definition ('__cpp_lib_chrono 201907L'), none where a folder of '-I' has a file of its name.
+   --
+   package Library_Maps is new ada.Containers.indefinite_ordered_Maps (String, Definition_Map, "=" => Definition_Maps."=");
+   subtype Library_Map  is     Library_Maps.Map;
+
+   -- Those of the Names which are headers of the library, as Library_Map has them, under the
+   -- standard of the CPP_Version (201703 of C++17), where the Folders are those of '-I'.
+   --
+   type Library_Function is access function (Names       : in Name_Set;
+                                             CPP_Version : in Positive;
+                                             Folders     : in Name_Set) return Library_Map;
+
    type Known_Macros is
       record
          Names       : Name_Set;                -- Those which may be defined ahead of a header, as swig4ada reads it,
@@ -238,6 +254,8 @@ is
          C_Version   : Natural  := 0;           -- and that of '__STDC_VERSION__' in one of C, which '-std=c99' and the like define, else 0.
          Predefined  : Definition_Map;          -- Those which swig4ada defines of itself where '-platform-macros' has it, each to its definition, which are among the Names too.
          Undefined   : Name_Set;                -- Those of its own which are undefined ahead of the header, as 'SWIG' by a draft, which are then not defined.
+         Library     : Library_Function;        -- Where swig4ada defines the macros of the compiler's C++ library ('-compiler-macros', in C++), those of its headers (Compiler.library_Macros),
+         Folders     : Name_Set;                -- and the folders of '-I', where a file of the name of one of them is read in its place.
       end record;
 
    function as_Seen (Text : in String;   is_CPP : in Boolean;
@@ -262,6 +280,15 @@ is
    -- swig4ada (its warning 202): one with a string, or a macro of parameters which is not
    -- defined, as '__has_include (<a.h>)'. A name of swig4ada's own ('SWIG...') may be defined
    -- in any case, as its library files, which are not read, define many.
+   --
+   -- Where the Ahead have the Library, and '__GNUC__' is defined, as '-compiler-macros' defines
+   -- it, in C++, an '#include <x>' which is seen, of a header of the compiler's C++ library,
+   -- defines the macros which swig4ada defines there, which g++ has once it has read that header
+   -- ('__cpp_lib_chrono' of <chrono>, of the standard), but those which are defined already, as
+   -- swig4ada does since a8b67151, as it reads no header of the library; also by a macro whose
+   -- body, where it is sure, is but such a name ('#include HEADER'). And '__has_include (<x>)'
+   -- of such a header is true, found or not. Not of a quoted name, which may be of a file beside
+   -- the header, which is then read in its place.
 
    type Unseen_Line is
       record
@@ -287,6 +314,24 @@ is
    -- As unseen_Parts, but of the parts which swig4ada may not see too, as one which turns on
    -- a macro which may or may not be defined Ahead: the outermost which it is not sure to see.
 
+   type Reading (Lines : Natural) is
+      record
+         Unseen   : Unseen_Lines (1 .. Lines);     -- As unseen_Parts has them,
+         Doubtful : Unseen_Lines (1 .. Lines);     -- and doubtful_Parts.
+         Values   : Definition_Map;                -- Of each macro which swig4ada is sure of at the end of the text, but those of the Ahead which it leaves as they were, its definition ('X 1'), or "" where it is undefined.
+      end record;
+
+   function Reading_of (Text : in String;   is_CPP       : in Boolean;
+                                            Ahead        : in Known_Macros;
+                                            Doubtful_Too : in Boolean := True) return Reading;
+   --
+   -- The parts of the Text which swig4ada does not see, or may not, and the macros which it is
+   -- sure to have defined, or undefined, at its end, as as_Seen reads it, but those of
+   -- parameters, which it keeps no body of: of a header which the C++ library decides parts of
+   -- (Known_Macros.Library), as boost parser's config.hpp, whose BOOST_PARSER_USE_CONCEPTS is 1
+   -- where <iterator> defines '__cpp_lib_concepts', and else 0. Without Doubtful_Too, the
+   -- Doubtful parts are none, as they are read again for them.
+
    function seen_Errors (Text : in String;   is_CPP : in Boolean;
                                              Ahead  : in Known_Macros) return Natural;
    --
@@ -299,6 +344,15 @@ is
    --
    -- The names which the Tests, the erring_Tests of the Text, have of those of its '#error's
    -- which swig4ada is sure to see, as seen_Errors has them.
+
+   function library_Names (Of_It : in Item;   Text : in String;   Ahead : in Known_Macros) return Name_Set;
+   --
+   -- The macros which swig4ada may define where a header, Of_It, of the Text, includes one of
+   -- the compiler's C++ library, in any part, as as_Seen has them, where the Ahead have the
+   -- Library and '__GNUC__' is defined, under the CPP_Version, as one which a header ahead of
+   -- another includes defines them for that one too: none in C, nor otherwise. The Text is
+   -- read only where a condition of the header asks '__has_include', as to take each header's
+   -- comments out for it made drafting take 10% longer, and it may be "" otherwise.
 
    function with_Bodies (Names : in Name_Set;   Macros : in Definition_Map) return Name_Set;
    --

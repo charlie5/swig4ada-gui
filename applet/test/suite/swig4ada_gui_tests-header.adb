@@ -1933,6 +1933,128 @@ is
 
 
 
+   function test_Library (Names       : in Name_Set;
+                          CPP_Version : in Positive;
+                          Folders     : in Name_Set) return Library_Map
+   --
+   -- Stands in for Compiler.library_Macros: <iterator> is of the library, and defines
+   -- __cpp_lib_concepts from C++20, and __cpp_lib_ranges, as do <ranges>, but none where a folder
+   -- of '-I' has it.
+   --
+   is
+      Result : Library_Map;
+      Macros : Definition_Map;
+   begin
+      if CPP_Version >= 202002
+      then
+         Macros.insert ("__cpp_lib_concepts", "__cpp_lib_concepts 202002L");
+      end if;
+
+      Macros.insert ("__cpp_lib_ranges", "__cpp_lib_ranges 202110L");
+
+      for Each of Names
+      loop
+         if Each in "iterator" | "ranges"
+         then
+            Result.insert (Each, (if Folders.contains ("/own") then Definition_Maps.empty_Map else Macros));
+         end if;
+      end loop;
+
+      return Result;
+   end test_Library;
+
+
+
+   procedure Library_Test
+   --
+   -- Where swig4ada is given '-compiler-macros', in C++, an '#include' of a header of the
+   -- compiler's C++ library which it sees defines the macros which g++ has once it has read that
+   -- header, as swig4ada does since a8b67151, but those which are defined already, and
+   -- '__has_include' of such a header is true. A function stands in for Compiler.library_Macros.
+   --
+   is
+      Text : constant String :=   "#include <iterator>"                                             & LF
+                                & "#if defined (__cpp_lib_concepts) && __cpp_lib_concepts >= 202002L" & LF
+                                & "int with_concepts;"                                              & LF
+                                & "#else"                                                           & LF
+                                & "int without_concepts;"                                           & LF
+                                & "#endif"                                                          & LF
+                                & "#if __has_include (<iterator>)"                                  & LF
+                                & "int has_iterator;"                                               & LF
+                                & "#endif"                                                          & LF
+                                & "#if __has_include (<elsewhere.h>)"                               & LF
+                                & "int has_elsewhere;"                                              & LF
+                                & "#endif";
+      Ahead : Known_Macros := (is_Whole => True, CPP_Version => 202002, Library => test_Library'Access, others => <>);
+
+
+      function sees (Name : in String;   Text   : in String       := Library_Test.Text;
+                                         is_CPP : in Boolean      := True;
+                                         Known  : in Known_Macros := Ahead) return Boolean
+      is (ada.Strings.fixed.Index (as_Seen (Text, is_CPP, Known), Name) /= 0);
+
+   begin
+      assert (not sees ("with_concepts") and then sees ("without_concepts"),   "without __GNUC__, swig4ada should define none ... failed !");
+      assert (not sees ("has_iterator"),                                       "nor take <iterator> for one which is there ... failed !");
+
+      Ahead.Predefined.insert ("__GNUC__", "__GNUC__ 16");     -- As '-compiler-macros' defines it.
+      Ahead.Names     .insert ("__GNUC__");
+
+      assert (sees ("with_concepts") and then not sees ("without_concepts"),   "with it, <iterator> should define __cpp_lib_concepts ... failed !");
+      assert (sees ("has_iterator") and then not sees ("has_elsewhere"),       "and be there, unlike elsewhere.h ... failed !");
+      assert (not sees ("with_concepts", is_CPP => False),                     "but not in C ... failed !");
+
+      declare
+         Older : Known_Macros := Ahead;
+      begin
+         Older.Predefined.insert ("__cpp_lib_concepts", "__cpp_lib_concepts 201907L");     -- As swig4ada leaves one which is defined already.
+         assert (not sees ("with_concepts", Known => Older),                   "one defined already should be left as it was ... failed !");
+
+         Older := Ahead;
+         Older.CPP_Version := 201703;
+         assert (not sees ("with_concepts", Known => Older),                   "the macros should be those of the standard ... failed !");
+
+         Older := Ahead;
+         Older.Folders.insert ("/own");
+         assert (not sees ("with_concepts", Known => Older),                   "nor where a folder of -I has the header ... failed !");
+      end;
+
+      assert (not sees ("with_concepts", "#if 0" & LF & "#include <iterator>" & LF & "#endif" & LF
+                                       & "#ifdef __cpp_lib_concepts"         & LF & "int with_concepts;" & LF & "#endif"),
+              "an include which swig4ada does not see should define none ... failed !");
+      assert (not sees ("with_concepts", "#include ""iterator""" & LF
+                                       & "#ifdef __cpp_lib_concepts"         & LF & "int with_concepts;" & LF & "#endif"),
+              "nor a quoted one ... failed !");
+      assert (sees ("with_concepts", "#define LIST <ranges>"   & LF & "#include LIST" & LF
+                                   & "#ifdef __cpp_lib_concepts"             & LF & "int with_concepts;" & LF & "#endif"),
+              "but a computed one should ... failed !");
+
+      declare
+         Maybe : Known_Macros := Ahead;
+      begin
+         Maybe.Names.insert ("MAYBE");
+
+         declare
+            Lines : constant Unseen_Lines := doubtful_Parts ("#ifdef MAYBE"              & LF & "#include <iterator>" & LF & "#endif" & LF
+                                                             & "#ifdef __cpp_lib_concepts" & LF & "int maybe;"          & LF & "#endif",
+                                                             is_CPP => True,
+                                                             Ahead  => Maybe);
+         begin
+            assert (Lines (5).Part = 4 and then unseen_Parts (  "#ifdef MAYBE"              & LF & "#include <iterator>" & LF & "#endif" & LF
+                                                              & "#ifdef __cpp_lib_concepts" & LF & "int maybe;"          & LF & "#endif",
+                                                              is_CPP => True,
+                                                              Ahead  => Maybe) (5).Part = 0,
+                    "one which may be seen should leave the macros doubtful ... failed !");
+         end;
+      end;
+
+      assert (Image (library_Names (to_Header (Text), Text, Ahead)) = "__cpp_lib_concepts __cpp_lib_ranges ",   "its includes may define those of <iterator> for the headers after it ... failed !");
+      Ahead.Library := null;
+      assert (library_Names (to_Header (Text), Text, Ahead).is_Empty,                                    "and none without the library ... failed !");
+   end Library_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -1971,6 +2093,7 @@ is
       Framework.add_test_Routine (T, called_Names_Test     'Access, "called Names Test");
       Framework.add_test_Routine (T, attribute_Names_Test  'Access, "attribute Names Test");
       Framework.add_test_Routine (T, declaring_Definition_Test'Access, "declaring Definition Test");
+      Framework.add_test_Routine (T, Library_Test          'Access, "Library Test");
    end initialize;
 
 

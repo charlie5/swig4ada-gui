@@ -802,6 +802,8 @@ is
          of_C99    : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-compiler-macros -std=c99");
          C_Under   : constant swig4ada_GUI.Header.Known_Macros := under_Standard (of_C90, of_C90, of_C99, is_CPP => False);
          CPP_Under : constant swig4ada_GUI.Header.Known_Macros := under_Standard (of_CPP98, of_CPP98, of_CPP, is_CPP => True);
+
+         use type swig4ada_GUI.Header.Library_Function;
       begin
          assert (Plain.Predefined.is_Empty,                                          "none should be defined without the option ... failed !");
          assert (Natural (Given.Predefined.Length) = 2,                              "both should be defined with it ... failed !");
@@ -835,6 +837,12 @@ is
          assert (not C_Under.Predefined.contains ("__GNUC_GNU_INLINE__")
                  and then not C_Under.Names.contains ("__GNUC_GNU_INLINE__"),         "less those which it does not define under it ... failed !");
          assert (C_Under.Predefined.contains ("__SIZEOF_LONG__"),                     "and with the others ... failed !");
+
+         assert (of_CPP.Library /= null and then CPP_Under.Library /= null,           "in C++, swig4ada should define those of the C++ library ... failed !");
+         assert (of_C.Library = null and then Given.Library = null,                   "but not in C, nor without '-compiler-macros' ... failed !");
+         assert (option_Macros ("-c++ -compiler-macros -I/abs -Irel").Folders.contains ("/abs")
+                 and then Natural (option_Macros ("-c++ -compiler-macros -I/abs -Irel").Folders.Length) = 1,
+                 "the folders of -I which are absolute should be kept ... failed !");
       end;
 
       ada.environment_Variables.set ("PATH", prior_Path);

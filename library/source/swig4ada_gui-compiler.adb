@@ -2869,6 +2869,41 @@ is
    swig_Answers : Answer_Maps.Map;
 
 
+   located_Path    : unbounded_String;     -- The PATH by which swig_Program last looked for swig4ada,
+   located_Program : unbounded_String;     -- and the program which it found there, "" where none,
+   is_Located      : Boolean := False;     -- once it has looked.
+
+
+   function swig_Program return String
+   --
+   -- The program of swig4ada on the PATH, else "": looked for again only where the PATH
+   -- changes, as each look tries each folder of it, and swig_Macros and library_Macros are
+   -- asked for each header which a draft reads as swig4ada sees it.
+   --
+   is
+      Path : constant String := (if ada.environment_Variables.exists ("PATH") then ada.environment_Variables.Value ("PATH") else "");
+   begin
+      if        not is_Located
+        or else Path /= located_Path
+      then
+         declare
+            use type GNAT.OS_Lib.String_Access;
+
+            Found : GNAT.OS_Lib.String_Access := GNAT.OS_Lib.Locate_Exec_On_Path ("swig4ada");
+         begin
+            located_Program := to_unbounded_String (if Found = null then "" else Found.all);
+            GNAT.OS_Lib.free (Found);
+         end;
+
+         located_Path := to_unbounded_String (Path);
+         is_Located   := True;
+      end if;
+
+      return to_String (located_Program);
+   end swig_Program;
+
+
+
    function swig_Macros (of_Compiler : in Boolean;
                          in_CPP      : in Boolean;
                          Standard    : in String) return Header.Definition_Map
@@ -2888,18 +2923,18 @@ is
 
       use GNAT.OS_Lib;
 
-      Program : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("swig4ada");
+      Program : constant String           := swig_Program;
       Option  : constant String           := (if of_Compiler then "-compiler-macros" else "-platform-macros");
       Key     : constant String           := Option & (if in_CPP then " c++ " else " c ") & Standard;
    begin
-      if Program = null
+      if Program = ""
       then
          return Header.Definition_Maps.empty_Map;
       end if;
 
       if        not swig_Answers.contains (Key)
-        or else Program.all /= swig_Answers (Key).Asked
-        or else File_Time_Stamp (Program.all) /= swig_Answers (Key).Time
+        or else Program /= swig_Answers (Key).Asked
+        or else File_Time_Stamp (Program) /= swig_Answers (Key).Time
       then
          declare
             Folder     : constant String           := check_Folder & "-platform";     -- Not the check_Folder itself, which a run of Compile may be using.
@@ -2931,7 +2966,9 @@ is
 
             for Each in asked_Macros (Switches => Switches,
                                       Language => (if in_CPP then "c++" else "c"),
-                                      Input    => "#include <limits.h>" & LF & "#include <stdint.h>" & LF).iterate
+                                      Input    => "#include <limits.h>" & LF & "#include <stdint.h>" & LF
+                                                  & (if in_CPP and then of_Compiler then "#include <version>" & LF     -- Those of the C++ library which
+                                                                                    else "")).iterate               -- swig4ada defines ahead of the interface.
             loop
                append (Text, "@@ """ & Header.Definition_Maps.Key (Each) & """ @ " & Header.Definition_Maps.Key (Each) & LF);
             end loop;
@@ -2947,7 +2984,7 @@ is
                begin
                   ada.Directories.create_Path (Folder);
                   text_File.save (Probe, to_String (Text));
-                  Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program.all, Arguments,
+                  Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program, Arguments,
                                                                                  Input  => "",
                                                                                  Status => Status'Access));
                exception
@@ -2972,14 +3009,13 @@ is
             the_Answer.Macros.exclude ("__cplusplus");          -- Which the options decide, as '-std=c++17' does,
             the_Answer.Macros.exclude ("__STDC_VERSION__");
             the_Answer.Macros.exclude ("__STDC__");             -- and which swig4ada defines of itself.
-            the_Answer.Asked := to_unbounded_String (Program.all);
-            the_Answer.Time  := File_Time_Stamp (Program.all);
+            the_Answer.Asked := to_unbounded_String (Program);
+            the_Answer.Time  := File_Time_Stamp (Program);
 
             swig_Answers.include (Key, the_Answer);
          end;
       end if;
 
-      free (Program);
       return swig_Answers (Key).Macros;
    end swig_Macros;
 
@@ -2992,6 +3028,335 @@ is
 
    function swig_compiler_Macros (is_CPP : in Boolean;   Standard : in String := "") return Header.Definition_Map
    is (swig_Macros (of_Compiler => True, in_CPP => is_CPP, Standard => Standard));
+
+
+
+   -- What swig4ada told of the headers of the compiler's C++ library (library_Macros), under a
+   -- standard ('c++20'): each name asked, the headers of the library of them, each with its
+   -- macros, the names of the macros of the library which it was asked of, and which swig4ada
+   -- it was, of what time.
+   --
+   type library_Answer is
+      record
+         Asked   : Header.Name_Set;
+         Headers : Header.Library_Map;
+         Macros  : Filenames.Vector;
+         Program : unbounded_String;
+         Time    : GNAT.OS_Lib.OS_Time;
+      end record;
+
+   package library_Answer_Maps is new ada.Containers.indefinite_ordered_Maps (String, library_Answer);
+   package found_File_Maps     is new ada.Containers.indefinite_hashed_Maps  (String, Boolean, ada.Strings.Hash, "=");
+
+   library_Answers : library_Answer_Maps.Map;
+   found_Files     : found_File_Maps.Map;     -- Whether a file of a folder of '-I', of the name of a header of the library, is there,
+   library_Files   : found_File_Maps.Map;     -- and whether a name is of a file of the library's folders (of_Library).
+   Library_Places  : Filenames.Vector;        -- Those folders,
+   are_Places_Read : Boolean := False;        -- once they are found.
+
+
+   function of_Library (Name : in String) return Boolean
+   --
+   -- Whether the Name is of a file of the folders of the compiler's C++ library, as swig4ada's
+   -- table of its headers is of each such file (its 'make_library_macros.py'): of those in
+   -- which g++ looks which hold one of the files by which swig4ada knows such a folder. Else
+   -- swig4ada would be asked of each name of a header of the libraries, a run for each header
+   -- which names another, as boost's do, which made drafting take 29% longer.
+   --
+   is
+      use GNAT.OS_Lib;
+   begin
+      if not are_Places_Read
+      then
+         are_Places_Read := True;
+
+         for Each of search_Folders (is_CPP => True)
+         loop
+            if        is_regular_File (Each & "/bits/stl_algobase.h")     -- Of its headers,
+              or else is_regular_File (Each & "/bits/c++config.h")        -- of those of the target,
+              or else is_regular_File (Each & "/backward_warning.h")      -- and of the older ones.
+            then
+               Library_Places.append (Each);
+            end if;
+         end loop;
+      end if;
+
+      if not library_Files.contains (Name)
+      then
+         library_Files.insert (Name, (for some Each of Library_Places => is_regular_File (Each & "/" & Name)));
+      end if;
+
+      return library_Files (Name);
+   end of_Library;
+
+
+   function library_Macros (Names       : in Header.Name_Set;
+                            CPP_Version : in Positive;
+                            Folders     : in Header.Name_Set) return Header.Library_Map
+   is
+      use GNAT.OS_Lib;
+
+      Standard : constant String := (if    CPP_Version >= 202302 then "c++23"     -- As swig4ada takes the standard of '__cplusplus'.
+                                     elsif CPP_Version >= 202002 then "c++20"
+                                     elsif CPP_Version >= 201703 then "c++17"
+                                     elsif CPP_Version >= 201402 then "c++14"
+                                     elsif CPP_Version >= 201103 then "c++11"
+                                     else                             "c++98");
+      Program  : constant String := swig_Program;
+      Result   : Header.Library_Map;
+
+
+      function is_Found (Name : in String) return Boolean
+      --
+      -- Whether one of the Folders has a file of the Name.
+      --
+      is
+      begin
+         for Folder of Folders
+         loop
+            declare
+               Place : constant String := Folder & "/" & Name;
+            begin
+               if not found_Files.contains (Place)
+               then
+                  found_Files.insert (Place, is_regular_File (Place));
+               end if;
+
+               if found_Files (Place)
+               then
+                  return True;
+               end if;
+            end;
+         end loop;
+
+         return False;
+      end is_Found;
+
+
+      procedure take (Output : in String;   Into : in out library_Answer)
+      --
+      -- The headers of the library which the Output of the probe tells of: of each, a line '@@
+      -- "chrono" @ 1', and of each of its macros '@@ "chrono" "__cpp_lib_chrono" @ 201907L', where
+      -- its expansion is not its name.
+      --
+      is
+         Marker : constant String := "@@ """;
+         First  :          Positive := Output'First;
+         Last   :          Natural;
+      begin
+         while First <= Output'Last
+         loop
+            Last := Index (Output, [1 => LF], From => First);
+            Last := (if Last = 0 then Output'Last else Last - 1);
+
+            declare
+               Line    : constant String  := trim (Output (First .. Last), ada.Strings.maps.Null_Set, ada.Strings.maps.to_Set (" " & ASCII.CR));
+               Closing : constant Natural := (if         Line'Length > Marker'Length
+                                                and then Line (Line'First .. Line'First + Marker'Length - 1) = Marker
+                                              then Index (Line, """", From => Line'First + Marker'Length)
+                                              else 0);     -- Of the name of the header.
+            begin
+               if Closing > Line'First + Marker'Length
+               then
+                  declare
+                     Name : constant String := Line (Line'First + Marker'Length .. Closing - 1);
+                  begin
+                     if Line (Closing + 1 .. Line'Last) = " @ 1"     -- As swig4ada takes it for a header of the library.
+                     then
+                        Into.Headers.include (Name, Header.Definition_Maps.empty_Map);
+
+                     elsif      Closing + 2 < Line'Last
+                       and then Line (Closing + 1 .. Closing + 2) = " """
+                       and then Into.Headers.contains (Name)
+                     then
+                        declare
+                           Ending : constant Natural := Index (Line, """ @", From => Closing + 3);     -- Of the name of the macro.
+                        begin
+                           if Ending > Closing + 3
+                           then
+                              declare
+                                 Macro     : constant String := Line (Closing + 3 .. Ending - 1);
+                                 Expansion : constant String := trim (Line (Ending + 3 .. Line'Last), ada.Strings.Both);
+                              begin
+                                 if Expansion not in "" | Macro
+                                 then
+                                    Into.Headers (Name).include (Macro, Macro & ' ' & Expansion);
+                                 end if;
+                              end;
+                           end if;
+                        end;
+                     end if;
+                  end;
+               end if;
+            end;
+
+            First := Last + 2;
+         end loop;
+      end take;
+
+      -- The headers of the C++ library which the standard names, which are asked at once, the
+      -- first time, as most headers which include one of the library include some of them.
+      --
+      Usual : constant String := "algorithm any array atomic barrier bit bitset charconv chrono codecvt compare complex concepts "
+                               & "condition_variable coroutine deque exception execution expected filesystem format forward_list "
+                               & "fstream functional future initializer_list iomanip ios iosfwd iostream istream iterator latch limits "
+                               & "list locale map memory memory_resource mutex new numbers numeric optional ostream print queue random "
+                               & "ranges ratio regex scoped_allocator semaphore set shared_mutex source_location span spanstream "
+                               & "sstream stack stacktrace stdexcept stop_token streambuf string string_view syncstream system_error "
+                               & "thread tuple type_traits typeindex typeinfo unordered_map unordered_set utility valarray variant "
+                               & "vector version cassert cctype cerrno cfenv cfloat cinttypes climits clocale cmath csetjmp csignal "
+                               & "cstdarg cstddef cstdint cstdio cstdlib cstring ctime cuchar cwchar cwctype ";
+
+   begin
+      if Program = ""
+      then
+         return Result;
+      end if;
+
+      if        not library_Answers.contains (Standard)
+        or else Program /= library_Answers (Standard).Program
+        or else File_Time_Stamp (Program) /= library_Answers (Standard).Time
+      then
+         declare
+            Fresh : library_Answer;
+         begin
+            for Each in asked_Macros (Switches => ["-std=" & Standard],
+                                      Language => "c++",
+                                      Input    => "#include <version>" & LF).iterate
+            loop
+               declare
+                  Name : constant String := Header.Definition_Maps.Key (Each);
+               begin
+                  if Head (Name, 10) = "__cpp_lib_"
+                  then
+                     Fresh.Macros.append (Name);
+                  end if;
+               end;
+            end loop;
+
+            Fresh.Program := to_unbounded_String (Program);
+            Fresh.Time    := File_Time_Stamp (Program);
+
+            library_Answers.include (Standard, Fresh);
+         end;
+      end if;
+
+      declare
+         the_Answer : library_Answer renames library_Answers (Standard);
+         Missing    :          Header.Name_Set;
+      begin
+         for Name of Names
+         loop
+            if         not the_Answer.Asked.contains (Name)
+              and then of_Library (Name)
+            then
+               Missing.include (Name);
+            end if;
+         end loop;
+
+         if         not Missing.is_Empty
+           and then the_Answer.Asked.is_Empty
+         then
+            declare
+               First : Positive := Usual'First;
+               Last  : Natural;
+            begin
+               while First < Usual'Last
+               loop
+                  Last := Index (Usual, " ", From => First);
+
+                  if of_Library (Usual (First .. Last - 1))
+                  then
+                     Missing.include (Usual (First .. Last - 1));
+                  end if;
+
+                  First := Last + 1;
+               end loop;
+            end;
+         end if;
+
+         if not Missing.is_Empty
+         then
+            declare
+               Folder : constant String           := check_Folder & "-library";     -- Not the check_Folder itself, which a run of Compile may be using.
+               Probe  : constant String           := Folder & "/probe.i";
+               Text   :          unbounded_String := to_unbounded_String ("%module probe" & LF);
+               Status : aliased  Integer          := 1;
+               Output :          unbounded_String;
+            begin
+               for Name of Missing
+               loop
+                  for Macro of the_Answer.Macros     -- As swig4ada leaves one which is defined already, as by a header asked ahead.
+                  loop
+                     append (Text, "#undef " & Macro & LF);
+                  end loop;
+
+                  append (Text, "#include <" & Name & ">" & LF
+                              & "#if __has_include (<" & Name & ">)" & LF     -- Of a header of the library, which swig4ada takes for one which is there.
+                              & "#define swig4ada_GUI_library 1" & LF
+                              & "#else" & LF
+                              & "#define swig4ada_GUI_library 0" & LF
+                              & "#endif" & LF
+                              & "@@ """ & Name & """ @ swig4ada_GUI_library" & LF
+                              & "#undef swig4ada_GUI_library" & LF);
+
+                  for Macro of the_Answer.Macros
+                  loop
+                     append (Text, "@@ """ & Name & """ """ & Macro & """ @ " & Macro & LF);
+                  end loop;
+               end loop;
+
+               declare
+                  Arguments : Argument_List := [new String'("-ada"),
+                                                new String'("-c++"),
+                                                new String'("-compiler-macros"),
+                                                new String'("-std=" & Standard),
+                                                new String'("-E"),
+                                                new String'(Probe)];
+               begin
+                  begin
+                     ada.Directories.create_Path (Folder);
+                     text_File.save (Probe, to_String (Text));
+                     Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program, Arguments,
+                                                                                    Input  => "",
+                                                                                    Status => Status'Access));
+                  exception
+                     when GNAT.Expect.Invalid_Process | ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                        Status := 1;
+                  end;
+
+                  for Each of Arguments
+                  loop
+                     free (Each);
+                  end loop;
+               end;
+
+               if ada.Directories.exists (Folder)
+               then
+                  ada.Directories.delete_Tree (Folder);
+               end if;
+
+               if Status = 0
+               then
+                  take (to_String (Output), Into => the_Answer);
+               end if;
+
+               the_Answer.Asked.union (Missing);
+            end;
+         end if;
+
+         for Name of Names
+         loop
+            if the_Answer.Headers.contains (Name)
+            then
+               Result.insert (Name, (if is_Found (Name) then Header.Definition_Maps.empty_Map     -- As swig4ada then finds that file.
+                                                         else the_Answer.Headers (Name)));
+            end if;
+         end loop;
+      end;
+
+      return Result;
+   end library_Macros;
 
 
 

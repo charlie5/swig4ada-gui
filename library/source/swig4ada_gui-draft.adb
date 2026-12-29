@@ -785,6 +785,57 @@ is
       end is_Defined;
 
 
+      -- Of each macro which the compiler's C++ library decides, as swig4ada reads a header
+      -- where it defines the macros of the library's headers which that includes (Header.
+      -- Known_Macros.Library, read_Library), its definition there, "" where it undefines it, or
+      -- "?" where it may or may not be defined; and of each header, the macros which it so
+      -- decides.
+      --
+      package decided_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
+
+      Library_Values : Header.Definition_Map;
+      Decided_In     : decided_Maps.Map;
+
+
+      function is_Decided (Name : in String) return Boolean
+      --
+      -- Whether the library decides that the macro of the Name is defined, as a definition of it.
+      --
+      is (         Library_Values.contains (Name)
+          and then Library_Values (Name) not in "" | "?");
+
+
+      procedure decide (Values : in out Header.Definition_Map;   By : in String)
+      --
+      -- Puts in place of each of the Values which the header By decides by the library what it
+      -- decides, or takes it out where it is not sure to be defined.
+      --
+      is
+         Names : Header.Name_Set;
+      begin
+         if not Decided_In.contains (By)
+         then
+            return;
+         end if;
+
+         for Each in Values.iterate
+         loop
+            if Decided_In (By).contains (Header.Definition_Maps.Key (Each))
+            then
+               Names.insert (Header.Definition_Maps.Key (Each));
+            end if;
+         end loop;
+
+         for Each of Names
+         loop
+            if is_Decided (Each)
+            then   Values.include (Each, Library_Values (Each));
+            else   Values.exclude (Each);
+            end if;
+         end loop;
+      end decide;
+
+
       function is_CPP return Boolean;     -- Whether the draft is of C++, as the headers ordered so far tell (below),
       function so_Far_CPP return Boolean;     -- and the headers visited so far, or its modules.
 
@@ -808,7 +859,28 @@ is
          begin
             if        Values.contains (Name)
               or else Depth > 9
-              or else not is_Defined (Name, Includer => Includer,  Plainly => Plainly)
+            then
+               return;
+
+            elsif Library_Values.contains (Name)     -- As swig4ada reads the header which defines it, with the macros of the C++ library.
+            then
+               if is_Decided (Name)
+               then
+                  declare
+                     Definition : constant String := Library_Values (Name);
+                  begin
+                     Values.insert (Name, Definition);
+
+                     for Other of Header.Names_of (Definition (Definition'First + Name'Length .. Definition'Last))
+                     loop
+                        add (Other, Depth + 1);
+                     end loop;
+                  end;
+               end if;
+
+               return;
+
+            elsif not is_Defined (Name, Includer => Includer,  Plainly => Plainly)
             then
                return;
             end if;
@@ -924,6 +996,84 @@ is
       end is_Made;
 
 
+      has_Library   : Boolean := False;       -- Whether make_library_Ahead has made the
+      Library_Base  : Header.Known_Macros;    -- macros which swig4ada defines ahead of the headers of a draft of C++, with those of the C++ library,
+      visited_Names : Header.Name_Set;        -- and those which the headers visited define, in any part (visit).
+
+
+      procedure make_library_Ahead
+      --
+      -- Makes the Library_Base, once: the macros which swig4ada defines ahead of a header of a
+      -- draft of C++ where it is given '-compiler-macros', with the Library, of those of the C++
+      -- library (Header.Known_Macros), under the standard of a module, else that which gcc
+      -- compiles with of itself, as the draft is likely to be given (choose_Standard), which is
+      -- chosen only once the headers are ordered; with the '-D' and '-I' of the modules'
+      -- options, and among the Names those which the modules define, whole. Its Library is null
+      -- where swig4ada knows not the option. It is made in place, as a copy of it for each
+      -- header visited made drafting take 1% longer.
+      --
+      is
+      begin
+         if not has_Library
+         then
+            has_Library := True;
+
+            if not Compiler.swig_compiler_Macros (is_CPP => True).is_Empty
+            then
+               declare
+                  Given    : unbounded_String;
+                  Standard : unbounded_String;
+               begin
+                  for Each of Modules
+                  loop
+                     for Word of Each.Options
+                     loop
+                        if         Word'Length > 2
+                          and then Word (Word'First .. Word'First + 1) in "-D" | "-I"
+                        then
+                           append (Given, Generator.to_Option (Word) & ' ');
+
+                        elsif      Word'Length > 5
+                          and then Word (Word'First .. Word'First + 4) = "-std="
+                        then
+                           Standard := to_unbounded_String (Word);
+                        end if;
+                     end loop;
+                  end loop;
+
+                  if Standard = ""
+                  then
+                     for Each of Module.Standards_of (is_CPP => True)
+                     loop
+                        if Each.Version <= Compiler.own_Version (is_CPP => True)
+                        then
+                           Standard := to_unbounded_String (Module.Option_of (Each, is_CPP => True));
+                        end if;
+                     end loop;
+                  end if;
+
+                  Library_Base := Module.option_Macros ("-c++ " & Compiler.compiler_Options (is_CPP => True) & ' ' & to_String (Given) & to_String (Standard));
+
+                  for Each of Modules
+                  loop
+                     Library_Base.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
+
+                     for Filename of Each.Bound
+                     loop
+                        Library_Base.Names.union (Header.defined_Names (text_File.load (Filename)));
+                     end loop;
+                  end loop;
+               end;
+            end if;
+         end if;
+      end make_library_Ahead;
+
+
+      type library_Decision is (none, not_Seen, sure_Seen);     -- Of an include which swig4ada does not see only with the macros of the C++ library, or is sure to see only with them.
+
+      package Decision_Vectors is new ada.Containers.Vectors (Positive, library_Decision);
+
+
       procedure visit (Filename : in String;   Includer  : in String                := "";
                                                Include   : in Natural               := 0;
                                                Inherited : in Header.Definition_Map := Header.Definition_Maps.empty_Map)
@@ -962,8 +1112,165 @@ is
       -- cause to visit it again.
       --
       is
-         Macros : Header.Definition_Map;     -- Those given which it tests,
-         Used   : Header.Definition_Map;     -- and those which it names, of which Defines takes those of its code.
+         Macros  : Header.Definition_Map;     -- Those given which it tests,
+         Used    : Header.Definition_Map;     -- and those which it names, of which Defines takes those of its code.
+         Decided : Decision_Vectors.Vector;   -- Of each of its includes, by its number, what the C++ library decides of it (read_Library).
+
+
+         procedure read_Library
+         --
+         -- Where swig4ada reads the header with the macros of the C++ library (Library_Base), in a
+         -- draft of C++, and it tests them, or one which the library decides (Library_Values), as
+         -- boost parser's config.hpp tests '__cpp_lib_concepts', which <iterator> defines, and its
+         -- detail/text/config.hpp the BOOST_PARSER_USE_CONCEPTS of that, it is read with them and
+         -- without (Header.Reading_of), each with the macros given to it, the others which the
+         -- library decides, but without, and those which the headers visited, but itself, may
+         -- define, as may be defined ahead, but without those which swig4ada defines from the
+         -- start, of the headers which every wrapper includes, as '__cpp_lib_concepts', as else a
+         -- macro which the header decides by one of them is not one which the library decides: an
+         -- include which swig4ada does not see only with them is not followed, as config.hpp's of
+         -- subrange.hpp in the '#else' of '#if defined (__cpp_lib_ranges) &&
+         -- BOOST_PARSER_USE_CONCEPTS', at which the draft placed config.hpp after the headers
+         -- which it gives BOOST_PARSER_USE_CONCEPTS, and defined that as 0 around them, where
+         -- swig4ada and g++ see 1; and one which it is sure to see only with them is, though it is
+         -- doubtful. The macros which it is sure of at its end otherwise are those which the
+         -- library decides, for the headers after it.
+         --
+         is
+            use type Header.Library_Function;
+         begin
+            if not so_Far_CPP
+            then
+               return;
+            end if;
+
+            if not (for some Name of the_Headers (Filename).tested_Names =>         ada.Strings.fixed.Head (Name, 10) = "__cpp_lib_"     -- Of the library,
+                                                                            or else Name                              = "__has_include"  -- which may be asked of its headers,
+                                                                            or else Library_Values.contains (Name))                      -- or which it decides.
+            then
+               return;
+            end if;
+
+            make_library_Ahead;
+
+            if Library_Base.Library = null
+            then
+               return;
+            end if;
+
+            declare
+               Base : Header.Known_Macros renames Library_Base;
+               Text : constant String := text_File.load (Filename);
+            begin
+               declare
+                  Without : Header.Known_Macros := Base;
+                  With_It : Header.Known_Macros;
+               begin
+                  Without.Library := null;
+                  Without.Names.union      (visited_Names);
+                  Without.Names.difference (the_Headers (Filename).Macros);
+
+                  for Each in gcc_Ahead.iterate
+                  loop
+                     Without.Predefined.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+                     Without.Names     .include (Header.Definition_Maps.Key (Each));
+                  end loop;
+
+                  for Each in Macros.iterate
+                  loop
+                     Without.Predefined.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
+                     Without.Names     .include (Header.Definition_Maps.Key (Each));
+                  end loop;
+
+                  With_It         := Without;
+                  With_It.Library := Base.Library;
+
+                  declare
+                     Library : Header.Name_Set;     -- Those of the library which swig4ada defines from the start, which the reading
+                  begin                             -- without the library has not, as '__cpp_lib_concepts', which boost parser's
+                     for Each in Without.Predefined.iterate     -- config.hpp tests.
+                     loop
+                        if ada.Strings.fixed.Head (Header.Definition_Maps.Key (Each), 10) = "__cpp_lib_"
+                        then
+                           Library.include (Header.Definition_Maps.Key (Each));
+                        end if;
+                     end loop;
+
+                     for Each of Library
+                     loop
+                        Without.Predefined.exclude (Each);
+                        Without.Names     .exclude (Each);
+                     end loop;
+                  end;
+
+                  for Each in Library_Values.iterate
+                  loop
+                     declare
+                        Name : constant String := Header.Definition_Maps.Key (Each);
+                     begin
+                        if         is_Decided (Name)
+                          and then not Macros.contains (Name)
+                          and then not the_Headers (Filename).Macros.contains (Name)     -- As one which it defines itself is not decided ahead of it.
+                        then
+                           With_It.Predefined.include (Name, Header.Definition_Maps.Element (Each));
+                           With_It.Names     .include (Name);
+                        end if;
+                     end;
+                  end loop;
+
+                  declare
+                     Doubtful  : constant Boolean        := (for some Each of the_Headers (Filename).Includes => Each.is_Doubtful);     -- As only such may be sure_Seen.
+                     With_Them : constant Header.Reading := Header.Reading_of (Text, is_CPP => True, Ahead => With_It, Doubtful_Too => Doubtful);
+                     Otherwise : constant Header.Reading := Header.Reading_of (Text, is_CPP => True, Ahead => Without, Doubtful_Too => Doubtful);
+                     Names     :          Header.Name_Set;
+
+
+                     function Value (Of_It : in Header.Reading;   Ahead : in Header.Known_Macros;   Name : in String) return String
+                     is (if    Of_It.Values.contains (Name)    then Of_It.Values (Name)
+                         elsif Ahead.Predefined.contains (Name) then Ahead.Predefined (Name)     -- As one which it leaves as it was.
+                         else                                       "?");
+
+                  begin
+                     for Each of the_Headers (Filename).Includes
+                     loop
+                        Decided.append ((if    Each.Line not in With_Them.Unseen'Range                                                 then none
+                                         elsif With_Them.Unseen   (Each.Line).Part /= 0 and then Otherwise.Unseen   (Each.Line).Part  = 0 then not_Seen
+                                         elsif With_Them.Doubtful (Each.Line).Part  = 0 and then Otherwise.Doubtful (Each.Line).Part /= 0 then sure_Seen
+                                         else                                                                                              none));
+                     end loop;
+
+                     for Each in With_Them.Values.iterate
+                     loop
+                        Names.include (Header.Definition_Maps.Key (Each));
+                     end loop;
+
+                     for Each in Otherwise.Values.iterate
+                     loop
+                        Names.include (Header.Definition_Maps.Key (Each));
+                     end loop;
+
+                     for Name of Names
+                     loop
+                        if Value (With_Them, With_It, Name) /= Value (Otherwise, Without, Name)
+                        then
+                           Library_Values.include (Name, Value (With_Them, With_It, Name));
+
+                           if not Decided_In.contains (Filename)
+                           then
+                              Decided_In.insert (Filename, Header.Name_Sets.empty_Set);
+                           end if;
+
+                           Decided_In (Filename).include (Name);
+                        end if;
+                     end loop;
+                  end;
+               end;
+            end;
+         end read_Library;
+
+
+         function Decision_of (Number : in Positive) return library_Decision
+         is (if Number <= Decided.last_Index then Decided (Number) else none);
 
 
          function computed_Name (Macro : in String) return String
@@ -1313,6 +1620,7 @@ is
                     and then not (for some Name of Header.hiding_Names (Each) => is_Defined (Name, Includer => Filename,     -- As one ordered has.
                                                                                                          Plainly  => True))
                     and then not is_Unread (Each, Includer => Filename, Given => Macros)
+                    and then Decision_of (Number) /= not_Seen     -- As swig4ada does not see it, with the macros of the C++ library.
                   then
                      declare
                         Found : constant String := found_Header (Each, Includer => Filename);
@@ -1325,8 +1633,10 @@ is
                              and then not Chosen.contains (Found)
                              and then not (for some Name of Header.needed_Names (Each) =>        Macros.contains (Name)
                                                                                   or else gcc_Ahead.contains (Name)
-                                                                                  or else is_Defined (Name, Includer => Filename))
+                                                                                  or else is_Defined (Name, Includer => Filename)
+                                                                                  or else is_Decided (Name))
                              and then not is_Likely (Each, Includer => Filename, Given => Macros)
+                             and then Decision_of (Number) /= sure_Seen     -- As swig4ada is sure to see it, with the macros of the C++ library.
                         then
                            if Each.is_Late = are_Late
                            then
@@ -1352,6 +1662,8 @@ is
                               loop
                                  Passed.include (Header.Definition_Maps.Key (Each), Header.Definition_Maps.Element (Each));
                               end loop;
+
+                              decide (Passed, By => Filename);
 
                               visit (Found, Includer  => Filename,
                                             Include   => Number,
@@ -1413,6 +1725,7 @@ is
          then
             Macros := Header.given_Macros (the_Headers (Includer), Include,
                                            Names => the_Headers (Filename).tested_Names);
+            decide (Macros, By => Includer);
 
             for Each in Inherited.iterate
             loop
@@ -1439,6 +1752,8 @@ is
          if not Visited.contains (Filename)
          then
             Visited.append (Filename);     -- Before its includes are visited, as they may include it.
+            visited_Names.union (the_Headers (Filename).Macros);
+            read_Library;
             visit_All;
 
          elsif         not Macros   .is_Empty
@@ -1446,6 +1761,7 @@ is
               and then not Revisited.contains (Filename)
          then
             Revisited.append (Filename);
+            read_Library;
             visit_All;
          end if;
       end visit;
@@ -1541,6 +1857,37 @@ is
       end add_defined;
 
 
+      Library_In : Name_Set_Maps.Map;     -- The macros of the compiler's C++ library which each header's includes may define, by its name and standard.
+
+
+      function library_Names (Filename : in String;   Ahead : in Header.Known_Macros) return Header.Name_Set
+      --
+      -- Those which swig4ada may define where the header includes one of the compiler's C++
+      -- library (Header.library_Names), under the standard of the Ahead, as they are then
+      -- defined for the headers after it too.
+      --
+      is
+         use type Header.Library_Function;
+
+         Key : constant String := Filename & Ahead.CPP_Version'Image;
+      begin
+         if Ahead.Library = null     -- As in C, or where swig4ada knows not '-compiler-macros'.
+         then
+            return Header.Name_Sets.empty_Set;
+
+         elsif not Library_In.contains (Key)
+         then
+            Library_In.insert (Key, Header.library_Names (the_Headers (Filename),
+                                                          (if the_Headers (Filename).tested_Names.contains ("__has_include")
+                                                           then text_File.load (Filename)     -- As it is read only then.
+                                                           else ""),
+                                                          Ahead));
+         end if;
+
+         return Library_In (Key);
+      end library_Names;
+
+
       function Defines (Filename : in String) return Header.Definition_Map
       --
       -- Those of the macros given to the header (visit) which the draft is to define around it:
@@ -1569,7 +1916,10 @@ is
             loop
                exit when Each = Filename;
 
-               if the_Headers (Each).sure_Macros.contains (Macro)
+               if        the_Headers (Each).sure_Macros.contains (Macro)
+                 or else (         Decided_In.contains (Each)     -- As swig4ada reads it with the macros of the C++ library.
+                          and then Decided_In (Each).contains (Macro)
+                          and then is_Decided (Macro))
                then
                   return True;
                end if;
@@ -2671,6 +3021,12 @@ is
 
                Process (Ordered (Each), Ahead);
                add_defined (Ordered (Each), To => Ahead.Names);
+
+               declare
+                  Included : constant Header.Name_Set := library_Names (Ordered (Each), Ahead);
+               begin
+                  Ahead.Names.union (Included);
+               end;
             end;
          end loop;
       end read_Ahead;

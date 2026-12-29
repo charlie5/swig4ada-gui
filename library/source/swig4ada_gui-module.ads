@@ -107,7 +107,10 @@ is
    -- those of the compiler ('__GNUC__', Compiler.swig_compiler_Macros), under the language and
    -- the standard of the options, as some differ by them, each in the Predefined
    -- and the Names, of the value of a '-D' where one defines it ('-D__GNUC__=16'), as it then
-   -- does. They are whole, as swig4ada defines no other but its own.
+   -- does. They are whole, as swig4ada defines no other but its own. With '-compiler-macros',
+   -- in C++, the Library is Compiler.library_Macros, as swig4ada then defines the macros of
+   -- the compiler's C++ library at an '#include' of one of its headers, and the Folders those
+   -- of the '-I' options which are absolute.
 
 
    type Standard is

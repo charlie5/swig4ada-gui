@@ -2968,7 +2968,8 @@ is
                                                              value_Condition => to_unbounded_String (value_Condition),
                                                              prior_Condition => to_unbounded_String (prior_Condition),
                                                              hiding_Macros   => (if Hiding = "" then Hiding else Hiding & " "),
-                                                             Macro           => to_unbounded_String (if is_Computed then Rest else "")));
+                                                             Macro           => to_unbounded_String (if is_Computed then Rest else ""),
+                                                             Line            => the_Line));
                            prior_Counts.append (declaration_Count);
 
                            if         not is_Quoted
@@ -3728,14 +3729,149 @@ is
 
 
 
+   function bracketed_Names (Text : in String) return Name_Set
+   --
+   -- The names in angle brackets of each '#include' of the Text, a header without its comments,
+   -- and of each '__has_include', as of '#include <chrono>' and '__has_include (<version>)',
+   -- of headers which may be of the compiler's C++ library (Known_Macros.Library).
+   --
+   is
+      Result : Name_Set;
+      First  : Positive := Text'First;
+      Last   : Natural;
+
+
+      procedure add_After (From : in Positive)
+      --
+      -- Adds the name in angle brackets which begins at or after From, past blanks, if any.
+      --
+      is
+         Start : constant Natural := Index (Text (From .. Text'Last), Blanks, Test => ada.Strings.Outside);
+      begin
+         if         Start /= 0
+           and then Text (Start) = '<'
+         then
+            declare
+               Close : constant Natural := Index (Text (Start + 1 .. Text'Last), ">");
+               Line  : constant Natural := Index (Text (Start + 1 .. Text'Last), [1 => LF]);
+            begin
+               if         Close > Start + 1
+                 and then (Line = 0 or else Close < Line)
+               then
+                  Result.include (Text (Start + 1 .. Close - 1));
+               end if;
+            end;
+         end if;
+      end add_After;
+
+   begin
+      while First <= Text'Last
+      loop
+         Last := Index (Text (First .. Text'Last), [1 => LF]);
+         Last := (if Last = 0 then Text'Last else Last - 1);
+
+         declare
+            Start : constant Natural := Index (Text (First .. Last), Blanks, Test => ada.Strings.Outside);
+         begin
+            if         Start /= 0
+              and then Text (Start) = '#'
+            then
+               declare
+                  Word_First : constant Natural := Index (Text (Start + 1 .. Last), Blanks, Test => ada.Strings.Outside);
+                  Word       : constant String  := (if Word_First = 0 then "" else first_Word (Text (Word_First .. Last)));
+               begin
+                  if Word = "include"
+                  then
+                     add_After (Word_First + Word'Length);
+
+                  elsif Word in "if" | "elif"
+                  then
+                     declare
+                        From  : Positive := Word_First;
+                        Found : Natural;
+                     begin
+                        loop
+                           Found := Index (Text (From .. Last), "__has_include");
+                           exit when Found = 0;
+
+                           declare
+                              After : constant Positive := Found + 13;
+                              Open  : constant Natural  := (if After > Last then 0
+                                                            else Index (Text (After .. Last), Blanks, Test => ada.Strings.Outside));
+                           begin
+                              if         Open /= 0
+                                and then Text (Open) = '('
+                                and then Open < Last
+                              then
+                                 add_After (Open + 1);
+                              end if;
+
+                              exit when After > Last;
+                              From := After;
+                           end;
+                        end loop;
+                     end;
+                  end if;
+               end;
+            end if;
+         end;
+
+         First := Last + 2;
+      end loop;
+
+      return Result;
+   end bracketed_Names;
+
+
+   function asks_Library (Text : in String) return Boolean
+   --
+   -- Whether the Text names a macro of the compiler's C++ library ('__cpp_lib_chrono') or asks
+   -- '__has_include', in one pass, as two searches of each header which is read as seen made
+   -- drafting take 1% longer.
+   --
+   is
+      Rest : Natural;
+   begin
+      for Each in Text'First .. Text'Last - 8
+      loop
+         if         Text (Each)     = '_'
+           and then Text (Each + 1) = '_'
+         then
+            Rest := Text'Last - Each - 1;
+
+            if        (Rest >= 7  and then Text (Each + 2 .. Each + 8)  = "cpp_lib")
+              or else (Rest >= 11 and then Text (Each + 2 .. Each + 12) = "has_include")
+            then
+               return True;
+            end if;
+         end if;
+      end loop;
+
+      return False;
+   end asks_Library;
+
+
+
+   function is_Library_On (Ahead : in Known_Macros) return Boolean
+   --
+   -- Whether swig4ada defines the macros of the compiler's C++ library, as the Ahead have it, in
+   -- C++: where it is given '-compiler-macros', which defines '__GNUC__'.
+   --
+   is (         Ahead.Library /= null
+       and then Ahead.Predefined.contains ("__GNUC__")
+       and then not Ahead.Undefined.contains ("__GNUC__"));
+
+
+
    function read_Seen (Text     : in     String;
                        is_CPP   : in     Boolean;
                        Ahead    : in     Known_Macros;
                        Doubtful : in     Boolean;
-                       Unseen   :    out Unseen_Lines) return String
+                       Unseen   :    out Unseen_Lines;
+                       Values   : access Definition_Map := null) return String
    --
    -- That of as_Seen, with the Unseen of unseen_Parts, of each of the line_Count of the Text,
-   -- or of doubtful_Parts where Doubtful.
+   -- or of doubtful_Parts where Doubtful, and the Values of Reading_of, where they are asked.
    --
    is
       type Truth is (No, Yes, Maybe);
@@ -3770,6 +3906,14 @@ is
       package Body_Maps is new ada.Containers.indefinite_ordered_Maps (String, String);
 
       Bodies : Body_Maps.Map;
+
+      -- The headers of the compiler's C++ library which the header names, where swig4ada defines
+      -- their macros, as they come, each with those (Known_Macros.Library).
+      --
+      Library_On : constant Boolean :=          is_CPP     -- Where they may matter, as a condition may test them.
+                                       and then is_Library_On (Ahead)
+                                       and then asks_Library (Text);
+      Library    :          Library_Map;
 
       -- Of each '#if' which the line is within, the innermost last.
       --
@@ -4204,6 +4348,33 @@ is
 
             elsif is_Word (Token (Token'First))
             then
+               if         Token = "__has_include"     -- Of a header of the compiler's C++ library, which swig4ada takes for one which is there.
+                 and then Library_On
+                 and then is_Defined ("__GNUC__") = Yes
+                 and then Next = "("
+                 and then Cursor + 1 <= Tokens.last_Index
+                 and then Tokens (Cursor + 1) = "<"
+               then
+                  declare
+                     Asked : unbounded_String;
+                     Each  : Positive := Cursor + 2;
+                  begin
+                     while Each <= Tokens.last_Index and then Tokens (Each) /= ">"
+                     loop
+                        append (Asked, Tokens (Each));
+                        Each := Each + 1;
+                     end loop;
+
+                     if         Each < Tokens.last_Index
+                       and then Tokens (Each + 1) = ")"
+                       and then Library.contains (to_String (Asked))
+                     then
+                        Cursor := Each + 2;
+                        return (True, 1);
+                     end if;
+                  end;
+               end if;
+
                if Next = "("     -- A macro of parameters.
                then
                   if is_Defined (Token) = No
@@ -4609,6 +4780,59 @@ is
          then
             States.include (Name, (if Seen = Yes or else is_Defined (Name) = No then No else Maybe));
             Bodies.exclude (Name);
+
+         elsif         Directive = "include"
+              and then Seen /= No
+              and then Library_On
+              and then is_Defined ("__GNUC__") = Yes
+         then
+            declare
+               Named : constant String := (if    Rest'Length > 2 and then Rest (Rest'First) = '<'
+                                           then (if Index (Rest, ">") > Rest'First + 1 then Rest (Rest'First + 1 .. Index (Rest, ">") - 1) else "")
+                                           elsif Rest = Name and then Bodies.contains (Name)     -- A computed include, of a macro whose body is the name.
+                                           then trim (Bodies (Name), Blanks, Blanks)
+                                           else "");
+               Header : constant String := (if         Rest = Name
+                                              and then Named'Length > 2
+                                              and then Named (Named'First) = '<'
+                                              and then Named (Named'Last)  = '>'
+                                            then Named (Named'First + 1 .. Named'Last - 1)
+                                            elsif Rest = Name
+                                            then ""
+                                            else Named);
+            begin
+               if         Header /= ""
+                 and then not Library.contains (Header)     -- As of a computed include, whose name the text does not have.
+               then
+                  for Each in Ahead.Library (Name_Sets.to_Set (Header), Ahead.CPP_Version, Ahead.Folders).iterate
+                  loop
+                     Library.include (Library_Maps.Key (Each), Library_Maps.Element (Each));
+                  end loop;
+               end if;
+
+               if Library.contains (Header)
+               then
+                  for Each in Library (Header).iterate
+                  loop
+                     declare
+                        Macro      : constant String := Definition_Maps.Key     (Each);
+                        Definition : constant String := Definition_Maps.Element (Each);
+                     begin
+                        if is_Defined (Macro) /= Yes     -- As swig4ada leaves one which is defined already.
+                        then
+                           if Seen = Yes
+                           then
+                              States.include (Macro, Yes);
+                              Bodies.include (Macro, Definition (Definition'First + Macro'Length .. Definition'Last));     -- One of the library has but one value under a standard.
+                           else
+                              States.include (Macro, Maybe);
+                              Bodies.exclude (Macro);
+                           end if;
+                        end if;
+                     end;
+                  end loop;
+               end if;
+            end;
          end if;
       end read_Directive;
 
@@ -4631,6 +4855,11 @@ is
             Bodies.include (Key, Definition (Definition'First + Key'Length .. Definition'Last));
          end;
       end loop;
+
+      if Library_On
+      then
+         Library := Ahead.Library (bracketed_Names (Result), Ahead.CPP_Version, Ahead.Folders);
+      end if;
 
       while First <= Result'Last
       loop
@@ -4679,6 +4908,29 @@ is
          Number     := Number    + 1;
       end loop;
 
+      if Values /= null
+      then
+         for Each in States.iterate
+         loop
+            declare
+               Name  : constant String := Truth_Maps.Key (Each);
+               State : constant Truth  := Truth_Maps.Element (Each);
+            begin
+               if State = No
+               then
+                  Values.include (Name, "");
+
+               elsif     State = Yes
+                 and then Bodies.contains (Name)
+                 and then not (         Ahead.Predefined.contains (Name)
+                               and then Ahead.Predefined (Name) = Name & Bodies (Name))
+               then
+                  Values.include (Name, Name & Bodies (Name));
+               end if;
+            end;
+         end loop;
+      end if;
+
       return Result;
    end read_Seen;
 
@@ -4703,6 +4955,35 @@ is
    begin
       return Result;
    end unseen_Parts;
+
+
+
+   function Reading_of (Text : in String;   is_CPP       : in Boolean;
+                                            Ahead        : in Known_Macros;
+                                            Doubtful_Too : in Boolean := True) return Reading
+   is
+   begin
+      return Result : Reading (line_Count (Text))
+      do
+         declare
+            Values : aliased Definition_Map;
+            Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => False, Unseen => Result.Unseen, Values => Values'Access);
+            pragma Unreferenced (Seen);
+         begin
+            Result.Values := Values;
+         end;
+
+         if Doubtful_Too
+         then
+            declare
+               Maybe : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => True, Unseen => Result.Doubtful);
+               pragma Unreferenced (Maybe);
+            begin
+               null;
+            end;
+         end if;
+      end return;
+   end Reading_of;
 
 
 
@@ -4794,6 +5075,41 @@ is
       for_each_seen_Error (Text, is_CPP, Ahead, add'Access);
       return Result;
    end seen_Error_Tests;
+
+
+
+   function library_Names (Of_It : in Item;   Text : in String;   Ahead : in Known_Macros) return Name_Set
+   is
+      Result : Name_Set;
+      Names  : Name_Set;
+   begin
+      if is_Library_On (Ahead)
+      then
+         for Each of Of_It.Includes
+         loop
+            if         not Each.is_Quoted
+              and then Length (Each.Name) /= 0
+            then
+               Names.include (to_String (Each.Name));
+            end if;
+         end loop;
+
+         if Of_It.tested_Names.contains ("__has_include")
+         then
+            Names.union (bracketed_Names (without_Comments (Text)));
+         end if;
+
+         for Each of Ahead.Library (Names, Ahead.CPP_Version, Ahead.Folders)
+         loop
+            for Macro in Each.iterate
+            loop
+               Result.include (Definition_Maps.Key (Macro));
+            end loop;
+         end loop;
+      end if;
+
+      return Result;
+   end library_Names;
 
 
 
