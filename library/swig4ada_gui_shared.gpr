@@ -8,10 +8,23 @@ is
 
    lace_build_Mode : build_Mode_type := external ("Lace_Build_Mode", "debug");
 
+   type toolchain_Type is ("system", "alire");
 
-   -- Each build mode keeps its own objects, so switching modes forces no recompiles.
+   the_Toolchain : toolchain_Type := external ("Swig4ada_GUI_Toolchain", "system");     -- Alire's crate sets it to "alire".
+
+
+   -- Each build mode keeps its own objects, so switching modes forces no recompiles. So do the builds of Alire,
+   -- whose GNAT is not the system's (see 'alire.toml'), so that neither build recompiles the other's objects.
    --
-   object_Dir := "build/" & lace_build_Mode;
+   toolchain_Folder := "";
+
+   case the_Toolchain
+   is
+      when "system" => null;
+      when "alire"  => toolchain_Folder := "alire/";
+   end case;
+
+   object_Dir := "build/" & toolchain_Folder & lace_build_Mode;
 
 
    -- Declare various options.

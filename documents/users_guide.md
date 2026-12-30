@@ -16,12 +16,21 @@ The GUI is written in Ada 2022 with GtkAda (GTK 3) and runs on Linux.
 
 ## Getting started
 
-Build the launcher in the swig4ada-gui repository and run it, with an interface file or without:
+The swig4ada-gui repository is a crate of Alire. In it, build and run the GUI, with an interface file or without:
+
+```sh
+alr build
+alr run [-- foo.i]
+```
+
+`alr install` puts `swig4ada_gui` on your PATH (in `~/.alire/bin`). Alire builds the GUI with its own GNAT 15 and GtkAda 26, which it fetches the first time.
+
+Without Alire, build it with gprbuild, the system's GNAT and its GtkAda:
 
 ```sh
 cd applet/launcher
 gprbuild -P launcher.gpr      # add -XLace_Build_Mode=fast for a faster GUI; debug is the default
-./launcher [foo.i]
+./swig4ada_gui [foo.i]
 ```
 
 The GUI runs the `swig4ada` it finds on the PATH, normally `/usr/local/bin/swig4ada`. Upstream SWIG (`/usr/bin/swig`) has no `-ada` and will not do. Compiling a binding also needs gcc, g++ and gprbuild.

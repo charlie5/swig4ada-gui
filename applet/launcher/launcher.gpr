@@ -13,7 +13,11 @@ is
    for Main        use ("launcher.adb");
    for Source_Dirs use ("source");
 
-   package Builder  renames Swig4Ada_GUI_shared.Builder;
+   package Builder  extends Swig4Ada_GUI_shared.Builder
+   is
+      for Executable ("launcher.adb") use "swig4ada_gui";     -- The name which 'alr install' puts on the PATH.
+   end Builder;
+
    package Compiler renames Swig4Ada_GUI_shared.Compiler;
    package Binder   renames Swig4Ada_GUI_shared.Binder;
 
