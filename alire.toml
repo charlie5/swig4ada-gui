@@ -22,7 +22,8 @@ project which builds the binding, for a program to 'with'.
 The window is of GtkAda (GTK 3). The GUI runs, as it needs them, the 'swig4ada' of the PATH (not upstream SWIG,
 which has no '-ada'), gcc, g++, gprbuild and pkg-config, and the pretty printers of the system where it has them
 ('gnatpp', 'clang-format'). Under 'alr run' that is the swig4ada of the crate 'swig4ada', which puts it on the PATH.
-The folder of swig4ada's support packages (the crate 'swig4ada_support'), which nothing installs, is asked for once.
+There the support packages are those of the crate 'swig4ada_support', whose folder the GUI would else ask for, and
+the project which it writes of a binding 'with's that crate's, for a program's crate which depends on it too.
 
 'documents/users_guide.md' is the guide to the window. The tests are not of the crate: they need Ahven, which the
 index has not, and are built with gprbuild ('applet/test/suite').

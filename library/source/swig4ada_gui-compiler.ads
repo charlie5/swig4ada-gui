@@ -48,6 +48,7 @@ is
          Folders      : Filenames.Vector;                           -- Where they, the specs of the imported modules and the support packages are, in that order.
          Name         : ada.Strings.unbounded.unbounded_String;     -- That of the module, as its '%module' gives it, or empty where it has none.
          Support      : ada.Strings.unbounded.unbounded_String;     -- The folder of the support packages.
+         Crate        : Boolean := False;                           -- Whether it is that of the crate 'swig4ada_support' (crate_Support).
          Projects     : Filenames.Vector;                           -- Those which build the modules which it imports, as binding_Project names them.
          uses_Strings : Boolean := False;                           -- Whether a spec withs 'swig.std_Strings'.
          Checks       : check_Units;                                -- The Specs of each check unit, as check_Units_of gives them.
@@ -63,9 +64,9 @@ is
    --
    -- For the binding which swig4ada wrote of the interface file, given the Options, when run
    -- at the time Since, and whose Messages these are. The Support is the folder of the support
-   -- packages. The Libraries are written as for the linker ('-lxml2 -L/opt/lib'), but a bare
-   -- name ('xml2') is taken for that of a library, and a relative path is taken from the folder
-   -- of the interface file.
+   -- packages, which may be the crate_Support. The Libraries are written as for the linker
+   -- ('-lxml2 -L/opt/lib'), but a bare name ('xml2') is taken for that of a library, and a
+   -- relative path is taken from the folder of the interface file.
    --
    -- The specs are those of the packages which the Messages tell of creating, and of their
    -- children, which have been written since the run began, as others may be left in the
@@ -177,6 +178,13 @@ is
    -- That of 'imports.c', which refers to each of the Imports, to be written beside the project.
 
 
+   function crate_Support return String;
+   --
+   -- The folder of the support packages of the crate 'swig4ada_support', where Alire provides
+   -- it, as under 'alr run' and 'alr exec' ('SWIG4ADA_SUPPORT_ALIRE_PREFIX'): the folder
+   -- 'source' of the crate, where that has 'swig.ads' and the crate its project; else "".
+
+
    function binding_Project      (the_Plan : in Plan) return String;
    --
    -- The full name of the project which builds the binding, in the folder of its specs, and
@@ -189,7 +197,10 @@ is
    -- and the specs which the run wrote, with the projects of the support packages, which are
    -- in the Folder, and those which build the modules which it imports. A program which withs
    -- it is linked with its libraries. The library is static, but where LIBRARY_TYPE is
-   -- 'relocatable' or 'static-pic'.
+   -- 'relocatable' or 'static-pic'. Where the support packages are those of the crate
+   -- (the_Plan.Crate), it withs the crate's project by name, in place of those of the Folder,
+   -- as a program which has the crate too must have the packages once; and it is static, as
+   -- that project is no library, which the project of a shared library may not with.
 
    function support_Sources      (Folder   : in String) return Filenames.Vector;
    --
@@ -198,15 +209,18 @@ is
 
    function support_Project_Text (Folder   : in String;   Sources : in Filenames.Vector) return String;
    --
-   -- That of 'swig4ada_support.gpr', which builds the support packages, but 'swig.std_Strings',
-   -- as a library: one for all the bindings, as a program which uses two must have them once.
-   -- They are the Sources of the Folder, as support_Sources gives them.
+   -- That of 'swig4ada_gui_support.gpr', which builds the support packages, but
+   -- 'swig.std_Strings', as a library: one for all the bindings, as a program which uses two
+   -- must have them once. They are the Sources of the Folder, as support_Sources gives them.
+   -- It is named apart from the crate's project, 'swig4ada_support', which has the same
+   -- packages, but is no library.
 
    function strings_Project_Text (Folder   : in String;   Sources : in Filenames.Vector) return String;
    --
-   -- That of 'swig4ada_strings.gpr', which builds 'swig.std_Strings' as a library of its own, as
-   -- it calls functions which only the wrapper of a binding of C++ which uses 'std::string'
-   -- has, so that a program which has none may be linked with a shared library of the others.
+   -- That of 'swig4ada_gui_strings.gpr', which builds 'swig.std_Strings' as a library of its
+   -- own, as it calls functions which only the wrapper of a binding of C++ which uses
+   -- 'std::string' has, so that a program which has none may be linked with a shared library
+   -- of the others.
 
    function is_Written           (Project  : in String) return Boolean;
    --
@@ -216,8 +230,9 @@ is
    function write_Projects       (the_Plan : in Plan;   Folder : in String) return Boolean;
    --
    -- Writes the binding_Project and the projects of the support packages, the latter into the
-   -- Folder, and tells whether it did: not where the binding has no '%module', nor where a file
-   -- of the name of the binding_Project is there already which is not one of these.
+   -- Folder, but where they are those of the crate (the_Plan.Crate), and tells whether it did:
+   -- not where the binding has no '%module', nor where a file of the name of the
+   -- binding_Project is there already which is not one of these.
    --
    -- Raises the exceptions of ada.IO_Exceptions, when a file can not be written.
 

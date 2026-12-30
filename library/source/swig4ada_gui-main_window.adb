@@ -6202,7 +6202,8 @@ is
                                     Options   => to_String (run_Options),
                                     Messages  => to_String (run_Output),
                                     Since     => run_Start,
-                                    Support   => saved_Options.support_Folder,
+                                    Support   => (if Compiler.crate_Support /= "" then Compiler.crate_Support     -- Under 'alr run', the crate's.
+                                                                                 else saved_Options.support_Folder),
                                     Libraries => to_String (run_Libraries));
       rid_check_Folder;
       ada.Directories.create_Path (Folder);
@@ -6760,14 +6761,16 @@ is
 
    function support_Known return Boolean
    --
-   -- Asks where the support packages are, unless a folder which has them is remembered.
+   -- Asks where the support packages are, unless Alire provides the crate of them (under 'alr
+   -- run'), or a folder which has them is remembered.
    --
    is
       use ada.Directories;
 
       Remembered : constant String := saved_Options.support_Folder;
    begin
-      if Remembered /= "" and then exists (Remembered & "/swig.ads")
+      if        Compiler.crate_Support /= ""
+        or else (Remembered /= "" and then exists (Remembered & "/swig.ads"))
       then
          return True;
       end if;

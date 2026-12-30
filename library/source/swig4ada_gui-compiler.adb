@@ -703,6 +703,7 @@ is
       Filenames.add (Support, To => Result.Folders);
 
       Result.Support      := to_unbounded_String (Support);
+      Result.Crate        := Support /= "" and then Support = crate_Support;
       Result.Specs        := Specs_in      (specs_Folder (Filename, Options),
                                             Packages_in  (Messages),
                                             Since);
@@ -1239,6 +1240,24 @@ is
 
 
 
+   function crate_Support return String
+   is
+      Variable : constant String := "SWIG4ADA_SUPPORT_ALIRE_PREFIX";
+      Crate    : constant String := (if ada.environment_Variables.exists (Variable) then ada.environment_Variables.Value (Variable)
+                                                                                 else "");
+   begin
+      if         Crate /= ""
+        and then exists (Crate & "/swig4ada_support.gpr")
+        and then exists (Crate & "/source/swig.ads")
+      then
+         return Crate & "/source";
+      end if;
+
+      return "";
+   end crate_Support;
+
+
+
    function binding_Project (the_Plan : in Plan) return String
    is
    begin
@@ -1263,6 +1282,10 @@ is
       Language : constant String := (if the_Plan.is_CPP then "C++" else "C");
       Suffix   : constant String := (if Index (simple_Name (Wrapper), ".") = 0 then ""
                                      else Wrapper (Index (Wrapper, ".", Going => ada.Strings.Backward) .. Wrapper'Last));
+      Kind     : constant String := (if the_Plan.Crate then """static"""     -- As the crate's project is no library.
+                                                       else "swig4ada_GUI_Support.Kind");
+      kind_Dir : constant String := (if the_Plan.Crate then "static/"        -- That of the Kind, in those of the objects and the library.
+                                                       else """ & swig4ada_GUI_Support.Kind & ""/");
 
       Withs    : unbounded_String;
       Sources  : Filenames.Vector;
@@ -1270,11 +1293,16 @@ is
       Switches : Filenames.Vector := ["-w"];     -- As those of a file which swig4ada wrote are of no use to its user.
       Linking  : unbounded_String;
    begin
-      append (Withs, "with " & Quoted (Folder & "/swig4ada_support.gpr") & ";" & LF);
-
-      if the_Plan.uses_Strings
+      if the_Plan.Crate
       then
-         append (Withs, "with " & Quoted (Folder & "/swig4ada_strings.gpr") & ";" & LF);
+         append (Withs, "with ""swig4ada_support"";" & LF);     -- The crate's, which has 'swig.std_Strings' too.
+      else
+         append (Withs, "with " & Quoted (Folder & "/swig4ada_gui_support.gpr") & ";" & LF);
+
+         if the_Plan.uses_Strings
+         then
+            append (Withs, "with " & Quoted (Folder & "/swig4ada_gui_strings.gpr") & ";" & LF);
+         end if;
       end if;
 
       for Each of the_Plan.Projects
@@ -1298,7 +1326,21 @@ is
 
       Switches.append (the_Plan.Switches);
 
-      if the_Plan.Libraries.is_Empty
+      if the_Plan.Crate
+      then
+         Linking := to_unbounded_String (if the_Plan.Libraries.is_Empty
+                                         then   "-- It builds the binding as a static library, for the project of a program to 'with'. The"   & LF
+                                              & "-- binding was checked without its libraries, so that project must give them, else give them" & LF
+                                              & "-- beside Compile, and this is written with them."                                           & LF
+                                         else   "-- It builds the binding as a static library, for the project of a program to 'with', which" & LF
+                                              & "-- is then linked with the libraries which the binding was checked with."                    & LF);
+         append (Linking,   "--"                                                                                                & LF
+                          & "-- Its support packages are those of the crate 'swig4ada_support' of Alire, on which the"        & LF
+                          & "-- program's crate depends too, and whose 'Swig4ada_Support_Cpp_Exceptions' it sets to ""yes""" & LF
+                          & "-- where the binding was made with '-cpp-exceptions'. Their project is no library, which that"   & LF
+                          & "-- of a shared library may not with, so the library is static."                                  & LF);
+
+      elsif the_Plan.Libraries.is_Empty
       then
          Linking := to_unbounded_String (  "-- It builds the binding as a library, for the project of a program to 'with'. The binding was"  & LF
                                          & "-- checked without its libraries, so that project must give them, else give them beside"         & LF
@@ -1324,9 +1366,9 @@ is
              & "   for Source_Files use " & List_of (Sources, Indent => 26) & ";"                                           & LF
              &                                                                                                                LF
              & "   for Library_Name use " & Quoted (Lower) & ";"                                                            & LF
-             & "   for Library_Kind use swig4ada_Support.Kind;"                                                             & LF
-             & "   for Object_Dir   use " & Quoted ("build/" & Lower & "/") & " & swig4ada_Support.Kind & ""/objects"";"    & LF
-             & "   for Library_Dir  use " & Quoted ("build/" & Lower & "/") & " & swig4ada_Support.Kind & ""/lib"";"        & LF
+             & "   for Library_Kind use " & Kind & ";"                                                                      & LF
+             & "   for Object_Dir   use ""build/" & Lower & "/" & kind_Dir & "objects"";"                                   & LF
+             & "   for Library_Dir  use ""build/" & Lower & "/" & kind_Dir & "lib"";"                                       & LF
              &                                                                                                                LF
              & (if Suffix = "" then ""
                 else   "   package Naming is"                                                                               & LF
@@ -1410,7 +1452,10 @@ is
              & "-- bindings, as a program which uses two must have them once. The library is static, but where"            & LF
              & "-- LIBRARY_TYPE is 'relocatable' or 'static-pic', as is each binding's."                                    & LF
              &                                                                                                                LF
-             & "library project swig4ada_Support is"                                                                        & LF
+             & "-- It is named apart from the project of the crate 'swig4ada_support' of Alire, which has the"           & LF
+             & "-- same packages, but is no library."                                                                       & LF
+             &                                                                                                                LF
+             & "library project swig4ada_GUI_Support is"                                                                    & LF
              &                                                                                                                LF
              & "   type Library_Kinds is " & Kinds & ";"                                                                    & LF
              & "   Kind : Library_Kinds := external (""LIBRARY_TYPE"", ""static"");"                                        & LF
@@ -1419,16 +1464,16 @@ is
              & "   for Source_Dirs  use (" & Quoted (Folder) & ");"                                                         & LF
              & "   for Source_Files use " & List_of (Own, Indent => 26) & ";"                                               & LF
              &                                                                                                                LF
-             & "   for Library_Name use ""swig4ada_support"";"                                                              & LF
+             & "   for Library_Name use ""swig4ada_gui_support"";"                                                          & LF
              & "   for Library_Kind use Kind;"                                                                              & LF
-             & "   for Object_Dir   use ""build/swig4ada_support/"" & Kind & ""/objects"";"                                 & LF
-             & "   for Library_Dir  use ""build/swig4ada_support/"" & Kind & ""/lib"";"                                     & LF
+             & "   for Object_Dir   use ""build/swig4ada_gui_support/"" & Kind & ""/objects"";"                             & LF
+             & "   for Library_Dir  use ""build/swig4ada_gui_support/"" & Kind & ""/lib"";"                                 & LF
              &                                                                                                                LF
              & "   package Compiler is"                                                                                     & LF
              & "      for Default_Switches (""Ada"") use (""-gnat2022"", ""-gnatws"");"                                     & LF
              & "   end Compiler;"                                                                                           & LF
              &                                                                                                                LF
-             & "end swig4ada_Support;"                                                                                      & LF;
+             & "end swig4ada_GUI_Support;"                                                                                  & LF;
    end support_Project_Text;
 
 
@@ -1452,22 +1497,22 @@ is
              & "-- of a binding of C++ which uses 'std::string' has, so that a program which has none may be linked"        & LF
              & "-- with a shared library of the other support packages."                                                    & LF
              &                                                                                                                LF
-             & "with ""swig4ada_support"";"                                                                                 & LF
+             & "with ""swig4ada_gui_support"";"                                                                             & LF
              &                                                                                                                LF
-             & "library project swig4ada_Strings is"                                                                        & LF
+             & "library project swig4ada_GUI_Strings is"                                                                    & LF
              &                                                                                                                LF
              & "   for Languages    use (""Ada"");"                                                                         & LF
              & "   for Source_Dirs  use (" & Quoted (Folder) & ");"                                                         & LF
              & "   for Source_Files use " & List_of (Own, Indent => 26) & ";"                                               & LF
              &                                                                                                                LF
-             & "   for Library_Name use ""swig4ada_strings"";"                                                              & LF
-             & "   for Library_Kind use swig4ada_Support.Kind;"                                                             & LF
-             & "   for Object_Dir   use ""build/swig4ada_strings/"" & swig4ada_Support.Kind & ""/objects"";"                & LF
-             & "   for Library_Dir  use ""build/swig4ada_strings/"" & swig4ada_Support.Kind & ""/lib"";"                    & LF
+             & "   for Library_Name use ""swig4ada_gui_strings"";"                                                          & LF
+             & "   for Library_Kind use swig4ada_GUI_Support.Kind;"                                                         & LF
+             & "   for Object_Dir   use ""build/swig4ada_gui_strings/"" & swig4ada_GUI_Support.Kind & ""/objects"";"        & LF
+             & "   for Library_Dir  use ""build/swig4ada_gui_strings/"" & swig4ada_GUI_Support.Kind & ""/lib"";"            & LF
              &                                                                                                                LF
-             & "   package Compiler renames swig4ada_Support.Compiler;"                                                     & LF
+             & "   package Compiler renames swig4ada_GUI_Support.Compiler;"                                                 & LF
              &                                                                                                                LF
-             & "end swig4ada_Strings;"                                                                                      & LF;
+             & "end swig4ada_GUI_Strings;"                                                                                  & LF;
    end strings_Project_Text;
 
 
@@ -1492,18 +1537,21 @@ is
          return False;
       end if;
 
-      declare
-         Support : constant String           := to_String (the_Plan.Support);
-         Sources : constant Filenames.Vector := support_Sources (Support);
-      begin
-         create_Path    (Folder);
-         text_File.save (Folder & "/swig4ada_support.gpr", support_Project_Text (Support, Sources));
+      if not the_Plan.Crate     -- Whose project the binding's withs in place of these.
+      then
+         declare
+            Support : constant String           := to_String (the_Plan.Support);
+            Sources : constant Filenames.Vector := support_Sources (Support);
+         begin
+            create_Path    (Folder);
+            text_File.save (Folder & "/swig4ada_gui_support.gpr", support_Project_Text (Support, Sources));
 
-         if (for some Each of Sources => is_Strings (Each))
-         then
-            text_File.save (Folder & "/swig4ada_strings.gpr", strings_Project_Text (Support, Sources));
-         end if;
-      end;
+            if (for some Each of Sources => is_Strings (Each))
+            then
+               text_File.save (Folder & "/swig4ada_gui_strings.gpr", strings_Project_Text (Support, Sources));
+            end if;
+         end;
+      end if;
 
       text_File.save (Project, binding_Project_Text (the_Plan, Folder));
       return True;
