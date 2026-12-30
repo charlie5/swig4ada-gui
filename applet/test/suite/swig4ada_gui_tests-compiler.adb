@@ -341,9 +341,9 @@ is
       --
       Units := check_Units_of (Folder, Specs, Least => 5);
       assert (Natural (Units.Length) = 2,   "two units ... failed !");
-      assert (Units (1) = ["foo_c-a.ads", "foo_c-b.ads", "foo_c-binding.ads", "foo_c-e.ads"],
+      assert (Units (1) = swig4ada_GUI.Filenames.Vector'["foo_c-a.ads", "foo_c-b.ads", "foo_c-binding.ads", "foo_c-e.ads"],
               "the first unit is of Binding's closure, and E ... failed !");
-      assert (Units (2) = ["foo_c.ads", "foo_c-c.ads", "foo_c-c-inner.ads", "foo_c-d.ads"],
+      assert (Units (2) = swig4ada_GUI.Filenames.Vector'["foo_c.ads", "foo_c-c.ads", "foo_c-c-inner.ads", "foo_c-d.ads"],
               "the second of C.Inner's ... failed !");
 
       -- Where the Least is less than the largest closure, a unit may grow to that: E then joins
@@ -351,9 +351,9 @@ is
       --
       Units := check_Units_of (Folder, Specs, Least => 3);
       assert (Natural (Units.Length) = 3,   "three units ... failed !");
-      assert (Units (1) = ["foo_c-a.ads", "foo_c-b.ads", "foo_c-binding.ads"],   "the first of three ... failed !");
-      assert (Units (2) = ["foo_c-c.ads", "foo_c-c-inner.ads", "foo_c-d.ads"],   "the second of three ... failed !");
-      assert (Units (3) = ["foo_c.ads", "foo_c-e.ads"],                          "the third of three ... failed !");
+      assert (Units (1) = swig4ada_GUI.Filenames.Vector'["foo_c-a.ads", "foo_c-b.ads", "foo_c-binding.ads"],   "the first of three ... failed !");
+      assert (Units (2) = swig4ada_GUI.Filenames.Vector'["foo_c-c.ads", "foo_c-c-inner.ads", "foo_c-d.ads"],   "the second of three ... failed !");
+      assert (Units (3) = swig4ada_GUI.Filenames.Vector'["foo_c.ads", "foo_c-e.ads"],                          "the third of three ... failed !");
 
       -- Where the Least is larger than any closure, so that they fit in one.
       --

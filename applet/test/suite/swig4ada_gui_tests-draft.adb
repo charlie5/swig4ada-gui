@@ -4040,7 +4040,7 @@ is
 
       function Headers_of (Package_Name : in String;   Named_In : in String := "") return String
       is (Image (package_Headers (Package_Name, Named_In => (if Named_In = "" then swig4ada_GUI.Filenames.Vectors.empty_Vector
-                                                                              else [full (Named_In)]))));
+                                                                              else swig4ada_GUI.Filenames.Vector'[full (Named_In)]))));
    begin
       build ("s4gpk1",    "int pk_open (void) { return 1; }" & LF & "int pk_close (void) { return 2; }");
       build ("s4gpkr",    "int pkr_f (void) { return 3; }");

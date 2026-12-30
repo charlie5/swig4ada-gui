@@ -764,7 +764,7 @@ is
                                                 else                                   "std::" & Name);     -- As 'using namespace std' allows.
       Suffix    : constant String           := Suffix_of (Template);
       the_List  : constant Filenames.Vector := (if Last = 0
-                                                then []
+                                                then Filenames.Vector'[]     -- Qualified for GNAT 15.
                                                 else without_Defaults (Template, Arguments (Text (Opener + 1 .. Last - 1))));
       the_Types :          Reading_Vectors.Vector;
       Result    :          Reading;
@@ -1213,7 +1213,7 @@ is
          Start    : constant String       :=      "std::basic_string<";
          List     : constant Filenames.Vector := (if begins_with (Alias, Start) and then Alias (Alias'Last) = '>'
                                                   then Arguments (Alias (Alias'First + Start'Length .. Alias'Last - 1))
-                                                  else []);
+                                                  else Filenames.Vector'[]);     -- Qualified for GNAT 15.
       begin
          return (if         Natural (List.Length) = 3
                    and then List (1) = "char"

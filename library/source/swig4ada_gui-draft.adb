@@ -4302,7 +4302,7 @@ is
                            declare
                               Name   : constant String           := Each (Each'First .. Last - 1);
                               Folder : constant String           := folder_Within (Name, Includer => First_Outer.first_Element);
-                              Places : constant Filenames.Vector := (if Folder /= "" then [Folder]
+                              Places : constant Filenames.Vector := (if Folder /= "" then Filenames.Vector'[Folder]     -- Qualified for GNAT 15.
                                                                                      else pkg_Config.Folders_of (Name, Includer => First_Outer.first_Element));
                            begin
                               for Place of Places
