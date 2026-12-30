@@ -16,7 +16,7 @@ gprbuild -P launcher.gpr                              # -XLace_Build_Mode=debug 
 ./swig4ada_gui [foo.i]
 ```
 
-It is also a crate of Alire (`alire.toml`): `alr build`, `alr run [-- foo.i]`, `alr install`. The index's newest GtkAda, 26, does not compile with GNAT 16, so the crate asks for GNAT 15, which Alire fetches, where gprbuild alone uses the system's GNAT 16 and GtkAda 27: keep the code within what both compile (GNAT 15 wants a bracket aggregate in a branch of an if-expression, or beside a `=`, qualified, `Filenames.Vector'[...]`). The tests are not of the crate, as the index has no Ahven, and Ahven's own crate names its project `ahven_alire`.
+It is also a crate of Alire (`alire.toml`): `alr build`, `alr run [-- foo.i]`, `alr install`. The index's newest GtkAda, 26, does not compile with GNAT 16, so the crate asks for GNAT 15, which Alire fetches, where gprbuild alone uses the system's GNAT 16 and GtkAda 27: keep the code within what both compile (GNAT 15 wants a bracket aggregate in a branch of an if-expression, or beside a `=`, qualified, `Filenames.Vector'[...]`). It depends on the crates `swig4ada`, whose manifest puts the tool on the PATH of `alr run`, and `swig4ada_support`, the support packages, neither of which the GUI withs. The tests are not of the crate, as the index has no Ahven, and Ahven's own crate names its project `ahven_alire`.
 
 ## Test
 

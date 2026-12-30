@@ -21,7 +21,8 @@ project which builds the binding, for a program to 'with'.
 
 The window is of GtkAda (GTK 3). The GUI runs, as it needs them, the 'swig4ada' of the PATH (not upstream SWIG,
 which has no '-ada'), gcc, g++, gprbuild and pkg-config, and the pretty printers of the system where it has them
-('gnatpp', 'clang-format'). The folder of swig4ada's support packages, which nothing installs, is asked for once.
+('gnatpp', 'clang-format'). Under 'alr run' that is the swig4ada of the crate 'swig4ada', which puts it on the PATH.
+The folder of swig4ada's support packages (the crate 'swig4ada_support'), which nothing installs, is asked for once.
 
 'documents/users_guide.md' is the guide to the window. The tests are not of the crate: they need Ahven, which the
 index has not, and are built with gprbuild ('applet/test/suite').
@@ -49,3 +50,6 @@ linux = true     # The folders of headers and of libraries are read as Linux has
 [[depends-on]]
 gnat   = "^15"     # GtkAda 26, the newest of the index, does not compile with GNAT 16 ('gtkada-canvas_view.ads').
 gtkada = ">=26"
+
+swig4ada         = "^1.0.0"     # Run, not withed: its manifest puts the tool on the PATH of 'alr run' and 'alr exec'.
+swig4ada_support = "^1.0.0"     # The packages which the specs of every binding name.
