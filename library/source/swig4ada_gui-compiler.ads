@@ -434,14 +434,17 @@ is
    -- Those of the Names which are headers of the compiler's C++ library, each to the macros which
    -- swig4ada, given '-compiler-macros', defines at an '#include' of it (since a8b67151), under
    -- the standard of the CPP_Version (201703 of C++17), which are those that g++ has once it
-   -- has read the header alone ('__cpp_lib_chrono 201907L' of <chrono>, under C++20), as
-   -- Header.Library_Function gives them; but none where one of the Folders, of '-I', has a file
-   -- of its name, which swig4ada then finds in its place. swig4ada is asked by its preprocessor
-   -- ('-E'), of the names of the macros which g++ defines with <version> included, under the
-   -- standard, of each name not yet asked, at once, once for each standard, and again where its
-   -- program changes; none are of the library where it knows it not, as an older swig4ada. Only
-   -- a name of a file of the folders of the library in which g++ looks is asked, as swig4ada's
-   -- table is of those files.
+   -- has read the header alone ('__cpp_lib_chrono 201907L' of <chrono>, under C++20), and,
+   -- since 47c0f533, those of the library's own which it does not define from the start
+   -- ('_GLIBCXX_CHRONO 1', its guard), as Header.Library_Function gives them; but none where one
+   -- of the Folders, of '-I', has a file of its name, which swig4ada then finds in its place.
+   -- swig4ada is asked by its preprocessor ('-E') of each name not yet asked, at once, once for
+   -- each standard, and again where its program changes: of the macros which g++ defines with
+   -- <version> included, under the standard, and, where swig4ada defines '__GLIBCXX__' from the
+   -- start, of those of the library's own which the files of the headers asked define in their
+   -- own text, less those which it defines from the start; none are of the library where it
+   -- knows it not, as an older swig4ada. Only a name of a file of the folders of the library in
+   -- which g++ looks is asked, as swig4ada's table is of those files.
 
    function query_Answers (Questions : in Header.Name_Set;
                            is_CPP    : in Boolean;

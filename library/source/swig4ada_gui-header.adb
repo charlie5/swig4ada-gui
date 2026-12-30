@@ -3856,22 +3856,30 @@ is
 
    function asks_Library (Text : in String) return Boolean
    --
-   -- Whether the Text names a macro of the compiler's C++ library ('__cpp_lib_chrono') or asks
-   -- '__has_include', in one pass, as two searches of each header which is read as seen made
-   -- drafting take 1% longer.
+   -- Whether the Text names a macro of the compiler's C++ library ('__cpp_lib_chrono', or one of
+   -- its own, '_GLIBCXX_VECTOR', since swig4ada 47c0f533; not '__GLIBCXX__', which it defines
+   -- from the start) or asks '__has_include', in one pass, as two searches of each header which
+   -- is read as seen made drafting take 1% longer.
    --
    is
       Rest : Natural;
    begin
       for Each in Text'First .. Text'Last - 8
       loop
-         if         Text (Each)     = '_'
-           and then Text (Each + 1) = '_'
+         if Text (Each) = '_'
          then
-            Rest := Text'Last - Each - 1;
+            if Text (Each + 1) = '_'
+            then
+               Rest := Text'Last - Each - 1;
 
-            if        (Rest >= 7  and then Text (Each + 2 .. Each + 8)  = "cpp_lib")
-              or else (Rest >= 11 and then Text (Each + 2 .. Each + 12) = "has_include")
+               if        (Rest >= 7  and then Text (Each + 2 .. Each + 8)  = "cpp_lib")
+                 or else (Rest >= 11 and then Text (Each + 2 .. Each + 12) = "has_include")
+               then
+                  return True;
+               end if;
+
+            elsif    Text (Each + 1 .. Each + 7) = "GLIBCXX"
+              and then (Each = Text'First or else Text (Each - 1) /= '_')
             then
                return True;
             end if;

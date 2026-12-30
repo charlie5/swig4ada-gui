@@ -1169,7 +1169,13 @@ is
    -- Those which swig4ada, given '-compiler-macros', defines at an '#include' of a header of the
    -- compiler's C++ library (since a8b67151), as its preprocessor tells them, of the standard,
    -- but none where a folder of '-I' has the header. A script stands in for swig4ada, for which
-   -- only <chrono> is of the library, under C++20 alone, and defines __cpp_lib_chrono.
+   -- only <chrono> is of the library, under C++20 and C++14 alone, and defines __cpp_lib_chrono,
+   -- and of the library's own its guard, _GLIBCXX_CHRONO, as 1, that of the bits/chrono.h which
+   -- it includes, which no header asked defines in its text, and so is not asked, and as nothing
+   -- the _GLIBCXX_INCLUDE_NEXT_C_HEADERS which <cmath> defines in its text, as it asks all the
+   -- usual headers at first. Under C++20 it defines the library's own too (since 47c0f533),
+   -- __GLIBCXX__ and _GLIBCXX_RELEASE from the start, which are not asked at the header, and
+   -- under C++14 it is older, and defines none from the start, so that none of them is asked.
    --
    is
       use swig4ada_GUI.Header;
@@ -1184,8 +1190,18 @@ is
       save (Probes & "/own/chrono", "");
       save (Probes & "/bin/swig4ada", "#!/bin/sh"                                                                   & LF
                                     & "for Each; do Probe=$Each; done"                                              & LF
-                                    & "case "" $* "" in *"" -c++ -compiler-macros -std=c++20 -E ""*) ;; *) exit 1;; esac" & LF
-                                    & "sed -e 's/^@@ ""chrono"" @ swig4ada_GUI_library$/@@ ""chrono"" @ 1/' -e 's/@ __cpp_lib_chrono$/@ 201907L/' ""$Probe""" & LF);
+                                    & "case "" $* "" in"                                                            & LF
+                                    & "   *"" -c++ -compiler-macros -std=c++20 -E ""*) Own='s/@ __GLIBCXX__$/@ 20260810/';;" & LF
+                                    & "   *"" -c++ -compiler-macros -std=c++14 -E ""*) Own='s/^$//';;"              & LF
+                                    & "   *) exit 1;;"                                                              & LF
+                                    & "esac"                                                                        & LF
+                                    & "sed -e ""$Own"" -e 's/@ _GLIBCXX_RELEASE$/@ 16/'"     -- From the start,
+                                    & " -e 's/^@@ ""chrono"" @ swig4ada_GUI_library$/@@ ""chrono"" @ 1/'"     -- and at <chrono>.
+                                    & " -e 's/^\(@@ ""chrono"" @@@.*\) __cpp_lib_chrono @@@/\1 201907L @@@/'"
+                                    & " -e 's/^\(@@ ""chrono"" @@@.*\) _GLIBCXX_RELEASE @@@/\1 16 @@@/'"
+                                    & " -e 's/^\(@@ ""chrono"" @@@.*\) _GLIBCXX_CHRONO @@@/\1 1 @@@/'"
+                                    & " -e 's/^\(@@ ""chrono"" @@@.*\) _GLIBCXX_CHRONO_H @@@/\1 1 @@@/'"
+                                    & " -e 's/^\(@@ ""chrono"" @@@.*\) _GLIBCXX_INCLUDE_NEXT_C_HEADERS @@@/\1 @@@/' ""$Probe""" & LF);
       GNAT.OS_Lib.set_Executable (Probes & "/bin/swig4ada");
       ada.environment_Variables.set ("PATH", Probes & "/bin:/usr/bin:/bin");
 
@@ -1197,9 +1213,19 @@ is
          Macros : constant Library_Map := library_Macros (Names, CPP_Version => 202002, Folders => Name_Sets.empty_Set);
       begin
          assert (Natural (Macros.Length) = 1 and then Macros.contains ("chrono"),          "only <chrono> should be of the library ... failed !");
-         assert (Natural (Macros ("chrono").Length) = 1,                                   "with the one macro which swig4ada defines there ... failed !");
+         assert (Natural (Macros ("chrono").Length) = 3,                                   "with the three macros which swig4ada defines there ... failed !");
          assert (Macros ("chrono") ("__cpp_lib_chrono") = "__cpp_lib_chrono 201907L",      "of its value ... failed !");
+         assert (Macros ("chrono") ("_GLIBCXX_CHRONO")  = "_GLIBCXX_CHRONO 1",             "and its guard ... failed !");
+         assert (Macros ("chrono") ("_GLIBCXX_INCLUDE_NEXT_C_HEADERS") = "_GLIBCXX_INCLUDE_NEXT_C_HEADERS",
+                 "and one which it defines as nothing ... failed !");
+         assert (not Macros ("chrono").contains ("_GLIBCXX_CHRONO_H"),                    "but not one which no header asked defines in its text ... failed !");
          assert (not ada.Directories.exists (check_Folder & "-library"),                   "the probe should be removed ... failed !");
+      end;
+
+      declare
+         Macros : constant Library_Map := library_Macros (Names, CPP_Version => 201402, Folders => Name_Sets.empty_Set);
+      begin
+         assert (Macros.contains ("chrono") and then Macros ("chrono").is_Empty,          "none of its own, of an older swig4ada ... failed !");
       end;
 
       declare

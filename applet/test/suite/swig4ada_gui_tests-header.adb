@@ -1945,12 +1945,16 @@ is
    --
    -- Stands in for Compiler.library_Macros: <iterator> is of the library, and defines
    -- __cpp_lib_concepts from C++20, and __cpp_lib_ranges, as do <ranges>, but none where a folder
-   -- of '-I' has it.
+   -- of '-I' has it; and <vector> defines its guard, _GLIBCXX_VECTOR, as swig4ada does since
+   -- 47c0f533.
    --
    is
       Result : Library_Map;
       Macros : Definition_Map;
+      Guard  : Definition_Map;
    begin
+      Guard.insert ("_GLIBCXX_VECTOR", "_GLIBCXX_VECTOR 1");
+
       if CPP_Version >= 202002
       then
          Macros.insert ("__cpp_lib_concepts", "__cpp_lib_concepts 202002L");
@@ -1963,6 +1967,10 @@ is
          if Each in "iterator" | "ranges"
          then
             Result.insert (Each, (if Folders.contains ("/own") then Definition_Maps.empty_Map else Macros));
+
+         elsif Each = "vector"
+         then
+            Result.insert (Each, Guard);
          end if;
       end loop;
 
@@ -2034,6 +2042,9 @@ is
       assert (sees ("with_concepts", "#define LIST <ranges>"   & LF & "#include LIST" & LF
                                    & "#ifdef __cpp_lib_concepts"             & LF & "int with_concepts;" & LF & "#endif"),
               "but a computed one should ... failed !");
+      assert (sees ("with_vector", "#include <vector>"          & LF
+                                 & "#ifdef _GLIBCXX_VECTOR"       & LF & "int with_vector;" & LF & "#endif"),
+              "and one of the library's own, as the guard of <vector>, which a header may test ... failed !");
 
       declare
          Maybe : Known_Macros := Ahead;

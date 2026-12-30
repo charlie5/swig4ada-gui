@@ -3099,7 +3099,7 @@ is
       record
          Asked   : Header.Name_Set;
          Headers : Header.Library_Map;
-         Macros  : Filenames.Vector;
+         Macros  : Header.Name_Set;
          Program : unbounded_String;
          Time    : GNAT.OS_Lib.OS_Time;
       end record;
@@ -3149,20 +3149,88 @@ is
    end of_Library;
 
 
+   function own_Names (Name : in String) return Header.Name_Set
+   --
+   -- The names of the macros of the library's own ('_GLIBCXX_VECTOR') which the file of the
+   -- header of the Name, as g++ finds it in the folders of the library, defines in its own text,
+   -- by a line of a '#define' of it.
+   --
+   is
+      Result : Header.Name_Set;
+   begin
+      for Folder of Library_Places
+      loop
+         if GNAT.OS_Lib.is_regular_File (Folder & "/" & Name)
+         then
+            declare
+               Text  : constant String := text_File.load (Folder & "/" & Name);
+               First :          Natural := Text'First;
+               Last  :          Natural;
+               Next  :          Natural;
+            begin
+               while First <= Text'Last
+               loop
+                  Last := Index (Text, [1 => LF], From => First);
+                  Last := (if Last = 0 then Text'Last else Last - 1);
+                  Next := Index_non_Blank (Text (First .. Last));
+
+                  if         Next /= 0
+                    and then Text (Next) = '#'
+                  then
+                     Next := Index_non_Blank (Text (Next + 1 .. Last));
+
+                     if         Next /= 0
+                       and then Next + 5 < Last
+                       and then Text (Next .. Next + 5) = "define"
+                     then
+                        Next := Index_non_Blank (Text (Next + 6 .. Last));
+
+                        if         Next /= 0
+                          and then Next + 7 <= Last
+                          and then Text (Next .. Next + 7) = "_GLIBCXX"
+                        then
+                           declare
+                              Ending : Natural := Next + 7;
+                           begin
+                              while         Ending < Last
+                                and then Text (Ending + 1) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_'
+                              loop
+                                 Ending := Ending + 1;
+                              end loop;
+
+                              Result.include (Text (Next .. Ending));
+                           end;
+                        end if;
+                     end if;
+                  end if;
+
+                  First := Last + 2;
+               end loop;
+            end;
+
+            exit;     -- As g++ takes the first which it finds.
+         end if;
+      end loop;
+
+      return Result;
+   end own_Names;
+
+
    function library_Macros (Names       : in Header.Name_Set;
                             CPP_Version : in Positive;
                             Folders     : in Header.Name_Set) return Header.Library_Map
    is
       use GNAT.OS_Lib;
 
-      Standard : constant String := (if    CPP_Version >= 202302 then "c++23"     -- As swig4ada takes the standard of '__cplusplus'.
-                                     elsif CPP_Version >= 202002 then "c++20"
-                                     elsif CPP_Version >= 201703 then "c++17"
-                                     elsif CPP_Version >= 201402 then "c++14"
-                                     elsif CPP_Version >= 201103 then "c++11"
-                                     else                             "c++98");
-      Program  : constant String := swig_Program;
-      Result   : Header.Library_Map;
+      Standard  : constant String := (if    CPP_Version >= 202302 then "c++23"     -- As swig4ada takes the standard of '__cplusplus'.
+                                      elsif CPP_Version >= 202002 then "c++20"
+                                      elsif CPP_Version >= 201703 then "c++17"
+                                      elsif CPP_Version >= 201402 then "c++14"
+                                      elsif CPP_Version >= 201103 then "c++11"
+                                      else                             "c++98");
+      Program   : constant String := swig_Program;
+      Separator : constant String := "@@@";     -- Of what each macro expands to, on the line of a header of the probe.
+      Result    : Header.Library_Map;
 
 
       function is_Found (Name : in String) return Boolean
@@ -3195,8 +3263,10 @@ is
       procedure take (Output : in String;   Into : in out library_Answer)
       --
       -- The headers of the library which the Output of the probe tells of: of each, a line '@@
-      -- "chrono" @ 1', and of each of its macros '@@ "chrono" "__cpp_lib_chrono" @ 201907L', where
-      -- its expansion is not its name.
+      -- "chrono" @ 1', and a line of what each of the macros of the Into expands to, in their
+      -- order, each after a Separator ('@@ "chrono" @@@ 201907L @@@ 1 @@@ _GLIBCXX_DEQUE @@@'),
+      -- those whose expansion is not their name, and of one whose expansion is nothing its name
+      -- alone, as gcc gives one of no body ('-dM').
       --
       is
          Marker : constant String := "@@ """;
@@ -3224,25 +3294,33 @@ is
                      then
                         Into.Headers.include (Name, Header.Definition_Maps.empty_Map);
 
-                     elsif      Closing + 2 < Line'Last
-                       and then Line (Closing + 1 .. Closing + 2) = " """
-                       and then Into.Headers.contains (Name)
+                     elsif      Into.Headers.contains (Name)
+                       and then Index (Line, Separator, From => Closing + 1) /= 0
+                       and then trim (Line (Closing + 1 .. Index (Line, Separator, From => Closing + 1) - 1), ada.Strings.Both) = ""
                      then
                         declare
-                           Ending : constant Natural := Index (Line, """ @", From => Closing + 3);     -- Of the name of the macro.
+                           Macro : Header.Name_Sets.Cursor := Into.Macros.First;
+                           From  : Positive                := Index (Line, Separator, From => Closing + 1) + Separator'Length;
+                           Upto  : Natural;
                         begin
-                           if Ending > Closing + 3
-                           then
+                           while Header.Name_Sets.has_Element (Macro)
+                           loop
+                              Upto := Index (Line, Separator, From => From);
+                              exit when Upto = 0;
+
                               declare
-                                 Macro     : constant String := Line (Closing + 3 .. Ending - 1);
-                                 Expansion : constant String := trim (Line (Ending + 3 .. Line'Last), ada.Strings.Both);
+                                 the_Macro : constant String := Header.Name_Sets.Element (Macro);
+                                 Expansion : constant String := trim (Line (From .. Upto - 1), ada.Strings.Both);
                               begin
-                                 if Expansion not in "" | Macro
+                                 if Expansion /= the_Macro
                                  then
-                                    Into.Headers (Name).include (Macro, Macro & ' ' & Expansion);
+                                    Into.Headers (Name).include (the_Macro, (if Expansion = "" then the_Macro else the_Macro & ' ' & Expansion));
                                  end if;
                               end;
-                           end if;
+
+                              From := Upto + Separator'Length;
+                              Header.Name_Sets.next (Macro);
+                           end loop;
                         end;
                      end if;
                   end;
@@ -3283,14 +3361,10 @@ is
                                       Language => "c++",
                                       Input    => "#include <version>" & LF).iterate
             loop
-               declare
-                  Name : constant String := Header.Definition_Maps.Key (Each);
-               begin
-                  if Head (Name, 10) = "__cpp_lib_"
-                  then
-                     Fresh.Macros.append (Name);
-                  end if;
-               end;
+               if Head (Header.Definition_Maps.Key (Each), 10) = "__cpp_lib_"
+               then
+                  Fresh.Macros.include (Header.Definition_Maps.Key (Each));
+               end if;
             end loop;
 
             Fresh.Program := to_unbounded_String (Program);
@@ -3343,6 +3417,41 @@ is
                Status : aliased  Integer          := 1;
                Output :          unbounded_String;
             begin
+               -- The macros which it is asked of are those by which the library tells what it has
+               -- ('__cpp_lib_chrono'), which g++ defines with <version> included, each of them, as
+               -- the Answer is made (above), and, where swig4ada defines the library's own
+               -- ('__GLIBCXX__', since 47c0f533), those which the headers asked define in their own
+               -- text, but those which it defines from the start (Start): the guard of each
+               -- ('_GLIBCXX_CMATH'), which a header may test, as wxWidgets' math.h does. Those which
+               -- it so defines are in every reading where it defines the library's macros, as the
+               -- options give them, and to ask of them at each header made the probe five times as
+               -- long. To ask g++ for all which the headers define, with what they include, took
+               -- 0.25 s, 20 times as long as <version> alone, for 81 more, the guards of its own bits
+               -- ('_GLIBCXX_ATOMIC_BASE_H') and its helpers ('_GLIBCXX_ALWAYS_INLINE'), none of
+               -- which a header of /usr/include outside the library tests: of the 34 of its own
+               -- which they test, 20 are defined from the start, 9 nowhere, and 5 at a header, each
+               -- the guard of a header which a program includes (<vector>, <deque>, <list>,
+               -- <functional>, <cmath>), which its own text defines.
+               --
+               declare
+                  Start : constant Header.Definition_Map := swig_compiler_Macros (is_CPP   => True,     -- As the options have it, which name no '-std' of
+                                                                                  Standard => (if CPP_Version < 201103 then "" else Standard));     -- C++98, swig4ada's own.
+               begin
+                  if Start.contains ("__GLIBCXX__")
+                  then
+                     for Name of Missing
+                     loop
+                        for Macro of own_Names (Name)
+                        loop
+                           if not Start.contains (Macro)
+                           then
+                              the_Answer.Macros.include (Macro);
+                           end if;
+                        end loop;
+                     end loop;
+                  end if;
+               end;
+
                for Name of Missing
                loop
                   for Macro of the_Answer.Macros     -- As swig4ada leaves one which is defined already, as by a header asked ahead.
@@ -3357,12 +3466,15 @@ is
                               & "#define swig4ada_GUI_library 0" & LF
                               & "#endif" & LF
                               & "@@ """ & Name & """ @ swig4ada_GUI_library" & LF
-                              & "#undef swig4ada_GUI_library" & LF);
+                              & "#undef swig4ada_GUI_library" & LF
+                              & "@@ """ & Name & """ " & Separator);
 
-                  for Macro of the_Answer.Macros
+                  for Macro of the_Answer.Macros     -- On one line, as a line of each made the probe half as long again.
                   loop
-                     append (Text, "@@ """ & Name & """ """ & Macro & """ @ " & Macro & LF);
+                     append (Text, ' ' & Macro & ' ' & Separator);
                   end loop;
+
+                  append (Text, LF);
                end loop;
 
                declare

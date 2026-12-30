@@ -1254,7 +1254,7 @@ is
                                    & "case "" $* "" in *"" -compiler-macros ""*) Own='s/@ __GNUC__$/@ 1/" & Start & "';; *) Own='s/^$//';; esac" & LF
                                    & "sed -e 's/@ __linux__$/@ 1/' -e ""$Own"""
                                    & (if Library then " -e 's/^@@ ""iterator"" @ swig4ada_GUI_library$/@@ ""iterator"" @ 1/'"
-                                                    & " -e 's/^@@ ""iterator"" ""__cpp_lib_concepts"" @ __cpp_lib_concepts$/@@ ""iterator"" ""__cpp_lib_concepts"" @ 202002L/'"
+                                                    & " -e 's/^\(@@ ""iterator"" @@@.*\) __cpp_lib_concepts @@@/\1 202002L @@@/'"
                                                  else "")
                                    & " ""$Probe""");
          GNAT.OS_Lib.set_Executable (full (Folder & "/swig4ada"));

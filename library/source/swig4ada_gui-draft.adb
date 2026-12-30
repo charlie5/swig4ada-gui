@@ -1142,7 +1142,9 @@ is
          -- Where swig4ada reads the header with the macros of the C++ library (Library_Base), in a
          -- draft of C++, and it tests them, or one which the library decides (Library_Values), as
          -- boost parser's config.hpp tests '__cpp_lib_concepts', which <iterator> defines, and its
-         -- detail/text/config.hpp the BOOST_PARSER_USE_CONCEPTS of that, it is read with them and
+         -- detail/text/config.hpp the BOOST_PARSER_USE_CONCEPTS of that, or one of the library's
+         -- own which swig4ada does not define from the start (since 47c0f533), as wxWidgets'
+         -- math.h tests '_GLIBCXX_CMATH', the guard of <cmath>, it is read with them and
          -- without (Header.Reading_of), each with the macros given to it, the others which the
          -- library decides, but without, and those which the headers visited, but itself, may
          -- define, as may be defined ahead, but without those which swig4ada defines from the
@@ -1158,22 +1160,34 @@ is
          --
          is
             use type Header.Library_Function;
+
+            function is_Asked (Name : in String) return Boolean
+            --
+            -- Whether the library may decide a test of the Name: one of what it has, '__has_include',
+            -- one which it decides, or one of its own, but one which swig4ada defines from the start
+            -- ('_GLIBCXX_RELEASE'), which is in each reading, once the Library_Base is made.
+            --
+            is (        ada.Strings.fixed.Head (Name, 10) = "__cpp_lib_"
+                or else Name                              = "__has_include"
+                or else Library_Values.contains (Name)
+                or else (         ada.Strings.fixed.Head (Name, 8) = "_GLIBCXX"
+                         and then not (has_Library and then Library_Base.Predefined.contains (Name))));
+
          begin
             if not so_Far_CPP
             then
                return;
             end if;
 
-            if not (for some Name of the_Headers (Filename).tested_Names =>         ada.Strings.fixed.Head (Name, 10) = "__cpp_lib_"     -- Of the library,
-                                                                            or else Name                              = "__has_include"  -- which may be asked of its headers,
-                                                                            or else Library_Values.contains (Name))                      -- or which it decides.
+            if not (for some Name of the_Headers (Filename).tested_Names => is_Asked (Name))
             then
                return;
             end if;
 
             make_library_Ahead;
 
-            if Library_Base.Library = null
+            if        Library_Base.Library = null
+              or else not (for some Name of the_Headers (Filename).tested_Names => is_Asked (Name))     -- As it is made now.
             then
                return;
             end if;
