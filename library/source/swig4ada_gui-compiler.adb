@@ -3360,6 +3360,268 @@ is
 
 
 
+   -- What swig4ada answered of the questions by the operators of headers (query_Answers), in a
+   -- language under a standard ('c++ 202002'): the questions asked, its answers, and which
+   -- swig4ada it was, of what time.
+   --
+   type query_Answer is
+      record
+         Asked   : Header.Name_Set;
+         Answers : Header.Answer_Map;
+         Program : unbounded_String;
+         Time    : GNAT.OS_Lib.OS_Time;
+      end record;
+
+   package query_Answer_Maps is new ada.Containers.indefinite_ordered_Maps (String, query_Answer);
+
+   query_Answers_of : query_Answer_Maps.Map;
+
+
+   function query_Answers (Questions : in Header.Name_Set;
+                           is_CPP    : in Boolean;
+                           Version   : in Natural) return Header.Answer_Map
+   is
+      use GNAT.OS_Lib;
+
+      Standard : constant String := (if is_CPP then (if    Version >= 202302 then "c++23"     -- As swig4ada takes the standard of '__cplusplus',
+                                                     elsif Version >= 202002 then "c++20"
+                                                     elsif Version >= 201703 then "c++17"
+                                                     elsif Version >= 201402 then "c++14"
+                                                     elsif Version >= 201103 then "c++11"
+                                                     else                         "")
+                                                else (if    Version >= 202311 then "c23"     -- or of '__STDC_VERSION__'.
+                                                      elsif Version >= 201710 then "c17"
+                                                      elsif Version >= 201112 then "c11"
+                                                      elsif Version >= 199901 then "c99"
+                                                      elsif Version >= 199409 then "c95"
+                                                      else                         ""));
+      Key      : constant String := (if is_CPP then "c++ " else "c ") & Standard;
+      Program  : constant String := swig_Program;
+      Result   : Header.Answer_Map;
+
+
+      procedure take (Output : in String;   Asked : in Filenames.Vector;   Into : in out query_Answer)
+      --
+      -- The answers which the Output of the probe tells, of the Asked by their numbers: of each,
+      -- a line '@@ 7 (', a line of each digit of its answer, the first first, and a line '@@ 7 )';
+      -- a line '?' of one which is beyond them. None of one whose lines have a directive, as of a
+      -- program which but writes the probe out again, where the preprocessor leaves none.
+      --
+      is
+         First   : Positive := Output'First;
+         Last    : Natural;
+         Number  : Natural  := 0;          -- That of the question whose answer is being read, else 0.
+         Answer  : Long_Long_Integer := 0;
+         is_Good : Boolean  := False;
+         Found   : Header.Answer_Map;
+      begin
+         while First <= Output'Last
+         loop
+            Last := Index (Output, [1 => LF], From => First);
+            Last := (if Last = 0 then Output'Last else Last - 1);
+
+            declare
+               Line : constant String := trim (Output (First .. Last), ada.Strings.Both);
+            begin
+               if         Number /= 0
+                 and then Line'Length > 0
+                 and then Line (Line'First) = '#'
+               then
+                  is_Good := False;
+
+               elsif     Line'Length > 5
+                 and then Line (Line'First .. Line'First + 2) = "@@ "
+                 and then Line (Line'Last) = '('
+               then
+                  Number  := Natural'Value (Line (Line'First + 3 .. Line'Last - 1));
+                  Answer  := 0;
+                  is_Good := True;
+
+               elsif     Line'Length > 5
+                 and then Line (Line'First .. Line'First + 2) = "@@ "
+                 and then Line (Line'Last) = ')'
+                 and then Number /= 0
+               then
+                  if         is_Good
+                    and then Natural'Value (Line (Line'First + 3 .. Line'Last - 1)) = Number
+                    and then Number <= Asked.last_Index
+                  then
+                     Found.include (Asked (Number), Answer);
+                  end if;
+
+                  Number := 0;
+
+               elsif     Number /= 0
+                 and then Line'Length = 1
+                 and then Line (Line'First) in '0' .. '9'
+               then
+                  Answer := Answer * 10 + Long_Long_Integer (Character'Pos (Line (Line'First)) - Character'Pos ('0'));
+
+               elsif     Number /= 0
+                 and then Line = "?"
+               then
+                  is_Good := False;
+               end if;
+            exception
+               when Constraint_Error =>     -- Of a marker which is not one.
+                  Number := 0;
+            end;
+
+            First := Last + 2;
+         end loop;
+
+         for Each in Found.iterate
+         loop
+            Into.Answers.include (Header.Answer_Maps.Key (Each), Header.Answer_Maps.Element (Each));
+         end loop;
+      end take;
+
+   begin
+      if Program = ""
+      then
+         return Result;
+      end if;
+
+      if        not query_Answers_of.contains (Key)
+        or else Program /= query_Answers_of (Key).Program
+        or else File_Time_Stamp (Program) /= query_Answers_of (Key).Time
+      then
+         query_Answers_of.include (Key, (Program => to_unbounded_String (Program),
+                                         Time    => File_Time_Stamp (Program),
+                                         others  => <>));
+      end if;
+
+      declare
+         the_Answer : query_Answer renames query_Answers_of (Key);
+         Missing    : Filenames.Vector;
+      begin
+         for Each of Questions
+         loop
+            if not the_Answer.Asked.contains (Each)
+            then
+               Missing.append (Each);
+            end if;
+         end loop;
+
+         if not Missing.is_Empty
+         then
+            declare
+               Folder : constant String           := check_Folder & "-queries";     -- Not the check_Folder itself, which a run of Compile may be using.
+               Probe  : constant String           := Folder & "/probe.i";
+               Text   :          unbounded_String := to_unbounded_String ("%module probe" & LF);
+               Status : aliased  Integer          := 1;
+               Output :          unbounded_String;
+               Words  :          Filenames.Vector := ["-ada"];
+            begin
+               for Each in Missing.first_Index .. Missing.last_Index
+               loop
+                  declare
+                     Number   : constant String := trim (Positive'Image (Each), ada.Strings.Left);
+                     Question : constant String := "(" & Missing (Each) & ")";
+                  begin
+                     append (Text, "@@ " & Number & " (" & LF
+                                 & "#if " & Question & " < 0 || " & Question & " > 999999" & LF
+                                 & "?" & LF
+                                 & "#elif " & Question & " == 0" & LF
+                                 & "0" & LF
+                                 & "#elif " & Question & " == 1" & LF
+                                 & "1" & LF
+                                 & "#else" & LF);
+
+                     for Place in reverse 0 .. 5     -- Each digit, of six, the first first.
+                     loop
+                        declare
+                           Digit : constant String := "((" & Question & " /" & Natural'Image (10 ** Place) & ") % 10)";
+                        begin
+                           for Value in 1 .. 9
+                           loop
+                              append (Text, (if Value = 1 then "#if " else "#elif ") & Digit & " ==" & Natural'Image (Value) & LF
+                                          & Character'Val (Character'Pos ('0') + Value) & LF);
+                           end loop;
+
+                           append (Text, "#else" & LF
+                                       & "0" & LF
+                                       & "#endif" & LF);
+                        end;
+                     end loop;
+
+                     append (Text, "#endif" & LF
+                                 & "@@ " & Number & " )" & LF);
+                  end;
+               end loop;
+
+               if is_CPP
+               then
+                  Words.append ("-c++");
+               end if;
+
+               Words.append ("-compiler-macros");     -- As it defines gcc's own operators where '__GNUC__' is.
+
+               if Standard /= ""
+               then
+                  Words.append ("-std=" & Standard);
+               end if;
+
+               Words.append ("-E");
+               Words.append (Probe);
+
+               declare
+                  Arguments : Argument_List (1 .. Natural (Words.Length));
+               begin
+                  for Each in Arguments'Range
+                  loop
+                     Arguments (Each) := new String'(Words (Each));
+                  end loop;
+
+                  begin
+                     ada.Directories.create_Path (Folder);
+                     text_File.save (Probe, to_String (Text));
+                     Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program, Arguments,
+                                                                                    Input      => "",
+                                                                                    Status     => Status'Access,
+                                                                                    Err_To_Out => True));     -- As it warns of each question which is not of the form that its operator takes.
+                  exception
+                     when GNAT.Expect.Invalid_Process | ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                        Status := 1;
+                  end;
+
+                  for Each of Arguments
+                  loop
+                     free (Each);
+                  end loop;
+               end;
+
+               if ada.Directories.exists (Folder)
+               then
+                  ada.Directories.delete_Tree (Folder);
+               end if;
+
+               if Status = 0
+               then
+                  take (to_String (Output), Asked => Missing, Into => the_Answer);
+               end if;
+
+               for Each of Missing
+               loop
+                  the_Answer.Asked.include (Each);
+               end loop;
+            end;
+         end if;
+
+         for Each of Questions
+         loop
+            if the_Answer.Answers.contains (Each)
+            then
+               Result.include (Each, the_Answer.Answers (Each));
+            end if;
+         end loop;
+      end;
+
+      return Result;
+   end query_Answers;
+
+
+
    gcc_Version      : Header.Definition_Map;     -- The macros of the version of gcc, as it told them (compiler_Options),
    is_Version_Asked : Boolean := False;          -- once it has been asked.
 

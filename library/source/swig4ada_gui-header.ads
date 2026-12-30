@@ -246,6 +246,23 @@ is
                                              CPP_Version : in Positive;
                                              Folders     : in Name_Set) return Library_Map;
 
+   -- Of each question which a header asks by an operator which swig4ada answers, as the compiler
+   -- of the wrapper does (since 54040ba4), as '__has_cpp_attribute (nodiscard)' and
+   -- '__has_builtin (__builtin_expect)': the operator's name, a blank, and its brackets with what
+   -- they hold without blanks; and 'defined (__has_include)', of whether swig4ada knows them at
+   -- all. Each to what swig4ada answers.
+   --
+   package Answer_Maps is new ada.Containers.indefinite_ordered_Maps (String, Long_Long_Integer);
+   subtype Answer_Map  is     Answer_Maps.Map;
+
+   -- What swig4ada answers of the Questions, in a module of C++ where is_CPP, else of C, under the
+   -- standard of the Version (of '__cplusplus', or of '__STDC_VERSION__', which is 0 for C90),
+   -- as the compiler which it was built with answers them: none of one which it was not asked.
+   --
+   type Query_Function is access function (Questions : in Name_Set;
+                                           is_CPP    : in Boolean;
+                                           Version   : in Natural) return Answer_Map;
+
    type Known_Macros is
       record
          Names       : Name_Set;                -- Those which may be defined ahead of a header, as swig4ada reads it,
@@ -256,7 +273,21 @@ is
          Undefined   : Name_Set;                -- Those of its own which are undefined ahead of the header, as 'SWIG' by a draft, which are then not defined.
          Library     : Library_Function;        -- Where swig4ada defines the macros of the compiler's C++ library ('-compiler-macros', in C++), those of its headers (Compiler.library_Macros),
          Folders     : Name_Set;                -- and the folders of '-I', where a file of the name of one of them is read in its place.
+         Queries     : Query_Function;          -- What swig4ada answers of the questions which a header asks by its operators (Compiler.query_Answers).
+         Home        : ada.Strings.unbounded.unbounded_String;     -- The folder of the header, where swig4ada looks for the file which '__has_include' asks of, ahead of the Folders, else "".
       end record;
+
+   function at_Home (Ahead : in Known_Macros;   Filename : in String) return Known_Macros;
+   --
+   -- The Ahead of the header of the Filename, whose folder is their Home.
+
+   function asks_Home (Of_It : in Item;   Ahead : in Known_Macros) return Boolean;
+   --
+   -- Whether the reading of the header may turn on its Home (at_Home): where it asks
+   -- '__has_include' or '__has_include_next', or includes a file by a quoted name and swig4ada
+   -- defines the macros of the compiler's C++ library, as the Ahead have it. Else a reading
+   -- need not be given it, as to copy the Ahead for each header read made boost geometry's
+   -- drafts take 20% longer.
 
    function as_Seen (Text : in String;   is_CPP : in Boolean;
                                          Ahead  : in Known_Macros) return String;
@@ -278,8 +309,21 @@ is
    -- operators, and the value which gcc gives a character constant, but for a number which is
    -- too large (beyond 2 ** 61). One which swig4ada can not work out is false, as it is to
    -- swig4ada (its warning 202): one with a string, or a macro of parameters which is not
-   -- defined, as '__has_include (<a.h>)'. A name of swig4ada's own ('SWIG...') may be defined
-   -- in any case, as its library files, which are not read, define many.
+   -- defined. A name of swig4ada's own ('SWIG...') may be defined in any case, as its library
+   -- files, which are not read, define many.
+   --
+   -- Where the Ahead have the Queries, and swig4ada answers them, the operators by which a
+   -- header asks the compiler what it has are defined, as swig4ada defines them since 54040ba4:
+   -- '__has_include', '__has_include_next', '__has_cpp_attribute' and '__has_c_attribute'
+   -- always, and gcc's own, '__has_attribute', '__has_builtin', '__has_feature' and
+   -- '__has_extension', where '__GNUC__' is ('-compiler-macros'), but where the header defines
+   -- or undefines a macro of the name, which takes its place; and in a condition each gives what
+   -- swig4ada answers. Of '__has_include (<x.h>)', whether a file of the name is beside the
+   -- header (in the Home) or in the Folders, as swig4ada looks there, else 0 of a name in angle
+   -- brackets, though swig4ada looks in the folder of the interface file too, which is not
+   -- known here, and of one in quotes, which may be of a file there, a value which is not known;
+   -- of '__has_include_next', one which is not known where a folder has the file. The others
+   -- give what the Queries tell, of the language and the standard of the Ahead.
    --
    -- Where the Ahead have the Library, and '__GNUC__' is defined, as '-compiler-macros' defines
    -- it, in C++, an '#include <x>' which is seen, of a header of the compiler's C++ library,
@@ -287,8 +331,9 @@ is
    -- ('__cpp_lib_chrono' of <chrono>, of the standard), but those which are defined already, as
    -- swig4ada does since a8b67151, as it reads no header of the library; also by a macro whose
    -- body, where it is sure, is but such a name ('#include HEADER'). And '__has_include (<x>)'
-   -- of such a header is true, found or not. Not of a quoted name, which may be of a file beside
-   -- the header, which is then read in its place.
+   -- of such a header is true, found or not. So too of a quoted name ('#include "chrono"'),
+   -- where neither the Home nor the Folders have a file of it, which swig4ada would read in its
+   -- place.
 
    type Unseen_Line is
       record

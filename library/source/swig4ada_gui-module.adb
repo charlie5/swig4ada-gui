@@ -950,6 +950,8 @@ is
          Result.Library := Compiler.library_Macros'Access;     -- As swig4ada defines the macros of the C++ library at an '#include' of one of its headers.
       end if;
 
+      Result.Queries := Compiler.query_Answers'Access;     -- As swig4ada answers the operators by which a header asks the compiler what it has.
+
       return Result;
    end option_Macros;
 
@@ -1616,6 +1618,7 @@ is
    begin
       Result := option_Macros (Options);
       add (Text, Positive'Last, Target => File, Folder => Folder, Options => Options, Library => Library, Read => Read, Result => Result, Found => Found);
+      Result := Header.at_Home (Result, File);     -- As swig4ada looks for the file which '__has_include' asks of beside the header.
    end Macros_before;
 
 
@@ -1671,7 +1674,7 @@ is
                   if not Reached.contains (Included)
                   then
                      Reached.append (Included);
-                     take (Included, Ahead => Result);
+                     take (Included, Ahead => Header.at_Home (Result, Included));
                   end if;
 
                   Result.Names.union (Names_in (Included));

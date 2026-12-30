@@ -1070,6 +1070,62 @@ is
 
 
 
+   procedure swig_Queries_Test
+   --
+   -- What swig4ada answers of the questions by which a header asks the compiler what it has
+   -- (since 54040ba4), as its preprocessor tells them, of the language and the standard, each
+   -- asked once. A script stands in for swig4ada, which has gcc's preprocessor answer them, as
+   -- swig4ada's table was made of gcc's answers, under C++20 alone, and notes each run.
+   --
+   is
+      use swig4ada_GUI.Header;
+
+      Probes     : constant String := scratch_Folder & "/swig_queries";
+      prior_Path : constant String := ada.environment_Variables.Value ("PATH");
+      Questions  :          Name_Set;
+
+
+      function Runs return Natural     -- Of the stand-in, so far.
+      is (if ada.Directories.exists (Probes & "/runs") then Natural (ada.Directories.Size (Probes & "/runs")) else 0);
+
+   begin
+      ada.Directories.create_Path (Probes & "/bin");
+      save (Probes & "/bin/swig4ada", "#!/bin/sh"                                                                   & LF
+                                    & "for Each; do Probe=$Each; done"                                              & LF
+                                    & "printf x >> " & Probes & "/runs"                                             & LF
+                                    & "case "" $* "" in *"" -c++ -compiler-macros -std=c++20 -E ""*) ;; *) exit 1;; esac" & LF
+                                    & "exec gcc -E -P -x c++ -std=gnu++20 ""$Probe"""                               & LF);
+      GNAT.OS_Lib.set_Executable (Probes & "/bin/swig4ada");
+      ada.environment_Variables.set ("PATH", Probes & "/bin:/usr/bin:/bin");
+
+      Questions.insert ("defined (__has_include)");
+      Questions.insert ("__has_cpp_attribute (nodiscard)");
+      Questions.insert ("__has_builtin (__builtin_expect)");
+      Questions.insert ("__has_cpp_attribute (no_such_attribute)");
+
+      declare
+         Answers : constant Answer_Map := query_Answers (Questions, is_CPP => True, Version => 202002);
+      begin
+         assert (Natural (Answers.Length) = 4,                                        "each question should be answered ... failed !");
+         assert (Answers ("defined (__has_include)") = 1,                             "of whether swig4ada knows the operators ... failed !");
+         assert (Answers ("__has_cpp_attribute (nodiscard)") = 201907,                "with the value of each digit ... failed !");
+         assert (Answers ("__has_builtin (__builtin_expect)") = 1,                    "of a builtin ... failed !");
+         assert (Answers ("__has_cpp_attribute (no_such_attribute)") = 0,             "and of none ... failed !");
+         assert (not ada.Directories.exists (check_Folder & "-queries"),              "the probe should be removed ... failed !");
+         assert (Runs = 1,                                                            "of one run ... failed !");
+      end;
+
+      assert (Natural (query_Answers (Questions, is_CPP => True, Version => 202002).Length) = 4 and then Runs = 1,   "a question should be asked once ... failed !");
+      assert (query_Answers (Questions, is_CPP => True, Version => 201703).is_Empty,                     "none where swig4ada fails ... failed !");
+
+      ada.environment_Variables.set ("PATH", Probes & "/none");
+      assert (query_Answers (Questions, is_CPP => False, Version => 0).is_Empty,                         "nor where there is no swig4ada ... failed !");
+
+      ada.environment_Variables.set ("PATH", prior_Path);
+   end swig_Queries_Test;
+
+
+
    procedure Unknown_Test
    --
    -- The names which gcc tells that it does not know in headers, and of those which a header
@@ -1787,6 +1843,7 @@ is
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, swig_Platform_Test'Access, "swig Platform Test");
       Framework.add_test_Routine (T, swig_Library_Test'Access, "swig Library Test");
+      Framework.add_test_Routine (T, swig_Queries_Test'Access, "swig Queries Test");
       Framework.add_test_Routine (T, Unknown_Test   'Access, "Unknown Test");
       Framework.add_test_Routine (T, Limits_Test    'Access, "Limits Test");
       Framework.add_test_Routine (T, search_Folders_Test'Access, "search Folders Test");

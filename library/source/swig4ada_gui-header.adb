@@ -7,6 +7,7 @@ with
      ada.Strings.Hash,
      ada.Strings.maps,
      ada.unchecked_Conversion,
+     GNAT.OS_Lib,
      interfaces;
 
 
@@ -3729,11 +3730,12 @@ is
 
 
 
-   function bracketed_Names (Text : in String) return Name_Set
+   function bracketed_Names (Text : in String;   Quoted : in Boolean := False) return Name_Set
    --
    -- The names in angle brackets of each '#include' of the Text, a header without its comments,
    -- and of each '__has_include', as of '#include <chrono>' and '__has_include (<version>)',
-   -- of headers which may be of the compiler's C++ library (Known_Macros.Library).
+   -- of headers which may be of the compiler's C++ library (Known_Macros.Library), and those in
+   -- quotes too, where Quoted ('#include "chrono"').
    --
    is
       Result : Name_Set;
@@ -3749,10 +3751,10 @@ is
          Start : constant Natural := Index (Text (From .. Text'Last), Blanks, Test => ada.Strings.Outside);
       begin
          if         Start /= 0
-           and then Text (Start) = '<'
+           and then (Text (Start) = '<' or else (Quoted and then Text (Start) = '"'))
          then
             declare
-               Close : constant Natural := Index (Text (Start + 1 .. Text'Last), ">");
+               Close : constant Natural := Index (Text (Start + 1 .. Text'Last), (if Text (Start) = '<' then ">" else """"));
                Line  : constant Natural := Index (Text (Start + 1 .. Text'Last), [1 => LF]);
             begin
                if         Close > Start + 1
@@ -3852,6 +3854,103 @@ is
 
 
 
+   type query_Operator is (no_Operator, of_Standard, of_GCC);
+
+   function Operator_of (Name : in String) return query_Operator
+   --
+   -- Of which kind the Name is of the operators by which a header asks the compiler what it has,
+   -- which swig4ada defines (Known_Macros.Queries): those of the standards, which it defines
+   -- always, or gcc's own, which it defines where '__GNUC__' is.
+   --
+   is (if    Name in "__has_include" | "__has_include_next" | "__has_cpp_attribute" | "__has_c_attribute" then of_Standard
+       elsif Name in "__has_attribute" | "__has_builtin" | "__has_feature" | "__has_extension"           then of_GCC
+       else                                                                                                   no_Operator);
+
+
+   Known_Question : constant String := "defined (__has_include)";     -- Whether swig4ada knows the operators at all.
+
+
+   function Questions_in (Text : in String) return Name_Set
+   --
+   -- Those which the conditions of the Text, a header without its comments, ask by the operators
+   -- which swig4ada answers of the Queries (but '__has_include' and '__has_include_next', which
+   -- are worked out here), as Known_Macros.Queries has them: '__has_cpp_attribute (gnu::cold)'
+   -- of '__has_cpp_attribute (gnu :: cold)'.
+   --
+   is
+      Result : Name_Set;
+      From   : Positive := Text'First;
+      Found  : Natural;
+   begin
+      loop
+         Found := Index (Text (From .. Text'Last), "__has_");
+         exit when Found = 0;
+
+         declare
+            Last : Natural := Found;
+         begin
+            while Last < Text'Last and then is_Word (Text (Last + 1))
+            loop
+               Last := Last + 1;
+            end loop;
+
+            declare
+               Name : constant String  := Text (Found .. Last);
+               Open : constant Natural := (if Last = Text'Last then 0
+                                           else Index (Text (Last + 1 .. Text'Last), Blanks, Test => ada.Strings.Outside));
+            begin
+               if         Operator_of (Name) /= no_Operator
+                 and then Name not in "__has_include" | "__has_include_next"
+                 and then Open /= 0
+                 and then Text (Open) = '('
+               then
+                  declare
+                     Close : constant Natural := Index (Text (Open .. Text'Last), ")");
+                     Line  : constant Natural := Index (Text (Open .. Text'Last), [1 => LF]);
+                  begin
+                     if         Close /= 0
+                       and then (Line = 0 or else Close < Line)
+                     then
+                        declare
+                           Operand : unbounded_String;
+                        begin
+                           for Each of Text (Open + 1 .. Close - 1)
+                           loop
+                              if not ada.Strings.maps.is_In (Each, Blanks)
+                              then
+                                 append (Operand, Each);
+                              end if;
+                           end loop;
+
+                           Result.include (Name & " (" & to_String (Operand) & ")");
+                        end;
+                     end if;
+                  end;
+               end if;
+
+               From := Last + 1;
+            end;
+         end;
+
+         exit when From > Text'Last;
+      end loop;
+
+      return Result;
+   end Questions_in;
+
+
+
+   function at_Home (Ahead : in Known_Macros;   Filename : in String) return Known_Macros
+   is
+      Result : Known_Macros     := Ahead;
+      Slash  : constant Natural := Index (Filename, "/", Going => ada.Strings.Backward);
+   begin
+      Result.Home := to_unbounded_String (if Slash > Filename'First then Filename (Filename'First .. Slash - 1) else "");
+      return Result;
+   end at_Home;
+
+
+
    function is_Library_On (Ahead : in Known_Macros) return Boolean
    --
    -- Whether swig4ada defines the macros of the compiler's C++ library, as the Ahead have it, in
@@ -3860,6 +3959,14 @@ is
    is (         Ahead.Library /= null
        and then Ahead.Predefined.contains ("__GNUC__")
        and then not Ahead.Undefined.contains ("__GNUC__"));
+
+
+
+   function asks_Home (Of_It : in Item;   Ahead : in Known_Macros) return Boolean
+   is (        Of_It.tested_Names.contains ("__has_include")
+       or else Of_It.tested_Names.contains ("__has_include_next")
+       or else (         is_Library_On (Ahead)
+                and then (for some Each of Of_It.Includes => Each.is_Quoted)));
 
 
 
@@ -3914,6 +4021,33 @@ is
                                        and then is_Library_On (Ahead)
                                        and then asks_Library (Text);
       Library    :          Library_Map;
+
+      -- What swig4ada answers of the questions which the header asks by the operators by which a
+      -- header asks the compiler what it has, where it names one (Known_Macros.Queries), under
+      -- the standard of the Version, and whether it knows them (since 54040ba4).
+      --
+      Asking    : constant Boolean := Ahead.Queries /= null and then Index (Result, "__has_") /= 0;
+      Version   : constant Natural := (if is_CPP then Ahead.CPP_Version else Ahead.C_Version);
+      Answers   :          Answer_Map;
+      Operators :          Boolean := False;
+
+
+      function is_File (Name : in String;   Absolute : in Boolean) return Boolean
+      --
+      -- Whether a file of the Name, as '__has_include' asks of it, is in the Home or the Folders,
+      -- or is that of the Name itself, where it is Absolute and may be.
+      --
+      is
+         use GNAT.OS_Lib;
+      begin
+         if Name (Name'First) = '/'
+         then
+            return Absolute and then is_regular_File (Name);
+         end if;
+
+         return        (Length (Ahead.Home) /= 0 and then is_regular_File (to_String (Ahead.Home) & "/" & Name))
+                or else (for some Folder of Ahead.Folders => is_regular_File (Folder & "/" & Name));
+      end is_File;
 
       -- Of each '#if' which the line is within, the innermost last.
       --
@@ -3981,6 +4115,11 @@ is
          elsif Ahead.Undefined.contains (Name)
          then
             return No;
+
+         elsif     Operators
+           and then Operator_of (Name) /= no_Operator
+         then
+            return (if Operator_of (Name) = of_Standard then Yes else is_Defined ("__GNUC__"));
 
          elsif is_Own (Name)
          then
@@ -4275,6 +4414,153 @@ is
          function parse_Expression return Value;
 
 
+         function included_Answer (Operator : in String;   Pieces : in Token_Vectors.Vector) return Value
+         --
+         -- That which swig4ada gives '__has_include', or '__has_include_next', the Operator, of the
+         -- Pieces within its brackets: '<', 'sys', '/', 'types', '.', 'h' and '>', or a name in
+         -- quotes. 1 of a header of the compiler's C++ library, where swig4ada knows its macros
+         -- (Library_On), found or not, but of '__has_include_next', and of a file of the Home or
+         -- the Folders; a value which is not known of one which '__has_include_next' finds there,
+         -- as it looks only in the folders after that of the header, and of one which is not
+         -- found where the Home is not known; else 0.
+         --
+         is
+            Only      : constant String  := (if Natural (Pieces.Length) = 1 then Pieces.first_Element else "");
+            is_Quoted : constant Boolean :=         Only'Length >= 2
+                                            and then Only (Only'First) = '"';
+            Name      :          unbounded_String;
+         begin
+            if is_Quoted
+            then
+               Name := to_unbounded_String (Only (Only'First + 1 .. Only'Last - 1));
+
+            elsif     Natural (Pieces.Length) >= 2
+              and then Pieces.first_Element = "<"
+              and then Pieces.last_Element  = ">"
+            then
+               for Each in Pieces.first_Index + 1 .. Pieces.last_Index - 1
+               loop
+                  append (Name, Pieces (Each));
+               end loop;
+
+            else
+               return Unknown;     -- As of a macro, which swig4ada does not expand there.
+            end if;
+
+            if Length (Name) = 0
+            then
+               return (True, 0);     -- As swig4ada gives it, with its warning 202.
+            end if;
+
+            declare
+               File    : constant String  := to_String (Name);
+               is_Next : constant Boolean := Operator = "__has_include_next";
+            begin
+               if         not is_Next
+                 and then Library_On
+                 and then is_Defined ("__GNUC__") = Yes
+                 and then Library.contains (File)
+               then
+                  return (True, 1);
+
+               elsif is_File (File, Absolute => not is_Next)
+               then
+                  return (if is_Next then Unknown else (True, 1));
+
+               elsif Length (Ahead.Home) = 0
+               then
+                  return Unknown;
+               end if;
+
+               return (True, 0);
+            end;
+         end included_Answer;
+
+
+         function Answer_of (Operator : in String) return Value
+         --
+         -- That which swig4ada gives the Operator, and the question within the brackets which are
+         -- Next, as the Answers have it (Known_Macros.Queries): 0 of one which is not of the form
+         -- which the Operator takes, a name or, of an attribute, a name in a scope, as swig4ada
+         -- gives it, with its warning 202; and a value which is not known where it names a macro
+         -- which may be defined, which swig4ada would expand.
+         --
+         is
+            Pieces : Token_Vectors.Vector;     -- Those within the brackets.
+            Depth  : Natural := 0;
+
+
+            function is_Name (Piece : in String) return Boolean
+            is (is_Word (Piece (Piece'First)) and then Piece (Piece'First) not in '0' .. '9');
+
+         begin
+            Cursor := Cursor + 1;     -- Past the '('.
+
+            loop
+               declare
+                  Piece : constant String := Next;
+               begin
+                  if    Piece = ""                     then   raise not_Read;
+                  elsif Piece = ")" and then Depth = 0 then   exit;
+                  elsif Piece = "("                    then   Depth := Depth + 1;
+                  elsif Piece = ")"                    then   Depth := Depth - 1;
+                  end if;
+
+                  Pieces.append (Piece);
+                  Cursor := Cursor + 1;
+               end;
+            end loop;
+
+            Cursor := Cursor + 1;     -- Past the ')'.
+
+            if Operator in "__has_include" | "__has_include_next"
+            then
+               return included_Answer (Operator, Pieces);
+            end if;
+
+            if not (case Natural (Pieces.Length) is
+                       when 1      =>          is_Name (Pieces (1)),
+                       when 4      =>          Operator in "__has_attribute" | "__has_cpp_attribute" | "__has_c_attribute"
+                                      and then is_Name (Pieces (1))
+                                      and then Pieces (2) = ":"
+                                      and then Pieces (3) = ":"
+                                      and then is_Name (Pieces (4)),
+                       when others => False)
+            then
+               return (True, 0);
+            end if;
+
+            declare
+               Operand : unbounded_String;
+            begin
+               for Each of Pieces
+               loop
+                  if         is_Name (Each)
+                    and then is_Defined (Each) /= No
+                  then
+                     return Unknown;
+                  end if;
+
+                  append (Operand, Each);
+               end loop;
+
+               declare
+                  Question : constant String := Operator & " (" & to_String (Operand) & ")";
+               begin
+                  if not Answers.contains (Question)     -- As one of a macro's body, which the text has not as it is.
+                  then
+                     for Each in Ahead.Queries (Name_Sets.to_Set (Question), is_CPP, Version).iterate
+                     loop
+                        Answers.include (Answer_Maps.Key (Each), Answer_Maps.Element (Each));
+                     end loop;
+                  end if;
+
+                  return (if Answers.contains (Question) then to_Value (Answers (Question)) else Unknown);
+               end;
+            end;
+         end Answer_of;
+
+
          function parse_Primary return Value
          is
             Token : constant String := Next;
@@ -4375,6 +4661,14 @@ is
                   end;
                end if;
 
+               if         Next = "("     -- An operator by which a header asks the compiler what it has, as swig4ada answers it.
+                 and then Operator_of (Token) /= no_Operator
+                 and then not States.contains (Token)     -- Not a macro of its name, which takes its place.
+                 and then is_Defined (Token) = Yes
+               then
+                  return Answer_of (Token);
+               end if;
+
                if Next = "("     -- A macro of parameters.
                then
                   if is_Defined (Token) = No
@@ -4422,7 +4716,7 @@ is
 
                return (if is_Defined (Token) = No then (True, 0) else Unknown);
 
-            elsif Token = """"     -- A string, which is no value.
+            elsif Token (Token'First) = '"'     -- A string, which is no value.
             then
                raise not_Worked;
             end if;
@@ -4675,9 +4969,9 @@ is
                   Tokens.append (Text (Each .. literal_End (Text, From => Each)));
                   Each := literal_End (Text, From => Each) + 1;
 
-               elsif Text (Each) = '"'     -- A string, whose quote alone is kept.
+               elsif Text (Each) = '"'     -- A string, which is kept whole, as '__has_include' may ask of a file by it.
                then
-                  Tokens.append (String' [1 => Text (Each)]);
+                  Tokens.append (Text (Each .. literal_End (Text, From => Each)));
                   Each := literal_End (Text, From => Each) + 1;
 
                elsif     Each < Text'Last
@@ -4791,6 +5085,12 @@ is
                                            then (if Index (Rest, ">") > Rest'First + 1 then Rest (Rest'First + 1 .. Index (Rest, ">") - 1) else "")
                                            elsif Rest = Name and then Bodies.contains (Name)     -- A computed include, of a macro whose body is the name.
                                            then trim (Bodies (Name), Blanks, Blanks)
+                                           elsif     Rest'Length > 2
+                                             and then Rest (Rest'First) = '"'
+                                             and then Index (Rest, """", From => Rest'First + 1) > Rest'First + 1
+                                             and then Length (Ahead.Home) /= 0     -- As swig4ada reads a file of the name beside the header in its place.
+                                             and then not is_File (Rest (Rest'First + 1 .. Index (Rest, """", From => Rest'First + 1) - 1), Absolute => True)
+                                           then Rest (Rest'First + 1 .. Index (Rest, """", From => Rest'First + 1) - 1)
                                            else "");
                Header : constant String := (if         Rest = Name
                                               and then Named'Length > 2
@@ -4858,7 +5158,18 @@ is
 
       if Library_On
       then
-         Library := Ahead.Library (bracketed_Names (Result), Ahead.CPP_Version, Ahead.Folders);
+         Library := Ahead.Library (bracketed_Names (Result, Quoted => True), Ahead.CPP_Version, Ahead.Folders);
+      end if;
+
+      if Asking
+      then
+         declare
+            Questions : Name_Set := Questions_in (Result);
+         begin
+            Questions.include (Known_Question);
+            Answers   := Ahead.Queries (Questions, is_CPP, Version);
+            Operators := Answers.contains (Known_Question) and then Answers (Known_Question) /= 0;
+         end;
       end if;
 
       while First <= Result'Last

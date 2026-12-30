@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Header,
+     swig4ada_GUI.text_File,
 
      ada.Characters.latin_1,
      ada.Strings.fixed,
@@ -2055,6 +2056,183 @@ is
 
 
 
+   old_Tool : Boolean := False;     -- Whether test_Queries stands in for a swig4ada which knows not the operators,
+   Asked    : Name_Set;             -- and the questions which it was asked.
+
+
+   function test_Queries (Questions : in Name_Set;   is_CPP : in Boolean;   Version : in Natural) return Answer_Map
+   --
+   -- Stands in for Compiler.query_Answers: swig4ada knows the operators, but where old_Tool, and
+   -- has '[[nodiscard]]' in C++ from C++17, of 201907 from C++20, and '__builtin_expect'.
+   --
+   is
+      Result : Answer_Map;
+   begin
+      for Each of Questions
+      loop
+         Asked.include (Each);
+
+         Result.insert (Each, (if    Each = "defined (__has_include)"           then (if old_Tool then 0 else 1)
+                               elsif Each = "__has_cpp_attribute (nodiscard)"  then (if    not is_CPP or else Version < 201703 then 0
+                                                                                     elsif Version >= 202002                  then 201907
+                                                                                     else                                          201603)
+                               elsif Each = "__has_builtin (__builtin_expect)" then 1
+                               else                                                 0));
+      end loop;
+
+      return Result;
+   end test_Queries;
+
+
+
+   procedure Queries_Test
+   --
+   -- The operators by which a header asks the compiler what it has are defined, as swig4ada
+   -- defines them since 54040ba4: those of the standards always, gcc's own where '__GNUC__' is;
+   -- and each gives what swig4ada answers, as a function which stands in for
+   -- Compiler.query_Answers tells; '__has_include' whether a file of the name is beside the
+   -- header or in the folders of '-I'. A function stands in for Compiler.library_Macros too.
+   --
+   is
+      Text : constant String :=   "#ifdef __has_include"                                & LF
+                                & "int has_include;"                                    & LF
+                                & "#endif"                                              & LF
+                                & "#if defined (__has_builtin)"                         & LF
+                                & "int has_builtin;"                                    & LF
+                                & "#endif"                                              & LF
+                                & "#if __has_cpp_attribute (nodiscard) >= 201907L"      & LF
+                                & "int nodiscard_20;"                                   & LF
+                                & "#elif __has_cpp_attribute (nodiscard)"               & LF
+                                & "int nodiscard_17;"                                   & LF
+                                & "#endif"                                              & LF
+                                & "#if __has_builtin (__builtin_expect)"                & LF
+                                & "int has_expect;"                                     & LF
+                                & "#endif"                                              & LF
+                                & "#if __has_attribute (x, y)"                          & LF
+                                & "int malformed;"                                      & LF
+                                & "#endif"                                              & LF
+                                & "#ifdef __has_embed"                                  & LF
+                                & "int has_embed;"                                      & LF
+                                & "#endif"                                              & LF
+                                & "#if __has_cpp_attribute (gnu :: cold)"               & LF
+                                & "int cold;"                                           & LF
+                                & "#endif";
+      Ahead : Known_Macros := (is_Whole => True, CPP_Version => 202002, Queries => test_Queries'Access, others => <>);
+
+
+      function sees (Name : in String;   Text   : in String       := Queries_Test.Text;
+                                         is_CPP : in Boolean      := True;
+                                         Known  : in Known_Macros := Ahead) return Boolean
+      is (ada.Strings.fixed.Index (as_Seen (Text, is_CPP, Known), "int " & Name & ";") /= 0);     -- Not the name in a condition.
+
+
+      function may_See (Name : in String;   Text  : in String;
+                                            Known : in Known_Macros := Ahead) return Boolean
+      --
+      -- Whether the part of the line which has the Name may be seen, and may not.
+      --
+      is
+         Line : constant Positive := ada.Strings.fixed.Count (Text (Text'First .. ada.Strings.fixed.Index (Text, "int " & Name & ";")), [1 => LF]) + 1;
+      begin
+         return         unseen_Parts   (Text, is_CPP => True, Ahead => Known) (Line).Part =  0
+                and then doubtful_Parts (Text, is_CPP => True, Ahead => Known) (Line).Part /= 0;
+      end may_See;
+
+   begin
+      declare
+         None : Known_Macros := Ahead;
+      begin
+         None.Queries := null;
+         assert (not sees ("has_include", Known => None),                       "without the queries, the operators should be undefined ... failed !");
+
+         old_Tool := True;
+         assert (not sees ("has_include"),                                       "as of a swig4ada which knows them not ... failed !");
+         old_Tool := False;
+      end;
+
+      assert (sees ("has_include") and then not sees ("has_builtin"),           "__has_include should be defined, and gcc's own not without __GNUC__ ... failed !");
+      assert (sees ("nodiscard_20") and then not sees ("nodiscard_17"),         "__has_cpp_attribute should give swig4ada's answer ... failed !");
+      assert (not sees ("has_expect"),                                          "and __has_builtin none without __GNUC__ ... failed !");
+      assert (Asked.contains ("__has_cpp_attribute (gnu::cold)"),               "a question should be asked without its blanks ... failed !");
+
+      Ahead.Predefined.insert ("__GNUC__", "__GNUC__ 16");     -- As '-compiler-macros' defines it.
+      Ahead.Names     .insert ("__GNUC__");
+
+      assert (sees ("has_builtin") and then sees ("has_expect"),                "with __GNUC__, gcc's own should be defined ... failed !");
+      assert (not sees ("malformed") and then not sees ("has_embed"),           "but not a question of another form, nor __has_embed ... failed !");
+      assert (not sees ("cold"),                                                "and give 0 where swig4ada does ... failed !");
+
+      declare
+         Older : Known_Macros := Ahead;
+      begin
+         Older.CPP_Version := 201703;
+         assert (sees ("nodiscard_17", Known => Older) and then not sees ("nodiscard_20", Known => Older),   "the answer should be of the standard ... failed !");
+      end;
+
+      assert (not sees ("undone", "#undef __has_include" & LF & "#ifdef __has_include" & LF & "int undone;" & LF & "#endif"),
+              "an #undef should take an operator away ... failed !");
+      assert (sees ("expanded", "#define ATTR nodiscard" & LF & "#if __has_cpp_attribute (ATTR)" & LF & "int expanded;" & LF & "#endif"),
+              "a macro which the header defines should be expanded in a question ... failed !");
+
+      declare
+         Maybe : Known_Macros := Ahead;
+      begin
+         Maybe.Names.insert ("MAYBE");
+         assert (may_See ("maybe", "#if __has_cpp_attribute (MAYBE)" & LF & "int maybe;" & LF & "#endif", Known => Maybe),
+                 "and one which may be defined should leave the answer unknown ... failed !");
+      end;
+
+      make_scratch_Folder;
+      swig4ada_GUI.text_File.save (scratch_Folder & "/near.h", "" & LF);
+
+      declare
+         Includes : constant String :=   "#if __has_include (""near.h"")"    & LF
+                                       & "int has_near;"                     & LF
+                                       & "#endif"                            & LF
+                                       & "#if __has_include (<far.h>)"       & LF
+                                       & "int has_far;"                      & LF
+                                       & "#endif"                            & LF
+                                       & "#if __has_include_next (<near.h>)" & LF
+                                       & "int next_near;"                    & LF
+                                       & "#endif";
+         Home     : constant Known_Macros := at_Home (Ahead, scratch_Folder & "/a.h");
+         Given    :          Known_Macros := Ahead;
+      begin
+         assert (sees ("has_near", Includes, Known => Home) and then not sees ("has_far", Includes, Known => Home),   "__has_include should find a file beside the header ... failed !");
+         assert (may_See ("next_near", Includes, Known => Home),                                                       "and __has_include_next leave one found unknown ... failed !");
+         assert (may_See ("has_far", Includes),                                                                         "where its folder is not known, one not found should be unknown ... failed !");
+
+         Given.Folders.insert (scratch_Folder);
+         Given.Home := to_unbounded_String ("/");
+         assert (sees ("has_near", Includes, Known => Given) and then not sees ("has_far", Includes, Known => Given),  "a folder of -I should be looked in ... failed !");
+      end;
+
+      declare
+         Library : Known_Macros := at_Home (Ahead, scratch_Folder & "/a.h");
+         Quoted  : constant String := "#include ""iterator""" & LF & "#ifdef __cpp_lib_concepts" & LF & "int with_concepts;" & LF & "#endif";
+      begin
+         Library.Library := test_Library'Access;
+         assert (sees ("has_quoted", "#if __has_include (""iterator"")" & LF & "int has_quoted;" & LF & "#endif", Known => Library),
+                 "a quoted name of the C++ library should be there ... failed !");
+         assert (sees ("with_concepts", Quoted, Known => Library),   "and its include define its macros where no file of it is beside the header ... failed !");
+
+         swig4ada_GUI.text_File.save (scratch_Folder & "/iterator", "" & LF);
+         assert (not sees ("with_concepts", Quoted, Known => Library),   "but not where one is ... failed !");
+
+         assert (asks_Home (to_Header (Quoted), Library) and then not asks_Home (to_Header (Quoted), Ahead),
+                 "a header which includes a quoted name should ask its folder where the library is on ... failed !");
+      end;
+
+      assert (asks_Home (to_Header ("#if __has_include (<x.h>)" & LF & "#endif"),      Ahead)
+              and then asks_Home (to_Header ("#if __has_include_next (<x.h>)" & LF & "#endif"), Ahead)
+              and then not asks_Home (to_Header ("#if __has_cpp_attribute (nodiscard)" & LF & "#endif" & LF & "#include <x.h>"), Ahead),
+              "only one which asks __has_include or __has_include_next should ... failed !");
+
+      rid_scratch_Folder;
+   end Queries_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -2094,6 +2272,7 @@ is
       Framework.add_test_Routine (T, attribute_Names_Test  'Access, "attribute Names Test");
       Framework.add_test_Routine (T, declaring_Definition_Test'Access, "declaring Definition Test");
       Framework.add_test_Routine (T, Library_Test          'Access, "Library Test");
+      Framework.add_test_Routine (T, Queries_Test          'Access, "Queries Test");
    end initialize;
 
 

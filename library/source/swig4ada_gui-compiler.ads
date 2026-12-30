@@ -423,6 +423,18 @@ is
    -- a name of a file of the folders of the library in which g++ looks is asked, as swig4ada's
    -- table is of those files.
 
+   function query_Answers (Questions : in Header.Name_Set;
+                           is_CPP    : in Boolean;
+                           Version   : in Natural) return Header.Answer_Map;
+   --
+   -- What swig4ada answers of the Questions which a header asks by its operators, as
+   -- Header.Query_Function gives them ('__has_cpp_attribute (nodiscard)' and 'defined
+   -- (__has_include)'), in C++ where is_CPP, else in C, under the standard of the Version:
+   -- swig4ada is asked by its preprocessor ('-E'), with '-compiler-macros', so that it defines
+   -- gcc's own, of each question not yet asked under the standard, at once, and again where its
+   -- program changes, as the value of each digit of its answer, as it answers them only within a
+   -- condition. None where it stops, nor one whose answer is beyond 999,999 or less than 0.
+
    function compiler_Options (is_CPP : in Boolean) return String;
    --
    -- The options which give swig4ada the macros of the compiler of the wrapper, in a module of

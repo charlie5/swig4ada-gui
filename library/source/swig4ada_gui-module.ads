@@ -110,7 +110,8 @@ is
    -- does. They are whole, as swig4ada defines no other but its own. With '-compiler-macros',
    -- in C++, the Library is Compiler.library_Macros, as swig4ada then defines the macros of
    -- the compiler's C++ library at an '#include' of one of its headers, and the Folders those
-   -- of the '-I' options which are absolute.
+   -- of the '-I' options which are absolute. The Queries are Compiler.query_Answers, as swig4ada
+   -- answers the operators by which a header asks the compiler what it has.
 
 
    type Standard is

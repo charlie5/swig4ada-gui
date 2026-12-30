@@ -338,6 +338,17 @@ is
 
       the_Headers : Header_Maps.Map;     -- Those of the library which have been read, by their absolute names.
 
+
+      function asks_Home (Filename : in String;   Ahead : in Header.Known_Macros) return Boolean
+      --
+      -- Whether the reading of the header of the Filename may turn on its folder
+      -- (Header.asks_Home), so that it is given it (Header.at_Home), as where it is not yet read.
+      -- Each call of at_Home is so guarded, as to copy the Ahead for each header read made boost
+      -- geometry's drafts take 20% longer, where an if-expression passes the Ahead as they are.
+      --
+      is (not the_Headers.contains (Filename) or else Header.asks_Home (the_Headers (Filename), Ahead));
+
+
       package Undone_Maps is new ada.Containers.indefinite_ordered_Maps (String, Header.Name_Set, "=" => Header.Name_Sets."=");
 
       Undone    : Undone_Maps.Map;     -- Of each header which leaves macros to an include which undefines them, those (load),
@@ -1220,8 +1231,8 @@ is
 
                   declare
                      Doubtful  : constant Boolean        := (for some Each of the_Headers (Filename).Includes => Each.is_Doubtful);     -- As only such may be sure_Seen.
-                     With_Them : constant Header.Reading := Header.Reading_of (Text, is_CPP => True, Ahead => With_It, Doubtful_Too => Doubtful);
-                     Otherwise : constant Header.Reading := Header.Reading_of (Text, is_CPP => True, Ahead => Without, Doubtful_Too => Doubtful);
+                     With_Them : constant Header.Reading := Header.Reading_of (Text, is_CPP => True, Ahead => (if asks_Home (Filename, With_It) then Header.at_Home (With_It, Filename) else With_It), Doubtful_Too => Doubtful);
+                     Otherwise : constant Header.Reading := Header.Reading_of (Text, is_CPP => True, Ahead => (if asks_Home (Filename, Without) then Header.at_Home (Without, Filename) else Without), Doubtful_Too => Doubtful);
                      Names     :          Header.Name_Set;
 
 
@@ -1362,7 +1373,7 @@ is
                   then
                      if Own_Ahead
                      then
-                        add_Values (Name, Header.as_Seen (text_File.load (Each), CPP, Known), Into => Result);
+                        add_Values (Name, Header.as_Seen (text_File.load (Each), CPP, (if asks_Home (Each, Known) then Header.at_Home (Known, Each) else Known)), Into => Result);
 
                      else
                         declare
@@ -1383,7 +1394,7 @@ is
                               Ahead.Names.include (Header.Definition_Maps.Key (Defined));
                            end loop;
 
-                           add_Values (Name, Header.as_Seen (text_File.load (Each), CPP, Ahead), Into => Result);
+                           add_Values (Name, Header.as_Seen (text_File.load (Each), CPP, (if asks_Home (Each, Ahead) then Header.at_Home (Ahead, Each) else Ahead)), Into => Result);
                         end;
                      end if;
                   end if;
@@ -3065,7 +3076,7 @@ is
 
             if the_Header.Macros.overlap (Candidates)
             then
-               Defined.union (Header.defined_Names (Header.as_Seen (text_File.load (Filename), as_CPP, Ahead)).intersection (Candidates));
+               Defined.union (Header.defined_Names (Header.as_Seen (text_File.load (Filename), as_CPP, (if asks_Home (Filename, Ahead) then Header.at_Home (Ahead, Filename) else Ahead))).intersection (Candidates));
             end if;
 
             used_Names.union (Header.Name_Sets.difference (the_Header.Names, Defined));
@@ -3206,7 +3217,7 @@ is
          begin
             for Each of Varying
             loop
-               Result := Result + Header.seen_Errors (text_File.load (to_String (Each.Filename)), in_CPP, with_Version (Each.Ahead, Standard));
+               Result := Result + Header.seen_Errors (text_File.load (to_String (Each.Filename)), in_CPP, (if asks_Home (to_String (Each.Filename), Each.Ahead) then Header.at_Home (with_Version (Each.Ahead, Standard), to_String (Each.Filename)) else with_Version (Each.Ahead, Standard)));
             end loop;
 
             return Result;
@@ -3393,7 +3404,7 @@ is
                begin
                   if not Tested.is_subset (Chosen)
                   then
-                     Chosen.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, Ahead,
+                     Chosen.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, (if asks_Home (Filename, Ahead) then Header.at_Home (Ahead, Filename) else Ahead),
                                                            Macros     => Platform,
                                                            Candidates => Tested,
                                                            Given      => Chosen));
@@ -5385,8 +5396,8 @@ is
 
             if         SWIG_Erring = ""
               and then (for some Names of the_Headers (Filename).erring_Tests => Names.contains ("SWIG"))
-              and then Header.seen_Errors (text_File.load (Filename), is_CPP, Unset)
-                     < Header.seen_Errors (text_File.load (Filename), is_CPP, Ahead)
+              and then Header.seen_Errors (text_File.load (Filename), is_CPP, (if asks_Home (Filename, Unset) then Header.at_Home (Unset, Filename) else Unset))
+                     < Header.seen_Errors (text_File.load (Filename), is_CPP, (if asks_Home (Filename, Ahead) then Header.at_Home (Ahead, Filename) else Ahead))
             then
                SWIG_Erring := to_unbounded_String (Filename);
             end if;
@@ -5572,7 +5583,7 @@ is
 
             if not Candidates.is_Empty     -- As the header need not be read else.
             then
-               Picked.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, Ahead,
+               Picked.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, (if asks_Home (Filename, Ahead) then Header.at_Home (Ahead, Filename) else Ahead),
                                                      Macros     => Found,
                                                      Candidates => Candidates,
                                                      Given      => Picked));
@@ -6216,7 +6227,7 @@ is
                if is_Concerned (Filename)
                then
                   declare
-                     Text : constant String := Header.as_Seen (text_File.load (Filename), as_CPP, Ahead);
+                     Text : constant String := Header.as_Seen (text_File.load (Filename), as_CPP, (if asks_Home (Filename, Ahead) then Header.at_Home (Ahead, Filename) else Ahead));
                   begin
                      if for_Uses
                      then   add_Code_Words (Text, Candidates.union (as_Called));
@@ -6993,7 +7004,7 @@ is
             if may_Clear (Filename)
             then
                declare
-                  Tested : constant Header.Name_Set := Header.seen_Error_Tests (text_File.load (Filename), as_CPP, Ahead,
+                  Tested : constant Header.Name_Set := Header.seen_Error_Tests (text_File.load (Filename), as_CPP, (if asks_Home (Filename, Ahead) then Header.at_Home (Ahead, Filename) else Ahead),
                                                                                 the_Headers (Filename).erring_Tests).intersection (Unknown);
                begin
                   if not Tested.is_Empty
@@ -7097,7 +7108,7 @@ is
                   if         not Tested.is_Empty
                     and then not Tested.is_subset (Chosen)
                   then
-                     Chosen.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, Each.Ahead,
+                     Chosen.union (Header.clearing_Macros (text_File.load (Filename), as_CPP, (if asks_Home (Filename, Each.Ahead) then Header.at_Home (Each.Ahead, Filename) else Each.Ahead),
                                                            Macros     => Values,
                                                            Candidates => Tested,
                                                            Given      => Chosen));
@@ -8107,7 +8118,7 @@ is
                      use ada.Strings.fixed;
 
                      Name  : constant String := included_Name (Each);
-                     Bound : constant String := Declaration.Summary (Declaration.Contents (the_Text, CPP, Ahead));
+                     Bound : constant String := Declaration.Summary (Declaration.Contents (the_Text, CPP, (if asks_Home (Each, Ahead) then Header.at_Home (Ahead, Each) else Ahead)));
                   begin
                      add_Line (  "%import  " & Name & (Width - Name'Length + 5) * ' '
                                & "// " & (if Bound = "" then "nothing" else Bound));
