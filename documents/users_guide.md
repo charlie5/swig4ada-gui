@@ -45,7 +45,7 @@ To begin, use the first buttons of the tool bar:
 | (arrow beside Open)  | Shift+Ctrl+O         | Opens one of the last ten files opened or saved here |
 | Save, Save as        | Ctrl+S, Shift+Ctrl+S | Writes the file                                      |
 
-The first time you compile a binding, the GUI asks for the folder of swig4ada's support packages: the folder of its sources which holds `swig.ads`. Nothing installs them, and the GUI remembers the answer. Under `alr run`, where Alire has the crates `swig4ada` and `swig4ada_support`, it asks nothing: it takes the packages of `swig4ada_support`, which Alire fetches with the GUI, and runs the `swig4ada` of its crate. Where Alire lacks them, `alr build` warns that they are missing, and the GUI asks and runs `swig4ada` as it does without Alire.
+The first time you compile a binding, the GUI asks for the folder of swig4ada's support packages: the folder of its sources which holds `swig.ads`. Nothing installs them, and the GUI remembers the answer. Run by `alr exec -- swig4ada_gui` within a crate of Alire which depends on the crate `swig4ada_support`, it asks nothing: it takes that crate's packages, and where your crate depends on the crate `swig4ada` too, Alire puts that crate's `swig4ada` first on the PATH.
 
 ## The window
 
@@ -168,7 +168,7 @@ end My_Program;
 
 It `with`s the projects of the modules which the interface file imports, and `swig4ada_gui_support.gpr` (with `swig4ada_gui_strings.gpr` where the specs use `std::string`). Those two are written once, in `~/.local/share/swig4ada_gui`. The libraries are static unless `LIBRARY_TYPE` is `relocatable` or `static-pic`. The GUI never writes over a project of the same name which it did not write itself.
 
-**Under Alire.** Run by `alr run`, where Alire has the crate `swig4ada_support`, the GUI writes a project which `with`s the crate `swig4ada_support` by name, rather than its own support projects. Make your program a crate which depends on `swig4ada_support` too (`alr with swig4ada_support`), so that it finds that project, and has the packages once even where another binding, as `cbound_gmp`, brings them. Where the binding was made with `-cpp-exceptions`, set the crate's `Swig4ada_Support_Cpp_Exceptions` to `"yes"`. The library is then always static, as the crate's project is no library, which a shared library may not `with`.
+**Under Alire.** Run by `alr exec -- swig4ada_gui` within your program's crate, where that depends on the crate `swig4ada_support` (`alr with swig4ada_support`), the GUI writes a project which `with`s that crate's project by name, rather than its own support projects, so that your program finds it, and has the packages once even where another binding, as `cbound_gmp`, brings them. Where the binding was made with `-cpp-exceptions`, set the crate's `Swig4ada_Support_Cpp_Exceptions` to `"yes"`. The library is then always static, as the crate's project is no library, which a shared library may not `with`.
 
 ## Fixing problems
 
@@ -277,7 +277,7 @@ The GUI keeps its settings in your home folder, never in the interface file or b
 | `~/.config/swig4ada_gui/drafts`      | Whether drafts bind the functions of the chosen headers alone |
 | `~/.config/swig4ada_gui/printing`    | Whether Pretty print is off |
 | `~/.config/swig4ada_gui/layout`      | The window's size, whether it is maximized, and where its dividers are |
-| `~/.config/swig4ada_gui/support`     | The folder of swig4ada's support packages, but under `alr run` |
+| `~/.config/swig4ada_gui/support`     | The folder of swig4ada's support packages, but where a crate gives them |
 | `~/.cache/swig4ada_gui/runs`         | The warnings and subprograms of the latest run on each file, to compare the next run with |
 | `~/.local/share/swig4ada_gui`        | The support projects which the bindings' projects `with` |
 
