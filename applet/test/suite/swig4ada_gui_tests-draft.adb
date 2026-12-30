@@ -565,6 +565,103 @@ is
 
 
 
+   procedure seen_Include_Test
+   --
+   -- An include whose condition names a macro which a header ordered ahead defines, but in a
+   -- part which is not sure, is followed where swig4ada is sure to take the condition for true
+   -- as it reads the headers ordered, with the macros which it is to be given, and one which
+   -- nothing defines is not defined: boost's cstdfloat_cmath.hpp includes nothrow.hpp within
+   -- '#if defined(BOOST_CSTDFLOAT_HAS_INTERNAL_FLOAT128_T) && defined(BOOST_MATH_USE_FLOAT128)
+   -- && !defined(BOOST_CSTDFLOAT_NO_LIBQUADMATH_SUPPORT)', whose first two its headers define
+   -- each by the one before, the first where swig4ada's _GLIBCXX_USE_FLOAT128 is defined. Not
+   -- where the condition does not hold, nor where swig4ada knows not '-compiler-macros', as a
+   -- name which nothing defines may then be defined. Nor is an include on whether a macro is
+   -- defined followed where a header ordered defines it in a part which to_Header is sure of,
+   -- and swig4ada does not see: boost's libstdcpp3.hpp defines BOOST_NO_CXX11_HDR_FUNCTIONAL
+   -- within '#if (BOOST_LIBSTDCXX_VERSION < 40300) || ...', which holds where no macro is
+   -- defined, and not where __GNUC__ is, by which it defines its version, and boost parameter's
+   -- tagged_argument.hpp includes boost/function.hpp on it. Scripts stand in for swig4ada.
+   --
+   is
+      use ada.Strings.fixed;
+
+      function Draft_of (Folder : in String;   Knows : in Boolean;
+                                               Name  : in String := "sn/cmath.h") return String
+      is
+      begin
+         make (Folder & "/swig4ada", "#!/bin/sh"                                                                            & LF
+                                   & (if Knows then "" else "case "" $* "" in *"" -compiler-macros ""*) exit 1;; esac" & LF)     -- As one which knows it not.
+                                   & "for Each; do Probe=$Each; done"                                                       & LF
+                                   & "sed -e 's/@ __GNUC__$/@ 1/' ""$Probe""");
+         GNAT.OS_Lib.set_Executable (full (Folder & "/swig4ada"));
+         ada.Environment_Variables.set ("PATH", full (Folder) & ":" & to_String (prior_Path));
+
+         return Text : constant String := to_String (to_Draft ([full (Name)]).Text)
+         do
+            ada.Environment_Variables.set ("PATH", to_String (prior_Path));
+         end return;
+      end Draft_of;
+
+   begin
+      make ("sn/gcc.h",     "#if defined (__GNUC__) && !defined (__STRICT_ANSI__)"                 & LF & "#define HAS_F128"     & LF
+                          & "#endif"                                                              & LF
+                          & "int g (void);");
+      make ("sn/types.h",   "#if defined (HAS_F128)"                                              & LF & "#define USE_F128"     & LF
+                          & "#endif"                                                              & LF
+                          & "#if defined (USE_F128)"                                              & LF & "#define NATIVE 1"     & LF
+                          & "#else"                                                               & LF & "#define NATIVE 0"     & LF
+                          & "#endif"                                                              & LF
+                          & "#if NATIVE == 1"                                                     & LF & "#define HAS_INTERNAL" & LF
+                          & "#endif"                                                              & LF
+                          & "int t (void);");
+      make ("sn/cmath.h",   "#include ""gcc.h"""                                                  & LF
+                          & "#include ""types.h"""                                                & LF
+                          & "#if defined (HAS_INTERNAL) && defined (USE_F128) && !defined (NO_QUAD)" & LF & "#include ""nothrow.h""" & LF
+                          & "#endif"                                                              & LF
+                          & "#if defined (HAS_INTERNAL) && defined (NOWHERE)"                     & LF & "#include ""never.h"""   & LF
+                          & "#endif"                                                              & LF
+                          & "int c (void);");
+      make ("sn/nothrow.h", "int n (void);");
+      make ("sn/never.h",   "int v (void);");
+      make ("sn/stdlib.h",  "#define LIB_VERSION (__GNUC__ * 10000)"                              & LF
+                          & "#if LIB_VERSION < 5000"                                              & LF & "#define NO_FUNC"      & LF
+                          & "#endif"                                                              & LF
+                          & "int l (void);");
+      make ("sn/param.h",   "#include ""stdlib.h"""                                               & LF
+                          & "#if defined (NO_FUNC)"                                               & LF & "#include ""function.h""" & LF
+                          & "#endif"                                                              & LF
+                          & "int p (void);");
+      make ("sn/function.h", "int f (void);");
+
+      declare
+         Text : constant String := Draft_of ("sn_bin", Knows => True);
+      begin
+         assert (Index (Text, """nothrow.h""") /= 0 and then Index (Text, "// %include ""nothrow.h""") = 0,   "the include which swig4ada is sure to see should be followed ... failed !" & LF & Text);
+         assert (Index (Text, "// %include ""never.h""") /= 0,                                                 "but not one which it does not see ... failed !"                 & LF & Text);
+      end;
+
+      declare
+         Text : constant String := Draft_of ("sn_old", Knows => False);
+      begin
+         assert (Index (Text, "// %include ""nothrow.h""") /= 0,   "nor any where swig4ada knows not '-compiler-macros' ... failed !" & LF & Text);
+      end;
+
+      declare
+         Text : constant String := Draft_of ("sn_bin", Knows => True, Name => "sn/param.h");
+      begin
+         assert (Index (Text, "// %include ""function.h""") /= 0,   "an include on a macro which swig4ada does not see defined should not be followed ... failed !" & LF & Text);
+      end;
+
+      declare
+         Text : constant String := Draft_of ("sn_old", Knows => False, Name => "sn/param.h");
+      begin
+         assert (         Index (Text, """function.h""") /= 0
+                 and then Index (Text, "// %include ""function.h""") = 0,   "but it should be where swig4ada knows not '-compiler-macros' ... failed !" & LF & Text);
+      end;
+   end seen_Include_Test;
+
+
+
    procedure language_Include_Test
    --
    -- An include within a part for C++ alone is followed in a draft of C++, as g++ reads it, as
@@ -4250,6 +4347,7 @@ is
       Framework.add_test_Routine (T, odd_Definition_Test     'Access, "odd Definition Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, value_Include_Test      'Access, "value Include Test");
+      Framework.add_test_Routine (T, seen_Include_Test       'Access, "seen Include Test");
       Framework.add_test_Routine (T, bare_Include_Test       'Access, "bare Include Test");
       Framework.add_test_Routine (T, scoped_Include_Test     'Access, "scoped Include Test");
       Framework.add_test_Routine (T, given_Macros_Test       'Access, "given Macros Test");

@@ -371,7 +371,8 @@ is
       record
          Unseen   : Unseen_Lines (1 .. Lines);     -- As unseen_Parts has them,
          Doubtful : Unseen_Lines (1 .. Lines);     -- and doubtful_Parts.
-         Values   : Definition_Map;                -- Of each macro which swig4ada is sure of at the end of the text, but those of the Ahead which it leaves as they were, its definition ('X 1'), or "" where it is undefined.
+         Values   : Definition_Map;                -- Of each macro which swig4ada is sure of at the end of the text, but those of the Ahead which it leaves as they were, its definition ('X 1'), or "" where it is undefined,
+         Unsure   : Name_Set;                      -- and those which it may or may not have defined there, as by a part which it may not see, or has defined with parameters, as it keeps no body of those.
       end record;
 
    function Reading_of (Text : in String;   is_CPP       : in Boolean;

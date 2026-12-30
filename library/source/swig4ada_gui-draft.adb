@@ -764,6 +764,9 @@ is
       end note_Defined;
 
 
+      function is_Unseen (Macro : in String) return Boolean;     -- Ahead of its body, which needs what is declared after these.
+
+
       function is_Defined (Macro : in String;   Includer : in String;
                                                 Plainly  : in Boolean := False) return Boolean
       --
@@ -783,6 +786,7 @@ is
       -- boost's config/lambda.hpp defines BOOST_MPL_CFG_NO_FULL_LAMBDA_SUPPORT within '#if
       -- !defined (BOOST_MPL_CFG_NO_FULL_LAMBDA_SUPPORT) && (defined (...) || ...)', which
       -- gcc does not see, and the include of full_lambda.hpp which it would hide, gcc follows.
+      -- Nor where swig4ada, as it reads the headers ordered, does not have it (is_Unseen).
       --
       is
       begin
@@ -792,7 +796,8 @@ is
                                                               and then not (for some Name of Header.hiding_Names (the_Headers (Each), Macro)
                                                                               =>         Sure_In.contains (Name)
                                                                                  and then (for some Other of Sure_In (Name) =>          Other /= Each
-                                                                                                                              and then Header.is_Plain (the_Headers (Other), Name))));
+                                                                                                                              and then Header.is_Plain (the_Headers (Other), Name))))
+                and then not is_Unseen (Macro);
       end is_Defined;
 
 
@@ -1021,72 +1026,398 @@ is
       visited_Names : Header.Name_Set;        -- and those which the headers visited define, in any part (visit).
 
 
+      function options_Ahead (CPP : in Boolean) return Header.Known_Macros
+      --
+      -- The macros which swig4ada defines ahead of a header of a draft, of C++ where CPP, where it
+      -- is given '-compiler-macros', with the Library, of those of the C++ library, in C++
+      -- (Header.Known_Macros), under the standard of a module, else that which gcc compiles with
+      -- of itself, as the draft is likely to be given (choose_Standard), which is chosen only
+      -- once the headers are ordered; with the '-D' and '-I' of the modules' options, and among
+      -- the Names those which the modules define, whole. None where swig4ada knows not the
+      -- option, whose Library is then null.
+      --
+      is
+         Given    : unbounded_String;
+         Standard : unbounded_String;
+      begin
+         if Compiler.swig_compiler_Macros (is_CPP => CPP).is_Empty
+         then
+            return (others => <>);
+         end if;
+
+         for Each of Modules
+         loop
+            for Word of Each.Options
+            loop
+               if         Word'Length > 2
+                 and then Word (Word'First .. Word'First + 1) in "-D" | "-I"
+               then
+                  append (Given, Generator.to_Option (Word) & ' ');
+
+               elsif      Word'Length > 5
+                 and then Word (Word'First .. Word'First + 4) = "-std="
+               then
+                  Standard := to_unbounded_String (Word);
+               end if;
+            end loop;
+         end loop;
+
+         if Standard = ""
+         then
+            for Each of Module.Standards_of (is_CPP => CPP)
+            loop
+               if Each.Version <= Compiler.own_Version (is_CPP => CPP)
+               then
+                  Standard := to_unbounded_String (Module.Option_of (Each, is_CPP => CPP));
+               end if;
+            end loop;
+         end if;
+
+         return Result : Header.Known_Macros := Module.option_Macros ((if CPP then "-c++ " else "") & Compiler.compiler_Options (is_CPP => CPP) & ' ' & to_String (Given) & to_String (Standard))
+         do
+            for Each of Modules
+            loop
+               Result.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
+
+               for Filename of Each.Bound
+               loop
+                  Result.Names.union (Header.defined_Names (text_File.load (Filename)));
+               end loop;
+            end loop;
+         end return;
+      end options_Ahead;
+
+
       procedure make_library_Ahead
       --
       -- Makes the Library_Base, once: the macros which swig4ada defines ahead of a header of a
-      -- draft of C++ where it is given '-compiler-macros', with the Library, of those of the C++
-      -- library (Header.Known_Macros), under the standard of a module, else that which gcc
-      -- compiles with of itself, as the draft is likely to be given (choose_Standard), which is
-      -- chosen only once the headers are ordered; with the '-D' and '-I' of the modules'
-      -- options, and among the Names those which the modules define, whole. Its Library is null
-      -- where swig4ada knows not the option. It is made in place, as a copy of it for each
+      -- draft of C++, as options_Ahead has them. It is made in place, as a copy of it for each
       -- header visited made drafting take 1% longer.
       --
       is
       begin
          if not has_Library
          then
-            has_Library := True;
-
-            if not Compiler.swig_compiler_Macros (is_CPP => True).is_Empty
-            then
-               declare
-                  Given    : unbounded_String;
-                  Standard : unbounded_String;
-               begin
-                  for Each of Modules
-                  loop
-                     for Word of Each.Options
-                     loop
-                        if         Word'Length > 2
-                          and then Word (Word'First .. Word'First + 1) in "-D" | "-I"
-                        then
-                           append (Given, Generator.to_Option (Word) & ' ');
-
-                        elsif      Word'Length > 5
-                          and then Word (Word'First .. Word'First + 4) = "-std="
-                        then
-                           Standard := to_unbounded_String (Word);
-                        end if;
-                     end loop;
-                  end loop;
-
-                  if Standard = ""
-                  then
-                     for Each of Module.Standards_of (is_CPP => True)
-                     loop
-                        if Each.Version <= Compiler.own_Version (is_CPP => True)
-                        then
-                           Standard := to_unbounded_String (Module.Option_of (Each, is_CPP => True));
-                        end if;
-                     end loop;
-                  end if;
-
-                  Library_Base := Module.option_Macros ("-c++ " & Compiler.compiler_Options (is_CPP => True) & ' ' & to_String (Given) & to_String (Standard));
-
-                  for Each of Modules
-                  loop
-                     Library_Base.Names.union (Header.defined_Names (text_File.load (to_String (Each.Filename))));
-
-                     for Filename of Each.Bound
-                     loop
-                        Library_Base.Names.union (Header.defined_Names (text_File.load (Filename)));
-                     end loop;
-                  end loop;
-               end;
-            end if;
+            has_Library  := True;
+            Library_Base := options_Ahead (CPP => True);
          end if;
       end make_library_Ahead;
+
+
+      has_C_Base    : Boolean := False;       -- Whether seen_Base has made the
+      C_Base        : Header.Known_Macros;    -- macros which swig4ada defines ahead of the headers of a draft of C, as Library_Base has those of one of C++.
+
+      package Number_Vectors is new ada.Containers.Vectors (Positive, Positive);
+      package defining_Maps  is new ada.Containers.indefinite_ordered_Maps (String, Number_Vectors.Vector, "=" => Number_Vectors."=");
+
+      Defining_At : defining_Maps.Map;     -- Of each macro which the headers ordered define or undefine, in any part, the numbers of those which do in Ordered, the latest last (visit).
+
+
+      procedure note_Defining (Macro : in String;   Number : in Positive)
+      --
+      -- Notes that the header ordered at the Number defines or undefines the Macro (Defining_At).
+      --
+      is
+      begin
+         if not Defining_At.contains (Macro)
+         then
+            Defining_At.insert (Macro, Number_Vectors.empty_Vector);
+         end if;
+
+         if        Defining_At (Macro).is_Empty
+           or else Defining_At (Macro).last_Element /= Number     -- As where it both defines and undefines it.
+         then
+            Defining_At (Macro).append (Number);
+         end if;
+      end note_Defining;
+
+
+      type seen_End is
+         record
+            Values : Header.Definition_Map;     -- As a Header.Reading has them,
+            Unsure : Header.Name_Set;
+            CPP    : Boolean;                   -- in a draft of C++ where so.
+         end record;
+
+      package seen_End_Maps is new ada.Containers.indefinite_ordered_Maps (String, seen_End);
+
+      seen_Ends : seen_End_Maps.Map;     -- Of each header ordered which seen_End_of has read, by its name.
+
+
+      type unseen_Answer is
+         record
+            Count  : Natural;     -- How many headers ordered defined or undefined the macro,
+            CPP    : Boolean;     -- in a draft of C++ where so,
+            Unseen : Boolean;     -- and is_Unseen's answer then.
+         end record;
+
+      package unseen_Maps is new ada.Containers.indefinite_ordered_Maps (String, unseen_Answer);
+
+      Unseen_Of : unseen_Maps.Map;     -- Of each macro which is_Unseen has weighed.
+
+
+      function seen_Base (CPP : in Boolean) return Header.Known_Macros
+      --
+      -- The macros which swig4ada defines ahead of a header of a draft, of C++ where CPP, as
+      -- options_Ahead has them, made once.
+      --
+      is
+      begin
+         if CPP
+         then
+            make_library_Ahead;
+            return Library_Base;
+         end if;
+
+         if not has_C_Base
+         then
+            has_C_Base := True;
+            C_Base     := options_Ahead (CPP => False);
+         end if;
+
+         return C_Base;
+      end seen_Base;
+
+
+      procedure take (Known : in out Header.Known_Macros;   Name : in String;   Value : in String)
+      --
+      -- Makes the macro of the Name one of the Known as the Value has it: its definition ('X 1'),
+      -- else "" where it is not defined, or "?" where it may or may not be (seen_Value).
+      --
+      is
+      begin
+         if Value = "?"
+         then
+            Known.Predefined.exclude (Name);
+            Known.Names     .include (Name);
+
+         elsif Value = ""
+         then
+            Known.Predefined.exclude (Name);
+            Known.Names     .exclude (Name);
+
+         else
+            Known.Predefined.include (Name, Value);
+            Known.Names     .include (Name);
+         end if;
+      end take;
+
+
+      function seen_End_of (Number : in Positive;   Depth : in Natural;
+                                                    Base  : in Header.Known_Macros;
+                                                    CPP   : in Boolean) return seen_End;
+
+      function seen_Value (Name  : in String;   Upto : in Natural;
+                                                Depth : in Natural;
+                                                Base  : in Header.Known_Macros;
+                                                CPP   : in Boolean;
+                                                Own   : in Header.Name_Set) return String
+      --
+      -- What swig4ada has of the macro of the Name after the first Upto headers ordered, as it
+      -- reads them, those which the draft follows: its definition ('X 1'), "" where it is not
+      -- defined, or "?" where it may or may not be. Of the latest of them which defines or
+      -- undefines it, in any part, what it has at its end (seen_End_of), but where it leaves it as
+      -- it was, as in a part which swig4ada does not see; else as the Base defines it, else "?"
+      -- where it may be defined ahead, as a header visited defines it, but the Own, else "".
+      --
+      is
+      begin
+         if Defining_At.contains (Name)
+         then
+            for Number of reverse Defining_At (Name)
+            loop
+               if Number <= Upto
+               then
+                  if Depth > 16     -- As each header is read once a draft, this need not be more.
+                  then
+                     return "?";
+                  end if;
+
+                  declare
+                     the_End : constant seen_End := seen_End_of (Number, Depth + 1, Base, CPP);
+                  begin
+                     if the_End.Unsure.contains (Name)
+                     then
+                        return "?";
+
+                     elsif the_End.Values.contains (Name)
+                     then
+                        return the_End.Values (Name);
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end if;
+
+         return (if    Base.Predefined.contains (Name)                          then Base.Predefined (Name)
+                 elsif        not Base.is_Whole
+                       or else Base.Names.contains (Name)
+                       or else (         visited_Names.contains (Name)
+                                and then not Own.contains (Name))               then "?"
+                 else                                                                "");
+      end seen_Value;
+
+
+      function seen_End_of (Number : in Positive;   Depth : in Natural;
+                                                    Base  : in Header.Known_Macros;
+                                                    CPP   : in Boolean) return seen_End
+      --
+      -- The macros which swig4ada is sure of at the end of the header ordered at the Number, and
+      -- those which it is not, as it reads it (Header.Reading_of), in a draft of C++ where CPP,
+      -- with the Base, those which may be defined ahead, as the headers visited define them, but
+      -- its own, and of each which it tests, as the header which includes it gives it (Given),
+      -- else as the draft defines it ahead (gcc_Ahead), else as the headers ordered ahead of it
+      -- have it (seen_Value), whole: one which nothing defines is not defined. It is read once a
+      -- draft, and again where the draft is found to be of C++.
+      --
+      is
+         Filename : constant String := Ordered (Number);
+      begin
+         if        not seen_Ends.contains (Filename)
+           or else seen_Ends (Filename).CPP /= CPP
+         then
+            declare
+               Known : Header.Known_Macros := Base;
+            begin
+               Known.Names.union      (visited_Names);
+               Known.Names.difference (the_Headers (Filename).Macros);     -- As its own guard is not defined ahead of it.
+
+               for Name of the_Headers (Filename).tested_Names
+               loop
+                  take (Known, Name, (if    Given (Filename).contains (Name) then Given (Filename) (Name)
+                                      elsif gcc_Ahead.contains (Name)        then gcc_Ahead (Name)
+                                      else                                        seen_Value (Name, Number - 1, Depth, Base, CPP, Own => the_Headers (Filename).Macros)));
+               end loop;
+
+               declare
+                  the_Reading : constant Header.Reading := Header.Reading_of (text_File.load (Filename), is_CPP       => CPP,
+                                                                                                         Ahead        => (if asks_Home (Filename, Known) then Header.at_Home (Known, Filename) else Known),
+                                                                                                         Doubtful_Too => False);
+               begin
+                  seen_Ends.include (Filename, (Values => the_Reading.Values,
+                                                Unsure => the_Reading.Unsure,
+                                                CPP    => CPP));
+               end;
+            end;
+         end if;
+
+         return seen_Ends (Filename);
+      end seen_End_of;
+
+
+      function is_Seen (the_Include : in Header.Include;   Includer : in String;
+                                                         Given    : in Header.Definition_Map) return Boolean
+      --
+      -- Whether swig4ada is sure to take the value_Condition of the Includer's include for true,
+      -- where it names a macro which a header ordered defines or undefines in a part which is not
+      -- sure (Header.Item.Macros), but which the macros that the draft is to be given and the
+      -- values of the headers ordered so far decide, as swig4ada reads them (seen_Value), whole,
+      -- as one which nothing defines is not defined: boost's config/compiler/gcc.hpp defines
+      -- BOOST_HAS_FLOAT128 within '#if defined(_GLIBCXX_USE_FLOAT128) &&
+      -- !defined(__STRICT_ANSI__)', which swig4ada defines from the start since 47c0f533, as g++
+      -- does under GNU's standards, math/tools/config.hpp BOOST_MATH_USE_FLOAT128 where that is
+      -- defined, and cstdfloat_types.hpp BOOST_CSTDFLOAT_HAS_INTERNAL_FLOAT128_T where that is,
+      -- and cstdfloat_cmath.hpp includes math/tools/nothrow.hpp, which defines
+      -- BOOST_MATH_NOTHROW, within '#if defined(BOOST_CSTDFLOAT_HAS_INTERNAL_FLOAT128_T) &&
+      -- defined(BOOST_MATH_USE_FLOAT128) && !defined(BOOST_CSTDFLOAT_NO_LIBQUADMATH_SUPPORT)',
+      -- so that swig4ada stopped at its 'quadmath_snprintf (...) BOOST_MATH_NOTHROW;'. Not where
+      -- the condition asks by an operator, as '__has_include', nor where the Base is not whole,
+      -- as of an older swig4ada, as a name which nothing defines may then be defined.
+      --
+      is
+         Condition : constant String := to_String (the_Include.value_Condition);
+      begin
+         if        Condition = ""
+           or else ada.Strings.fixed.Index (Condition, "__has_") /= 0
+         then
+            return False;
+         end if;
+
+         declare
+            Names : constant Header.Name_Set := Header.Names_of (Condition);
+         begin
+            if not (for some Name of Names =>          Defining_At.contains (Name)
+                                              and then not Given    .contains (Name)
+                                              and then not gcc_Ahead.contains (Name)
+                                              and then not is_Defined (Name, Includer => Includer))     -- As else is_Likely has weighed it.
+            then
+               return False;
+            end if;
+
+            declare
+               CPP   : constant Boolean             := is_CPP or else so_Far_CPP;
+               Base  : constant Header.Known_Macros := seen_Base (CPP);
+               Known :          Header.Known_Macros := Base;
+            begin
+               if not Base.is_Whole
+               then
+                  return False;
+               end if;
+
+               Known.Names.union (visited_Names);
+
+               for Name of Names
+               loop
+                  take (Known, Name, (if    Given.contains (Name)     then Given (Name)
+                                      elsif gcc_Ahead.contains (Name) then gcc_Ahead (Name)
+                                      else                                 seen_Value (Name, Ordered.last_Index, Depth => 0, Base => Base, CPP => CPP, Own => Header.Name_Sets.empty_Set)));
+               end loop;
+
+               return Header.doubtful_Parts ("#if " & Condition & LF & "x" & LF & "#endif" & LF, CPP, Known) (2).Part = 0;     -- Where the 'x' is sure to be seen.
+            end;
+         end;
+      end is_Seen;
+
+
+      function is_Unseen (Macro : in String) return Boolean
+      --
+      -- Whether swig4ada does not have the Macro after the headers ordered, as it reads them with
+      -- the macros which the draft is to be given (seen_Value), whole, though a header ordered
+      -- defines it where to_Header is sure of it, as in a part which it sees where no macro is
+      -- defined but its own (Header.is_Bare): boost's config/stdlib/libstdcpp3.hpp defines
+      -- BOOST_NO_CXX11_HDR_FUNCTIONAL within '#if (BOOST_LIBSTDCXX_VERSION < 40300) ||
+      -- !defined(BOOST_LIBSTDCXX11)', which holds where none is, and which swig4ada, given
+      -- '-compiler-macros' and '-std=c++20', does not see, as it defines __GNUC__, by which the
+      -- header defines its version, and __cplusplus, by which it defines BOOST_LIBSTDCXX11; and
+      -- boost parameter's aux_/tagged_argument.hpp includes boost/function.hpp within '#if
+      -- defined(BOOST_NO_CXX11_HDR_FUNCTIONAL)', and else <functional>, so that, once swig4ada
+      -- 47c0f533 defined __GLIBCXX__, by which boost's select_stdlib_config.hpp chooses
+      -- libstdcpp3.hpp, the draft followed boost.function's headers, which g++ does not read, and
+      -- the wrapper named their 'boost::core'. Not where a header which is still being visited
+      -- may define it, as those come to the Includer by the macros which they give it, which
+      -- the callers weigh apart; nor where the Base is not whole, as of an older swig4ada. The
+      -- answer is kept while no header ordered since defines or undefines the macro (Unseen_Of),
+      -- as is_Made and Values_of ask it of each include, and to work it out each time made
+      -- boost's drafts take half as long again.
+      --
+      is
+      begin
+         if not Defining_At.contains (Macro)     -- As no header ordered then defines it, and nothing is sure of it.
+         then
+            return False;
+         end if;
+
+         declare
+            CPP   : constant Boolean := is_CPP or else so_Far_CPP;
+            Count : constant Natural := Natural (Defining_At (Macro).Length);
+         begin
+            if         Unseen_Of.contains (Macro)
+              and then Unseen_Of (Macro).Count = Count
+              and then Unseen_Of (Macro).CPP   = CPP
+            then
+               return Unseen_Of (Macro).Unseen;
+            end if;
+
+            declare
+               Base   : constant Header.Known_Macros := seen_Base (CPP);
+               Unseen : constant Boolean             :=         Base.is_Whole
+                                                        and then seen_Value (Macro, Ordered.last_Index, Depth => 0, Base => Base, CPP => CPP, Own => Header.Name_Sets.to_Set (Macro)) = "";
+            begin
+               Unseen_Of.include (Macro, (Count, CPP, Unseen));
+               return Unseen;
+            end;
+         end;
+      end is_Unseen;
 
 
       type library_Decision is (none, not_Seen, sure_Seen);     -- Of an include which swig4ada does not see only with the macros of the C++ library, or is sure to see only with them.
@@ -1671,6 +2002,7 @@ is
                                                                                   or else is_Decided (Name))
                              and then not is_Likely (Each, Includer => Filename, Given => Macros)
                              and then Decision_of (Number) /= sure_Seen     -- As swig4ada is sure to see it, with the macros of the C++ library.
+                             and then not is_Seen   (Each, Includer => Filename, Given => Macros)
                         then
                            if Each.is_Late = are_Late
                            then
@@ -1741,6 +2073,9 @@ is
 
                   Sure_In (Macro).append (Filename);
                end loop;
+
+               for Macro of the_Headers (Filename).Macros        loop   note_Defining (Macro, Number => Ordered.last_Index);   end loop;
+               for Macro of the_Headers (Filename).undone_Macros loop   note_Defining (Macro, Number => Ordered.last_Index);   end loop;
             end if;
 
             visit_Includes (are_Late => True);
@@ -3916,6 +4251,9 @@ is
             Given      .clear;
             Scoped     .clear;
             Sure_In    .clear;
+            seen_Ends  .clear;     -- As the headers are ordered anew.
+            Defining_At.clear;
+            Unseen_Of  .clear;
             pkg_Folders.clear;
             Visited    .clear;
             Revisited  .clear;

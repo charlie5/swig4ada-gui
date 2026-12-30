@@ -4012,10 +4012,12 @@ is
                        Ahead    : in     Known_Macros;
                        Doubtful : in     Boolean;
                        Unseen   :    out Unseen_Lines;
-                       Values   : access Definition_Map := null) return String
+                       Values   : access Definition_Map := null;
+                       Unsure   : access Name_Set       := null) return String
    --
    -- That of as_Seen, with the Unseen of unseen_Parts, of each of the line_Count of the Text,
-   -- or of doubtful_Parts where Doubtful, and the Values of Reading_of, where they are asked.
+   -- or of doubtful_Parts where Doubtful, and the Values and the Unsure of Reading_of, where
+   -- they are asked.
    --
    is
       type Truth is (No, Yes, Maybe);
@@ -5279,6 +5281,19 @@ is
          end loop;
       end if;
 
+      if Unsure /= null
+      then
+         for Each in States.iterate
+         loop
+            if        Truth_Maps.Element (Each) = Maybe
+              or else (         Truth_Maps.Element (Each) = Yes
+                       and then not Bodies.contains (Truth_Maps.Key (Each)))     -- As of parameters.
+            then
+               Unsure.include (Truth_Maps.Key (Each));
+            end if;
+         end loop;
+      end if;
+
       return Result;
    end read_Seen;
 
@@ -5315,10 +5330,13 @@ is
       do
          declare
             Values : aliased Definition_Map;
-            Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => False, Unseen => Result.Unseen, Values => Values'Access);
+            Unsure : aliased Name_Set;
+            Seen   : constant String := read_Seen (Text, is_CPP, Ahead, Doubtful => False, Unseen => Result.Unseen, Values => Values'Access,
+                                                                                                                 Unsure => Unsure'Access);
             pragma Unreferenced (Seen);
          begin
             Result.Values := Values;
+            Result.Unsure := Unsure;
          end;
 
          if Doubtful_Too
