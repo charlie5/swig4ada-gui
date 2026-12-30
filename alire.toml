@@ -49,6 +49,6 @@ linux = true     # The folders of headers and of libraries are read as Linux has
 '...' = false
 
 [[depends-on]]
-gnat   = "^15"     # GtkAda 26, the newest of the index, does not compile with GNAT 16 ('gtkada-canvas_view.ads').
+gnat   = "^15"     # GtkAda 26 does not compile with GNAT 16 ('gtkada-canvas_view.ads'); GtkAda 27 does with both.
 gtkada = ">=26"
 # Not 'swig4ada' nor 'swig4ada_support', which the GUI does not with: it runs the swig4ada of the PATH.

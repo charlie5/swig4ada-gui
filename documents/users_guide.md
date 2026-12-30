@@ -23,7 +23,7 @@ alr build
 alr run [-- foo.i]
 ```
 
-`alr install` installs `swig4ada_gui` in `~/.alire/bin`; put that folder on your PATH. Alire builds the GUI with its own GNAT 15 and GtkAda 26, which it fetches the first time.
+`alr install` installs `swig4ada_gui` in `~/.alire/bin`; put that folder on your PATH. Alire builds the GUI with its own GNAT 15 and GtkAda, which it fetches the first time.
 
 Without Alire, build it with gprbuild, the system's GNAT and its GtkAda:
 
