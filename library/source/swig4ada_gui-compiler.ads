@@ -394,7 +394,9 @@ is
    -- leaves one that it does not define as it is), once for each language and standard, and
    -- swig4ada of the PATH and time of it; there are none where it can not be run.
 
-   function swig_compiler_Macros (is_CPP : in Boolean;   Standard : in String := "") return Header.Definition_Map;
+   function swig_compiler_Macros (is_CPP     : in Boolean;
+                                  Standard   : in String  := "";
+                                  Exceptions : in Boolean := False) return Header.Definition_Map;
    --
    -- Those which swig4ada defines where it is given '-compiler-macros', in a module of C++
    -- where is_CPP, under the Standard, each to its definition, asked alike: those of
@@ -404,8 +406,11 @@ is
    -- do: '__cpp_if_constexpr' is defined from C++17, which boost's config/compiler/gcc.hpp
    -- tests. In C++, those of the C++ library which swig4ada defines ahead of the interface
    -- file (since a8b67151), as the wrapper includes <new>, <utility> and the like ahead of its
-   -- code ('__cpp_lib_launder'), which g++ defines with <version> included, are asked too.
-   -- There are none where it knows it not, as an older swig4ada, which stops at it.
+   -- code ('__cpp_lib_launder'), which g++ defines with <version> included, are asked too,
+   -- and with Exceptions, as '-cpp-exceptions' gives them, so that its wrapper includes
+   -- <stdexcept> and four more, those of these too ('__cpp_lib_string_view' of C++17: 31
+   -- macros of the library rather than 21). There are none where it knows it not, as an older
+   -- swig4ada, which stops at it.
 
    function library_Macros (Names       : in Header.Name_Set;
                             CPP_Version : in Positive;

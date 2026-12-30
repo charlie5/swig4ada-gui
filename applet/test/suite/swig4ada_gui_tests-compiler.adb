@@ -3,6 +3,7 @@ with
      swig4ada_GUI.Filenames,
      swig4ada_GUI.Generator,
      swig4ada_GUI.Header,
+     swig4ada_GUI.Module,
      swig4ada_GUI.saved_Options,
      swig4ada_GUI.text_File,
 
@@ -1016,6 +1017,47 @@ is
 
 
 
+   procedure swig_Exceptions_Test
+   --
+   -- With '-cpp-exceptions', swig4ada, given '-compiler-macros' in C++, defines from the start
+   -- the macros of more headers of the C++ library, as its wrapper then includes <stdexcept>
+   -- and four more, so it is asked with it where the options have it. A script stands in for
+   -- swig4ada, which defines __cpp_lib_string_view only with it.
+   --
+   is
+      use swig4ada_GUI.Header;
+
+      Probes     : constant String := scratch_Folder & "/swig_exceptions";
+      prior_Path : constant String := ada.environment_Variables.Value ("PATH");
+   begin
+      ada.Directories.create_Path (Probes);
+      save (Probes & "/swig4ada", "#!/bin/sh"                                                                                          & LF
+                                & "for Each; do Probe=$Each; done"                                                                     & LF
+                                & "case "" $* "" in *"" -cpp-exceptions ""*) Thrown='s/@ __cpp_lib_string_view$/@ 201803L/';; *) Thrown='s/^$//';; esac" & LF
+                                & "sed -e 's/@ __GNUC__$/@ 16/' -e ""$Thrown"" ""$Probe"""                                             & LF);
+      GNAT.OS_Lib.set_Executable (Probes & "/swig4ada");
+      ada.environment_Variables.set ("PATH", Probes & ":/usr/bin:/bin");
+
+      declare
+         Plain  : constant Definition_Map := swig_compiler_Macros (is_CPP => True, Standard => "c++17");
+         Thrown : constant Definition_Map := swig_compiler_Macros (is_CPP => True, Standard => "c++17", Exceptions => True);
+         Ahead  : constant Known_Macros   := swig4ada_GUI.Module.option_Macros ("-c++ -compiler-macros -cpp-exceptions -std=c++17");
+      begin
+         assert (Plain.contains ("__GNUC__") and then not Plain.contains ("__cpp_lib_string_view"),   "without the option, none of those headers ... failed !");
+         assert (Thrown.contains ("__cpp_lib_string_view"),                                            "with it, their macros ... failed !");
+         check  (Thrown ("__cpp_lib_string_view"), "__cpp_lib_string_view 201803L");
+         assert (Ahead.Predefined.contains ("__cpp_lib_string_view"),                                  "and the options should give it ... failed !");
+         assert (not swig4ada_GUI.Module.option_Macros ("-c++ -compiler-macros -std=c++17").Predefined.contains ("__cpp_lib_string_view"),
+                 "but not without it ... failed !");
+         assert (not swig_compiler_Macros (is_CPP => False, Exceptions => True).contains ("__cpp_lib_string_view"),
+                 "nor in C ... failed !");
+      end;
+
+      ada.environment_Variables.set ("PATH", prior_Path);
+   end swig_Exceptions_Test;
+
+
+
    procedure swig_Library_Test
    --
    -- Those which swig4ada, given '-compiler-macros', defines at an '#include' of a header of the
@@ -1842,6 +1884,7 @@ is
       Framework.add_test_Routine (T, Handle_Test    'Access, "Handle Test");
       Framework.add_test_Routine (T, Platform_Test  'Access, "Platform Test");
       Framework.add_test_Routine (T, swig_Platform_Test'Access, "swig Platform Test");
+      Framework.add_test_Routine (T, swig_Exceptions_Test'Access, "swig Exceptions Test");
       Framework.add_test_Routine (T, swig_Library_Test'Access, "swig Library Test");
       Framework.add_test_Routine (T, swig_Queries_Test'Access, "swig Queries Test");
       Framework.add_test_Routine (T, Unknown_Test   'Access, "Unknown Test");

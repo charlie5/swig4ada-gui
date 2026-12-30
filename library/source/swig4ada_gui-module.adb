@@ -852,6 +852,7 @@ is
       of_Platform   : Boolean               := False;     -- Whether swig4ada is to define its macros of the platform,
       of_Compiler   : Boolean               := False;     -- and of the compiler too,
       is_CPP        : Boolean               := False;     -- in a module of C++,
+      Exceptions    : Boolean               := False;     -- with '-cpp-exceptions', as swig4ada then defines the macros of more headers of the C++ library,
       the_Standard  : unbounded_String;                   -- under the standard which '-std=c++20' names 'c++20', if any,
       Given         : Header.Definition_Map;              -- and the definition of each '-D', as swig4ada makes it ('X 1' of '-DX').
    begin
@@ -892,6 +893,10 @@ is
             then
                is_CPP := True;
 
+            elsif Argument = "-cpp-exceptions"
+            then
+               Exceptions := True;
+
             elsif         after ("-I") /= ""
                  and then after ("-I") (after ("-I")'First) = '/'     -- As one which is relative is of the folder of the interface file, which is not known here.
             then
@@ -929,7 +934,7 @@ is
       then
          declare
             Standard : constant String                := (if is_CPP = (Head (to_String (the_Standard), 3) = "c++") then to_String (the_Standard) else "");     -- Where it is of the language.
-            Platform : constant Header.Definition_Map := (if of_Compiler then Compiler.swig_compiler_Macros (is_CPP, Standard)
+            Platform : constant Header.Definition_Map := (if of_Compiler then Compiler.swig_compiler_Macros (is_CPP, Standard, Exceptions)
                                                                          else Compiler.swig_platform_Macros (is_CPP, Standard));
          begin
             for Each in Platform.iterate

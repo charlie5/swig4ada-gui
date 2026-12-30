@@ -2906,7 +2906,8 @@ is
 
    function swig_Macros (of_Compiler : in Boolean;
                          in_CPP      : in Boolean;
-                         Standard    : in String) return Header.Definition_Map
+                         Standard    : in String;
+                         Exceptions  : in Boolean := False) return Header.Definition_Map
    --
    -- Those which swig4ada defines, each to its definition, given '-platform-macros', or
    -- '-compiler-macros', in a module of C or of C++, under the Standard ('c++20', which
@@ -2918,6 +2919,8 @@ is
    -- itself, as the options decide them. swig4ada defines some otherwise under each standard,
    -- as gcc does ('__cpp_if_constexpr' from C++17, '__cpp_concepts' from C++20), and they are
    -- asked of g++ under the same, as it defines no '__cpp_concepts' under its own, C++17.
+   -- With Exceptions, of '-compiler-macros' in C++, it is given '-cpp-exceptions' too, as it
+   -- then defines those of the headers of the C++ library which its wrapper then includes.
    --
    is
 
@@ -2925,7 +2928,8 @@ is
 
       Program : constant String           := swig_Program;
       Option  : constant String           := (if of_Compiler then "-compiler-macros" else "-platform-macros");
-      Key     : constant String           := Option & (if in_CPP then " c++ " else " c ") & Standard;
+      Thrown  : constant Boolean          := Exceptions and then of_Compiler and then in_CPP;
+      Key     : constant String           := Option & (if in_CPP then " c++ " else " c ") & Standard & (if Thrown then " exceptions" else "");
    begin
       if Program = ""
       then
@@ -2952,6 +2956,11 @@ is
             end if;
 
             Words.append (Option);
+
+            if Thrown
+            then
+               Words.append ("-cpp-exceptions");
+            end if;
 
             if Standard /= ""
             then
@@ -3026,8 +3035,10 @@ is
 
 
 
-   function swig_compiler_Macros (is_CPP : in Boolean;   Standard : in String := "") return Header.Definition_Map
-   is (swig_Macros (of_Compiler => True, in_CPP => is_CPP, Standard => Standard));
+   function swig_compiler_Macros (is_CPP     : in Boolean;
+                                  Standard   : in String  := "";
+                                  Exceptions : in Boolean := False) return Header.Definition_Map
+   is (swig_Macros (of_Compiler => True, in_CPP => is_CPP, Standard => Standard, Exceptions => Exceptions));
 
 
 

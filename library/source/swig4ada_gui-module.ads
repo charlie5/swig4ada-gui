@@ -105,7 +105,9 @@ is
    -- '-std=c11' option, or the like, gives, and with '-platform-macros' those of the platform,
    -- as it tells them (Compiler.swig_platform_Macros), or with '-compiler-macros' those and
    -- those of the compiler ('__GNUC__', Compiler.swig_compiler_Macros), under the language and
-   -- the standard of the options, as some differ by them, each in the Predefined
+   -- the standard of the options, as some differ by them, and in C++ by '-cpp-exceptions',
+   -- with which swig4ada defines the macros of more headers of the C++ library from the start
+   -- ('__cpp_lib_string_view' of C++17), each in the Predefined
    -- and the Names, of the value of a '-D' where one defines it ('-D__GNUC__=16'), as it then
    -- does. They are whole, as swig4ada defines no other but its own. With '-compiler-macros',
    -- in C++, the Library is Compiler.library_Macros, as swig4ada then defines the macros of
