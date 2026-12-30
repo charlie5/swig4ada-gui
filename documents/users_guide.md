@@ -23,7 +23,7 @@ alr build
 alr run [-- foo.i]
 ```
 
-`alr install` puts `swig4ada_gui` on your PATH (in `~/.alire/bin`). Alire builds the GUI with its own GNAT 15 and GtkAda 26, which it fetches the first time.
+`alr install` installs `swig4ada_gui` in `~/.alire/bin`; put that folder on your PATH. Alire builds the GUI with its own GNAT 15 and GtkAda 26, which it fetches the first time.
 
 Without Alire, build it with gprbuild, the system's GNAT and its GtkAda:
 
@@ -33,7 +33,7 @@ gprbuild -P launcher.gpr      # add -XLace_Build_Mode=fast for a faster GUI; deb
 ./swig4ada_gui [foo.i]
 ```
 
-The GUI runs the `swig4ada` it finds on the PATH, normally `/usr/local/bin/swig4ada`. Upstream SWIG (`/usr/bin/swig`) has no `-ada` and will not do. Compiling a binding also needs gcc, g++ and gprbuild.
+The GUI runs the `swig4ada` it finds on the PATH, normally `/usr/local/bin/swig4ada`. Upstream SWIG (`/usr/bin/swig`) has no `-ada` and will not do. Drafting also runs gcc and pkg-config, and compiling a binding gcc, g++ and gprbuild.
 
 To begin, use the first buttons of the tool bar:
 
@@ -45,7 +45,7 @@ To begin, use the first buttons of the tool bar:
 | (arrow beside Open)  | Shift+Ctrl+O         | Opens one of the last ten files opened or saved here |
 | Save, Save as        | Ctrl+S, Shift+Ctrl+S | Writes the file                                      |
 
-The first time you compile a binding, the GUI asks for the folder of swig4ada's support packages: the folder of its sources which holds `swig.ads`. Nothing installs them, and the GUI remembers the answer. Under `alr run` it asks nothing: it takes the packages of the crate `swig4ada_support`, which Alire fetches with the GUI, and runs the crate's `swig4ada`.
+The first time you compile a binding, the GUI asks for the folder of swig4ada's support packages: the folder of its sources which holds `swig.ads`. Nothing installs them, and the GUI remembers the answer. Under `alr run`, where Alire has the crates `swig4ada` and `swig4ada_support`, it asks nothing: it takes the packages of `swig4ada_support`, which Alire fetches with the GUI, and runs the `swig4ada` of its crate. Where Alire lacks them, `alr build` warns that they are missing, and the GUI asks and runs `swig4ada` as it does without Alire.
 
 ## The window
 
@@ -123,7 +123,7 @@ To write the binding in another folder, give both `-outdir <dir>` and `-o <dir>/
 
 ## Reading the messages
 
-Each message which names a place is a link. Click one about the interface file and the editor goes to the line. Click one about a header, the wrapper or a spec and the source opens beside the editor at that line, marked. A line such as `Creating package 'geo_c.Circle'` opens the spec which the run wrote. F8 and Shift+F8 go to the next and the previous warning; **Warnings only** hides the lines which only tell how far swig4ada has got.
+Each message which names a place is a link. Click one about the interface file and the editor goes to the line. Click one about a header, the wrapper or a spec and the source opens beside the editor at that line, marked. A line such as `Creating package 'geo_c.Circle'` opens the spec which the run wrote. F8 and Shift+F8, or **Next warning** and **Previous warning** below the editor, go to the next and the previous warning; **Warnings only** hides the lines which only tell how far swig4ada has got.
 
 swig4ada leaves out what it cannot bind, with a warning rather than an error:
 
@@ -168,7 +168,7 @@ end My_Program;
 
 It `with`s the projects of the modules which the interface file imports, and `swig4ada_gui_support.gpr` (with `swig4ada_gui_strings.gpr` where the specs use `std::string`). Those two are written once, in `~/.local/share/swig4ada_gui`. The libraries are static unless `LIBRARY_TYPE` is `relocatable` or `static-pic`. The GUI never writes over a project of the same name which it did not write itself.
 
-**Under Alire.** Run by `alr run`, the GUI writes a project which `with`s the crate `swig4ada_support` by name, rather than its own support projects. Make your program a crate which depends on `swig4ada_support` too (`alr with swig4ada_support`), so that it finds that project, and has the packages once even where another binding, as `cbound_gmp`, brings them. Where the binding was made with `-cpp-exceptions`, set the crate's `Swig4ada_Support_Cpp_Exceptions` to `"yes"`. The library is then always static, as the crate's project is no library, which a shared library may not `with`.
+**Under Alire.** Run by `alr run`, where Alire has the crate `swig4ada_support`, the GUI writes a project which `with`s the crate `swig4ada_support` by name, rather than its own support projects. Make your program a crate which depends on `swig4ada_support` too (`alr with swig4ada_support`), so that it finds that project, and has the packages once even where another binding, as `cbound_gmp`, brings them. Where the binding was made with `-cpp-exceptions`, set the crate's `Swig4ada_Support_Cpp_Exceptions` to `"yes"`. The library is then always static, as the crate's project is no library, which a shared library may not `with`.
 
 ## Fixing problems
 
@@ -230,38 +230,38 @@ Headers over 2 MB are left out of the include tooltips and of what the binding l
 
 F1, or the keycap button at the end of the tool bar, opens this list in a window you can keep open while you work.
 
-| Key                             | Does |
-| ------------------------------- | ---- |
-| **Files**                       |      |
-| Ctrl+N                          | Start an interface file |
-| Shift+Ctrl+N                    | Draft one from the headers of a library |
-| Ctrl+O, Shift+Ctrl+O            | Open one; open a recent one |
-| Ctrl+S, Shift+Ctrl+S            | Save; save under another name |
-| **Editor**                      |      |
-| Ctrl+Z; Shift+Ctrl+Z or Ctrl+Y  | Undo; redo |
-| Ctrl+I                          | Insert a directive at the cursor, with the name it is on |
-| Ctrl+Space                      | List the names which may complete what has been typed |
-| Ctrl+/                          | Put the lines in a comment, or out of one |
-| Alt+Up, Alt+Down                | Move the lines up or down |
-| Shift+F10, Menu                 | Open the menu of the editor, the source or the messages at the cursor |
-| **Finding**                     |      |
-| Ctrl+F                          | Find, and replace, where the focus was last |
-| F3, Shift+F3                    | Next match; previous match |
-| Escape                          | Close the find bar, or the source where it has the focus |
-| **Going**                       |      |
-| Ctrl+L                          | Go to a line, or `line:column` |
-| Ctrl+R                          | Go to a heading of the outline |
-| Ctrl+]                          | Go to the bracket which pairs with the one at the cursor |
-| F8, Shift+F8                    | Next warning; previous warning |
-| F12, Shift+F12                  | Show the next, or previous, place which the directive at the cursor acts on |
-| Alt+Left                        | Back from a declaration gone to in the source |
-| **Running**                     |      |
-| F5                              | Save and generate |
-| F6                              | Compile: generate, compile and link |
-| Shift+F6                        | Fix all which is sure, and compile again until the binding builds |
-| F7                              | Check names |
-| **View**                        |      |
-| Ctrl++, Ctrl+-, Ctrl+0          | Zoom in; zoom out; back to the theme's size |
+| Key                              | Does |
+| -------------------------------- | ---- |
+| **Files**                        |      |
+| Ctrl+N                           | Start an interface file |
+| Shift+Ctrl+N                     | Draft one from the headers of a library |
+| Ctrl+O, Shift+Ctrl+O             | Open one; open a recent one |
+| Ctrl+S, Shift+Ctrl+S             | Save; save under another name |
+| **Editor**                       |      |
+| Ctrl+Z; Shift+Ctrl+Z or Ctrl+Y   | Undo; redo |
+| Ctrl+I                           | Insert a directive at the cursor, with the name it is on |
+| Ctrl+Space                       | List the names which may complete what has been typed |
+| Ctrl+/                           | Put the lines in a comment, or out of one |
+| Alt+Up, Alt+Down                 | Move the lines up or down |
+| Shift+F10, Menu                  | Open the menu of the editor, the source or the messages at the cursor |
+| **Finding**                      |      |
+| Ctrl+F                           | Find, and replace, where the focus was last |
+| F3, Shift+F3                     | Next match; previous match |
+| Escape                           | Close the find bar, or the source where it has the focus |
+| **Going**                        |      |
+| Ctrl+L                           | Go to a line, or `line:column` |
+| Ctrl+R                           | Go to a heading of the outline |
+| Ctrl+]                           | Go to the bracket which pairs with the one at the cursor |
+| F8, Shift+F8                     | Next warning; previous warning |
+| F12, Shift+F12                   | Show the next, or previous, place which the directive at the cursor acts on |
+| Alt+Left                         | Back from a declaration gone to in the source |
+| **Running**                      |      |
+| F5                               | Save and generate |
+| F6                               | Compile: generate, compile and link |
+| Shift+F6                         | Fix all which is sure, and compile again until the binding builds |
+| F7                               | Check names |
+| **View**                         |      |
+| Ctrl++ or Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in; zoom out; back to the theme's size |
 
 ## What the GUI remembers
 
