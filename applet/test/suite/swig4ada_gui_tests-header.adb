@@ -3,6 +3,7 @@ with
      swig4ada_GUI.text_File,
 
      ada.Characters.latin_1,
+     ada.Directories,
      ada.Strings.fixed,
      ada.Strings.unbounded;
 
@@ -15,6 +16,10 @@ is
 
         ada.Characters.latin_1,
         ada.Strings.unbounded;
+
+
+   Nothing : constant Known_Macros := (others => <>);     -- Which answers no operator, for is_Likely and is_Unseen.
+
 
 
    function Image (Names : in Name_Set) return String
@@ -460,15 +465,15 @@ is
       Values.include ("MAG",   "MAG 256");
       Mag   .include ("MAG",   "MAG 256");
 
-      assert (    is_Likely (the_Header.Includes (1), Values, is_CPP => True),   "LIMIT == 256 should be likely ... failed !");
-      assert (not is_Likely (the_Header.Includes (2), Values, is_CPP => True),   "LIMIT == 512 should not be likely ... failed !");
-      assert (not is_Likely (the_Header.Includes (3), Values, is_CPP => True),   "an '#ifdef' should not be likely by value ... failed !");
-      assert (not is_Likely (the_Header.Includes (1), Mag,    is_CPP => True),   "LIMIT may be anything ... failed !");
+      assert (    is_Likely (the_Header.Includes (1), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "LIMIT == 256 should be likely ... failed !");
+      assert (not is_Likely (the_Header.Includes (2), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "LIMIT == 512 should not be likely ... failed !");
+      assert (not is_Likely (the_Header.Includes (3), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "an '#ifdef' should not be likely by value ... failed !");
+      assert (not is_Likely (the_Header.Includes (1), Mag,    is_CPP => True, Asking => Nothing, Includer => ""),   "LIMIT may be anything ... failed !");
 
       Values.include ("X", "X 2");
       Values.include ("Y", "Y 2");
 
-      assert (    is_Likely (the_Header.Includes (4), Values, is_CPP => True),   "X > 1 && Y > 1 should be likely ... failed !");
+      assert (    is_Likely (the_Header.Includes (4), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "X > 1 && Y > 1 should be likely ... failed !");
 
       assert (Natural (Sure.sure_Values.Length) = 3,   "three should have sure values ... failed !");
       check (Sure.sure_Values ("A"),   "A 1");
@@ -1610,10 +1615,10 @@ is
       check (to_String (the_Header.Includes (2).value_Condition),   "(defined(__cplusplus) && __cplusplus > 201703L)");     -- As its '#else' is bare.
       check (to_String (the_Header.Includes (4).value_Condition),   "defined (__cplusplus) && (X > 1)");
 
-      assert (    is_Likely (the_Header.Includes (1), None, is_CPP => True),    "a.hpp should be likely in C++ ... failed !");
-      assert (not is_Likely (the_Header.Includes (1), None, is_CPP => False),   "but not in C ... failed !");
-      assert (not is_Likely (the_Header.Includes (2), None, is_CPP => True),    "nor b.h, at swig4ada's own standard ... failed !");
-      assert (not is_Likely (the_Header.Includes (4), None, is_CPP => True),    "nor c.h, where X may be anything ... failed !");
+      assert (    is_Likely (the_Header.Includes (1), None, is_CPP => True, Asking => Nothing, Includer => ""),    "a.hpp should be likely in C++ ... failed !");
+      assert (not is_Likely (the_Header.Includes (1), None, is_CPP => False, Asking => Nothing, Includer => ""),   "but not in C ... failed !");
+      assert (not is_Likely (the_Header.Includes (2), None, is_CPP => True, Asking => Nothing, Includer => ""),    "nor b.h, at swig4ada's own standard ... failed !");
+      assert (not is_Likely (the_Header.Includes (4), None, is_CPP => True, Asking => Nothing, Includer => ""),    "nor c.h, where X may be anything ... failed !");
       assert (not the_Header.is_CPP,                                            "<string> there should not make it C++ ... failed !");
    end language_Includes_Test;
 
@@ -1648,16 +1653,16 @@ is
       check (to_String (the_Header.Includes (4).prior_Condition),   "");
       check (to_String (the_Header.Includes (5).prior_Condition),   "");
 
-      assert (not is_Unseen (the_Header.Includes (2), Values, is_CPP => True),   "hana.h should be seen where STD_TUPLE may be anything ... failed !");
+      assert (not is_Unseen (the_Header.Includes (2), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "hana.h should be seen where STD_TUPLE may be anything ... failed !");
 
       Values.include ("STD_TUPLE", "STD_TUPLE 1");
-      assert (    is_Unseen (the_Header.Includes (2), Values, is_CPP => True),   "hana.h should not be seen where STD_TUPLE is 1 ... failed !");
+      assert (    is_Unseen (the_Header.Includes (2), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "hana.h should not be seen where STD_TUPLE is 1 ... failed !");
 
       Values.include ("STD_TUPLE", "STD_TUPLE 0");
-      assert (not is_Unseen (the_Header.Includes (2), Values, is_CPP => True),   "hana.h should be seen where STD_TUPLE is 0 ... failed !");
+      assert (not is_Unseen (the_Header.Includes (2), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "hana.h should be seen where STD_TUPLE is 0 ... failed !");
 
       Values.include ("A", "A");
-      assert (    is_Unseen (the_Header.Includes (3), Values, is_CPP => True),   "b.h should not be seen where A is defined ... failed !");
+      assert (    is_Unseen (the_Header.Includes (3), Values, is_CPP => True, Asking => Nothing, Includer => ""),   "b.h should not be seen where A is defined ... failed !");
    end prior_Conditions_Test;
 
 
@@ -2233,6 +2238,69 @@ is
 
 
 
+   procedure Operators_Weighed_Test
+   --
+   -- An include within a part whose condition asks the compiler what it has, by an operator,
+   -- is likely, or unseen, as swig4ada answers it, where the Asking have what answers it, at the
+   -- Home of the includer (is_Likely, is_Unseen): leancrypto's lc_kyber.h includes each of its
+   -- variants within '#if __has_include("lc_kyber_1024.h")'. A function stands in for
+   -- Compiler.query_Answers.
+   --
+   is
+      the_Header : constant Item := to_Header (  "#if __has_include (""near.h"")"                 & LF & "#include ""near.h"""      & LF     -- 1
+                                               & "#endif"                                         & LF
+                                               & "#if __has_include (""far.h"")"                  & LF & "#include ""far.h"""       & LF     -- 2
+                                               & "#else"                                          & LF & "#include ""instead.h"""   & LF     -- 3
+                                               & "#endif"                                         & LF
+                                               & "#if __has_include (""near.h"")"                 & LF & "#include ""x.h"""         & LF     -- 4
+                                               & "#else"                                          & LF & "#include ""fallback.h"""  & LF     -- 5
+                                               & "#endif"                                         & LF
+                                               & "#if __has_include (<iterator>)"                 & LF & "#include ""ranges.h"""    & LF     -- 6
+                                               & "#endif"                                         & LF
+                                               & "#if defined (A) && __has_include (""near.h"")"  & LF & "#include ""a.h"""         & LF     -- 7
+                                               & "#endif"                                         & LF
+                                               & "#if __has_include (<lib/y.h>)"                  & LF & "#include <lib/y.h>"       & LF     -- 8
+                                               & "#endif");
+      Values   : Definition_Map;
+      Asking   : Known_Macros    := (CPP_Version => 202002, Queries => test_Queries'Access, others => <>);
+      Includer : constant String := scratch_Folder & "/a.h";
+
+
+      function Likely (Number : in Positive;   Known : in Known_Macros := Asking;   From : in String := Includer) return Boolean
+      is (is_Likely (the_Header.Includes (Number), Values, is_CPP => True, Asking => Known, Includer => From));
+
+      function Unseen (Number : in Positive;   Known : in Known_Macros := Asking;   From : in String := Includer) return Boolean
+      is (is_Unseen (the_Header.Includes (Number), Values, is_CPP => True, Asking => Known, Includer => From));
+
+   begin
+      make_scratch_Folder;
+      swig4ada_GUI.text_File.save (scratch_Folder & "/near.h", "" & LF);
+      ada.Directories.create_Path (scratch_Folder & "/inc/lib");
+      swig4ada_GUI.text_File.save (scratch_Folder & "/inc/lib/y.h", "" & LF);
+
+      assert (    Likely (1),                         "near.h, beside the includer, should be likely ... failed !");
+      assert (not Likely (2),                         "far.h, which is nowhere, should not be ... failed !");
+      check  (to_String (the_Header.Includes (3).prior_Condition), "!((__has_include (""far.h"")))");     -- Which an '#else' has alone, as it is taken for seen.
+      assert (not Unseen (3),                         "nor should its #else be unseen ... failed !");
+      assert (    Unseen (5),                         "but that of near.h should be ... failed !");
+      assert (not Likely (7),                         "a part which needs A too should not be likely ... failed !");
+
+      assert (not Likely (1, Known => Nothing),       "without what answers it, near.h should not be likely ... failed !");
+      assert (not Unseen (5, Known => Nothing),       "nor the #else unseen ... failed !");
+      assert (not Likely (1, From  => ""),            "nor with no includer, whose folder is not known ... failed !");
+
+      Asking.Library := test_Library'Access;
+      assert (not Likely (6),                         "<iterator> should not be found without __GNUC__ ... failed !");
+      Asking.Predefined.include ("__GNUC__", "__GNUC__ 16");     -- As '-compiler-macros' defines it.
+      assert (    Likely (6),                         "but with it, as a header of the C++ library ... failed !");
+
+      assert (not Likely (8),                         "lib/y.h should not be found without its folder ... failed !");
+      Asking.Folders.include (scratch_Folder & "/inc");
+      assert (    Likely (8),                         "but in that of '-I' ... failed !");
+   end Operators_Weighed_Test;
+
+
+
    overriding
    procedure initialize (T : in out Test)
    is
@@ -2273,6 +2341,7 @@ is
       Framework.add_test_Routine (T, declaring_Definition_Test'Access, "declaring Definition Test");
       Framework.add_test_Routine (T, Library_Test          'Access, "Library Test");
       Framework.add_test_Routine (T, Queries_Test          'Access, "Queries Test");
+      Framework.add_test_Routine (T, Operators_Weighed_Test'Access, "Operators Weighed Test");
    end initialize;
 
 

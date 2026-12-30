@@ -935,6 +935,11 @@ is
       end Values_of;
 
 
+      No_Asking : constant Header.Known_Macros := (others => <>);
+
+      function asked_For (Includer : in String) return Header.Known_Macros;     -- Ahead of its body, which needs what is declared after these.
+
+
       function is_Likely (the_Include : in Header.Include;   Includer : in String;
                                                            Given    : in Header.Definition_Map) return Boolean
       --
@@ -951,7 +956,9 @@ is
       begin
          return         the_Include.value_Condition /= ""
                 and then Header.is_Likely (the_Include, Values_of (to_String (the_Include.value_Condition), Includer, Given),
-                                           is_CPP => is_CPP or else so_Far_CPP);
+                                           is_CPP   => is_CPP or else so_Far_CPP,
+                                           Asking   => (if Index (the_Include.value_Condition, "__has_") /= 0 then asked_For (Includer) else No_Asking),
+                                           Includer => Includer);
       end is_Likely;
 
 
@@ -973,7 +980,9 @@ is
       begin
          return         the_Include.prior_Condition /= ""
                 and then Header.is_Unseen (the_Include, Values_of (to_String (the_Include.prior_Condition), Includer, Given,  Plainly => True),
-                                           is_CPP => is_CPP or else so_Far_CPP);
+                                           is_CPP   => is_CPP or else so_Far_CPP,
+                                           Asking   => (if Index (the_Include.prior_Condition, "__has_") /= 0 then asked_For (Includer) else No_Asking),
+                                           Includer => Includer);
       end is_Unread;
 
 
@@ -2811,6 +2820,67 @@ is
 
          return to_String (Result);
       end Image;
+
+
+      asked_Options : unbounded_String;          -- Those of which asked_Base was made,
+      asked_Base    : Header.Known_Macros;       -- what answers the operators of a header by them.
+
+
+      function asked_For (Includer : in String) return Header.Known_Macros
+      --
+      -- What answers the operators by which the condition of an include of the Includer asks the
+      -- compiler what it has, as swig4ada answers them (Header.is_Likely): those of the options
+      -- which decide the answers, so far, their Queries, Library, standards and '__GNUC__', and
+      -- as their folders the root of the Includer and those found. leancrypto's lc_kyber.h
+      -- includes each of its variants within '#if __has_include("lc_kyber_1024.h")' and the
+      -- like, which the draft passed over, as it took the operator for a macro which may be
+      -- defined, so that swig4ada, which sees those parts, did not know their types. Not the
+      -- options whole, as to make them at each such include, and copy all they define, made
+      -- boost's drafts take 0.9% longer.
+      --
+      is
+         Key : unbounded_String := to_unbounded_String ((if as_CPP then "-c++ " else "") & to_String (the_Standard) & ' '
+                                                        & (if    of_Compiler then Compiler.compiler_Options (as_CPP)
+                                                           elsif of_Platform then "-platform-macros"
+                                                           else                   ""));
+      begin
+         for Each of Modules     -- Whose own may give a standard, or '-cpp-exceptions'.
+         loop
+            for Word of Each.Options
+            loop
+               append (Key, ' ' & Word);
+            end loop;
+         end loop;
+
+         if Key /= asked_Options
+         then
+            declare
+               All_of : constant Header.Known_Macros := Module.option_Macros (to_String (Key));
+            begin
+               asked_Options := Key;
+               asked_Base    := (CPP_Version => All_of.CPP_Version,
+                                 C_Version   => All_of.C_Version,
+                                 Library     => All_of.Library,
+                                 Queries     => All_of.Queries,
+                                 others      => <>);
+
+               if All_of.Predefined.contains ("__GNUC__")     -- Which gcc's own operators need, and the answers of the C++ library.
+               then
+                  asked_Base.Predefined.insert ("__GNUC__", All_of.Predefined ("__GNUC__"));
+               end if;
+            end;
+         end if;
+
+         return Result : Header.Known_Macros := asked_Base
+         do
+            Result.Folders.include (Root_of (Includer));
+
+            for Each of Found_Roots
+            loop
+               Result.Folders.include (Each);
+            end loop;
+         end return;
+      end asked_For;
 
 
       function Options return String

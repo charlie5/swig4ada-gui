@@ -3578,9 +3578,14 @@ is
    end needed_Names;
 
 
-   function Ahead_of (Values : in Definition_Map) return Known_Macros
+   function Ahead_of (Values    : in Definition_Map;
+                      Condition : in String;
+                      Asking    : in Known_Macros;
+                      Includer  : in String) return Known_Macros
    --
-   -- The Values defined so, and any other which may be.
+   -- The Values defined so, and any other which may be; and where the Condition asks by an
+   -- operator, as '__has_include', what answers it, of the Asking, at the Home of the Includer
+   -- (is_Likely), which an include which asks of none need not copy.
    --
    is
       Result : Known_Macros;
@@ -3592,29 +3597,53 @@ is
          Result.Names.include (Definition_Maps.Key (Each));
       end loop;
 
+      if         Asking.Queries /= null
+        and then Index (Condition, "__has_") /= 0
+      then
+         Result.Queries     := Asking.Queries;
+         Result.Library     := Asking.Library;
+         Result.Folders     := Asking.Folders;
+         Result.CPP_Version := Asking.CPP_Version;
+         Result.C_Version   := Asking.C_Version;
+         Result             := at_Home (Result, Includer);
+
+         if         Asking.Predefined.contains ("__GNUC__")     -- As gcc's own operators are defined where it is, as by '-compiler-macros'.
+           and then not Values.contains ("__GNUC__")
+         then
+            Result.Predefined.include ("__GNUC__", Asking.Predefined ("__GNUC__"));
+            Result.Names     .include ("__GNUC__");
+         end if;
+      end if;
+
       return Result;
    end Ahead_of;
 
 
 
-   function is_Likely (the_Include : in Include;   Values : in Definition_Map;
-                                                   is_CPP : in Boolean) return Boolean
+   function is_Likely (the_Include : in Include;   Values   : in Definition_Map;
+                                                   is_CPP   : in Boolean;
+                                                   Asking   : in Known_Macros;
+                                                   Includer : in String) return Boolean
    is
       Condition : constant String := to_String (the_Include.value_Condition);
    begin
       return         Condition /= ""
-             and then doubtful_Parts ("#if " & Condition & LF & "x" & LF & "#endif" & LF, is_CPP, Ahead_of (Values)) (2).Part = 0;     -- Where the 'x' is sure to be seen.
+             and then doubtful_Parts ("#if " & Condition & LF & "x" & LF & "#endif" & LF, is_CPP,
+                                      Ahead_of (Values, Condition, Asking, Includer)) (2).Part = 0;     -- Where the 'x' is sure to be seen.
    end is_Likely;
 
 
 
-   function is_Unseen (the_Include : in Include;   Values : in Definition_Map;
-                                                   is_CPP : in Boolean) return Boolean
+   function is_Unseen (the_Include : in Include;   Values   : in Definition_Map;
+                                                   is_CPP   : in Boolean;
+                                                   Asking   : in Known_Macros;
+                                                   Includer : in String) return Boolean
    is
       Condition : constant String := to_String (the_Include.prior_Condition);
    begin
       return         Condition /= ""
-             and then doubtful_Parts ("#if " & Condition & LF & "#else" & LF & "x" & LF & "#endif" & LF, is_CPP, Ahead_of (Values)) (3).Part = 0;     -- Where the 'x' is sure to be seen.
+             and then doubtful_Parts ("#if " & Condition & LF & "#else" & LF & "x" & LF & "#endif" & LF, is_CPP,
+                                      Ahead_of (Values, Condition, Asking, Includer)) (3).Part = 0;     -- Where the 'x' is sure to be seen.
    end is_Unseen;
 
 

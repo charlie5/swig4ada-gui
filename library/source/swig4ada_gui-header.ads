@@ -86,24 +86,6 @@ is
    --
    -- The macros of its needed_Macro, any of which makes the Include likely.
 
-   function is_Likely (the_Include : in Include;   Values : in Definition_Map;
-                                                   is_CPP : in Boolean) return Boolean;
-   --
-   -- Whether swig4ada is sure to take the value_Condition of the Include for true, where the
-   -- macros of the Values are defined so, as as_Seen works it out: boost's auto_rec.hpp
-   -- includes limits/auto_rec_256.hpp within '#if BOOST_PP_LIMIT_MAG == 256', which its
-   -- config/limits.hpp defines as 256. A name which the Values have not may be defined, so
-   -- a condition which turns on one is not.
-
-   function is_Unseen (the_Include : in Include;   Values : in Definition_Map;
-                                                   is_CPP : in Boolean) return Boolean;
-   --
-   -- Whether swig4ada is sure to take the prior_Condition of the Include for false, where the
-   -- macros of the Values are defined so, whatever the others, so that no reader sees it: boost
-   -- parser's tuple.hpp includes boost/hana.hpp in the '#else' of '#if BOOST_PARSER_USE_STD_TUPLE',
-   -- which its config.hpp defines as 1, but where BOOST_PARSER_USE_HANA_TUPLE is defined, which
-   -- only its part for Doxygen does.
-
    function hiding_Names (the_Include : in Include) return Name_Set;
    --
    -- The macros of its hiding_Macros, any of whose definition hides the Include.
@@ -288,6 +270,32 @@ is
    -- defines the macros of the compiler's C++ library, as the Ahead have it. Else a reading
    -- need not be given it, as to copy the Ahead for each header read made boost geometry's
    -- drafts take 20% longer.
+
+   function is_Likely (the_Include : in Include;   Values   : in Definition_Map;
+                                                   is_CPP   : in Boolean;
+                                                   Asking   : in Known_Macros;
+                                                   Includer : in String) return Boolean;
+   --
+   -- Whether swig4ada is sure to take the value_Condition of the Include for true, where the
+   -- macros of the Values are defined so, as as_Seen works it out: boost's auto_rec.hpp
+   -- includes limits/auto_rec_256.hpp within '#if BOOST_PP_LIMIT_MAG == 256', which its
+   -- config/limits.hpp defines as 256. A name which the Values have not may be defined, so
+   -- a condition which turns on one is not. Where the condition asks by an operator, as
+   -- '__has_include ("x.h")', it is answered as as_Seen answers it, by the Queries, the
+   -- Library, the Folders and the standards of the Asking, with '__GNUC__' where their
+   -- Predefined have it, as for gcc's own operators, and the folder of the header of the
+   -- Includer for their Home.
+
+   function is_Unseen (the_Include : in Include;   Values   : in Definition_Map;
+                                                   is_CPP   : in Boolean;
+                                                   Asking   : in Known_Macros;
+                                                   Includer : in String) return Boolean;
+   --
+   -- Whether swig4ada is sure to take the prior_Condition of the Include for false, where the
+   -- macros of the Values are defined so, whatever the others, so that no reader sees it: boost
+   -- parser's tuple.hpp includes boost/hana.hpp in the '#else' of '#if BOOST_PARSER_USE_STD_TUPLE',
+   -- which its config.hpp defines as 1, but where BOOST_PARSER_USE_HANA_TUPLE is defined, which
+   -- only its part for Doxygen does. An operator is answered as for is_Likely.
 
    function as_Seen (Text : in String;   is_CPP : in Boolean;
                                          Ahead  : in Known_Macros) return String;
