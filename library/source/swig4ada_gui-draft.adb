@@ -313,6 +313,60 @@ is
 
 
 
+   function Numbers (Text : in String) return Filenames.Vector
+   --
+   -- Those which the Text has, each once, as 'KF6' and 'qt6' have '6'.
+   --
+   is
+      Result : Filenames.Vector;
+      First  : Natural := 0;
+   begin
+      for Each in Text'Range
+      loop
+         if Text (Each) in '0' .. '9'
+         then
+            if First = 0
+            then
+               First := Each;
+            end if;
+
+            if        Each = Text'Last
+              or else Text (Each + 1) not in '0' .. '9'
+            then
+               Filenames.add (Text (First .. Each), To => Result);
+               First := 0;
+            end if;
+         end if;
+      end loop;
+
+      return Result;
+   end Numbers;
+
+
+
+   function number_Fit (Library : in String;   of_Headers : in Filenames.Vector) return Integer
+   --
+   -- How many of the numbers of the name of the Library, less any '.so' and what follows it,
+   -- are among those of the names of the headers (of_Headers), less those which are not, as a
+   -- later version of a library exports the same names: libKF6SonnetUi has the '6' of
+   -- KF6/SonnetUi/sonnet/configview.h, and libKF5SonnetUi a '5' which it has not.
+   --
+   is
+      Name   : constant String  := ada.Directories.simple_Name (Library);
+      So     : constant Natural := ada.Strings.fixed.Index (Name, ".so");
+      Last   : constant Natural := (if So = 0 then Name'Last else So - 1);
+      Result :          Integer := 0;
+   begin
+      for Each of Numbers (Name (Name'First .. Last))
+      loop
+         Result := Result + (if of_Headers.contains (Each) then 1 else -1);
+      end loop;
+
+      return Result;
+   end number_Fit;
+
+
+
    function drafted (Headers     : in     Filenames.Vector;
                      Modules     : in     Module.Vector;
                      Named       : in     String;
@@ -2279,6 +2333,7 @@ is
 
       Hidden        : Name_Set_Maps.Map;     -- Of each header which declares functions that macros of their names hide, those (find_Hidden).
       the_Libraries : unbounded_String;      -- Those which the draft is to be linked with (Libraries).
+      needed_Packages : Filenames.Vector;    -- Those whose folders find_Folders gives, as the library of the headers needs theirs.
 
 
       procedure add_defined (Filename : in String;   To : in out Header.Name_Set)
@@ -2508,6 +2563,8 @@ is
          its_Names    : Name_Set_Vectors.Vector;       -- Those which each header which the draft binds declares,
          its_Files    : Filenames.Vector;              -- and that header.
          its_Exports  : Export_Maps.Map;               -- Those of the all_Names which each file of the Candidates exports.
+
+         chosen_Numbers : Filenames.Vector;     -- The numbers of the names of the chosen headers (Numbers), as 'KF6' has '6'.
 
 
          procedure add (Libraries : in String;   Package_Name : in String := "")
@@ -2776,10 +2833,12 @@ is
          -- which export as many, one of a folder of a name of the chosen headers (chosen_Names), as
          -- libmbedcrypto of mbedtls 2 and 4 export as many as that of /usr/lib/mbedtls3; then the
          -- nearest by name (Nearness), as libdoublefann exports as many as libfann of
-         -- fann_cascade.h; then one of a folder in which the linker looks, rather than of one
-         -- within it, which may be a program's own, as /usr/lib/man-db; then that of the shortest
-         -- name. It is given with its folder ('-L') where the linker would find another of its
-         -- name first, or none.
+         -- fann_cascade.h; then that whose name has the most of the numbers of the names of the
+         -- chosen headers, less those which they have not (number_Fit), as libKF5KIOCore exports
+         -- as many as libKF6KIOCore of KF6/KIOCore/kio/chmodjob.h; then one of a folder in which
+         -- the linker looks, rather than of one within it, which may be a program's own, as
+         -- /usr/lib/man-db; then that of the shortest name. It is given with its folder ('-L')
+         -- where the linker would find another of its name first, or none.
          --
          is
             Sought : Header.Name_Set;
@@ -2845,6 +2904,7 @@ is
             best_Count    : Natural := 0;
             best_Named    : Boolean := False;
             best_Nearness : Natural := 0;
+            best_Fit      : Integer := 0;
             best_Linked   : Boolean := False;
             C_Count       : Natural;
 
@@ -2926,6 +2986,7 @@ is
                      Count     : constant Natural := Exports.Count_Maps.Element (Each);
                      is_Named  : constant Boolean := in_Named  (File);
                      is_Near   : constant Natural := Nearness  (File);
+                     its_Fit   : constant Integer := number_Fit (File, chosen_Numbers);
                      in_Linked : constant Boolean := is_Linked (File);
 
 
@@ -2938,6 +2999,7 @@ is
                         if    Count     /= best_Count    then   return Count > best_Count;
                         elsif is_Named  /= best_Named    then   return is_Named;
                         elsif is_Near   /= best_Nearness then   return is_Near > best_Nearness;
+                        elsif its_Fit   /= best_Fit      then   return its_Fit > best_Fit;
                         elsif in_Linked /= best_Linked   then   return in_Linked;
                         else                                    return   ada.Directories.simple_Name (File)'Length
                                                                        < ada.Directories.simple_Name (to_String (best_File))'Length;
@@ -2952,6 +3014,7 @@ is
                         best_Count    := Count;
                         best_Named    := is_Named;
                         best_Nearness := is_Near;
+                        best_Fit      := its_Fit;
                         best_Linked   := in_Linked;
                      end if;
                   end;
@@ -2988,6 +3051,11 @@ is
          for Each of Chosen
          loop
             add_Names (Each, of_Chosen => True, To => chosen_Names);
+
+            for Number of Numbers (Each)
+            loop
+               Filenames.add (Number, To => chosen_Numbers);
+            end loop;
          end loop;
 
          add_Candidates (chosen_Names);
@@ -3109,6 +3177,29 @@ is
                Best := best_Of (Wanted);
             end if;
          end loop;
+
+         -- The headers include those of the packages whose folders are given as the library of the
+         -- headers needs their libraries (find_Folders), whose inline code and version tags the
+         -- wrapper refers to, as Qt's 'qt_version_tag', so it is linked with these too, but only
+         -- where it is linked with that library, as it would else lack what that defines.
+         --
+         if Result /= ""
+         then
+            for Each of needed_Packages
+            loop
+               declare
+                  Written : constant Filenames.Vector := Compiler.Words_of (to_String (Result));
+               begin
+                  for Word of Compiler.Words_of (pkg_Config.Libraries_of (Each))
+                  loop
+                     if not Written.contains (Word)
+                     then
+                        append (Result, " " & Word);
+                     end if;
+                  end loop;
+               end;
+            end loop;
+         end if;
 
          return to_String (Result);
       end Libraries;
@@ -4120,57 +4211,8 @@ is
       -- once a session.
       --
       is
-         function Numbers (Text : in String) return Filenames.Vector
-         --
-         -- Those which the Text has, as 'KF6' and 'qt6' have '6'.
-         --
-         is
-            Result : Filenames.Vector;
-            First  : Natural := 0;
-         begin
-            for Each in Text'Range
-            loop
-               if Text (Each) in '0' .. '9'
-               then
-                  if First = 0
-                  then
-                     First := Each;
-                  end if;
+         of_Headers : Filenames.Vector;     -- The numbers of the names of the chosen Headers.
 
-                  if         Each = Text'Last
-                    or else  Text (Each + 1) not in '0' .. '9'
-                  then
-                     Result.append (Text (First .. Each));
-                     First := 0;
-                  end if;
-               end if;
-            end loop;
-
-            return Result;
-         end Numbers;
-
-
-         of_Headers : Filenames.Vector;
-
-
-         function Fit (File : in String) return Integer
-         --
-         -- How many of the numbers of the name of the library, less any '.so' and what follows
-         -- it, the Headers have, less those which they have not.
-         --
-         is
-            Name   : constant String  := ada.Directories.simple_Name (File);
-            So     : constant Natural := ada.Strings.fixed.Index (Name, ".so");
-            Last   : constant Natural := (if So = 0 then Name'Last else So - 1);
-            Result :          Integer := 0;
-         begin
-            for Each of Numbers (Name (Name'First .. Last))
-            loop
-               Result := Result + (if of_Headers.contains (Each) then 1 else -1);
-            end loop;
-
-            return Result;
-         end Fit;
 
       begin
          if not needs_Read
@@ -4214,7 +4256,7 @@ is
                         declare
                            File    : constant String  := Exports.Count_Maps.Key     (Each);
                            Count   : constant Natural := Exports.Count_Maps.Element (Each);
-                           its_Fit : constant Integer := Fit (File);
+                           its_Fit : constant Integer := number_Fit (File, of_Headers);
                         begin
                            if        Count > best_Count
                              or else (         Count = best_Count
@@ -4345,13 +4387,20 @@ is
                               then
                                  declare
                                     Of_Name  : constant Filenames.Vector := pkg_Config.Folders_of (Name, Includer => Each);
-                                    Packaged : constant Filenames.Vector := (if         Of_Name.is_Empty     -- Where several have it, by the library which the headers' library needs.
+                                    Needed   : constant String           := (if         Of_Name.is_Empty     -- Where several have it, by the library which the headers' library needs.
                                                                                and then pkg_Config.is_Packaged (Name)
-                                                                             then pkg_Config.Folders_needed (Name, Needed => Needs)
-                                                                             else Of_Name);
+                                                                             then pkg_Config.Package_needed (Name, Needed => Needs)
+                                                                             else "");
+                                    Packaged : constant Filenames.Vector := (if Needed /= "" then pkg_Config.Folders_given (Needed)
+                                                                                             else Of_Name);
                                     Within   : constant String           := (if Packaged.is_Empty then folder_Within (Name, Includer => Each)
                                                                                                    else "");
                                  begin
+                                    if Needed /= ""
+                                    then
+                                       add (Needed, To => needed_Packages);
+                                    end if;
+
                                     for Folder of Packaged
                                     loop
                                        if not Searched.contains (Folder)

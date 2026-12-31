@@ -966,10 +966,11 @@ is
 
 
 
-   function Folders_needed (Name : in String;   Needed : in Filenames.Vector) return Filenames.Vector
+   function Package_needed (Name : in String;   Needed : in Filenames.Vector) return String
    is
-      Best     : Filenames.Vector;
-      has_Best : Boolean := False;
+      Best          : Filenames.Vector;
+      best_Package  : unbounded_String;
+      has_Best      : Boolean := False;
 
 
       function plain_Of (Library : in String) return String
@@ -997,7 +998,7 @@ is
         or else Name (Name'First) in '/' | '.'
         or else Needed.is_Empty
       then
-         return Best;
+         return "";
       end if;
 
       for Each in Packages_in.iterate
@@ -1014,8 +1015,9 @@ is
                   begin
                      if not has_Best or else Folders.Length < Best.Length
                      then
-                        Best     := Folders;
-                        has_Best := True;
+                        Best         := Folders;
+                        best_Package := to_unbounded_String (Package_Name);
+                        has_Best     := True;
                      end if;
                   end;
                end if;
@@ -1023,8 +1025,17 @@ is
          end if;
       end loop;
 
-      return Best;
-   end Folders_needed;
+      return to_String (best_Package);
+   end Package_needed;
+
+
+
+   function Folders_given (Package_Name : in String) return Filenames.Vector
+   is
+   begin
+      read_All;
+      return full_Folders (Package_Name);
+   end Folders_given;
 
 
 

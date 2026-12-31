@@ -3667,7 +3667,8 @@ is
    -- Qt 6's of <QObject>, the folders of that whose library the library of the headers needs,
    -- as KDE's libKF5FileMetaData does libQt5Core, as it gives no package which would require it;
    -- of libraries which export as many, as libKF5FileMetaData and libKF6FileMetaData, that
-   -- whose name has the numbers of the headers' folders.
+   -- whose name has the numbers of the headers' folders. The draft is linked with that library
+   -- too, of those which export as many alike, and with that package's libraries.
    --
    is
       Saved : constant Paths := saved_Paths;
@@ -3675,6 +3676,9 @@ is
 
       function Options_of (Header : in String) return String
       is (to_String (to_Draft ([full (Header)]).Options));
+
+      function Libraries_of (Header : in String) return String
+      is (to_String (to_Draft ([full (Header)]).Libraries));
 
    begin
       build ("s4gnq5",    "int nq5_f (void) { return 5; }");
@@ -3694,10 +3698,15 @@ is
       ada.Environment_Variables.set ("LIBRARY_PATH",    full ("lb/lib"));
 
       declare
-         of_6 : constant String := Options_of ("lb/include/NKF6/nkde/thing.h");
-         of_5 : constant String := Options_of ("lb/include/NKF5/nkde/thing.h");
+         of_6      : constant String := Options_of   ("lb/include/NKF6/nkde/thing.h");
+         of_5      : constant String := Options_of   ("lb/include/NKF5/nkde/thing.h");
+         linked_6  : constant String := Libraries_of ("lb/include/NKF6/nkde/thing.h");
+         linked_5  : constant String := Libraries_of ("lb/include/NKF5/nkde/thing.h");
       begin
          restore (Saved);
+
+         check (linked_6,   "-ls4gnkf6 -ls4gnq6");     -- Of the library of the headers' number, with the package which it needs,
+         check (linked_5,   "-ls4gnkf5 -ls4gnq5");     -- as the headers use what that has.
 
          assert (ada.Strings.fixed.Index (of_6, "-I" & full ("lb/nq6")) /= 0,   "the folder of the package whose library is needed should be given ... failed !");
          assert (ada.Strings.fixed.Index (of_6, "-I" & full ("lb/nq5"))  = 0,   "and not the other's ... failed !");
