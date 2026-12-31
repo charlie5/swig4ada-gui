@@ -706,6 +706,56 @@ is
                   end;
                end loop;
 
+               declare
+                  -- A definition which the header gives its includes is not given to those after
+                  -- one whose file undefines it, as a compiler then has it undefined, though the
+                  -- draft does not follow that, as one within a declaration: LLVM's Metadata.h
+                  -- defines HANDLE_METADATA_LEAF as 'CLASS##Kind,' ahead of its include of
+                  -- Metadata.def within 'enum MetadataKind {', which undefines it at its end, and
+                  -- then HANDLE_METADATA as 'class CLASS;' ahead of another, at which Metadata.def
+                  -- defines HANDLE_METADATA_LEAF by that, and the draft gave it both, so that
+                  -- swig4ada read 'MDStringKind,' where a declaration may be. The file of each
+                  -- include is found once (file_of).
+                  --
+                  Last  : constant Natural := the_Header.Includes.last_Index;
+                  Files : array (1 .. Last) of unbounded_String;
+                  Found : array (1 .. Last) of Boolean := [others => False];
+
+
+                  function file_of (Include : in Positive) return String
+                  is
+                  begin
+                     if not Found (Include)
+                     then
+                        Files (Include) := to_unbounded_String (found_Header (the_Header.Includes (Include), Filename));
+                        Found (Include) := True;
+                     end if;
+
+                     return to_String (Files (Include));
+                  end file_of;
+
+               begin
+                  for Each in the_Header.given_Definitions.iterate
+                  loop
+                     declare
+                        Macro : constant String := Header.given_Definition_Maps.Key (Each);
+                     begin
+                        for Definition of the_Header.given_Definitions (Each)
+                        loop
+                           for Include in Definition.First .. Definition.Last - 1
+                           loop
+                              if         not the_Header.Includes (Include).is_Doubtful
+                                and then undoes (file_of (Include), Macro)
+                              then
+                                 Definition.Last := Include;
+                                 exit;
+                              end if;
+                           end loop;
+                        end loop;
+                     end;
+                  end loop;
+               end;
+
                if not Undoing.is_Empty
                then
                   the_Header.sure_Macros.difference (Undoing);

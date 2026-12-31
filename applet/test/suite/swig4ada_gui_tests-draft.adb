@@ -1044,6 +1044,20 @@ is
              "%module kinds_c|%{|#include ""kinds.h""|%}|%include ""kinds.h""|#undef KIND|#define KIND(N) int is_##N (void);|"
            & "%include ""kinds.def""|#undef KIND|");
 
+      make ("given/meta.h",      "enum Kind {"                     & LF & "#define LEAF(N) N##_kind,"      & LF     -- An include which undefines a macro
+                               & "#include ""meta.def"""         & LF & "};"                             & LF     -- ends its definition, though the draft
+                               & "#define NODE(N) struct N;"     & LF & "#include ""meta.def"""          & LF     -- does not follow it, as within an
+                               & "int meta (void);");                                                                -- enumeration, as LLVM's Metadata.h
+      make ("given/meta.def",    "#ifndef NODE"                    & LF & "#define NODE(N)"                & LF     -- has it of Metadata.def, whose
+                               & "#endif"                         & LF & "#ifndef LEAF"                   & LF     -- MDStringKind, after its 'class
+                               & "#define LEAF(N) NODE (N)"       & LF & "#endif"                         & LF     -- MDString;', stopped swig4ada.
+                               & "LEAF (Leaf)"                    & LF & "#undef LEAF"                    & LF
+                               & "#undef NODE");
+
+      check (Lines (to_Draft ([full ("given/meta.h")])),
+             "%module meta_c|%{|#include ""meta.h""|%}|%include ""meta.h""|#undef LEAF|#undef NODE|#define NODE(N) struct N;|"
+           & "%include ""meta.def""|#undef NODE|");
+
       make ("given/xtop.h",      "#define XREF extern"    & LF & "#include ""xmid.h"""   & LF & "int xt (void);");     -- So is one which a header further
       make ("given/xmid.h",      "#include ""xleaf.h"""   & LF & "int xm (void);");                                    -- up has defined,
       make ("given/xleaf.h",     "XREF int xl;");
