@@ -580,7 +580,11 @@ is
    -- and swig4ada does not see: boost's libstdcpp3.hpp defines BOOST_NO_CXX11_HDR_FUNCTIONAL
    -- within '#if (BOOST_LIBSTDCXX_VERSION < 40300) || ...', which holds where no macro is
    -- defined, and not where __GNUC__ is, by which it defines its version, and boost parameter's
-   -- tagged_argument.hpp includes boost/function.hpp on it. Scripts stand in for swig4ada.
+   -- tagged_argument.hpp includes boost/function.hpp on it. An include which is doubtful but
+   -- for whether a macro is defined is weighed so too: grpc's port_platform.h defines
+   -- GPR_GCC_ATOMIC for Linux, and undefines it within '#if defined(GPR_GCC_ATOMIC) &&
+   -- !defined(__ATOMIC_RELAXED)', which swig4ada defines, and atm.h includes atm_gcc_atomic.h
+   -- within '#if defined(GPR_GCC_ATOMIC)'. Scripts stand in for swig4ada.
    --
    is
       use ada.Strings.fixed;
@@ -632,6 +636,18 @@ is
                           & "#endif"                                                              & LF
                           & "int p (void);");
       make ("sn/function.h", "int f (void);");
+      make ("sn/port.h",     "#if defined (__GNUC__)"                                              & LF & "#define GCC_ATOMIC 1" & LF
+                          & "#endif"                                                              & LF
+                          & "#if defined (GCC_ATOMIC) && !defined (__GNUC__)"                     & LF & "#undef GCC_ATOMIC"    & LF & "#define GCC_SYNC 1" & LF
+                          & "#endif"                                                              & LF
+                          & "int o (void);");
+      make ("sn/atm.h",      "#include ""port.h"""                                                 & LF
+                          & "#if defined (GCC_ATOMIC)"                                            & LF & "#include ""atm_a.h""" & LF
+                          & "#elif defined (GCC_SYNC)"                                            & LF & "#include ""atm_s.h""" & LF
+                          & "#endif"                                                              & LF
+                          & "int m (void);");
+      make ("sn/atm_a.h",    "int a (void);");
+      make ("sn/atm_s.h",    "int s (void);");
 
       declare
          Text : constant String := Draft_of ("sn_bin", Knows => True);
@@ -657,6 +673,20 @@ is
       begin
          assert (         Index (Text, """function.h""") /= 0
                  and then Index (Text, "// %include ""function.h""") = 0,   "but it should be where swig4ada knows not '-compiler-macros' ... failed !" & LF & Text);
+      end;
+
+      declare
+         Text : constant String := Draft_of ("sn_bin", Knows => True, Name => "sn/atm.h");
+      begin
+         assert (         Index (Text, """atm_a.h""") /= 0
+                 and then Index (Text, "// %include ""atm_a.h""") = 0,   "an include on whether a macro is defined which swig4ada sees should be followed ... failed !" & LF & Text);
+         assert (Index (Text, "// %include ""atm_s.h""") /= 0,           "but not the part after it ... failed !"                                                         & LF & Text);
+      end;
+
+      declare
+         Text : constant String := Draft_of ("sn_old", Knows => False, Name => "sn/atm.h");
+      begin
+         assert (Index (Text, "// %include ""atm_a.h""") /= 0,   "nor where swig4ada knows not '-compiler-macros' ... failed !" & LF & Text);
       end;
    end seen_Include_Test;
 

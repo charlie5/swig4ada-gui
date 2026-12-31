@@ -1372,10 +1372,30 @@ is
       -- defined(BOOST_MATH_USE_FLOAT128) && !defined(BOOST_CSTDFLOAT_NO_LIBQUADMATH_SUPPORT)',
       -- so that swig4ada stopped at its 'quadmath_snprintf (...) BOOST_MATH_NOTHROW;'. Not where
       -- the condition asks by an operator, as '__has_include', nor where the Base is not whole,
-      -- as of an older swig4ada, as a name which nothing defines may then be defined.
+      -- as of an older swig4ada, as a name which nothing defines may then be defined. An include
+      -- which is doubtful but for whether a macro is defined, which has no value_Condition, is
+      -- weighed so by its needed_Names, any of which will do ('defined (A) || defined (B)'):
+      -- grpc's support/port_platform.h defines GPR_GCC_ATOMIC for Linux, and undefines it within
+      -- '#if defined(GPR_GCC_ATOMIC) && !defined(__ATOMIC_RELAXED)', which swig4ada defines
+      -- since 4944ce8d, and its atm.h includes atm_gcc_atomic.h within '#if
+      -- defined(GPR_GCC_ATOMIC)', which the draft passed over, so that swig4ada knew not its
+      -- gpr_atm.
       --
       is
-         Condition : constant String := to_String (the_Include.value_Condition);
+         function needed_Condition return String
+         is
+            Result : unbounded_String;
+         begin
+            for Name of Header.needed_Names (the_Include)
+            loop
+               append (Result, (if Result = "" then "" else " || ") & "defined (" & Name & ")");
+            end loop;
+
+            return to_String (Result);
+         end needed_Condition;
+
+         Condition : constant String := (if the_Include.value_Condition /= "" then to_String (the_Include.value_Condition)
+                                                                              else needed_Condition);
       begin
          if        Condition = ""
            or else ada.Strings.fixed.Index (Condition, "__has_") /= 0
