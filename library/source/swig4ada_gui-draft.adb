@@ -6561,21 +6561,158 @@ is
          is (not Header.may_See (Where, Ahead => ahead_of_Headers.Names, Defined => Own));
 
 
-         function is_Whole (Definition : in String) return Boolean
+         function is_Whole (Definition : in String;   Elsewhere : in Header.Definition_Map;
+                                                      Depth     : in Natural := 0) return Boolean
          --
          -- Whether the Definition, as a Definition_Map has it, is of a macro without parameters
-         -- whose body is a whole declaration, which ends in a ';'.
+         -- whose body is a whole declaration, which ends in a ';', or in the ':' of an access
+         -- specifier, but for macros of the Elsewhere after it which are but what swig4ada may do
+         -- without (Header.declaring_Definition leaves but their heads), as Qt's Q_OBJECT, which
+         -- declares the members of the meta-object of its class, from a 'public:', and ends with
+         -- 'private: ... QT_WARNING_POP QT_ANNOTATE_CLASS (qt_qobject, "")'; or whose body so ends
+         -- in a macro of the Elsewhere whose body is so, as Q_GADGET is 'Q_GADGET_EXPORT ()', which
+         -- ends in QT_OBJECT_GADGET_COMMON and such, at a Depth of such macros.
          --
          is
             use ada.Strings.fixed;
 
-            Blank : constant Natural := Index (Definition, " ");
-            Last  : constant Natural := Index_non_Blank (Definition, Going => ada.Strings.Backward);
+            function head_Last (Text : in String) return Natural
+            --
+            -- Where the head of the Text, a definition, ends: its name, and the parameters which
+            -- follow that without a blank between, as Header.body_First has it.
+            --
+            is
+               Cursor : Natural := Text'First - 1;
+            begin
+               while Cursor < Text'Last and then Header.is_Word (Text (Cursor + 1))
+               loop
+                  Cursor := Cursor + 1;
+               end loop;
+
+               if         Cursor < Text'Last
+                 and then Text (Cursor + 1) = '('
+               then
+                  declare
+                     the_End : constant Natural := Index (Text (Cursor + 1 .. Text'Last), ")");
+                  begin
+                     Cursor := (if the_End = 0 then Text'Last else the_End);
+                  end;
+               end if;
+
+               return Cursor;
+            end head_Last;
+
+
+            function is_Nothing (Name : in String) return Boolean
+            --
+            -- Whether the macro of the Name is but what swig4ada may do without.
+            --
+            is
+               its_Definition : constant String := Elsewhere (Name);
+               Reduced        : constant String := Header.declaring_Definition (its_Definition, Elsewhere);
+            begin
+               return     Reduced /= ""
+                 and then Reduced = trim (its_Definition (its_Definition'First .. head_Last (its_Definition)), ada.Strings.Both);
+            end is_Nothing;
+
+
+            Head  : constant Natural := head_Last (Definition);
+            First : constant Natural := Index_non_Blank (Definition (Head + 1 .. Definition'Last));
+            Last  :          Natural := Index_non_Blank (Definition, Going => ada.Strings.Backward);
          begin
-            return     Blank /= 0
-              and then Index (Definition (Definition'First .. Blank - 1), "(") = 0
-              and then Last > Blank
-              and then Definition (Last) = ';';
+            if        Head < Definition'First
+              or else First = 0
+              or else (Depth = 0 and then Index (Definition (Definition'First .. Head), "(") /= 0)
+            then
+               return False;
+            end if;
+
+            loop
+               if Last < First
+               then
+                  return False;
+
+               elsif Definition (Last) = ';'
+               then
+                  return True;
+
+               elsif         Definition (Last) = ':'
+                 and then (         Last = First
+                           or else Definition (Last - 1) /= ':')
+               then
+                  declare
+                     Word_Last : constant Natural := Index_non_Blank (Definition (First .. Last - 1), Going => ada.Strings.Backward);
+                  begin
+                     return     Word_Last /= 0
+                       and then (   (Word_Last - 5 >= First and then Definition (Word_Last - 5 .. Word_Last) in "public" | "private")
+                                 or (Word_Last - 8 >= First and then Definition (Word_Last - 8 .. Word_Last) = "protected"));
+                  end;
+               end if;
+
+               declare
+                  Word_Last  : Natural := Last;     -- The last piece, a name, or one with its arguments.
+                  Word_First : Natural;
+               begin
+                  if Definition (Last) = ')'
+                  then
+                     declare
+                        Level : Natural := 0;
+                     begin
+                        Word_Last := 0;
+
+                        for Each in reverse First .. Last
+                        loop
+                           if Definition (Each) = ')'
+                           then
+                              Level := Level + 1;
+
+                           elsif Definition (Each) = '('
+                           then
+                              Level := Level - 1;
+
+                              if Level = 0
+                              then
+                                 Word_Last := Index_non_Blank (Definition (First .. Each - 1), Going => ada.Strings.Backward);
+                                 exit;
+                              end if;
+                           end if;
+                        end loop;
+                     end;
+
+                     if Word_Last = 0
+                     then
+                        return False;
+                     end if;
+                  end if;
+
+                  if not Header.is_Word (Definition (Word_Last))
+                  then
+                     return False;
+                  end if;
+
+                  Word_First := Word_Last;
+
+                  while Word_First > First and then Header.is_Word (Definition (Word_First - 1))
+                  loop
+                     Word_First := Word_First - 1;
+                  end loop;
+
+                  declare
+                     Word : constant String := Definition (Word_First .. Word_Last);
+                  begin
+                     if not Elsewhere.contains (Word)
+                     then
+                        return False;
+
+                     elsif not is_Nothing (Word)     -- As Q_GADGET's call, or Q_GADGET_EXPORT's QT_OBJECT_GADGET_COMMON, which ends in a ';'.
+                     then
+                        return Depth < 10 and then is_Whole (Elsewhere (Word), Elsewhere, Depth + 1);
+                     end if;
+
+                     Last := Index_non_Blank (Definition (First .. Word_First - 1), Going => ada.Strings.Backward);
+                  end;
+               end;
+            end loop;
          end is_Whole;
 
 
@@ -6904,7 +7041,7 @@ is
                        and then not is_Known        (Name)
                        and then not Defined.contains (Name)
                        and then not is_Unseen (Odd (Each))
-                       and then is_Whole (Elsewhere (Name))
+                       and then is_Whole (Elsewhere (Name), Elsewhere)
                      then
                         Whole.include (Name);
                      end if;

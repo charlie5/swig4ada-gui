@@ -1775,6 +1775,20 @@ is
       after_Access  : Boolean := False;   -- whether it is the ':' which follows such,
       member_Named  : Boolean := False;   -- and whether it is a name at the start of the declaration of a member.
 
+      -- Of a name alone on its line at the start of the declaration of a member of a class, which
+      -- is one of the odd_Names, as only a macro may be there, and the piece after it begins the
+      -- declaration of a member: Qt's Q_OBJECT and Q_GADGET, which KDE's headers, and Qt's own
+      -- modules but QtCore, have of another library ahead of 'public:' or 'Q_PROPERTY (...)'. So
+      -- is a name between an access specifier and its ':', and one alone ahead of a ':' at the
+      -- start of such a declaration, as Qt's 'public Q_SLOTS:' and 'Q_SIGNALS:'.
+      --
+      lone_Name    : a_Name;
+      lone_Part    : Positive := 1;
+      lone_Line    : Natural  := 0;       -- Its line, else 0,
+      piece_Line   : Natural  := 0;       -- and that of the latest piece,
+      after_Lone   : Boolean  := False;   -- and whether the latest piece is the first after such a name.
+      prior_Access : Boolean  := False;   -- Whether the piece ahead of the latest is 'public', 'private' or 'protected'.
+
       -- Of the parameters of a template, which a name with arguments may follow, which is one of
       -- the called_Names where its ')' is followed by the start of a declaration (maybe_Called),
       -- within a class too, as a constructor's ')' is not ('template <class U> C (U u) : ...'):
@@ -1882,12 +1896,40 @@ is
       is
          Kind : constant Piece_Kind := (if Piece'Length > name_Room then Other     -- As no macro is so long.
                                                                      else Kind_of (Piece));
+         ends_Access : Boolean          := False;                    -- Whether it is the ':' after such a name,
+         is_First    : constant Boolean := piece_Line < the_Line;    -- and whether it is the first piece of its line.
       begin
          opens_Body := False;
+         piece_Line := the_Line;
 
          if Index (Braces, body_Brace) /= 0     -- Within the body of a function.
          then
             return;
+         end if;
+
+         after_Lone := False;
+
+         if lone_Line /= 0
+         then
+            if the_Line > lone_Line     -- As nothing else is on its line.
+            then
+               add_Odd (Text_of (lone_Name), Macros_of (lone_Part, lone_Part), To => Result.odd_Names);
+               after_Lone := True;
+            end if;
+
+            lone_Line := 0;
+         end if;
+
+         if         Piece = ":"
+           and then code_Latest = Name
+           and then (prior_Access or else member_Named)     -- As 'public Q_SLOTS:' or 'Q_SIGNALS:'.
+           and then Openers.is_Empty
+           and then in_Arguments = 0
+           and then length (Braces) > 0
+           and then Element (Braces, length (Braces)) = class_Brace
+         then
+            add_Odd (Text_of (latest_Name), Macros_of (latest_Part, latest_Part), To => Result.odd_Names);
+            ends_Access := True;
          end if;
 
          case the_Alias
@@ -2070,6 +2112,7 @@ is
 
             when after_Name =>     -- As 'A M (x) B T f ();' or 'A M (x) T *f ();', not 'T f (x) ATTR;' nor 'T f (x) ATTR (1, 2);'.
                if        Kind in Name | Star | Tag | Fundamental | Declarer | Specifier | Scope
+                 or else Piece = "<"                             -- As Qt's 'Q_DECLARE_PRIVATE (C) QScopedPointer<P> d_ptr;'.
                  or else (maybe_Member and then Piece = "(")     -- As 'M (x) N (y)', within a class.
                then
                   take_Maybe;
@@ -2360,8 +2403,10 @@ is
          member_Named     :=          Kind = Name
                              and then (        code_Latest = Ender
                                        or else after_Access
+                                       or else after_Lone
                                        or else (maybe_Member and then maybe_Called = after_Name));
-         after_Access     := latest_Access and then Piece = ":";
+         after_Access     := Piece = ":" and then (latest_Access or else ends_Access);
+         prior_Access     := latest_Access;
          latest_Access    := Piece in "public" | "private" | "protected";
          latest_Template  := Piece = "template";
          code_Earlier     := code_Prior;
@@ -2377,6 +2422,20 @@ is
             latest_Name.Length                          := Piece'Length;
             latest_Name.Text (1 .. latest_Name.Length) := Piece;
             latest_Part                                 := the_Part;
+
+            if         member_Named
+              and then is_First
+              and then Openers.is_Empty
+              and then in_Arguments   = 0
+              and then template_Depth = 0
+              and then length (Braces) > 0
+              and then Element (Braces, length (Braces)) = class_Brace
+              and then not is_Class_Name (latest_Name)
+            then
+               lone_Name := latest_Name;
+               lone_Part := the_Part;
+               lone_Line := the_Line;
+            end if;
          end if;
       end note_Odd;
 
@@ -5899,6 +5958,27 @@ is
                            end if;
 
                            append (Kept, " namespace " & Text (Name_First .. Name_Last));
+                        end;
+
+                     elsif Word in "public" | "protected" | "private"     -- As Qt's Q_SIGNALS, 'public', of a class's 'Q_SIGNALS:'.
+                     then
+                        append (Kept, " " & Word);
+
+                        declare
+                           After : Positive := Cursor;
+                        begin
+                           while After <= Text'Last and then Text (After) in ' ' | HT | CR | LF
+                           loop
+                              After := After + 1;
+                           end loop;
+
+                           if         After <= Text'Last
+                             and then Text (After) = ':'
+                             and then (After = Text'Last or else Text (After + 1) /= ':')
+                           then
+                              append (Kept, ":");
+                              Cursor := After + 1;
+                           end if;
                         end;
 
                      elsif Word in "virtual" | "override" | "final"     -- As protobuf's 'PROTOBUF_FINAL', after the ')' of a destructor.

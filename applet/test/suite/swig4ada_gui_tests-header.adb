@@ -914,11 +914,36 @@ is
                                   & "#endif"                              & LF
                                   & "GC f10 (void);"                      & LF
                                   & "#endif";
+
+      Qt : constant String :=   "class C : public QObject"                  & LF     -- Within a class, a name alone on its line at the
+                              & "{"                                         & LF     -- start of the declaration of a member, as Qt's
+                              & "    Q_OBJECT"                              & LF     -- Q_OBJECT, after which a member begins, so that
+                              & "    Q_PROPERTY (QString name READ name)"   & LF     -- this is called,
+                              & "public Q_SLOTS:"                           & LF     -- and a name between an access specifier and its
+                              & "    void run ();"                          & LF     -- ':', or alone ahead of a ':'.
+                              & "Q_SIGNALS:"                                & LF
+                              & "    void done ();"                         & LF
+                              & "};";
+
+      not_Qt : constant String :=   "class D {"                             & LF     -- Not a keyword alone on its line,
+                                  & "    int"                               & LF
+                                  & "    count;"                            & LF
+                                  & "    uint8_t flags : 3;"                & LF     -- nor a name ahead of a bit field's ':',
+                                  & "    enum E : int { A };"               & LF
+                                  & "  public:"                             & LF     -- nor the access specifier itself,
+                                  & "    T get () const;"                   & LF
+                                  & "};"                                    & LF
+                                  & "gboolean"                              & LF     -- nor a name alone outside a class.
+                                  & "g_f (void);";
    begin
       check (Image (to_Header (Odd)   .odd_Names),               "CB_ATTR CONST_F DEPRECATED GPR_INLINE G_GNUC_PURE H5CPP_DLL H5_DLLVAR LAST NS_API S_API T_ATTR W_ATTR __BEGIN_DECLS ");
       check (Image (to_Header (Odd)   .odd_Groups, Between => "; "),   "CURL_EXTERN CURL; EXPORT T; GLIBMM_API string k; G_X i; UPB_API upb_Def; UPB_INLINE size_t f; ZEXPORT h; arg A_ATTR; string_view s S_ATTR; ");
       check (Image (to_Header (Plain) .odd_Names),               "");
       check (Image (to_Header (Plain) .odd_Groups),              "");
+      check (Image (to_Header (Qt)    .odd_Names),               "Q_OBJECT Q_SIGNALS Q_SLOTS ");
+      check (Image (to_Header (Qt)    .called_Names),            "Q_PROPERTY ");
+      check (Image (to_Header (not_Qt).odd_Names),               "");
+      check (Image (to_Header (not_Qt).called_Names),            "");
 
       check (Image (to_Header (Hidden).odd_Names),               "Q_ATTR[ H_H] R_ATTR Y_ATTR[ H_H A B] Z_ATTR[ H_H | A B] undefined[ H_H UINTPTR_MAX] ");
       check (Image (to_Header (Hidden).odd_Groups, Between => "; "),   "GA GB GC; GB GC f10; UINTPTR_MAX is undefined[ H_H UINTPTR_MAX]; __int64 m[ H_H | _MSC_VER]; ");
@@ -1000,6 +1025,7 @@ is
                                   & "  PAIR1 (Q) PAIR2 (Q)"                                 & LF
                                   & "  ~Q ();"                                              & LF
                                   & "  TYPE2 (Q) QString s;"                                & LF
+                                  & "  PRIV2 (Q) QScopedPointer<P> d_ptr;"                  & LF     -- a template's,
                                   & "  LAST2 (Q)"                                           & LF
                                   & "};"                                                    & LF
                                   & "G_END_DECLS";
@@ -1051,7 +1077,7 @@ is
                                  & "template <typename X> U (X) -> U<X>;"                   & LF     -- nor a guide.
                                  & "void n (void);";
    begin
-      check (Image (to_Header (Called).called_Names),   "ATTR BRACED COPY ENUM_FIRST EXPORT FMT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] LAST2 M M2 MARK_BITS NS_BEGIN OUTER PAIR1 PAIR2 POINTED PRIV PTR_OF REQUIRES SPA_DEFINE STACK_OF STATIC_TYPE TAGGED TYPE2 TYPED WHOLE WRAP ");
+      check (Image (to_Header (Called).called_Names),   "ATTR BRACED COPY ENUM_FIRST EXPORT FMT FUND G_DECLARE_DERIVABLE G_DECLARE_FINAL_TYPE G_DEFINE_AUTOPTR_CLEANUP_FUNC LAST[ | X] LAST2 M M2 MARK_BITS NS_BEGIN OUTER PAIR1 PAIR2 POINTED PRIV PRIV2 PTR_OF REQUIRES SPA_DEFINE STACK_OF STATIC_TYPE TAGGED TYPE2 TYPED WHOLE WRAP ");
       check (Image (to_Header (Called).odd_Names),      "AVAIL POPPING ");     -- Ahead of those after a name, in several parts.
       check (Image (to_Header (Plain) .called_Names),   "");
 
@@ -1119,6 +1145,7 @@ is
       Macros.insert ("PACKED",                           "PACKED __attribute__ ((__packed__))");
       Macros.insert ("ALIGNED",                          "ALIGNED(n) __attribute__ ((aligned (n)))");
       Macros.insert ("_CCCL_INLINE_VAR",                 "_CCCL_INLINE_VAR inline");
+      Macros.insert ("QT_ANNOTATE_ACCESS_SPECIFIER",     "QT_ANNOTATE_ACCESS_SPECIFIER(x) ");
 
       check (declaring_Definition ("G_GNUC_PURE __attribute__((__pure__))", Macros),                    "G_GNUC_PURE");          -- An attribute,
       check (declaring_Definition ("__THROW __attribute__ ((__nothrow__ __LEAF))", Macros),             "__THROW");
@@ -1148,6 +1175,10 @@ is
       check (declaring_Definition ("PROTOBUF_FINAL final", Macros),                                    "PROTOBUF_FINAL final");     -- protobuf's,
       check (declaring_Definition ("PROTOBUF_OVERRIDE override", Macros),                              "PROTOBUF_OVERRIDE override");
       check (declaring_Definition ("PROTOBUF_VIRTUAL virtual", Macros),                                "PROTOBUF_VIRTUAL virtual");
+      check (declaring_Definition ("Q_SIGNALS public QT_ANNOTATE_ACCESS_SPECIFIER(qt_signal)", Macros),
+             "Q_SIGNALS public");                                                                                                           -- Qt's access specifiers,
+      check (declaring_Definition ("Q_PUBLIC public:", Macros),                                        "Q_PUBLIC public:");     -- with a ':' too,
+      check (declaring_Definition ("Q_SCOPE public::x", Macros),                                       "");                     -- but not a scope.
 
       -- An attribute of the layout of a structure is kept, as swig4ada reads it,
       --

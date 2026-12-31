@@ -2213,6 +2213,79 @@ is
 
 
 
+   procedure class_Macro_Test
+   --
+   -- The macros which another library's headers use within a class where only a macro may be,
+   -- as Qt's: Q_OBJECT, alone on its line ahead of 'public:' or 'Q_PROPERTY (...)', which gcc
+   -- defines as the declarations of the members of the meta-object of its class, and ends with
+   -- macros which are but pragmas and attributes; Q_GADGET, which is but a call of another
+   -- such; and 'public Q_SLOTS:' and 'Q_SIGNALS:', between an access specifier and its ':', or
+   -- alone ahead of a ':', which it defines as nothing and as 'public'.
+   --
+   is
+      had_Path : constant Boolean := ada.Environment_Variables.exists ("PKG_CONFIG_PATH");
+      old_Path : constant String  := (if had_Path then ada.Environment_Variables.Value ("PKG_CONFIG_PATH") else "");
+
+      Text : unbounded_String;
+
+      function has (Part : in String) return Boolean
+      is (Index (Text, Part) /= 0);
+
+   begin
+      make ("cm_pc/s4g_cm.pc",   "prefix=" & scratch_Folder & LF & "Name: s4g_cm" & LF & "Description: A test." & LF & "Version: 1.0" & LF
+                               & "Cflags: -I${prefix}/cm_oth");
+      make ("cm_oth/s4g_cm.h",   "#define S4G_PUSH _Pragma (""GCC diagnostic push"")"                          & LF     -- Another library.
+                               & "#define S4G_POP _Pragma (""GCC diagnostic pop"")"                            & LF
+                               & "#define S4G_ANNOTATE(...)"                                                  & LF
+                               & "#define S4G_COMMON static void meta_call (int);"                            & LF
+                               & "#define S4G_OBJECT public: S4G_PUSH static const int meta; virtual const int *meta_of () const;"
+                               &                   " private: S4G_COMMON S4G_POP S4G_ANNOTATE (qobject, """")" & LF
+                               & "#define S4G_GADGET_EXPORT(...) public: static __VA_ARGS__ const int meta; private: S4G_COMMON"
+                               &                               " S4G_ANNOTATE (gadget, """")"                  & LF
+                               & "#define S4G_GADGET S4G_GADGET_EXPORT ()"                                    & LF
+                               & "#define S4G_SIGNALS public S4G_ANNOTATE (signal)"                           & LF
+                               & "#define S4G_SLOTS S4G_ANNOTATE (slot)"                                      & LF
+                               & "#define S4G_PROPERTY(...) S4G_ANNOTATE (property, __VA_ARGS__)");
+      make ("cm/thing.hpp",      "#include <s4g_cm.h>"                    & LF
+                               & "class Thing"                            & LF
+                               & "{"                                      & LF
+                               & "    S4G_OBJECT"                         & LF
+                               & "    S4G_PROPERTY (int size READ size)"  & LF
+                               & "public:"                                & LF
+                               & "    int size () const;"                 & LF
+                               & "public S4G_SLOTS:"                      & LF
+                               & "    void run ();"                       & LF
+                               & "S4G_SIGNALS:"                           & LF
+                               & "    void done ();"                      & LF
+                               & "};"                                     & LF
+                               & "class Plain"                            & LF
+                               & "{"                                      & LF
+                               & "    S4G_GADGET"                         & LF
+                               & ""                                       & LF
+                               & "public:"                                & LF
+                               & "    int p;"                             & LF
+                               & "};");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("cm_pc"));
+      Text := to_Draft ([full ("cm/thing.hpp")]).Text;
+
+      if had_Path
+      then   ada.Environment_Variables.set   ("PKG_CONFIG_PATH", old_Path);
+      else   ada.Environment_Variables.clear ("PKG_CONFIG_PATH");
+      end if;
+
+      assert (has ("define S4G_OBJECT public: S4G_PUSH static const int meta;"),   "Q_OBJECT should be as gcc defines it ... failed !");
+      assert (has ("define S4G_GADGET S4G_GADGET_EXPORT ()"),                      "and Q_GADGET ... failed !");
+      assert (has ("define S4G_GADGET_EXPORT(...) public:"),                       "with the macros which they name ... failed !");
+      assert (has ("define S4G_COMMON static void meta_call (int);"),              "of their whole bodies ... failed !");
+      assert (has ("%define S4G_SIGNALS public %enddef"),                          "Q_SIGNALS should be 'public' ... failed !");
+      assert (has ("#define S4G_SLOTS" & LF),                                      "and Q_SLOTS nothing ... failed !");
+      assert (has ("define S4G_PROPERTY(...)"),                                    "and Q_PROPERTY as gcc defines it ... failed !");
+      assert (Index (Text, "S4G_OBJECT") < Index (Text, "%include ""thing.hpp"""),  "they should be ahead of the headers ... failed !");
+   end class_Macro_Test;
+
+
+
    procedure Clearing_Test
    --
    -- A macro of another library which the parts around an '#error' of a header test, which
@@ -4359,6 +4432,7 @@ is
       Framework.add_test_Routine (T, mutual_Includes_Test    'Access, "mutual Includes Test");
       Framework.add_test_Routine (T, undoing_Header_Test     'Access, "undoing Header Test");
       Framework.add_test_Routine (T, odd_Definition_Test     'Access, "odd Definition Test");
+      Framework.add_test_Routine (T, class_Macro_Test        'Access, "class Macro Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, value_Include_Test      'Access, "value Include Test");
       Framework.add_test_Routine (T, seen_Include_Test       'Access, "seen Include Test");
