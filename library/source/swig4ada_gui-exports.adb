@@ -411,6 +411,115 @@ is
 
 
 
+   function Needed (Library : in String) return Filenames.Vector
+   is
+      use ada.Streams.Stream_IO;
+
+      File    : File_Type;
+      Head    : Stream_Element_Array (0 .. 63);
+      Last    : Stream_Element_Offset;
+      Table   : Bytes;
+      Dynamic : Bytes;
+      Strings : Text;     -- Those which the entries of the Dynamic section name, each up to a nul.
+      Result  : Filenames.Vector;
+
+
+      procedure clean
+      is
+      begin
+         free (Table);
+         free (Dynamic);
+         free (Strings);
+
+         if is_Open (File)
+         then
+            close (File);
+         end if;
+      end clean;
+
+   begin
+      open (File, in_File, Library);
+      read (File, Head, Last);
+
+      if        Last /= Head'Last
+        or else Head (0 .. 3) /= [16#7F#, Character'Pos ('E'), Character'Pos ('L'), Character'Pos ('F')]
+        or else Head (4) /= 2     -- Of 64 bits,
+        or else Head (5) /= 1     -- the least byte first.
+      then
+         clean;
+         return Result;
+      end if;
+
+      declare
+         Sections_At : constant Unsigned_64 := Value (Head, 16#28#, 8);
+         Entry_Size  : constant Unsigned_64 := Value (Head, 16#3A#, 2);
+         Sections    : constant Unsigned_64 := Value (Head, 16#3C#, 2);
+      begin
+         Table := read (File, Sections_At, Entry_Size * Sections);
+
+         for Each in 0 .. Sections - 1
+         loop
+            declare
+               First : constant Stream_Element_Offset := Stream_Element_Offset (Each * Entry_Size);
+            begin
+               if Value (Table.all, First + 4, 4) = 6     -- The dynamic section (SHT_DYNAMIC),
+               then
+                  declare
+                     Link : constant Stream_Element_Offset := Stream_Element_Offset (Value (Table.all, First + 40, 4) * Entry_Size);     -- and its strings.
+                  begin
+                     Dynamic := read (File, Value (Table.all, First + 24, 8), Value (Table.all, First + 32, 8));
+                     Strings := read (File, Value (Table.all, Link  + 24, 8), Value (Table.all, Link  + 32, 8));
+                  end;
+
+                  exit;
+               end if;
+            end;
+         end loop;
+      end;
+
+      if Dynamic /= null
+      then
+         for Each in 0 .. Stream_Element_Offset (Dynamic'Length) / 16 - 1
+         loop
+            declare
+               Tag : constant Unsigned_64 := Value (Dynamic.all, Each * 16, 8);
+            begin
+               exit when Tag = 0;     -- DT_NULL, which ends them.
+
+               if Tag = 1     -- DT_NEEDED, whose value is where its name begins among the Strings.
+               then
+                  declare
+                     First : constant Unsigned_64 := Value (Dynamic.all, Each * 16 + 8, 8) + 1;
+                     Final :          Natural;
+                  begin
+                     if First <= Unsigned_64 (Strings'Last)
+                     then
+                        Final := Natural (First);
+
+                        while Final <= Strings'Last and then Strings (Final) /= ada.Characters.latin_1.NUL
+                        loop
+                           Final := Final + 1;
+                        end loop;
+
+                        Result.append (Strings (Natural (First) .. Final - 1));
+                     end if;
+                  end;
+               end if;
+            end;
+         end loop;
+      end if;
+
+      clean;
+      return Result;
+
+   exception
+      when others =>
+         clean;     -- As a file which can not be read needs nothing more.
+         return Result;
+   end Needed;
+
+
+
    procedure add_Exports (Library : in     String;
                           Names   : in     Header.Name_Set;
                           Found   : in out Header.Name_Set;

@@ -3579,17 +3579,25 @@ is
 
 
 
-   procedure build (Name : in String;   Text : in String;   Folder : in String := "lib";   Extension : in String := "c")
+   procedure build (Name : in String;   Text      : in String;
+                                         Folder    : in String := "lib";
+                                         Extension : in String := "c";
+                                         Linked    : in String := "")
    --
    -- Makes the shared library of the Name, of the Text, by gcc, in the Folder of lb, of C, or
-   -- of C++ where the Extension is 'cpp'.
+   -- of C++ where the Extension is 'cpp', linked with the library of the Linked name of that
+   -- folder, if any, so that it needs it.
    --
    is
       use GNAT.OS_Lib;
 
       Program   : GNAT.OS_Lib.String_Access := Locate_Exec_On_Path ("gcc");
-      Arguments : Argument_List             := [new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full ("lb/" & Folder & "/lib" & Name & ".so")),
-                                                new String'(full ("lb/src/" & Name & "." & Extension))];
+      Arguments : Argument_List             := (if Linked = ""
+                                                then Argument_List'[new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full ("lb/" & Folder & "/lib" & Name & ".so")),
+                                                      new String'(full ("lb/src/" & Name & "." & Extension))]
+                                                else Argument_List'[new String'("-shared"), new String'("-fPIC"), new String'("-o"), new String'(full ("lb/" & Folder & "/lib" & Name & ".so")),
+                                                      new String'(full ("lb/src/" & Name & "." & Extension)),
+                                                      new String'("-L" & full ("lb/" & Folder)), new String'("-l" & Linked)]);
       Success   : Boolean                   := False;
    begin
       make ("lb/src/" & Name & "." & Extension, Text);
@@ -3620,6 +3628,58 @@ is
    begin
       make ("lb_pc/" & Name & ".pc",   "prefix=" & full ("lb") & LF & "Name: " & Name & LF & "Description: A test." & LF & "Version: 1.0" & LF & Lines);
    end make_Package;
+
+
+
+   procedure needed_Folders_Test
+   --
+   -- Of several packages whose folders have a header which the headers include, as Qt 5's and
+   -- Qt 6's of <QObject>, the folders of that whose library the library of the headers needs,
+   -- as KDE's libKF5FileMetaData does libQt5Core, as it gives no package which would require it;
+   -- of libraries which export as many, as libKF5FileMetaData and libKF6FileMetaData, that
+   -- whose name has the numbers of the headers' folders.
+   --
+   is
+      Saved : constant Paths := saved_Paths;
+
+
+      function Options_of (Header : in String) return String
+      is (to_String (to_Draft ([full (Header)]).Options));
+
+   begin
+      build ("s4gnq5",    "int nq5_f (void) { return 5; }");
+      build ("s4gnq6",    "int nq6_f (void) { return 6; }");
+      build ("s4gnkf5",   "int nkde_count (void) { return 1; }",   Linked => "s4gnq5");
+      build ("s4gnkf6",   "int nkde_count (void) { return 1; }",   Linked => "s4gnq6");
+
+      make_Package ("s4gnq5",   "Cflags: -I${prefix}/nq5" & LF & "Libs: -L${prefix}/lib -ls4gnq5");
+      make_Package ("s4gnq6",   "Cflags: -I${prefix}/nq6" & LF & "Libs: -L${prefix}/lib -ls4gnq6");
+
+      make ("lb/nq5/NObj.h",                 "struct nobj { int v5; };");
+      make ("lb/nq6/NObj.h",                 "struct nobj { int v6; };");
+      make ("lb/include/NKF6/nkde/thing.h",  "#include <NObj.h>" & LF & "int nkde_count (void);");
+      make ("lb/include/NKF5/nkde/thing.h",  "#include <NObj.h>" & LF & "int nkde_count (void);");
+
+      ada.Environment_Variables.set ("PKG_CONFIG_PATH", full ("lb_pc"));
+      ada.Environment_Variables.set ("LIBRARY_PATH",    full ("lb/lib"));
+
+      declare
+         of_6 : constant String := Options_of ("lb/include/NKF6/nkde/thing.h");
+         of_5 : constant String := Options_of ("lb/include/NKF5/nkde/thing.h");
+      begin
+         restore (Saved);
+
+         assert (ada.Strings.fixed.Index (of_6, "-I" & full ("lb/nq6")) /= 0,   "the folder of the package whose library is needed should be given ... failed !");
+         assert (ada.Strings.fixed.Index (of_6, "-I" & full ("lb/nq5"))  = 0,   "and not the other's ... failed !");
+         assert (ada.Strings.fixed.Index (of_5, "-I" & full ("lb/nq5")) /= 0,   "that of the library of the headers' number ... failed !");
+         assert (ada.Strings.fixed.Index (of_5, "-I" & full ("lb/nq6"))  = 0,   "not of another ... failed !");
+      end;
+
+   exception
+      when others =>
+         restore (Saved);
+         raise;
+   end needed_Folders_Test;
 
 
 
@@ -4433,6 +4493,7 @@ is
       Framework.add_test_Routine (T, undoing_Header_Test     'Access, "undoing Header Test");
       Framework.add_test_Routine (T, odd_Definition_Test     'Access, "odd Definition Test");
       Framework.add_test_Routine (T, class_Macro_Test        'Access, "class Macro Test");
+      Framework.add_test_Routine (T, needed_Folders_Test     'Access, "needed Folders Test");
       Framework.add_test_Routine (T, defined_Macro_Test      'Access, "defined Macro Test");
       Framework.add_test_Routine (T, value_Include_Test      'Access, "value Include Test");
       Framework.add_test_Routine (T, seen_Include_Test       'Access, "seen Include Test");

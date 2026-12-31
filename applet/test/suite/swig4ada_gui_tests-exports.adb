@@ -1,5 +1,6 @@
 with
      swig4ada_GUI.Exports,
+     swig4ada_GUI.Filenames,
      swig4ada_GUI.Header,
      swig4ada_GUI.text_File,
 
@@ -242,6 +243,29 @@ is
 
 
 
+   procedure Needed_Test
+   --
+   -- The libraries which a shared library needs, as its dynamic section names them.
+   --
+   is
+      use swig4ada_GUI;
+
+      function has (Needs : in Filenames.Vector;   Library : in String) return Boolean
+      is (for some Each of Needs => Each = Library);
+
+   begin
+      build ("nd/libx.so",   "src/nx.c",     "int x_open (void) { return 1; }");
+      build ("nd/libgeo.so", "src/ngeo.cpp", "namespace geo { int scale (int s) { return 2 * s; } }");
+      make  ("nd/libscript.so", "GROUP ( " & full ("nd/libx.so") & " )");
+
+      assert (has (swig4ada_GUI.Exports.Needed (full ("nd/libx.so")),   "libc.so.6"),          "a library of C needs the C library ... failed !");
+      assert (has (swig4ada_GUI.Exports.Needed (full ("nd/libgeo.so")), "libstdc++.so.6"),     "one of C++ that of C++ ... failed !");
+      assert (swig4ada_GUI.Exports.Needed (full ("nd/libscript.so")).is_Empty,                 "a script of the linker needs none ... failed !");
+      assert (swig4ada_GUI.Exports.Needed (full ("nd/libnone.so")).is_Empty,                   "nor what is not there ... failed !");
+   end Needed_Test;
+
+
+
    procedure Archived_Test
    --
    -- Those which a static library defines, by its index of symbols, of C and of C++, and the
@@ -327,6 +351,7 @@ is
       Framework.add_test_Routine (T, Names_Test'Access, "Names Test");
       Framework.add_test_Routine (T, Exported_Test'Access, "Exported Test");
       Framework.add_test_Routine (T, Archived_Test'Access, "Archived Test");
+      Framework.add_test_Routine (T, Needed_Test'Access, "Needed Test");
    end initialize;
 
 

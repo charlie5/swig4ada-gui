@@ -36,6 +36,23 @@ is
    -- the files, changes, as where a library is installed.
 
 
+   function Folders_needed (Name : in String;   Needed : in Filenames.Vector) return Filenames.Vector;
+   --
+   -- Those which a compiler is to be given for the header of the Name, as Folders_of gives
+   -- them, of a package one of whose own folders has it, whose own library (that which its Libs
+   -- name first) is one of the Needed, the names of shared libraries as a library names those
+   -- which it needs ('libQt5Core.so.5', of libKF5FileMetaData.so): of several which have it, as
+   -- Qt5Core's /usr/include/qt/QtCore and Qt6Core's /usr/include/qt6/QtCore have <QObject>, that
+   -- whose library the library of the header which includes it needs, as KDE's libraries give no
+   -- package of their own, which would require one. Of several, those of the package with the
+   -- fewest; none where none is so.
+
+
+   function is_Packaged (Name : in String) return Boolean;
+   --
+   -- Whether one of the own folders of a package has the header of the Name.
+
+
    function Packages_having (Filename : in String) return Filenames.Vector;
    --
    -- Those one of whose own folders has the header, as libxml-2.0's /usr/include/libxml2 has

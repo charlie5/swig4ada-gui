@@ -51,6 +51,13 @@ is
    -- beside which is a shared library of its name, which '-l' takes in its place.
 
 
+   function Needed (Library : in String) return Filenames.Vector;
+   --
+   -- The names of the shared libraries which the shared Library needs, as its dynamic section
+   -- tells them (DT_NEEDED), for the loader to find ('libQt5Core.so.5' of libKF5FileMetaData.so),
+   -- read from the file. None where it can not be read, as a script of the linker.
+
+
    function plain_Name (Symbol : in String) return String;
    --
    -- The name of the Symbol: that of C as it is ('deflate'), and that of C++ with its scopes as

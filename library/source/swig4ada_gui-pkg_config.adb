@@ -954,6 +954,80 @@ is
 
 
 
+   function is_Packaged (Name : in String) return Boolean
+   is
+   begin
+      read_All;
+
+      return     Name /= ""
+        and then Name (Name'First) not in '/' | '.'
+        and then (for some Each in Packages_in.iterate => Filenames.is_Readable (Folder_Maps.Key (Each) & "/" & Name));
+   end is_Packaged;
+
+
+
+   function Folders_needed (Name : in String;   Needed : in Filenames.Vector) return Filenames.Vector
+   is
+      Best     : Filenames.Vector;
+      has_Best : Boolean := False;
+
+
+      function plain_Of (Library : in String) return String
+      --
+      -- The name of the Library less 'lib' and '.so' and what follows it, as '-l' names it:
+      -- 'Qt5Core' of 'libQt5Core.so.5'.
+      --
+      is
+         Last : constant Natural := Index (Library, ".so");
+      begin
+         if         Library'Length > 3
+           and then Library (Library'First .. Library'First + 2) = "lib"
+           and then Last > Library'First + 3
+         then
+            return Library (Library'First + 3 .. Last - 1);
+         end if;
+
+         return "";
+      end plain_Of;
+
+   begin
+      read_All;
+
+      if        Name = ""
+        or else Name (Name'First) in '/' | '.'
+        or else Needed.is_Empty
+      then
+         return Best;
+      end if;
+
+      for Each in Packages_in.iterate
+      loop
+         if Filenames.is_Readable (Folder_Maps.Key (Each) & "/" & Name)
+         then
+            for Package_Name of Folder_Maps.Element (Each)
+            loop
+               if (for some Library of Needed =>          Givers.contains (plain_Of (Library))
+                                                 and then Givers (plain_Of (Library)).contains (Package_Name))
+               then
+                  declare
+                     Folders : constant Filenames.Vector := full_Folders (Package_Name);
+                  begin
+                     if not has_Best or else Folders.Length < Best.Length
+                     then
+                        Best     := Folders;
+                        has_Best := True;
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end if;
+      end loop;
+
+      return Best;
+   end Folders_needed;
+
+
+
    function Packages_giving (Library : in String) return Filenames.Vector
    is
    begin
