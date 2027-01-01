@@ -542,9 +542,9 @@ is
    --
    -- Those which gcc, or g++ where is_CPP, defines after the Includes, each of a header which
    -- an '#include' names between '<' and '>' ('stdint.h'), which it looks for in the '-I'
-   -- folders of the Options, with their '-D' macros, and then in its own, each to its
-   -- definition. One which it does not find is passed over; there are none where it can not be
-   -- run. One which one of them includes and it does not find (TensorFlow's
+   -- folders of the Options, with their '-D' and '-U' macros, and then in its own, each to
+   -- its definition. One which it does not find is passed over; there are none where it can
+   -- not be run. One which one of them includes and it does not find (TensorFlow's
    -- tsl/platform/fingerprint.h includes '<farmhash.h>') is read as an empty file, as gcc would
    -- else stop there, as it does for one which is absolute or goes up a folder, and then they
    -- are those which it has defined by then.
@@ -573,10 +573,10 @@ is
                            Standard :    out Header.Definition_Map) return Header.Name_Set;
    --
    -- Those which gcc tells that it does not know, as it compiles in C the Headers, each by its
-   -- absolute name, in turn, with the '-I' folders and the '-D' macros of the Options: of a type
-   -- ("unknown type name 'CARD8'"), or of a value in a declaration ("'N' undeclared here"), as a
-   -- header may use what another declares without including it; and a macro which it does not
-   -- know at the start of a declaration, which it reads as one: the name alone on its line ahead
+   -- absolute name, in turn, with the '-I' folders and the '-D' and '-U' macros of the
+   -- Options: of a type ("unknown type name 'CARD8'"), or of a value in a declaration ("'N'
+   -- undeclared here"), as a header may use what another declares without including it; and a
+   -- macro which it does not know at the start of a declaration, which it reads as one: the name alone on its line ahead
    -- of what gcc expects a ';' before (Xfuncproto.h's _XFUNCPROTOBEGIN, which Xaw3d's XawInit.h
    -- uses, or fann.h's FANN_EXTERNAL, ahead of 'void'), and one with its arguments, which it
    -- reads as a function without a type ("type defaults to 'int' in declaration of
@@ -599,9 +599,9 @@ is
                            Stops   :    out Header.Name_Set) return Natural;
    --
    -- How many errors g++ tells of, as it compiles in C++ the Headers, each by its absolute name,
-   -- in turn, with the '-I' folders, the '-D' macros and the standard of the Options, but that of
-   -- GNU, as the wrapper is compiled. The Stops are its fatal errors, as of unknown_Names. None
-   -- where it can not be run.
+   -- in turn, with the '-I' folders, the '-D' and '-U' macros and the standard of the Options,
+   -- but that of GNU, as the wrapper is compiled. The Stops are its fatal errors, as of
+   -- unknown_Names. None where it can not be run.
 
 
 end swig4ada_GUI.Compiler;

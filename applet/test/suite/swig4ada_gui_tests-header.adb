@@ -2062,6 +2062,12 @@ is
          Older := Ahead;
          Older.Folders.insert ("/own");
          assert (not sees ("with_concepts", Known => Older),                   "nor where a folder of -I has the header ... failed !");
+
+         Older := Ahead;
+         Older.Taken_away.insert ("__cpp_lib_concepts");     -- As '-U__cpp_lib_concepts' takes it away, since swig4ada fb7e21e0.
+         assert (not sees ("with_concepts", Known => Older),                   "nor one which '-U' takes away ... failed !");
+         assert (Image (library_Names (to_Header (Text), Text, Older)) = "__cpp_lib_ranges ",
+                 "which the includes then do not define for the headers after it ... failed !");
       end;
 
       assert (not sees ("with_concepts", "#if 0" & LF & "#include <iterator>" & LF & "#endif" & LF

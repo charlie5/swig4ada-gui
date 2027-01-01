@@ -254,6 +254,7 @@ is
          Predefined  : Definition_Map;          -- Those which swig4ada defines of itself where '-platform-macros' has it, each to its definition, which are among the Names too.
          Undefined   : Name_Set;                -- Those of its own which are undefined ahead of the header, as 'SWIG' by a draft, which are then not defined.
          Library     : Library_Function;        -- Where swig4ada defines the macros of the compiler's C++ library ('-compiler-macros', in C++), those of its headers (Compiler.library_Macros),
+         Taken_away  : Name_Set;                -- less those which a '-U' takes away, as it then does not define them (since fb7e21e0), though g++ does,
          Folders     : Name_Set;                -- and the folders of '-I', where a file of the name of one of them is read in its place.
          Queries     : Query_Function;          -- What swig4ada answers of the questions which a header asks by its operators (Compiler.query_Answers).
          Home        : ada.Strings.unbounded.unbounded_String;     -- The folder of the header, where swig4ada looks for the file which '__has_include' asks of, ahead of the Folders, else "".

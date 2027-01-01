@@ -148,7 +148,7 @@ Right-click a listed subprogram, or a lacking one, to show its declaration, go t
 
 **Compile** (F6) generates, then checks that the binding builds, in three steps:
 
-1. **The wrapper**, by gcc or g++, with the `-I`, `-D` and `-std` of your options.
+1. **The wrapper**, by gcc or g++, with the `-I`, `-D`, `-U` and `-std` of your options, the `-D` and `-U` in their order, as gcc, like swig4ada, takes the later of two for one macro.
 2. **The specs**, by gprbuild with `-gnatc`, in a scratch project which is removed after.
 3. **The link**, where the Libraries entry is not empty. The wrapper is linked as a shared library with `-Wl,--no-undefined`, so the linker names every symbol the libraries lack. Variables and destructors which the specs import from the library are checked too.
 

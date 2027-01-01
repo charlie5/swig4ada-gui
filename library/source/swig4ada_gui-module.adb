@@ -63,6 +63,7 @@ is
                add (absolute (Tail (Argument, Argument'Length - 2), Folder), To => Module.Folders);
 
             elsif        is_For ("-D")
+                 or else is_For ("-U")
                  or else is_For ("-std=")     -- As the standard decides what the headers have, as of '__cplusplus',
                  or else Argument = "-platform-macros"     -- as do the macros of the platform,
                  or else Argument = "-compiler-macros"     -- and of the compiler.
@@ -854,7 +855,8 @@ is
       is_CPP        : Boolean               := False;     -- in a module of C++,
       Exceptions    : Boolean               := False;     -- with '-cpp-exceptions', as swig4ada then defines the macros of more headers of the C++ library,
       the_Standard  : unbounded_String;                   -- under the standard which '-std=c++20' names 'c++20', if any,
-      Given         : Header.Definition_Map;              -- and the definition of each '-D', as swig4ada makes it ('X 1' of '-DX').
+      Given         : Header.Definition_Map;              -- and the definition of each '-D', as swig4ada makes it ('X 1' of '-DX'),
+      Taken         : Header.Name_Set;                    -- and the names which a '-U' takes away, where no '-D' after it gives them again.
    begin
       for Each of the_Arguments
       loop
@@ -868,8 +870,9 @@ is
                 then Argument (Argument'First + Prefix'Length .. Argument'Last)
                 else "");
 
-            Defined : constant String  := after ("-D");
-            Equals  : constant Natural := Index (Defined, "=");
+            Defined   : constant String  := after ("-D");
+            Equals    : constant Natural := Index (Defined, "=");
+            Undefined : constant String  := after ("-U");
          begin
             if Defined /= ""
             then
@@ -879,7 +882,19 @@ is
                begin
                   Result.Names.include (Name);
                   Given       .include (Name, (if Value = "" then Name else Name & ' ' & Value));
+                  Taken       .exclude (Name);     -- As the later of a '-D' and a '-U' of a name holds, as in gcc.
                end;
+
+            -- As swig4ada takes away by it a macro of its own tables too since fb7e21e0, as
+            -- '__SSE2__' of '-compiler-macros', and one which it defines at an '#include' of the
+            -- C++ library, but not those which it defines whatever the options ('SWIG',
+            -- '__cplusplus'), which is_Own tells of.
+            --
+            elsif Undefined /= ""
+            then
+               Result.Names.exclude (Undefined);
+               Given       .exclude (Undefined);
+               Taken       .include (Undefined);
 
             elsif Argument = "-platform-macros"
             then
@@ -942,9 +957,12 @@ is
                declare
                   Name : constant String := Header.Definition_Maps.Key (Each);
                begin
-                  Result.Predefined.include (Name, (if Given.contains (Name) then Given (Name)     -- As a '-D' takes the place of one ('-D__GNUC__=16'),
-                                                                             else Header.Definition_Maps.Element (Each)));
-                  Result.Names     .include (Name);     -- As it is among those which may be defined ahead.
+                  if not Taken.contains (Name)     -- As a '-U' takes it away.
+                  then
+                     Result.Predefined.include (Name, (if Given.contains (Name) then Given (Name)     -- As a '-D' takes the place of one ('-D__GNUC__=16'),
+                                                                                else Header.Definition_Maps.Element (Each)));
+                     Result.Names     .include (Name);     -- As it is among those which may be defined ahead.
+                  end if;
                end;
             end loop;
          end;
@@ -955,7 +973,8 @@ is
          Result.Library := Compiler.library_Macros'Access;     -- As swig4ada defines the macros of the C++ library at an '#include' of one of its headers.
       end if;
 
-      Result.Queries := Compiler.query_Answers'Access;     -- As swig4ada answers the operators by which a header asks the compiler what it has.
+      Result.Queries    := Compiler.query_Answers'Access;     -- As swig4ada answers the operators by which a header asks the compiler what it has.
+      Result.Taken_away := Taken;
 
       return Result;
    end option_Macros;

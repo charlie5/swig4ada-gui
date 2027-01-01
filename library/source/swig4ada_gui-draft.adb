@@ -1136,8 +1136,8 @@ is
       -- is given '-compiler-macros', with the Library, of those of the C++ library, in C++
       -- (Header.Known_Macros), under the standard of a module, else that which gcc compiles with
       -- of itself, as the draft is likely to be given (choose_Standard), which is chosen only
-      -- once the headers are ordered; with the '-D' and '-I' of the modules' options, and among
-      -- the Names those which the modules define, whole. None where swig4ada knows not the
+      -- once the headers are ordered; with the '-D', '-U' and '-I' of the modules' options, and
+      -- among the Names those which the modules define, whole. None where swig4ada knows not the
       -- option, whose Library is then null.
       --
       is
@@ -1154,7 +1154,7 @@ is
             for Word of Each.Options
             loop
                if         Word'Length > 2
-                 and then Word (Word'First .. Word'First + 1) in "-D" | "-I"
+                 and then Word (Word'First .. Word'First + 1) in "-D" | "-U" | "-I"
                then
                   append (Given, Generator.to_Option (Word) & ' ');
 

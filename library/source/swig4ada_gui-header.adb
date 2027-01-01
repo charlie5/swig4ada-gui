@@ -5216,7 +5216,8 @@ is
                         Macro      : constant String := Definition_Maps.Key     (Each);
                         Definition : constant String := Definition_Maps.Element (Each);
                      begin
-                        if is_Defined (Macro) /= Yes     -- As swig4ada leaves one which is defined already.
+                        if         is_Defined (Macro) /= Yes                  -- As swig4ada leaves one which is defined already,
+                          and then not Ahead.Taken_away.contains (Macro)     -- and does not define one which '-U' takes away.
                         then
                            if Seen = Yes
                            then
@@ -5528,7 +5529,10 @@ is
          loop
             for Macro in Each.iterate
             loop
-               Result.include (Definition_Maps.Key (Macro));
+               if not Ahead.Taken_away.contains (Definition_Maps.Key (Macro))     -- As '-U' takes it away.
+               then
+                  Result.include (Definition_Maps.Key (Macro));
+               end if;
             end loop;
          end loop;
       end if;

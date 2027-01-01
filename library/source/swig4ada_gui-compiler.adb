@@ -618,7 +618,11 @@ is
             then
                Result.append ("-I" & Filenames.absolute (Each (Each'First + 2 .. Each'Last), Folder));
 
-            elsif Each (Each'First .. Each'First + 1) = "-D"
+            -- So with each '-D' and '-U', in their order, as gcc takes the later of a name, as
+            -- swig4ada does since fb7e21e0, whose '-U' takes away a macro of its own tables too
+            -- ('__SSE2__' of '-compiler-macros').
+            --
+            elsif Each (Each'First .. Each'First + 1) in "-D" | "-U"
             then
                Result.append (Each);     -- As the headers are to be read as swig4ada read them.
 
@@ -4172,7 +4176,7 @@ is
       for Each of Words_of (Options)
       loop
          if         Each'Length > 2
-           and then Each (Each'First .. Each'First + 1) in "-I" | "-D"
+           and then Each (Each'First .. Each'First + 1) in "-I" | "-D" | "-U"
            and then (   as_GNU
                      or else Index (Each, "-D__GNU") /= Each'First)     -- As '-D__GNUC__=16', which goes with '-compiler-macros'.
          then
@@ -4226,9 +4230,9 @@ is
                            in_CPP  : in Boolean) return String
    --
    -- What gcc tells, or g++ where in C++, as it compiles the Headers, each by its absolute name,
-   -- in turn, with the '-I' folders and the '-D' macros of the Options, and in C++ their
-   -- standard, but that of GNU, as the wrapper is compiled (wrapper_Switches). "" where it can not
-   -- be run.
+   -- in turn, with the '-I' folders and the '-D' and '-U' macros of the Options, and in C++
+   -- their standard, but that of GNU, as the wrapper is compiled (wrapper_Switches). "" where it
+   -- can not be run.
    --
    is
       use GNAT.OS_Lib;
@@ -4252,7 +4256,7 @@ is
       for Each of Words_of (Options)
       loop
          if         Each'Length > 2
-           and then Each (Each'First .. Each'First + 1) in "-I" | "-D"
+           and then Each (Each'First .. Each'First + 1) in "-I" | "-D" | "-U"
          then
             Switches.append (Each);
 

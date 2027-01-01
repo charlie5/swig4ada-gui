@@ -184,9 +184,9 @@ is
       make ("a/foo.i", "%module foo");
 
       the_Module := to_Module (full ("a/foo.i"),
-                               Options => "-c++ -outdir ../out -o ""x y.cxx"" -DA -DB=""c d"" -I. -I/usr/include -I""../my inc"" -w302 -namespace lace -cpperraswarn -std=c++17 -platform-macros -cpp-exceptions -no-check-layout");
+                               Options => "-c++ -outdir ../out -o ""x y.cxx"" -DA -DB=""c d"" -UC -I. -I/usr/include -I""../my inc"" -w302 -namespace lace -cpperraswarn -std=c++17 -platform-macros -cpp-exceptions -no-check-layout");
 
-      check  (the_Module.Options,   "-DA|-DB=c d|-namespace|lace|-cpperraswarn|-std=c++17|-platform-macros|-cpp-exceptions|");
+      check  (the_Module.Options,   "-DA|-DB=c d|-UC|-namespace|lace|-cpperraswarn|-std=c++17|-platform-macros|-cpp-exceptions|");
       check  (the_Module.Folders,   "~/a|/usr/include|~/my inc|");
       assert (the_Module.is_CPP,    "'-c++' is given ... failed !");
    end Options_Test;
@@ -772,8 +772,10 @@ is
    -- With '-platform-macros' swig4ada defines its macros of the platform, as it tells them, and
    -- with '-compiler-macros' those of the compiler too ('__GNUC__', and '__GNUG__' in C++), each
    -- of the value of a '-D' which defines it, as it then does, and of the standard of the
-   -- options. A script stands in for swig4ada, which defines two of the platform, and two of
-   -- the compiler with that option, and some of them by the standard, as gcc does.
+   -- options, and none which a '-U' takes away, as swig4ada does since fb7e21e0, of a '-D' and
+   -- a '-U' of a name the later. A script stands in for swig4ada, which defines two of the
+   -- platform, and two of the compiler with that option, and some of them by the standard, as
+   -- gcc does.
    --
    is
       Folder     : constant String := scratch_Folder & "/platform_option";
@@ -795,6 +797,10 @@ is
          Plain     : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-I/x");
          Given     : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-platform-macros -I/x");
          Defined   : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-D__linux__=2 -platform-macros");
+         Taken     : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-platform-macros -U__linux__");
+         Given_Too : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-U__linux__ -D__linux__=5 -platform-macros");
+         Taken_Too : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-D__linux__=5 -U__linux__ -platform-macros");
+         Plain_U   : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-DFOO -UFOO -DBAR");
          of_C      : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-compiler-macros -D__GNUC__=16");
          of_CPP    : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-c++ -compiler-macros -std=c++17");
          of_CPP98  : constant swig4ada_GUI.Header.Known_Macros := option_Macros ("-c++ -compiler-macros");
@@ -814,6 +820,16 @@ is
          assert (Defined.Predefined ("__linux__") = "__linux__ 2",                   "one which '-D' defines should be of its value ... failed !");
          assert (Defined.Names.contains ("__linux__") and then Defined.Predefined.contains ("__SIZEOF_LONG__"),
                  "the others should be defined ... failed !");
+         assert (not Taken.Predefined.contains ("__linux__")
+                 and then not Taken.Names.contains ("__linux__"),                    "one which '-U' takes away should not be defined ... failed !");
+         assert (Taken.Predefined.contains ("__SIZEOF_LONG__"),                      "but the others should ... failed !");
+         assert (Taken.Taken_away.contains ("__linux__"),                             "and it should be among those taken away ... failed !");
+         assert (Given_Too.Predefined ("__linux__") = "__linux__ 5"
+                 and then Given_Too.Taken_away.is_Empty,                              "a '-D' after the '-U' should hold ... failed !");
+         assert (not Taken_Too.Predefined.contains ("__linux__")
+                 and then Taken_Too.Taken_away.contains ("__linux__"),                "and a '-U' after the '-D' ... failed !");
+         assert (not Plain_U.Names.contains ("FOO") and then Plain_U.Names.contains ("BAR"),
+                 "a '-U' after a '-D' of another name should take it away too ... failed !");
          assert (not Given.Predefined.contains ("__GNUC__"),                         "those of the compiler should not be defined with '-platform-macros' ... failed !");
          assert (of_C.Predefined ("__GNUC__") = "__GNUC__ 16",                        "with '-compiler-macros', of the value of a '-D' ... failed !");
          assert (of_C.Predefined.contains ("__SIZEOF_LONG__"),                       "and with those of the platform ... failed !");

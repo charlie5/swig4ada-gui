@@ -109,7 +109,10 @@ is
    -- with which swig4ada defines the macros of more headers of the C++ library from the start
    -- ('__cpp_lib_string_view' of C++17), each in the Predefined
    -- and the Names, of the value of a '-D' where one defines it ('-D__GNUC__=16'), as it then
-   -- does. They are whole, as swig4ada defines no other but its own. With '-compiler-macros',
+   -- does, and none which a '-U' takes away, as it does since fb7e21e0, of a '-D' and a '-U' of
+   -- a name the later, as gcc; those are the Taken_away too, as it then defines none of them at
+   -- an include of the C++ library either. They are whole, as swig4ada defines no other but its
+   -- own. With '-compiler-macros',
    -- in C++, the Library is Compiler.library_Macros, as swig4ada then defines the macros of
    -- the compiler's C++ library at an '#include' of one of its headers, and the Folders those
    -- of the '-I' options which are absolute. The Queries are Compiler.query_Answers, as swig4ada
