@@ -6206,7 +6206,7 @@ is
 
 
    function is_Own (Name : in String) return Boolean
-   is (Name in "SWIG" | "SWIGADA" | "SWIG_VERSION" | "SWIGWORDSIZE64" | "__STDC__");
+   is (Name in "SWIG" | "SWIGADA" | "SWIGAda" | "SWIG_VERSION" | "SWIGWORDSIZE64" | "__STDC__");
 
 
 end swig4ada_GUI.Header;

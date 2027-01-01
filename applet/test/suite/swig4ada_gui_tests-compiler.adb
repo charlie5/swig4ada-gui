@@ -156,7 +156,7 @@ is
       set_File_Last_Modify_Time_Stamp (Folder & "/out/shop_c-binding.adb", GM_Time_Of (2001, 1, 1, 0, 0, 0));
 
       the_Plan := to_Plan (Filename  => Folder & "/shop.i",
-                           Options   => "-c++ -I../geo -DX=1 -UY -DY -U__SSE2__ -std=c++17 -outdir out",
+                           Options   => "-c++ -I../geo -DX=1 -UY -DY -U__SSE2__ -U__cplusplus -U__STDC__ -USWIG -std=c++17 -outdir out",
                            Messages  => Messages,
                            Since     => Since,
                            Support   => Support,
@@ -166,7 +166,7 @@ is
       assert (the_Plan.is_CPP,   "the wrapper is of C++ ... failed !");
 
       assert (the_Plan.Switches = ["-I" & scratch_Folder & "/geo", "-DX=1", "-UY", "-DY", "-U__SSE2__", "-std=gnu++17", "-I" & Folder],
-              "the switches of the wrapper, with each '-D' and '-U' in its order ... failed !");
+              "the switches of the wrapper, with each '-D' and '-U' in its order, but those of what swig4ada keeps ... failed !");
 
       for Each of swig4ada_GUI.Filenames.Vector' (["-std=c11", "-std=c95", "-std=c"])
       loop

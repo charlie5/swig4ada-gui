@@ -1367,6 +1367,7 @@ is
       check (Seen ("#if true$t$#endif"),                                    "");
       check (Seen ("#ifndef SWIG$h$#endif$#if SWIG && __STDC__ == 1$s$#endif$#ifdef SWIGADA$a$#endif"), "s a");
       check (Seen ("#ifndef SWIGADA$n$#endif$#ifndef SWIG_VERSION$v$#endif$#ifndef SWIGWORDSIZE64$w$#endif"), "");
+      check (Seen ("#ifndef SWIGAda$m$#endif"),                             "");           -- As swig4ada defines it too, where it was taken for one which may be.
       check (Seen ("#if __STDC__ == 1$s$#else$n$#endif"),                   "s");
       check (Seen ("#ifdef __STDC__$s$#else$n$#endif"),                     "s");
       check (Seen ("#ifdef SWIG_OTHER$o$#endif"),                           "o");          -- and of those of its library.

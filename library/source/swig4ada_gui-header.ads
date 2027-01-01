@@ -483,8 +483,9 @@ is
 
    function is_Own (Name : in String) return Boolean;
    --
-   -- Whether swig4ada defines the macro of itself: SWIG, SWIGADA, SWIG_VERSION, SWIGWORDSIZE64
-   -- or __STDC__.
+   -- Whether swig4ada defines the macro of itself, whatever the options, as a '-U' of it does
+   -- not take it away: SWIG, SWIGADA, SWIGAda, SWIG_VERSION, SWIGWORDSIZE64 or __STDC__ (with
+   -- __cplusplus and __STDC_VERSION__, which the language and the standard decide).
 
 
    ---------

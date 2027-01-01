@@ -601,6 +601,22 @@ is
 
 
 
+   function is_Passed (Switch : in String) return Boolean
+   --
+   -- Whether the Switch, of the options of swig4ada, is one of a macro which the compilers are
+   -- given as it is: a '-D', or a '-U' but of a macro which swig4ada defines whatever the
+   -- options (Header.is_Own, '__cplusplus', '__STDC_VERSION__'), as gcc takes away by it
+   -- '__cplusplus', '__STDC__' and '__STDC_VERSION__', which swig4ada keeps, so that the two
+   -- would read the headers otherwise (swig4ada's round 20, reply 32).
+   --
+   is (         Switch'Length > 2
+       and then (        Switch (Switch'First .. Switch'First + 1) = "-D"
+                 or else (         Switch (Switch'First .. Switch'First + 1) = "-U"
+                          and then not Header.is_Own (Switch (Switch'First + 2 .. Switch'Last))
+                          and then Switch (Switch'First + 2 .. Switch'Last) not in "__cplusplus" | "__STDC_VERSION__")));
+
+
+
    function wrapper_Switches (Filename : in String;   Options : in String) return Filenames.Vector
    --
    -- Those which the compiler of the wrapper of the interface file is given, of the Options of
@@ -620,9 +636,9 @@ is
 
             -- So with each '-D' and '-U', in their order, as gcc takes the later of a name, as
             -- swig4ada does since fb7e21e0, whose '-U' takes away a macro of its own tables too
-            -- ('__SSE2__' of '-compiler-macros').
+            -- ('__SSE2__' of '-compiler-macros'), but those which swig4ada keeps (is_Passed).
             --
-            elsif Each (Each'First .. Each'First + 1) in "-D" | "-U"
+            elsif is_Passed (Each)
             then
                Result.append (Each);     -- As the headers are to be read as swig4ada read them.
 
@@ -4176,7 +4192,7 @@ is
       for Each of Words_of (Options)
       loop
          if         Each'Length > 2
-           and then Each (Each'First .. Each'First + 1) in "-I" | "-D" | "-U"
+           and then (Each (Each'First .. Each'First + 1) = "-I" or else is_Passed (Each))
            and then (   as_GNU
                      or else Index (Each, "-D__GNU") /= Each'First)     -- As '-D__GNUC__=16', which goes with '-compiler-macros'.
          then
@@ -4256,7 +4272,7 @@ is
       for Each of Words_of (Options)
       loop
          if         Each'Length > 2
-           and then Each (Each'First .. Each'First + 1) in "-I" | "-D" | "-U"
+           and then (Each (Each'First .. Each'First + 1) = "-I" or else is_Passed (Each))
          then
             Switches.append (Each);
 
