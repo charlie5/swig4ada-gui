@@ -178,6 +178,14 @@ is
    -- That of 'imports.c', which refers to each of the Imports, to be written beside the project.
 
 
+   function support_Within (Folder : in String) return String;
+   --
+   -- The folder of swig4ada's support packages which Folder is or holds: Folder itself, where
+   -- it has 'swig.ads'; else its 'swig4ada_support/source', as of the root of swig4ada's
+   -- sources, which has them there since 2026-12-28, and there alone since its a903b84a; else
+   -- its 'source', as of the folder of the crate 'swig4ada_support'; else "".
+
+
    function crate_Support return String;
    --
    -- The folder of the support packages of the crate 'swig4ada_support', where Alire provides

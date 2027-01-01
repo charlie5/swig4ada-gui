@@ -45,7 +45,7 @@ To begin, use the first buttons of the tool bar:
 | (arrow beside Open)  | Shift+Ctrl+O         | Opens one of the last ten files opened or saved here |
 | Save, Save as        | Ctrl+S, Shift+Ctrl+S | Writes the file                                      |
 
-The first time you compile a binding, the GUI asks for the folder of swig4ada's support packages: the folder of its sources which holds `swig.ads`. Nothing installs them, and the GUI remembers the answer. Run by `alr exec -- swig4ada_gui` within a crate of Alire which depends on the crate `swig4ada_support`, it asks nothing: it takes that crate's packages, and where your crate depends on the crate `swig4ada` too, Alire puts that crate's `swig4ada` first on the PATH.
+The first time you compile a binding, the GUI asks for the folder of swig4ada's support packages: the folder `swig4ada_support/source` of its sources, which holds `swig.ads`. You may choose the root of swig4ada's sources instead, or the folder of the crate `swig4ada_support`, and the GUI finds the packages within it. Nothing installs them, and the GUI remembers the answer. Run by `alr exec -- swig4ada_gui` within a crate of Alire which depends on the crate `swig4ada_support`, it asks nothing: it takes that crate's packages, and where your crate depends on the crate `swig4ada` too, Alire puts that crate's `swig4ada` first on the PATH.
 
 ## The window
 

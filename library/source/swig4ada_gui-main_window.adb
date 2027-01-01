@@ -6203,7 +6203,7 @@ is
                                     Messages  => to_String (run_Output),
                                     Since     => run_Start,
                                     Support   => (if Compiler.crate_Support /= "" then Compiler.crate_Support     -- Under 'alr run', the crate's.
-                                                                                 else saved_Options.support_Folder),
+                                                                                 else Compiler.support_Within (saved_Options.support_Folder)),
                                     Libraries => to_String (run_Libraries));
       rid_check_Folder;
       ada.Directories.create_Path (Folder);
@@ -6762,7 +6762,9 @@ is
    function support_Known return Boolean
    --
    -- Asks where the support packages are, unless Alire provides the crate of them (under 'alr
-   -- run'), or a folder which has them is remembered.
+   -- run'), or a folder is remembered which has them, or holds them as swig4ada's sources and
+   -- its crate do (Compiler.support_Within): a root of swig4ada's sources remembered from before
+   -- its a903b84a has them in 'swig4ada_support/source' alone.
    --
    is
       use ada.Directories;
@@ -6770,13 +6772,14 @@ is
       Remembered : constant String := saved_Options.support_Folder;
    begin
       if        Compiler.crate_Support /= ""
-        or else (Remembered /= "" and then exists (Remembered & "/swig.ads"))
+        or else Compiler.support_Within (Remembered) /= ""
       then
          return True;
       end if;
 
       declare
-         Folder : constant String := chosen_Folder ("Choose the folder of swig4ada's support packages: 'swig.ads', 'swig-pointers.ads' and the others",
+         Folder : constant String := chosen_Folder ("Choose the folder of swig4ada's support packages ('swig.ads', 'swig-pointers.ads' and the others), "
+                                                    & "or the root of swig4ada's sources, which has them in 'swig4ada_support/source'",
                                                     From => (if the_Filename = "" then current_Directory
                                                                                   else containing_Directory (to_String (the_Filename))));
       begin
@@ -6785,13 +6788,14 @@ is
             return False;
          end if;
 
-         if not exists (Folder & "/swig.ads")
+         if Compiler.support_Within (Folder) = ""
          then
-            show_Error ("There is no 'swig.ads' in '" & Folder & "'. The support packages come with swig4ada, at the root of its sources.");
+            show_Error ("There is no 'swig.ads' in '" & Folder & "', nor in its 'swig4ada_support/source' or 'source'. The support packages come "
+                        & "with swig4ada's sources, in their folder 'swig4ada_support/source', and in the crate 'swig4ada_support' of Alire.");
             return False;
          end if;
 
-         saved_Options.support_Folder_is (Folder);
+         saved_Options.support_Folder_is (Compiler.support_Within (Folder));
          return True;
       end;
    end support_Known;

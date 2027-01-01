@@ -655,6 +655,38 @@ is
 
 
 
+   procedure support_Within_Test
+   --
+   -- The folder of the support packages may be chosen as the folder which has them, as the root
+   -- of swig4ada's sources, which has them in 'swig4ada_support/source' (alone since swig4ada
+   -- a903b84a), or as the folder of the crate 'swig4ada_support', which has them in 'source'.
+   --
+   is
+      Root  : constant String := scratch_Folder & "/swig4ada";
+      Crate : constant String := scratch_Folder & "/swig4ada_support_1.0.0";
+      Old   : constant String := scratch_Folder & "/old_swig4ada";
+      Both  : constant String := scratch_Folder & "/both_swig4ada";
+      Spec  : constant String := "package swig is" & LF & "end swig;" & LF;
+   begin
+      save (Root  & "/swig4ada_support/source/swig.ads", Spec);
+      save (Crate & "/source/swig.ads",                  Spec);
+      save (Old   & "/swig.ads",                         Spec);
+      save (Both  & "/swig.ads",                         Spec);
+      save (Both  & "/swig4ada_support/source/swig.ads", Spec);
+      save (scratch_Folder & "/none/swig4ada_support/source/swig.adb", Spec);
+
+      check (support_Within (Root & "/swig4ada_support/source"), Root & "/swig4ada_support/source");
+      check (support_Within (Root),                              Root & "/swig4ada_support/source");
+      check (support_Within (Crate),                             Crate & "/source");
+      check (support_Within (Old),                               Old);                               -- A root before 2026-12-28.
+      check (support_Within (Both),                              Both);                              -- One until a903b84a, the same files twice.
+      check (support_Within (scratch_Folder & "/none"),          "");
+      check (support_Within (scratch_Folder & "/gone"),          "");
+      check (support_Within (""),                                "");
+   end support_Within_Test;
+
+
+
    procedure crate_Support_Test
    --
    -- Where Alire provides the crate 'swig4ada_support', as under 'alr run', its packages are
@@ -2095,6 +2127,7 @@ is
       Framework.add_test_Routine (T, check_Units_Test'Access, "check Units Test");
       Framework.add_test_Routine (T, binding_Project_Test'Access, "binding Project Test");
       Framework.add_test_Routine (T, support_Project_Test'Access, "support Project Test");
+      Framework.add_test_Routine (T, support_Within_Test 'Access, "support Within Test");
       Framework.add_test_Routine (T, crate_Support_Test  'Access, "crate Support Test");
       Framework.add_test_Routine (T, Commands_Test'Access, "Commands Test");
       Framework.add_test_Routine (T, Errors_Test  'Access, "Errors Test");

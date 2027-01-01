@@ -1240,6 +1240,29 @@ is
 
 
 
+   function support_Within (Folder : in String) return String
+   is
+   begin
+      if Folder = ""
+      then
+         return "";
+      end if;
+
+      for Each of Filenames.Vector' ([Folder,
+                                     Folder & "/swig4ada_support/source",
+                                     Folder & "/source"])
+      loop
+         if exists (Each & "/swig.ads")
+         then
+            return Each;
+         end if;
+      end loop;
+
+      return "";
+   end support_Within;
+
+
+
    function crate_Support return String
    is
       Variable : constant String := "SWIG4ADA_SUPPORT_ALIRE_PREFIX";
