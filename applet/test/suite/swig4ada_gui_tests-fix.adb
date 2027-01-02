@@ -423,6 +423,33 @@ is
       check (Labels (Fixes ("foo.h:1: Warning 861: A message of something else, which is not known.", Options => "-c++", Text => Text, Besides => unknown (Vector))),
              "Name the template instance which is not known|");
 
+      -- Not to one of a base class which is known, as no instance mends it: a virtual function which C++ calls by the table
+      -- of a base which no type of Ada replaces (swig4ada's warning 864, whose reason may be a class "declared and not
+      -- defined", and its 861 of the constructors which that loses), or a base which is ignored, as Ada has but one parent
+      -- (its warning 862). SWIG's 401 of a base which is not known is offered it.
+      --
+      check (Labels (Fixes (  "foo.h:1: Warning 864: Where a type which is derived from class 'Odd' in Ada overrides the virtual function 'many',"
+                            & " C++ calls the function of the class still by the table of virtual functions of its base class 'Second', which"
+                            & " no type of Ada replaces, as it takes or returns, by value, a class which is declared and not defined.",
+                            Options => "-c++", Text => Text, Besides => unknown (Vector))),
+             "");
+      check (Labels (Fixes (  "foo.h:1: Warning 864: Where a type which is derived from class 'Odd' in Ada overrides the virtual function 'many',"
+                            & " C++ may call the function of the class still by the table of virtual functions of its base class 'Second',"
+                            & " which no type of Ada replaces, as class 'Second' declares a function of its name which takes as many"
+                            & " parameters, and which it may override.",
+                            Options => "-c++", Text => Text, Besides => unknown (Vector))),
+             "");
+      check (Labels (Fixes (  "foo.h:1: Warning 861: Unable to bind the constructors of class 'Odd', as its pure virtual function 'many' is called"
+                            & " by the table of virtual functions of its base class 'Second', which no type of Ada replaces: no type which is"
+                            & " derived from the class in Ada can define it.",
+                            Options => "-c++", Text => Text, Besides => unknown (Vector))),
+             "");
+      check (Labels (Fixes ("foo.h:1: Warning 862: The base class 'Second' of class 'Odd' is ignored, as multiple inheritance is not supported.",
+                            Options => "-c++", Text => Text, Besides => unknown (Vector))),
+             "");
+      check (Labels (Fixes ("foo.h:1: Warning 401: Nothing known about base class 'Second'. Ignored.", Options => "-c++", Text => Text, Besides => unknown (Vector))),
+             "Name the template instance which is not known|");
+
       -- All of them, with one which can not be made.
       --
       the_Fixes := Fixes (unknown (Vector), Options => "-c++", Text => Text,

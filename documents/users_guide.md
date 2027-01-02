@@ -132,7 +132,7 @@ swig4ada leaves out what it cannot bind, with a warning rather than an error:
 | 861     | A declaration is not bound                                |
 | 862     | A layout may not match C's or C++'s                       |
 | 863     | A value could not be worked out                           |
-| 864     | A construct is bound in part                              |
+| 864     | C++ may pass over a virtual function which Ada overrides  |
 | 865     | A type which nothing shows the tool is taken for a handle |
 
 After each run which succeeds, the GUI adds what it learnt by comparing it with the run before on the same file (it keeps the last run between sessions):

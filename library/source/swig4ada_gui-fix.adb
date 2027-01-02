@@ -5451,6 +5451,8 @@ is
 
       Operator  : constant String  := Quoted (Message, "Can't wrap", After => " unless renamed");
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
+      of_Bases  : constant Boolean :=         Index (Message, "which no type of Ada replaces")         /= 0     -- It is of a base class which is known,
+                                      or else Index (Message, "multiple inheritance is not supported") /= 0;    -- or which is ignored as Ada has one parent.
       Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have,
       Declared  : constant String  := Compiler.undeclared_Name (Message,                                                -- or which the compiler does not see declared,
                                                                 in_Header => Within.Expanding.contains (Place_of (Message)));     -- as where the wrapper expands a macro of a header,
@@ -5758,8 +5760,15 @@ is
          add_all_Types;
       end if;
 
+      --  An instance of a template which is not known, as SWIG's warning 401 tells of a base class ("Nothing known about
+      --  base class"), and swig4ada's of a type. Not of a base class which is known, as no instance mends it: that of a
+      --  virtual function which C++ calls by the table of a base which no type of Ada replaces (swig4ada's warning 864,
+      --  whose reason may be a class "declared and not defined", and its 861 of the constructors which that loses), or
+      --  a base which is ignored, as Ada has but one parent (its warning 862).
+      --
       if         Within.is_CPP
         and then not of_Values
+        and then not of_Bases
         and then (        Index (Message, "not known")        /= 0
                   or else Index (Message, "not defined")      /= 0
                   or else Index (Message, "base class")       /= 0
