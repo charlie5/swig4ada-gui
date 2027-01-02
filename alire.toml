@@ -25,6 +25,9 @@ which has no '-ada'), gcc, g++, gprbuild and pkg-config, and the pretty printers
 but run by 'alr exec' within a crate which depends on the crate 'swig4ada_support', it takes that crate's, and the
 project which it writes of a binding 'with's that crate's project.
 
+It is written against swig4ada 1.1.0. With swig4ada 1.0.0 it offers no '%warnfilter' of a class, which that
+release does not heed.
+
 'documents/users_guide.md' is the guide to the window. The tests are not of the crate: they need Ahven, which the
 index has not, and are built with gprbuild ('applet/test/suite').
 

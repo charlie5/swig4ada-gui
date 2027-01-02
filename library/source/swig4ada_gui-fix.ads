@@ -167,6 +167,7 @@ private
          Reached       : Name_Maps.Map;          -- and the other.
          left_Bodies   : Filenames.Vector;       -- The full names of the bodies which GNAT tells that their specs allow none, which swig4ada wrote, each once.
          same_Profiles : Filenames.Vector;       -- The warnings 861 that Ada can not tell a function from another of its name, each once.
+         class_Filters : Header.Name_Set;        -- The numbers of the warnings of a class which swig4ada turns off by a '%warnfilter' of the class, of those which the messages have (Compiler.class_Filters).
          library_Files : Name_Maps.Map;          -- That which declares a type, for those which have one.
 
          the_Table     : Template.Table;         -- The types of the headers which the interface file includes or imports,

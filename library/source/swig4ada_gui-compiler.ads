@@ -435,6 +435,17 @@ is
    -- macros of the library rather than 21). There are none where it knows it not, as an older
    -- swig4ada, which stops at it.
 
+   function class_Filters return Header.Name_Set;
+   --
+   -- The numbers of the warnings of a class which swig4ada turns off by a '%warnfilter' of the
+   -- class which they name, as it does since 352cecb8 (its release 1.1.0): "864", of a virtual
+   -- function which C++ may call still by the table of a base which no type of Ada replaces,
+   -- and "861", of the constructors which a pure such function loses ("Unable to bind the
+   -- constructors of class ..."). Before, it kept them with the filter of the member which it
+   -- had bound last, so that none did, though its release 1.0.0 gives that 861 in the same
+   -- words. It is asked by a run on a probe of a class of each, with its filter, once for
+   -- swig4ada of the PATH and time of it; there are none where the run fails.
+
    function library_Macros (Names       : in Header.Name_Set;
                             CPP_Version : in Positive;
                             Folders     : in Header.Name_Set) return Header.Library_Map;

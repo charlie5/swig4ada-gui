@@ -35,6 +35,10 @@ gprbuild -P launcher.gpr      # add -XLace_Build_Mode=fast for a faster GUI; deb
 
 The GUI runs the `swig4ada` it finds on the PATH, normally `/usr/local/bin/swig4ada`. Upstream SWIG (`/usr/bin/swig`) has no `-ada` and will not do. Drafting also runs gcc and pkg-config, and compiling a binding gcc, g++ and gprbuild.
 
+The GUI is written against swig4ada 1.1.0. It works with swig4ada 1.0.0 too, with two differences:
+- It offers no `%warnfilter` of a class, which 1.0.0 does not heed.
+- swig4ada 1.0.0 does not heed a `-U` of a macro which it defines itself, as `__SSE2__` of `-compiler-macros`, though the compiler of the wrapper is given it. Give no such `-U` with 1.0.0.
+
 To begin, use the first buttons of the tool bar:
 
 | Button               | Key                  | Does                                                 |

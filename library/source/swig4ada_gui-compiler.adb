@@ -3133,6 +3133,102 @@ is
 
 
 
+   filters_Asked : unbounded_String;          -- The swig4ada which class_Filters asked last,
+   filters_Time  : GNAT.OS_Lib.OS_Time;      -- of what time,
+   the_Filters   : Header.Name_Set;           -- what it answered,
+   filters_Known : Boolean := False;         -- once it has asked.
+
+
+   function class_Filters return Header.Name_Set
+   is
+      use GNAT.OS_Lib;
+
+      Program : constant String := swig_Program;
+   begin
+      if Program = ""
+      then
+         return Header.Name_Sets.empty_Set;
+      end if;
+
+      if        not filters_Known
+        or else Program                  /= filters_Asked
+        or else File_Time_Stamp (Program) /= filters_Time
+      then
+         declare
+            Folder : constant String           := check_Folder & "-filters";     -- Not the check_Folder itself, which a run of Compile may be using.
+            Words  : constant Filenames.Vector := ["-ada", "-c++", "-outdir", Folder, "-o", Folder & "/probe_wrap.cxx", Folder & "/probe.i"];
+            Status : aliased  Integer          := 1;
+            Output :          unbounded_String;
+
+            -- 'Odd' overrides a function of its second base which can not be handed on to a type
+            -- of Ada (864), and 'Unmade' inherits a pure one (861 of its constructors).
+            --
+            Probe  : constant String :=   "struct First  { virtual ~First  () {}  virtual int a () const { return 1; } };"                  & LF
+                                        & "struct Second { virtual ~Second () {}  virtual int many (int n, ...) const { return n; } };"    & LF
+                                        & "struct Driven { virtual ~Driven () {}  virtual int more (int n, ...) const = 0; };"            & LF
+                                        & "struct Odd    : First, Second { int many (int n, ...) const override { return n + 1; } };"    & LF
+                                        & "struct Unmade : First, Driven {};"                                                              & LF;
+            Module : constant String :=   "%module probe"                  & LF
+                                        & "%warnfilter (864) Odd;"         & LF
+                                        & "%warnfilter (861) Unmade;"      & LF
+                                        & "%include """ & Folder & "/probe.h""" & LF;
+
+            Arguments : Argument_List (1 .. Natural (Words.Length));
+         begin
+            for Each in Arguments'Range
+            loop
+               Arguments (Each) := new String'(Words (Each));
+            end loop;
+
+            begin
+               ada.Directories.create_Path (Folder);
+               text_File.save (Folder & "/probe.h", Probe);
+               text_File.save (Folder & "/probe.i", Module);
+               Output := to_unbounded_String (GNAT.Expect.Get_Command_Output (Program, Arguments,
+                                                                              Input      => "",
+                                                                              Status     => Status'Access,
+                                                                              Err_To_Out => True));     -- Where it tells its warnings.
+            exception
+               when GNAT.Expect.Invalid_Process | ada.IO_Exceptions.Name_Error | ada.IO_Exceptions.Use_Error =>
+                  Status := 1;
+            end;
+
+            for Each of Arguments
+            loop
+               free (Each);
+            end loop;
+
+            if ada.Directories.exists (Folder)
+            then
+               ada.Directories.delete_Tree (Folder);
+            end if;
+
+            the_Filters.clear;
+
+            if Status = 0
+            then
+               if Index (Output, "derived from class 'Odd'") = 0
+               then
+                  the_Filters.include ("864");
+               end if;
+
+               if Index (Output, "the constructors of class 'Unmade'") = 0
+               then
+                  the_Filters.include ("861");
+               end if;
+            end if;
+
+            filters_Asked := to_unbounded_String (Program);
+            filters_Time  := File_Time_Stamp (Program);
+            filters_Known := True;
+         end;
+      end if;
+
+      return the_Filters;
+   end class_Filters;
+
+
+
    -- What swig4ada told of the headers of the compiler's C++ library (library_Macros), under a
    -- standard ('c++20'): each name asked, the headers of the library of them, each with its
    -- macros, the names of the macros of the library which it was asked of, and which swig4ada

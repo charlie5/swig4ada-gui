@@ -3349,6 +3349,16 @@ is
 
       find_Folders     (Messages, Filename, Result);
       find_Features    (Messages, Filename, Result);
+
+      -- swig4ada is asked whether the '%warnfilter' of a class turns off its warnings only where
+      -- the messages have one, as an older one, as its release 1.0.0, gives the 861 of the
+      -- constructors in the same words, which the filter does not turn off.
+      --
+      if        Index (Messages, " Warning 864: ")                                  /= 0
+        or else Index (Messages, " Warning 861: Unable to bind the constructors ") /= 0
+      then
+         Result.class_Filters := Compiler.class_Filters;
+      end if;
       find_Definitions (Messages, Filename, the_Module, Result);
       find_Standards   (Messages, Filename, Result);
 
@@ -5767,7 +5777,9 @@ is
       --  'ret' typemap of a member function too, which is given only where the interface file has one. The other 864,
       --  of a 'ret' typemap of a function, names no class, and is offered nothing. Nothing in an interface file mends
       --  either, so it is offered where the binding is to be used without what they tell of, as the filter of a warning
-      --  865 is; not by Fix all, as it but hides what Ada loses (swig4ada's round 20, replies 34 and 35).
+      --  865 is; not by Fix all, as it but hides what Ada loses (swig4ada's round 20, replies 34 and 35). Only where
+      --  swig4ada turns it off so (Compiler.class_Filters), as its release 1.0.0 gives that 861 in the same words, which
+      --  the filter does not turn off.
       --
       if Warned /= ""
       then
@@ -5775,6 +5787,7 @@ is
             Filter : constant String := "%warnfilter (" & Warned & ") " & of_Class & ';';
          begin
             if         of_Class /= ""
+              and then Within.class_Filters.contains (Warned)     -- Where swig4ada turns it off so.
               and then not is_There (Filter, Text)
             then
                add (Label   =>   "Add " & Filter & " ahead of the headers, "

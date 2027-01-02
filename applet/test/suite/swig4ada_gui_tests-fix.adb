@@ -427,25 +427,24 @@ is
       -- of a base which no type of Ada replaces (swig4ada's warning 864, whose reason may be a class "declared and not
       -- defined", and its 861 of the constructors which that loses), or a base which is ignored, as Ada has but one parent
       -- (its warning 862). SWIG's 401 of a base which is not known is offered it. The 864 and the 861 are offered but the
-      -- filter of their class (Filters_Test).
+      -- filter of their class, where swig4ada turns it off so, as the stand-in of set_Up does not (Filters_Test).
       --
       check (Labels (Fixes (  "foo.h:1: Warning 864: Where a type which is derived from class 'Odd' in Ada overrides the virtual function 'many',"
                             & " C++ calls the function of the class still by the table of virtual functions of its base class 'Second', which"
                             & " no type of Ada replaces, as it takes or returns, by value, a class which is declared and not defined.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
-             "Add %warnfilter (864) Odd; ahead of the headers, which turns off each warning 864 of Odd, where no type of Ada is to override the functions which they tell of|");
+             "");
       check (Labels (Fixes (  "foo.h:1: Warning 864: Where a type which is derived from class 'Odd' in Ada overrides the virtual function 'many',"
                             & " C++ may call the function of the class still by the table of virtual functions of its base class 'Second',"
                             & " which no type of Ada replaces, as class 'Second' declares a function of its name which takes as many"
                             & " parameters, and which it may override.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
-             "Add %warnfilter (864) Odd; ahead of the headers, which turns off each warning 864 of Odd, where no type of Ada is to override the functions which they tell of|");
+             "");
       check (Labels (Fixes (  "foo.h:1: Warning 861: Unable to bind the constructors of class 'Odd', as its pure virtual function 'many' is called"
                             & " by the table of virtual functions of its base class 'Second', which no type of Ada replaces: no type which is"
                             & " derived from the class in Ada can define it.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
-             "Add %warnfilter (861) Odd; ahead of the headers, where Ada is to make no Odd, nor derive a type from it (it may turn off too "
-           & "an 861 of a member of the class, which swig4ada gives as it binds them)|");
+             "");
       check (Labels (Fixes ("foo.h:1: Warning 862: The base class 'Second' of class 'Odd' is ignored, as multiple inheritance is not supported.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
              "");
@@ -2157,7 +2156,9 @@ is
    -- as that of a warning 865 is, but not by Fix all, as it but hides what Ada loses. That of the
    -- 861 may turn off too an 861 of a member, which swig4ada gives as it binds them, so its label
    -- says so. The other 864, of a 'ret' typemap of a function, names no class, and is offered
-   -- nothing.
+   -- nothing. Each is offered only where swig4ada turns it off so, as it is asked by a probe, of
+   -- which a script stands in for it here: swig4ada 1.0.0 gives that 861 in the same words, and
+   -- its filter does not turn it off.
    --
    is
       function Unrelayed (Class : in String;   Place : in String := "foo.h:8";
@@ -2189,7 +2190,21 @@ is
 
       Filtered : unbounded_String;     -- The interface file with the filter of 'geo::Odd'.
       the_Fix  : Item;
+
+
+      procedure stand_in (Folder : in String;   Script : in String)
+      --
+      -- The Script is run for swig4ada, first on the PATH, which it asks of its filters.
+      --
+      is
+      begin
+         make (Folder & "/swig4ada", "#!/bin/sh" & LF & Script & LF);
+         GNAT.OS_Lib.set_Executable (full (Folder & "/swig4ada"));
+         ada.Environment_Variables.set ("PATH", full (Folder) & ":" & to_String (prior_Path));
+      end stand_in;
+
    begin
+      stand_in ("filtering", "exit 0");     -- As swig4ada 1.1.0, whose filters leave nothing to say of the probe.
       make ("foo.h",   "namespace geo {"                                                                          & LF
                      & "struct First  { virtual ~First ();  virtual int a () const; };"                           & LF
                      & "struct Second { virtual ~Second (); virtual int many (int n, ...) const; };"              & LF
@@ -2226,6 +2241,20 @@ is
 
       check (sure_Label (Unrelayed ("geo::Odd")),   "");     -- Not by Fix all, as the binding builds without it.
       check (sure_Label (Unmade),                   "");
+
+      -- As swig4ada 1.0.0, whose filter of a class does not turn off the 861 of its constructors,
+      -- which it gives in the same words, and which gives no 864 of a virtual function.
+      --
+      stand_in ("older",   "echo ""probe.h:5: Warning 861: Unable to bind the constructors of class 'Unmade', as its pure virtual "
+                         & "function 'more' is called by the table of virtual functions of its base class 'Driven', which no type "
+                         & "of Ada replaces: no type which is derived from the class in Ada can define it."" >&2" & LF
+                         & "exit 0");
+      check (Labels_of (Unmade),                  "");
+      check (Labels_of (Unrelayed ("geo::Odd")),  Label ("geo::Odd"));
+
+      stand_in ("failing", "exit 1");     -- Nor where it can not be asked.
+      check (Labels_of (Unmade),                  "");
+      check (Labels_of (Unrelayed ("geo::Odd")),  "");
    end Filters_Test;
 
 
