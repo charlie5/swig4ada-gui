@@ -5761,9 +5761,13 @@ is
       --  A warning of a class which swig4ada turns off by a '%warnfilter' of the class, since 352cecb8, the class which
       --  it names: its 864 of a virtual function which C++ may call still by the table of a base which no type of Ada
       --  replaces, where a type of Ada overrides it, one filter for all of the functions of the class, and its 861 of
-      --  the constructors which a pure such function loses, which turns off no 861 of a member. Nothing in an
-      --  interface file mends either, so it is offered where the binding is to be used without what they tell of, as
-      --  the filter of a warning 865 is; not by Fix all, as it but hides what Ada loses (swig4ada's round 20, reply 34).
+      --  the constructors which a pure such function loses. That of the 861 turns off too each 861 which swig4ada gives
+      --  as it binds the members of the class, as of a move constructor which gives way to the copy constructor (not
+      --  one of a type which is not known, which it gives later), so the label says so; that of the 864 its 864 of a
+      --  'ret' typemap of a member function too, which is given only where the interface file has one. The other 864,
+      --  of a 'ret' typemap of a function, names no class, and is offered nothing. Nothing in an interface file mends
+      --  either, so it is offered where the binding is to be used without what they tell of, as the filter of a warning
+      --  865 is; not by Fix all, as it but hides what Ada loses (swig4ada's round 20, replies 34 and 35).
       --
       if Warned /= ""
       then
@@ -5775,7 +5779,8 @@ is
             then
                add (Label   =>   "Add " & Filter & " ahead of the headers, "
                                & (if Warned = "864" then "which turns off each warning 864 of " & of_Class & ", where no type of Ada is to override the functions which they tell of"
-                                                    else "where Ada is to make no " & of_Class & ", nor derive a type from it"),
+                                                    else   "where Ada is to make no " & of_Class & ", nor derive a type from it (it may turn off too "
+                                                         & "an 861 of a member of the class, which swig4ada gives as it binds them)"),
                     Ignores => Filter & LF);
             end if;
          end;

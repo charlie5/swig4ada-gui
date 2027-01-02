@@ -132,7 +132,7 @@ swig4ada leaves out what it cannot bind, with a warning rather than an error:
 | 861     | A declaration is not bound                                |
 | 862     | A layout may not match C's or C++'s                       |
 | 863     | A value could not be worked out                           |
-| 864     | C++ may pass over a virtual function which Ada overrides  |
+| 864     | C++ may pass over a virtual function which Ada overrides, or a `ret` typemap is not written |
 | 865     | A type which nothing shows the tool is taken for a handle |
 
 After each run which succeeds, the GUI adds what it learnt by comparing it with the run before on the same file (it keeps the last run between sessions):
@@ -193,7 +193,7 @@ Right-click a message to see the fixes for it. The source's menu offers the same
 | Ada cannot tell an overload from another (861) | `%rename` to a name of its own, as `ToProto_2` | No |
 | An override's result may need adjusting (862) | `%import` of the header which defines its class | No |
 | A function of a class cannot be bound yet | `%warnfilter`, so it is bound once what it lacks is there | No |
-| C++ may pass over a virtual function which Ada overrides (864), or a class cannot be made for that (861) | `%warnfilter` of the class, where Ada is not to override it, or make one | No |
+| C++ may pass over a virtual function which Ada overrides (864), or a class cannot be made for that (861) | `%warnfilter` of the class, where Ada is not to override it, or make one (that of the 861 may hide an 861 of a member too) | No |
 
 The fixes marked No may be wrong, so look at each before taking it.
 

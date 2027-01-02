@@ -444,7 +444,8 @@ is
                             & " by the table of virtual functions of its base class 'Second', which no type of Ada replaces: no type which is"
                             & " derived from the class in Ada can define it.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
-             "Add %warnfilter (861) Odd; ahead of the headers, where Ada is to make no Odd, nor derive a type from it|");
+             "Add %warnfilter (861) Odd; ahead of the headers, where Ada is to make no Odd, nor derive a type from it (it may turn off too "
+           & "an 861 of a member of the class, which swig4ada gives as it binds them)|");
       check (Labels (Fixes ("foo.h:1: Warning 862: The base class 'Second' of class 'Odd' is ignored, as multiple inheritance is not supported.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
              "");
@@ -2153,7 +2154,10 @@ is
    -- names, since 352cecb8: its 864 of a virtual function which C++ may call still by the table
    -- of a base which no type of Ada replaces, and its 861 of the constructors which that loses.
    -- Nothing in an interface file mends either, so the filter is offered, ahead of the headers,
-   -- as that of a warning 865 is, but not by Fix all, as it but hides what Ada loses.
+   -- as that of a warning 865 is, but not by Fix all, as it but hides what Ada loses. That of the
+   -- 861 may turn off too an 861 of a member, which swig4ada gives as it binds them, so its label
+   -- says so. The other 864, of a 'ret' typemap of a function, names no class, and is offered
+   -- nothing.
    --
    is
       function Unrelayed (Class : in String;   Place : in String := "foo.h:8";
@@ -2201,7 +2205,17 @@ is
       check (Labels_of (Unrelayed ("geo::Odd<(int)>",   Place => "foo.i:7")), Label ("geo::Odd<int>"));                        -- of an instance of a template as C++ writes it,
       check (Labels_of (Unrelayed ("geo::Odd<(int,std::vector<(int)>)>")),    Label ("geo::Odd<int, std::vector<int>>"));     -- which swig4ada takes.
 
-      check (Labels_of (Unmade),   "Add %warnfilter (861) geo::Abs; ahead of the headers, where Ada is to make no geo::Abs, nor derive a type from it|");
+      check (Labels_of (  "foo.h:6: Warning 864: Where a type which is derived from class 'geo::Gone' in Ada overrides the virtual function "
+                        & "'many', C++ calls the function of the class still by the table of virtual functions of its base class 'geo::Second', "
+                        & "which no type of Ada replaces, as no class of C++ can be derived from class 'geo::Gone', whose destructor is deleted."),
+             Label ("geo::Gone"));     -- Of a reason which names the class again.
+
+      check (Labels_of (Unmade),   "Add %warnfilter (861) geo::Abs; ahead of the headers, where Ada is to make no geo::Abs, nor derive a type from it (it may turn off too "
+                                 & "an 861 of a member of the class, which swig4ada gives as it binds them)|");
+
+      check (Labels_of (  "foo.h:2: Warning 864: The 'ret' typemap of the function 'make' is not written, as its result is constructed in "
+                        & "the object of the caller."),
+             "");     -- Nothing, of a warning which names no class.
 
       the_Fix  := Fixes (Unrelayed ("geo::Odd"), Options => "-c++").first_Element;
       Filtered := to_unbounded_String (applied (the_Fix, Plain));
