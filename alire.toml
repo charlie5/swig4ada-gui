@@ -1,6 +1,6 @@
 name        = "swig4ada_gui"
 description = "A GUI to draft, edit and check the interface files of swig4ada."
-version     = "1.0.0"
+version     = "1.1.0"
 
 authors            = ["Rod Kay"]
 maintainers        = ["Rod Kay <rodakay5@gmail.com>"]
