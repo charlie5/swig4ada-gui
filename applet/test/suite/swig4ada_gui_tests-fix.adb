@@ -426,24 +426,25 @@ is
       -- Not to one of a base class which is known, as no instance mends it: a virtual function which C++ calls by the table
       -- of a base which no type of Ada replaces (swig4ada's warning 864, whose reason may be a class "declared and not
       -- defined", and its 861 of the constructors which that loses), or a base which is ignored, as Ada has but one parent
-      -- (its warning 862). SWIG's 401 of a base which is not known is offered it.
+      -- (its warning 862). SWIG's 401 of a base which is not known is offered it. The 864 and the 861 are offered but the
+      -- filter of their class (Filters_Test).
       --
       check (Labels (Fixes (  "foo.h:1: Warning 864: Where a type which is derived from class 'Odd' in Ada overrides the virtual function 'many',"
                             & " C++ calls the function of the class still by the table of virtual functions of its base class 'Second', which"
                             & " no type of Ada replaces, as it takes or returns, by value, a class which is declared and not defined.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
-             "");
+             "Add %warnfilter (864) Odd; ahead of the headers, which turns off each warning 864 of Odd, where no type of Ada is to override the functions which they tell of|");
       check (Labels (Fixes (  "foo.h:1: Warning 864: Where a type which is derived from class 'Odd' in Ada overrides the virtual function 'many',"
                             & " C++ may call the function of the class still by the table of virtual functions of its base class 'Second',"
                             & " which no type of Ada replaces, as class 'Second' declares a function of its name which takes as many"
                             & " parameters, and which it may override.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
-             "");
+             "Add %warnfilter (864) Odd; ahead of the headers, which turns off each warning 864 of Odd, where no type of Ada is to override the functions which they tell of|");
       check (Labels (Fixes (  "foo.h:1: Warning 861: Unable to bind the constructors of class 'Odd', as its pure virtual function 'many' is called"
                             & " by the table of virtual functions of its base class 'Second', which no type of Ada replaces: no type which is"
                             & " derived from the class in Ada can define it.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
-             "");
+             "Add %warnfilter (861) Odd; ahead of the headers, where Ada is to make no Odd, nor derive a type from it|");
       check (Labels (Fixes ("foo.h:1: Warning 862: The base class 'Second' of class 'Odd' is ignored, as multiple inheritance is not supported.",
                             Options => "-c++", Text => Text, Besides => unknown (Vector))),
              "");
@@ -2146,6 +2147,75 @@ is
 
 
 
+   procedure Filters_Test
+   --
+   -- A warning of a class which swig4ada turns off by a '%warnfilter' of the class which it
+   -- names, since 352cecb8: its 864 of a virtual function which C++ may call still by the table
+   -- of a base which no type of Ada replaces, and its 861 of the constructors which that loses.
+   -- Nothing in an interface file mends either, so the filter is offered, ahead of the headers,
+   -- as that of a warning 865 is, but not by Fix all, as it but hides what Ada loses.
+   --
+   is
+      function Unrelayed (Class : in String;   Place : in String := "foo.h:8";
+                                               May   : in Boolean := False) return String
+      is (  Place & ": Warning 864: Where a type which is derived from class '" & Class & "' in Ada overrides the virtual function "
+          & "'many', C++ " & (if May then "may call" else "calls") & " the function of the class still by the table of virtual "
+          & "functions of its base class 'geo::Second', which no type of Ada replaces, as "
+          & (if May then "class 'geo::Second' declares a function of its name which takes as many parameters, and which it may override."
+                    else "it takes any number of arguments ('...'), which cannot be given on."));
+
+      Unmade : constant String :=   "foo.h:11: Warning 861: Unable to bind the constructors of class 'geo::Abs', as its pure virtual "
+                                  & "function 'more' is called by the table of virtual functions of its base class 'geo::Driven', which "
+                                  & "no type of Ada replaces: no type which is derived from the class in Ada can define it.";
+
+      function Label (Class : in String) return String
+      is (  "Add %warnfilter (864) " & Class & "; ahead of the headers, which turns off each warning 864 of " & Class
+          & ", where no type of Ada is to override the functions which they tell of|");
+
+      function Labels_of (Message : in String;   Text : in String := Plain) return String
+      is (Labels (Fixes (Message, Options => "-c++", Text => Text)));
+
+      function sure_Label (Message : in String) return String
+      is
+      begin
+         make ("foo.i", Plain);
+         return to_String (sure_Fix (Message, Within => to_Context (full ("foo.i"), "-c++", Messages => Message),
+                                              Text   => Plain).Label);
+      end sure_Label;
+
+      Filtered : unbounded_String;     -- The interface file with the filter of 'geo::Odd'.
+      the_Fix  : Item;
+   begin
+      make ("foo.h",   "namespace geo {"                                                                          & LF
+                     & "struct First  { virtual ~First ();  virtual int a () const; };"                           & LF
+                     & "struct Second { virtual ~Second (); virtual int many (int n, ...) const; };"              & LF
+                     & "struct Driven { virtual ~Driven (); virtual int more (int n, ...) const = 0; };"          & LF
+                     & "template <class T> struct Odd : First, Second { int many (int n, ...) const override; };" & LF
+                     & "struct Outer { struct Inner : First, Second { int many (int n, ...) const override; }; };" & LF
+                     & "struct Abs : First, Driven {};"                                                           & LF
+                     & "}"                                                                                        & LF);
+
+      check (Labels_of (Unrelayed ("geo::Odd")),                              Label ("geo::Odd"));
+      check (Labels_of (Unrelayed ("geo::Odd", May => True)),                 Label ("geo::Odd"));                             -- Of either wording,
+      check (Labels_of (Unrelayed ("geo::Outer::Inner", Place => "foo.h:6")), Label ("geo::Outer::Inner"));                    -- of a nested class in full,
+      check (Labels_of (Unrelayed ("geo::Odd<(int)>",   Place => "foo.i:7")), Label ("geo::Odd<int>"));                        -- of an instance of a template as C++ writes it,
+      check (Labels_of (Unrelayed ("geo::Odd<(int,std::vector<(int)>)>")),    Label ("geo::Odd<int, std::vector<int>>"));     -- which swig4ada takes.
+
+      check (Labels_of (Unmade),   "Add %warnfilter (861) geo::Abs; ahead of the headers, where Ada is to make no geo::Abs, nor derive a type from it|");
+
+      the_Fix  := Fixes (Unrelayed ("geo::Odd"), Options => "-c++").first_Element;
+      Filtered := to_unbounded_String (applied (the_Fix, Plain));
+      check (to_String (Filtered),   Head & "%warnfilter (864) geo::Odd;" & LF & LF & "%include ""foo.h""" & LF);     -- A paragraph of its own, ahead of the headers.
+
+      check (Labels_of (Unrelayed ("geo::Odd"),          Text => to_String (Filtered)),   "");                              -- Nothing, once the interface file has it,
+      check (Labels_of (Unrelayed ("geo::Outer::Inner"), Text => to_String (Filtered)),   Label ("geo::Outer::Inner"));     -- but of another class.
+
+      check (sure_Label (Unrelayed ("geo::Odd")),   "");     -- Not by Fix all, as the binding builds without it.
+      check (sure_Label (Unmade),                   "");
+   end Filters_Test;
+
+
+
    procedure Adjusted_Test
    --
    -- An override which returns a class derived from what the function which it overrides
@@ -2627,6 +2697,7 @@ is
       Framework.add_test_Routine (T, Handles_Test         'Access, "Handles Test");
       Framework.add_test_Routine (T, Definitions_Test     'Access, "Definitions Test");
       Framework.add_test_Routine (T, Declarers_Test       'Access, "Declarers Test");
+      Framework.add_test_Routine (T, Filters_Test         'Access, "Filters Test");
       Framework.add_test_Routine (T, Adjusted_Test        'Access, "Adjusted Test");
       Framework.add_test_Routine (T, Standards_Test       'Access, "Standards Test");
       Framework.add_test_Routine (T, Renamed_Test         'Access, "Renamed Test");

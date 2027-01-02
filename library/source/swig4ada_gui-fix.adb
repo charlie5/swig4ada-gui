@@ -5453,6 +5453,11 @@ is
       of_Values : constant Boolean := Index (Message, " Warning 863: ") /= 0;     -- It is a value which is not known, not a type.
       of_Bases  : constant Boolean :=         Index (Message, "which no type of Ada replaces")         /= 0     -- It is of a base class which is known,
                                       or else Index (Message, "multiple inheritance is not supported") /= 0;    -- or which is ignored as Ada has one parent.
+      Warned    : constant String  := (if    Index (Message, " Warning 864: ")                                  /= 0 then "864"     -- Of a class, which a '%warnfilter' of it turns off,
+                                       elsif Index (Message, " Warning 861: Unable to bind the constructors ") /= 0 then "861"     -- as of its constructors,
+                                       else  "");
+      of_Class  : constant String  := Template.to_CPP (Quoted (Message, (if Warned = "864" then "derived from class"              -- named as C++ writes it, 'geo::Odd<int>'
+                                                                                            else "the constructors of class")));    -- for the 'geo::Odd<(int)>' of the core.
       Missing   : constant String  := Compiler.missing_Symbol (Message);         -- That which a library does not have,
       Declared  : constant String  := Compiler.undeclared_Name (Message,                                                -- or which the compiler does not see declared,
                                                                 in_Header => Within.Expanding.contains (Place_of (Message)));     -- as where the wrapper expands a macro of a header,
@@ -5747,6 +5752,31 @@ is
             then
                add_all_Missing (Within.hidden_Names, "declarations which the compiler of the wrapper does not see",
                                                      One => "declaration which the compiler of the wrapper does not see");
+            end if;
+         end;
+
+         return Result;
+      end if;
+
+      --  A warning of a class which swig4ada turns off by a '%warnfilter' of the class, since 352cecb8, the class which
+      --  it names: its 864 of a virtual function which C++ may call still by the table of a base which no type of Ada
+      --  replaces, where a type of Ada overrides it, one filter for all of the functions of the class, and its 861 of
+      --  the constructors which a pure such function loses, which turns off no 861 of a member. Nothing in an
+      --  interface file mends either, so it is offered where the binding is to be used without what they tell of, as
+      --  the filter of a warning 865 is; not by Fix all, as it but hides what Ada loses (swig4ada's round 20, reply 34).
+      --
+      if Warned /= ""
+      then
+         declare
+            Filter : constant String := "%warnfilter (" & Warned & ") " & of_Class & ';';
+         begin
+            if         of_Class /= ""
+              and then not is_There (Filter, Text)
+            then
+               add (Label   =>   "Add " & Filter & " ahead of the headers, "
+                               & (if Warned = "864" then "which turns off each warning 864 of " & of_Class & ", where no type of Ada is to override the functions which they tell of"
+                                                    else "where Ada is to make no " & of_Class & ", nor derive a type from it"),
+                    Ignores => Filter & LF);
             end if;
          end;
 

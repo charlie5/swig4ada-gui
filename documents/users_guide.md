@@ -193,6 +193,7 @@ Right-click a message to see the fixes for it. The source's menu offers the same
 | Ada cannot tell an overload from another (861) | `%rename` to a name of its own, as `ToProto_2` | No |
 | An override's result may need adjusting (862) | `%import` of the header which defines its class | No |
 | A function of a class cannot be bound yet | `%warnfilter`, so it is bound once what it lacks is there | No |
+| C++ may pass over a virtual function which Ada overrides (864), or a class cannot be made for that (861) | `%warnfilter` of the class, where Ada is not to override it, or make one | No |
 
 The fixes marked No may be wrong, so look at each before taking it.
 
